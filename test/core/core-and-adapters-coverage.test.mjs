@@ -15,8 +15,11 @@ import { redactUrl } from '../../src/core/secret-redactor.mjs';
 import {
   applyDeleteFromDocument,
   applyToggleDisabledToDocument,
+  applyUpsertToDocument,
+  mergeServerSpecLossless,
   parseConfigDocument,
 } from '../../src/core/document-engine.mjs';
+import { buildNativePanelCss } from '../../src/adapters/antigravity/renderer/addon-styles.mjs';
 import { parseDeclarativeInput } from '../../src/core/input-parser.mjs';
 import {
   extractUrlFromSpec,
@@ -59,6 +62,64 @@ test('NMCP-TC-048 (Core Unit): covers document-engine, input-parser, validator, 
   const okDoc = await parseConfigDocument('{"mcpServers":{"a":{"url":"https://a.example/mcp"}}}', true);
   assert.equal(applyToggleDisabledToDocument(okDoc, 'missing', true), null);
   assert.equal(applyDeleteFromDocument(okDoc, 'missing'), null);
+
+  // document-engine CRLF preservation, transport switching (HTTP <-> Stdio), and in-place rename
+  const crlfRaw = '{\r\n  "customTop": true,\r\n  "mcpServers": {\r\n    "first": {\r\n      "url": "https://first.example/mcp",\r\n      "headers": { "X-Key": "val" },\r\n      "customMeta": 42\r\n    },\r\n    "second": {\r\n      "command": "node",\r\n      "args": ["srv.js"],\r\n      "env": { "A": "1" },\r\n      "extraFlag": "keep"\r\n    }\r\n  }\r\n}\r\n';
+  const crlfDoc = await parseConfigDocument(crlfRaw, true);
+  assert.equal(crlfDoc.ok, true);
+  assert.equal(crlfDoc.eol, '\r\n');
+
+  // HTTP -> Stdio switch strips url/headers while preserving unknown customMeta & CRLF
+  const switchedToStdio = applyUpsertToDocument(crlfDoc, {
+    name: 'first',
+    originalName: 'first',
+    spec: { command: 'npx', args: ['-y', 'demo'], env: { TOKEN: 'x' } },
+  });
+  assert.equal(switchedToStdio.includes('\r\n'), true);
+  assert.equal(/(?<!\r)\n/.test(switchedToStdio), false, 'CRLF document must emit zero bare LF');
+  const parsedSwitched = JSON.parse(switchedToStdio);
+  assert.equal(parsedSwitched.customTop, true);
+  assert.equal(parsedSwitched.mcpServers.first.url, undefined);
+  assert.equal(parsedSwitched.mcpServers.first.headers, undefined);
+  assert.equal(parsedSwitched.mcpServers.first.command, 'npx');
+  assert.equal(parsedSwitched.mcpServers.first.customMeta, 42);
+
+  // Stdio -> HTTP switch strips command/args/env while preserving extraFlag & rename keeps key order
+  const renamedToHttp = applyUpsertToDocument(crlfDoc, {
+    name: 'second-renamed',
+    originalName: 'second',
+    spec: { url: 'https://second.example/mcp' },
+  });
+  assert.equal(/(?<!\r)\n/.test(renamedToHttp), false, 'Renamed CRLF document must emit zero bare LF');
+  const parsedRenamed = JSON.parse(renamedToHttp);
+  assert.deepEqual(Object.keys(parsedRenamed.mcpServers), ['first', 'second-renamed']);
+  assert.equal(parsedRenamed.mcpServers.second, undefined);
+  assert.equal(parsedRenamed.mcpServers['second-renamed'].command, undefined);
+  assert.equal(parsedRenamed.mcpServers['second-renamed'].args, undefined);
+  assert.equal(parsedRenamed.mcpServers['second-renamed'].env, undefined);
+  assert.equal(parsedRenamed.mcpServers['second-renamed'].url, 'https://second.example/mcp');
+  assert.equal(parsedRenamed.mcpServers['second-renamed'].extraFlag, 'keep');
+
+  const mergedToggle = mergeServerSpecLossless(
+    { url: 'https://a.example/mcp', disabled: true, disabledTools: ['t1'], customKeep: 'ok' },
+    { url: 'https://a.example/mcp', disabled: false, disabledTools: [] }
+  );
+  assert.equal(mergedToggle.disabled, undefined);
+  assert.equal(mergedToggle.disabledTools, undefined);
+  assert.equal(mergedToggle.customKeep, 'ok');
+
+  // addon-styles.mjs Extenra validateSafeCssText compliance & token contract
+  const panelCss = buildNativePanelCss();
+  assert.equal(/@import\b/i.test(panelCss), false, 'buildNativePanelCss must not contain @import');
+  assert.equal(/:has\s*\(/i.test(panelCss), false, 'buildNativePanelCss must not use :has()');
+  assert.equal(/url\s*\(|data:/i.test(panelCss), false, 'buildNativePanelCss must not contain url() or data: URIs');
+  assert.equal(/&\s*[.{:#[]/.test(panelCss), false, 'buildNativePanelCss must not use CSS nesting');
+  assert.equal((panelCss.match(/\{/g) || []).length, (panelCss.match(/\}/g) || []).length, 'CSS braces must be balanced');
+  assert.equal(panelCss.includes('--ag-primary'), true);
+  assert.equal(panelCss.includes('--ag-input-bg'), true);
+  assert.equal(panelCss.includes('--ag-scrollbar-thumb'), true);
+  assert.equal(panelCss.includes('[data-agy-mcp-inline="true"]'), true);
+  assert.equal(panelCss.includes('@media (prefers-reduced-motion: reduce)'), true);
 
   // input-parser edge cases
   assert.equal(parseDeclarativeInput('').ok, false);
@@ -332,15 +393,66 @@ test('NMCP-TC-050 (Adapters Unit): covers fs-config-store, http-app status codes
     assert.equal((await dupStore.readPluginConfigs()).length, 3);
     assert.equal((await dupStore.readLegacyConfig()).exists, false);
 
-    // Write valid file, then trigger CAS conflict, then corrupt file and overwrite cleanly (skips backup)
-    const w1 = await store.writeGlobalConfig({ rawText: '{"mcpServers":{}}\n', expectedSha256: null });
+    // Write valid file twice so mcp_config.last-good.json holds last valid JSON, then verify CAS conflict & malformed overwrite preserves backup
+    const backupFilePath = path.join(bkpDir, 'mcp_config.last-good.json');
+    const goodInitial = '{"mcpServers":{"goodInitial":{"url":"https://good-init.example/mcp"}}}\n';
+    const goodSecond = '{"mcpServers":{"goodSecond":{"url":"https://good-second.example/mcp"}}}\n';
+    const w1 = await store.writeGlobalConfig({ rawText: goodInitial, expectedSha256: null });
     assert.equal(w1.ok, true);
+    const w2 = await store.writeGlobalConfig({ rawText: goodSecond, expectedSha256: w1.sha256 });
+    assert.equal(w2.ok, true);
+    assert.equal(fs.readFileSync(backupFilePath, 'utf8'), goodInitial, 'Valid overwrite must save prior valid JSON to mcp_config.last-good.json');
+
     const wConflict = await store.writeGlobalConfig({ rawText: '{"mcpServers":{}}\n', expectedSha256: 'stale-sha' });
+    assert.equal(wConflict.ok, false);
     assert.equal(wConflict.code, ERROR_CODES.CONFLICT);
+    assert.equal(fs.readFileSync(globalPath, 'utf8'), goodSecond, 'CAS conflict must leave on-disk config untouched');
+
     fs.writeFileSync(globalPath, '{broken json', 'utf8');
     const brokenRead = await store.readGlobalConfig();
-    const wFix = await store.writeGlobalConfig({ rawText: '{"mcpServers":{}}\n', expectedSha256: brokenRead.sha256 });
+    const repairedText = '{"mcpServers":{"repaired":{"url":"https://repaired.example/mcp"}}}\n';
+    const wFix = await store.writeGlobalConfig({ rawText: repairedText, expectedSha256: brokenRead.sha256 });
     assert.equal(wFix.ok, true);
+    assert.equal(fs.readFileSync(globalPath, 'utf8'), repairedText);
+    assert.equal(
+      fs.readFileSync(backupFilePath, 'utf8'),
+      goodInitial,
+      'Overwriting a malformed file must NOT clobber mcp_config.last-good.json with corrupt JSON'
+    );
+
+    // Lock ownership token preservation: active lock held by another owner must NOT be unlinked on LOCK_BUSY
+    const foreignLockPayload = JSON.stringify({ pid: 999999, token: 'foreign-owner-token', createdAt: Date.now() });
+    fs.writeFileSync(lockPath, foreignLockPayload, 'utf8');
+    const busyRes = await store.writeGlobalConfig({ rawText: repairedText, expectedSha256: wFix.sha256 });
+    assert.equal(busyRes.ok, false);
+    assert.equal(busyRes.code, ERROR_CODES.LOCK_BUSY);
+    assert.equal(fs.existsSync(lockPath), true, 'Foreign active lock must remain on disk');
+    assert.equal(fs.readFileSync(lockPath, 'utf8'), foreignLockPayload, 'Foreign lock ownership token must not be altered or deleted');
+    fs.rmSync(lockPath, { force: true });
+
+    // Symlink/junction at .lock path must be rejected with WRITE_JAIL_VIOLATION without modifying target
+    const symLockCaseDir = path.join(tmpRoot, 'symlink-lock-case');
+    const symLockTargetDir = path.join(tmpRoot, 'symlink-lock-target');
+    fs.mkdirSync(symLockCaseDir, { recursive: true });
+    fs.mkdirSync(symLockTargetDir, { recursive: true });
+    const symLockTargetFile = path.join(symLockTargetDir, 'sentinel.txt');
+    fs.writeFileSync(symLockTargetFile, 'untouched', 'utf8');
+    const symLockConfigPath = path.join(symLockCaseDir, 'mcp_config.json');
+    const symLockPath = `${symLockConfigPath}.lock`;
+    fs.symlinkSync(
+      process.platform === 'win32' ? symLockTargetDir : symLockTargetFile,
+      symLockPath,
+      process.platform === 'win32' ? 'junction' : 'file'
+    );
+    const symLockStore = createFsConfigStore({ globalConfigPath: symLockConfigPath, backupDir: bkpDir });
+    const symWriteRes = await symLockStore.writeGlobalConfig({ rawText: '{"mcpServers":{}}\n', expectedSha256: null });
+    assert.equal(symWriteRes.ok, false);
+    assert.equal(symWriteRes.code, ERROR_CODES.WRITE_JAIL_VIOLATION);
+    const symRestoreRes = await symLockStore.restoreLastBackup({ expectedSha256: null });
+    assert.equal(symRestoreRes.ok, false);
+    assert.equal(symRestoreRes.code, ERROR_CODES.WRITE_JAIL_VIOLATION);
+    assert.equal(fs.readFileSync(symLockTargetFile, 'utf8'), 'untouched', 'Symlinked .lock target must never be modified or deleted');
+    fs.rmSync(symLockPath, { force: true });
 
     // Directory at mcp_config.json triggers WRITE_JAIL_VIOLATION in read/write/restore
     const dirTarget = path.join(tmpRoot, 'dir-case', 'mcp_config.json');
@@ -350,14 +462,16 @@ test('NMCP-TC-050 (Adapters Unit): covers fs-config-store, http-app status codes
     assert.equal((await dirStore.writeGlobalConfig({ rawText: '{}', expectedSha256: null })).code, ERROR_CODES.WRITE_JAIL_VIOLATION);
     assert.equal((await dirStore.restoreLastBackup({ expectedSha256: null })).code, ERROR_CODES.WRITE_JAIL_VIOLATION);
 
-    // Directory at lockPath causes acquireLock error handling in write & restore
+    // Directory at lockPath causes acquireLock error handling in write & restore (EISDIR/EEXIST -> LOCK_BUSY or IO_ERROR)
     const badLockDirTarget = path.join(tmpRoot, 'lock-dir-case', 'mcp_config.json');
     fs.mkdirSync(`${badLockDirTarget}.lock`, { recursive: true });
     const lockDirStore = createFsConfigStore({ globalConfigPath: badLockDirTarget, backupDir: bkpDir });
     const lwRes = await lockDirStore.writeGlobalConfig({ rawText: '{}', expectedSha256: null });
     assert.equal(lwRes.ok, false);
+    assert.ok([ERROR_CODES.LOCK_BUSY, ERROR_CODES.IO_ERROR].includes(lwRes.code), `Unexpected lock dir write code: ${lwRes.code}`);
     const lrRes = await lockDirStore.restoreLastBackup({ expectedSha256: null });
     assert.equal(lrRes.ok, false);
+    assert.ok([ERROR_CODES.LOCK_BUSY, ERROR_CODES.IO_ERROR].includes(lrRes.code), `Unexpected lock dir restore code: ${lrRes.code}`);
   } finally {
     fs.rmSync(tmpRoot, { recursive: true, force: true });
   }

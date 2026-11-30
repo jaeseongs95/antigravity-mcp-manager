@@ -4,6 +4,7 @@ import crypto from 'node:crypto';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
+import vm from 'node:vm';
 import { spawnSync } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
 
@@ -117,6 +118,44 @@ test('NMCP-TC-051 (Scripts Unit): covers build-userscript.mjs validation, SRI fi
       updateBaseUrl: 'https://example.com/releases///',
     });
     assert.equal(richRes.ok, true);
+
+    // Assert sanitizeRemotePermissions stripped privileged capabilities (localLoopback, documentTransform, configBridge)
+    const richUserJs = fs.readFileSync(richRes.userscriptPath, 'utf8');
+    const richMetaJs = fs.readFileSync(richRes.metaPath, 'utf8');
+    assert.ok(richMetaJs.includes('// @updateURL    https://example.com/releases/rich-test.meta.js'));
+    assert.ok(richMetaJs.includes('// @downloadURL  https://example.com/releases/rich-test.user.js'));
+
+    const richRegistered = [];
+    const richSandbox = { console, Promise, globalThis: null };
+    richSandbox.globalThis = richSandbox;
+    richSandbox.__addonHostRemoteRuntime = {
+      registerAddon(desc) {
+        richRegistered.push(desc);
+        return { ok: true };
+      },
+      bootRemoteWebHost: () => Promise.resolve({ ok: true }),
+    };
+    vm.runInNewContext(richUserJs, richSandbox);
+    assert.equal(richRegistered.length, 1);
+    const meta = JSON.parse(JSON.stringify(richRegistered[0].pluginMeta));
+    assert.equal(meta.trustLevel, 'restricted');
+    assert.equal(meta.hasConfigBridge, false);
+    assert.equal(meta.hasDocumentTransformSlot, false);
+    assert.deepEqual(meta.skippedCapabilities, ['configBridge']);
+    assert.equal(meta.permissions.configBridge, undefined);
+    assert.deepEqual(meta.permissions.ui, { modals: true });
+    assert.deepEqual(meta.permissions.storage, { maxBytes: 1024 });
+    assert.deepEqual(meta.permissions.events, { listen: ['a'] });
+    assert.deepEqual(meta.permissions.services, { provide: [] });
+    assert.deepEqual(meta.permissions.net, {
+      httpsHosts: ['api.example'],
+      localLoopback: [],
+      userApprovedHttps: true,
+    });
+    assert.deepEqual(meta.permissions.dom, {
+      anchors: ['body'],
+      documentTransform: false,
+    });
 
     // 4. build-userscript.mjs CLI (--check and direct build into tmp outDir)
     const cliOut = path.join(tmpDir, 'cli-out');

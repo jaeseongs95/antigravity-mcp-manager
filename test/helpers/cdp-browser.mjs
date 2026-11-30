@@ -13,7 +13,123 @@
 
 import fs from 'node:fs';
 import net from 'node:net';
+import path from 'node:path';
 import { spawn } from 'node:child_process';
+
+export function requireChromiumOrSkip(t) {
+  const browserBin = findChromiumBinary();
+  if (!browserBin || typeof WebSocket !== 'function') {
+    if (process.env.CI === 'true') {
+      throw new Error('Headless Chromium/Edge binary and global WebSocket must be available in CI — zero silent skips allowed');
+    }
+    t.skip('Headless Chromium/Edge binary or global WebSocket is unavailable on this host');
+    return null;
+  }
+  return browserBin;
+}
+
+export function resolveExtenraKernelBundlePath(rootDir) {
+  const sdkEnv = process.env.EXTENRA_SDK_PATH || process.env.ANTIGRAVITY_ADDONS_SDK_PATH;
+  const candidates = [
+    process.env.EXTENRA_ROOT,
+    sdkEnv ? path.resolve(path.dirname(sdkEnv), '..', '..', '..') : null,
+    rootDir ? path.resolve(rootDir, '..', 'extenra') : null,
+    rootDir ? path.resolve(rootDir, '..', 'antigravity-addons') : null,
+  ].filter(Boolean);
+  for (const dir of candidates) {
+    const bundlePath = path.join(dir, 'dist', 'runtime', 'renderer', 'kernel-bundle.cjs');
+    if (fs.existsSync(bundlePath)) return bundlePath;
+  }
+  return null;
+}
+
+export function requireExtenraKernelOrSkip(t, rootDir) {
+  const bundlePath = resolveExtenraKernelBundlePath(rootDir);
+  if (!bundlePath) {
+    if (process.env.CI === 'true') {
+      throw new Error('Extenra dist/runtime/renderer/kernel-bundle.cjs must be available in CI (set EXTENRA_ROOT) — zero silent skips allowed');
+    }
+    t.skip('Extenra kernel-bundle.cjs is not present in this checkout');
+    return null;
+  }
+  return bundlePath;
+}
+
+export function buildExtenraKernelBootScript(
+  manifest,
+  {
+    surface = 'desktop',
+    locale = 'en-US',
+    hostToken = 'extenra-cdp-host-token-v335',
+    hasConfigBridge = surface === 'desktop',
+    hasRemoteHostBridge = false,
+    uiSectionTargets = {},
+  } = {}
+) {
+  const isRemote = surface === 'remote-web';
+  const trustLevel = isRemote && !hasConfigBridge ? 'restricted' : String(manifest.trustLevel || 'trusted');
+  const cbScopes =
+    hasConfigBridge && Array.isArray(manifest.permissions?.configBridge?.scopes)
+      ? manifest.permissions.configBridge.scopes
+      : [];
+  return `(function () {
+    'use strict';
+    const manifest = ${JSON.stringify(manifest)};
+    const hostToken = ${JSON.stringify(hostToken)};
+    const surface = ${JSON.stringify(surface)};
+    const hasConfigBridge = ${JSON.stringify(Boolean(hasConfigBridge))};
+    const hasRemoteHostBridge = ${JSON.stringify(Boolean(hasRemoteHostBridge))};
+    const kernel = window.__addonHostKernel;
+    const bridgeOverride = window.__TEST_V3_CONFIG_BRIDGE__ || null;
+    const hostBridge = {
+      docGenId: 1,
+      profileId: surface === 'remote-web' ? 'antigravity-remote-web' : 'antigravity',
+      setPortalClaim() {},
+      saveSettings() { return Promise.resolve({ ok: true, snapshot: null }); },
+      reportError() {},
+      ping() { return Promise.resolve({ ok: true }); },
+      getRemoteBridgeStatus() { return { connected: hasRemoteHostBridge }; },
+      readConfigScope(_pid, scopeId) {
+        if (bridgeOverride && typeof bridgeOverride.read === 'function') {
+          return Promise.resolve(bridgeOverride.read(scopeId));
+        }
+        return Promise.resolve({ ok: true, scopeId, status: 'missing', data: null, rawText: null, sha256: null });
+      },
+      writeConfigScope(_pid, scopeId, nextDataOrRawJson, opts) {
+        if (bridgeOverride && typeof bridgeOverride.write === 'function') {
+          return Promise.resolve(bridgeOverride.write(scopeId, nextDataOrRawJson, opts));
+        }
+        return Promise.resolve({ ok: true, currentSha256: 'sha-written' });
+      },
+    };
+    const bootRes = kernel.boot({
+      docGenId: 1,
+      hostToken,
+      hostProfileId: surface === 'remote-web' ? 'antigravity-remote-web' : 'antigravity',
+      surface,
+      hostBridge,
+      uiSectionTargets: ${JSON.stringify(uiSectionTargets)},
+    });
+    kernel.setHostLocale(${JSON.stringify(locale)}, hostToken);
+    const pluginMeta = {
+      pluginId: manifest.pluginId,
+      displayName: manifest.displayName,
+      version: manifest.version,
+      apiVersion: 3,
+      sourceSchemaVersion: 3,
+      trustLevel: ${JSON.stringify(trustLevel)},
+      hasSettingsBridge: false,
+      hasConfigBridge,
+      hasRemoteHostBridge,
+      configScopes: ${JSON.stringify(cbScopes)},
+      permissions: manifest.permissions,
+      uiSlots: [],
+      isolation: {},
+    };
+    const ctx = kernel.createPluginHandle(pluginMeta, hostToken, null);
+    window.__EXTENRA_TEST__ = { bootRes, kernel, hostToken, ctx, pluginId: manifest.pluginId };
+  })();`;
+}
 
 export function findChromiumBinary() {
   const candidates =

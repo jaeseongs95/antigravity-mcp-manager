@@ -14,7 +14,7 @@ import { isRemoteBridgeDisconnectedReason } from './host-config-store.mjs';
 
 export const NATIVE_PANEL_ATTR = 'data-agy-mcp-native-panel';
 
-const NATIVE_PANEL_I18N = Object.freeze({
+export const NATIVE_PANEL_I18N = Object.freeze({
   en: Object.freeze({
     appTitle: 'MCP Manager',
     langAria: 'Language',

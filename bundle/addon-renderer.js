@@ -2067,7 +2067,7 @@
       if (typeof cb !== 'function' || !v3.i18n || typeof v3.i18n.onDidChange !== 'function') return () => {};
       return v3.i18n.onDidChange((nextLocale) => {
         const norm = normalizeLangCode(nextLocale);
-        if (norm && savedLang && savedLang !== norm) {
+        if (norm && savedLang !== norm) {
           savedLang = norm;
           try {
             Promise.resolve(v3.storage.set(LANG_STORAGE_KEY, norm)).catch(() => {});
@@ -4708,7 +4708,7 @@
     }
 
     function getMode() {
-      if (remoteBridgeDisconnected && surface === 'remote-web' && !isRemoteBridgeConnected()) {
+      if (remoteBridgeDisconnected && surface === 'remote-web') {
         return 'remote-bridge-disconnected';
       }
       return runtime.getConfigStoreMode();

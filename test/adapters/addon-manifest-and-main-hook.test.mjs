@@ -242,6 +242,30 @@ test('NMCP-TC-024 (Unit): host-runtime enforces AddonContextV3 contract, branche
   assert.equal(kv.get(LANG_STORAGE_KEY), 'ko', 'Central host locale switch must sync stored preference');
   unsubLocale();
 
+  // 2d. Central Extenra host locale switch persists to ctx.storage EVEN when savedLang was initially empty ('')
+  kv.clear();
+  const emptyLocaleCbs = new Set();
+  const rtEmptySync = createHostRuntime({
+    ctx: makeCtx({
+      i18n: {
+        getLocale: () => 'en-US',
+        t: (k) => k,
+        onDidChange: (fn) => {
+          emptyLocaleCbs.add(fn);
+          return () => emptyLocaleCbs.delete(fn);
+        },
+      },
+    }),
+    doc: null,
+  });
+  assert.equal(await rtEmptySync.loadSavedLang(), 'en');
+  assert.equal(rtEmptySync.readSavedLang(), '');
+  const unsubEmptyLocale = rtEmptySync.onLocaleChange(() => {});
+  for (const fn of emptyLocaleCbs) fn('ko-KR');
+  assert.equal(rtEmptySync.readSavedLang(), 'ko', 'Central locale switch from empty savedLang must update savedLang');
+  assert.equal(kv.get(LANG_STORAGE_KEY), 'ko', 'Central locale switch from empty savedLang must persist to ctx.storage');
+  unsubEmptyLocale();
+
   // 3. Desktop with hasConfigBridge: true + rw antigravity:mcp-config -> host-bridge mode
   const rtBridge = createHostRuntime({
     ctx: makeCtx({

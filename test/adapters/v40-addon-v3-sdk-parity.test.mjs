@@ -432,6 +432,18 @@ test('NMCP-TC-038 (@extenra/sdk v3.3.5 Remote Web Parity — Disconnected): real
   assert.equal(convBtns.childNodes.length, 1);
   assert.equal(rightActions.childNodes.length, 3);
   assert.equal(host.invokeSectionAction(manifest.pluginId, V3_IDS.SECTION_ACTION).ok, true);
+  await flushMicrotasks(40);
+  const sectionModal = host.doc.body.querySelector('dialog[data-addon-host-v3-overlay="modal"]');
+  assert.ok(sectionModal, 'invokeSectionAction must actually open Tier-3 Full Editor modal on Remote Web');
+  const sectionModalShadow = sectionModal.firstChild?.shadowRoot || sectionModal.shadowRoot;
+  const sectionPanelRoot = sectionModalShadow?.querySelector('[data-agy-mcp-native-panel="true"]');
+  assert.ok(sectionPanelRoot, 'Section Action modal must mount NativeMcpPanel');
+  assert.equal(
+    sectionPanelRoot.getAttribute('data-agy-mcp-mode'),
+    'remote-draft',
+    'Section Action modal must mount NativeMcpPanel in remote-draft mode'
+  );
+  if (typeof sectionModal.close === 'function') sectionModal.close();
   assert.equal(host.getSettingsPages().length, 1);
 
   // 3. Open unified Settings Page -> mounts NativeMcpPanel in remote-draft mode with Host Bridge notice + Import/Copy/Download bar
@@ -472,7 +484,24 @@ test('NMCP-TC-038 (@extenra/sdk v3.3.5 Remote Web Parity — Disconnected): real
   assert.equal(quickPanel.getState().showRemoteBridgeNotice, true);
   assert.equal(quickPanel.getState().serverCount, 1);
   assert.equal(quickPanel.getElementById('mcp-lang-select'), null);
-  assert.ok(quickPanel.element.shadowRoot?.querySelector('[data-addon-host-lang="ko"]'));
+  const qpShadow = quickPanel.element.shadowRoot;
+  const qpHostEnBtn = qpShadow?.querySelector('[data-addon-host-lang="en"]');
+  const qpHostKoBtn = qpShadow?.querySelector('[data-addon-host-lang="ko"]');
+  assert.ok(qpHostEnBtn && qpHostKoBtn, 'Remote Web Quick Panel must expose host header [한국어|EN] switcher');
+  // Untrusted click ignored; trusted click switches to EN and persists to ctx.storage, then back to KO
+  qpHostEnBtn.click({ isTrusted: false });
+  await flushMicrotasks(20);
+  assert.equal(quickPanel.getState().lang, 'ko');
+  qpHostEnBtn.click({ isTrusted: true });
+  await flushMicrotasks(30);
+  assert.equal(quickPanel.getState().lang, 'en');
+  assert.equal(host.getSectionActions()[0].label, 'MCP Manager');
+  assert.equal(await ctx.storage.get(LANG_STORAGE_KEY), 'en');
+  qpHostKoBtn.click({ isTrusted: true });
+  await flushMicrotasks(30);
+  assert.equal(quickPanel.getState().lang, 'ko');
+  assert.equal(host.getSectionActions()[0].label, 'MCP 매니저');
+  assert.equal(await ctx.storage.get(LANG_STORAGE_KEY), 'ko');
   host.setViewport(390, 844);
   assert.equal(ctx.env.layoutMode, 'mobile');
   assert.equal(quickPanel.reposition().zone, 'sheet');

@@ -191,7 +191,7 @@ export function createHostRuntime({ ctx, doc = typeof document !== 'undefined' ?
     if (typeof cb !== 'function' || !v3.i18n || typeof v3.i18n.onDidChange !== 'function') return () => {};
     return v3.i18n.onDidChange((nextLocale) => {
       const norm = normalizeLangCode(nextLocale);
-      if (norm && savedLang && savedLang !== norm) {
+      if (norm && savedLang !== norm) {
         savedLang = norm;
         try {
           Promise.resolve(v3.storage.set(LANG_STORAGE_KEY, norm)).catch(() => {});

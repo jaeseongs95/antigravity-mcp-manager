@@ -248,20 +248,53 @@ test('NMCP-TC-043 (Native Panel Unit): covers full CRUD, Stdio confirm gates, CA
     ],
   });
 
+  const calls = {
+    getSnapshot: [],
+    upsertServer: [],
+    clonePluginServer: [],
+    importLegacyServer: [],
+    saveRawJson: [],
+    toggleServerDisabled: [],
+    deleteServer: [],
+    restoreBackup: [],
+  };
+
   const service = {
     configStore: { restoreLastBackup: async () => ({ ok: true }) },
-    getSnapshot: async () => {
+    getSnapshot: async (args) => {
+      calls.getSnapshot.push(args);
       const next = snapshotQueue.length > 1 ? snapshotQueue.shift() : snapshotQueue[0];
-      if (typeof next === 'function') return next();
+      if (typeof next === 'function') return next(args);
       return next;
     },
-    upsertServer: async () => (upsertQueue.length ? upsertQueue.shift() : { ok: true }),
-    clonePluginServer: async () => (cloneQueue.length ? cloneQueue.shift() : { ok: true }),
-    importLegacyServer: async () => (legacyQueue.length ? legacyQueue.shift() : { ok: true }),
-    saveRawJson: async () => (rawQueue.length ? rawQueue.shift() : { ok: true }),
-    toggleServerDisabled: async () => (toggleQueue.length ? toggleQueue.shift() : { ok: true }),
-    deleteServer: async () => (deleteQueue.length ? deleteQueue.shift() : { ok: true }),
-    restoreBackup: async () => (restoreQueue.length ? restoreQueue.shift() : { ok: true }),
+    upsertServer: async (args) => {
+      calls.upsertServer.push(args);
+      return upsertQueue.length ? upsertQueue.shift() : { ok: true };
+    },
+    clonePluginServer: async (args) => {
+      calls.clonePluginServer.push(args);
+      return cloneQueue.length ? cloneQueue.shift() : { ok: true };
+    },
+    importLegacyServer: async (args) => {
+      calls.importLegacyServer.push(args);
+      return legacyQueue.length ? legacyQueue.shift() : { ok: true };
+    },
+    saveRawJson: async (args) => {
+      calls.saveRawJson.push(args);
+      return rawQueue.length ? rawQueue.shift() : { ok: true };
+    },
+    toggleServerDisabled: async (args) => {
+      calls.toggleServerDisabled.push(args);
+      return toggleQueue.length ? toggleQueue.shift() : { ok: true };
+    },
+    deleteServer: async (args) => {
+      calls.deleteServer.push(args);
+      return deleteQueue.length ? deleteQueue.shift() : { ok: true };
+    },
+    restoreBackup: async (args) => {
+      calls.restoreBackup.push(args);
+      return restoreQueue.length ? restoreQueue.shift() : { ok: true };
+    },
     previewSmartPaste: (txt) => previewImpl(txt),
   };
 
@@ -356,11 +389,24 @@ test('NMCP-TC-043 (Native Panel Unit): covers full CRUD, Stdio confirm gates, CA
   assert.equal(byTestId(panel.element, 'stdio-confirm-panel'), null);
 
   upsertQueue.push({ ok: false, code: 'CONFIRMATION_REQUIRED' }, { ok: true });
+  const upsertCountBeforeStdio = calls.upsertServer.length;
+  const snapCountBeforeStdio = calls.getSnapshot.length;
   byTestId(panel.element, 'btn-save-server').click();
   await flushAsync();
+  assert.equal(calls.upsertServer[upsertCountBeforeStdio].confirmStdio, false);
+  assert.equal(calls.upsertServer[upsertCountBeforeStdio].name, 'new-http');
+  assert.equal(calls.upsertServer[upsertCountBeforeStdio].spec.command, 'npx');
+  assert.deepEqual(calls.upsertServer[upsertCountBeforeStdio].spec.args, ['-y', 'mcp-tool']);
+  assert.deepEqual(calls.upsertServer[upsertCountBeforeStdio].spec.env, { ENV_A: '1' });
+  assert.ok(byTestId(panel.element, 'stdio-confirm-panel'));
   byTestId(panel.element, 'btn-confirm-stdio').click();
   await flushAsync();
+  assert.equal(calls.upsertServer[upsertCountBeforeStdio + 1].confirmStdio, true);
+  assert.equal(calls.upsertServer[upsertCountBeforeStdio + 1].spec.command, 'npx');
+  assert.equal(byTestId(panel.element, 'stdio-confirm-panel'), null);
   assert.equal(byTestId(panel.element, 'server-editor-card'), null);
+  assert.equal(byTestId(panel.element, 'status-banner'), null);
+  assert.equal(calls.getSnapshot.length, snapCountBeforeStdio + 1);
 
   // 3. Edit existing servers (HTTP + Stdio), test IME Esc ignored, real Esc closes, Cancel button closes
   byTestId(panel.element, 'btn-edit-srv2').click();
@@ -377,44 +423,117 @@ test('NMCP-TC-043 (Native Panel Unit): covers full CRUD, Stdio confirm gates, CA
   byTestId(panel.element, 'btn-cancel-editor').click();
   assert.equal(byTestId(panel.element, 'server-editor-card'), null);
 
-  // 4. Toggle & Delete server (CONFLICT, !ok, ok)
+  // 4. Toggle & Delete server (CONFLICT, !ok, ok) — assert exact payloads, banners, and reload triggers
   toggleQueue.push({ ok: false, code: 'CONFLICT' }, { ok: false, errors: ['toggle err'] }, { ok: true });
   byTestId(panel.element, 'btn-toggle-srv1').click();
   await flushAsync();
+  assert.deepEqual(calls.toggleServerDisabled.at(-1), { name: 'srv1', disabled: true, expectedSha256: 'sha-v1' });
+  assert.ok(byTestId(panel.element, 'status-banner').className.includes('mcp-banner-warn'));
+  assert.ok(byTestId(panel.element, 'status-banner').textContent.includes('Conflict'));
+  assert.ok(byTestId(panel.element, 'btn-reload-latest'));
+
   byTestId(panel.element, 'btn-toggle-srv1').click();
   await flushAsync();
+  assert.ok(byTestId(panel.element, 'status-banner').className.includes('mcp-banner-error'));
+  assert.ok(byTestId(panel.element, 'status-banner').textContent.includes('toggle err'));
+  assert.equal(byTestId(panel.element, 'btn-reload-latest'), null);
+
+  const snapsBeforeToggleOk = calls.getSnapshot.length;
   byTestId(panel.element, 'btn-toggle-srv1').click();
   await flushAsync();
+  assert.equal(byTestId(panel.element, 'status-banner'), null);
+  assert.equal(calls.getSnapshot.length, snapsBeforeToggleOk + 1);
 
   deleteQueue.push({ ok: false, code: 'CONFLICT' }, { ok: false, errors: ['del err'] }, { ok: true });
   byTestId(panel.element, 'btn-delete-srv1').click();
   await flushAsync();
-  byTestId(panel.element, 'btn-delete-srv1').click();
-  await flushAsync();
-  byTestId(panel.element, 'btn-delete-srv1').click();
-  await flushAsync();
+  assert.deepEqual(calls.deleteServer.at(-1), { name: 'srv1', expectedSha256: 'sha-v1' });
+  assert.ok(byTestId(panel.element, 'status-banner').className.includes('mcp-banner-warn'));
+  assert.ok(byTestId(panel.element, 'btn-reload-latest'));
 
-  // 5. Plugin clone (CONFIRMATION_REQUIRED -> confirm, CONFLICT, !ok)
+  byTestId(panel.element, 'btn-delete-srv1').click();
+  await flushAsync();
+  assert.ok(byTestId(panel.element, 'status-banner').className.includes('mcp-banner-error'));
+  assert.ok(byTestId(panel.element, 'status-banner').textContent.includes('del err'));
+
+  const snapsBeforeDeleteOk = calls.getSnapshot.length;
+  byTestId(panel.element, 'btn-delete-srv1').click();
+  await flushAsync();
+  assert.equal(byTestId(panel.element, 'status-banner'), null);
+  assert.equal(calls.getSnapshot.length, snapsBeforeDeleteOk + 1);
+
+  // 5. Plugin clone (CONFIRMATION_REQUIRED -> confirmStdio:true, CONFLICT, !ok)
   cloneQueue.push({ ok: false, code: 'CONFIRMATION_REQUIRED' }, { ok: true }, { ok: false, code: 'CONFLICT' }, { ok: false, errors: ['clone err'] });
   byTestId(panel.element, 'btn-clone-plug-one-srv1').click();
   await flushAsync();
+  assert.deepEqual(calls.clonePluginServer.at(-1), {
+    pluginId: 'plug/one',
+    pluginDir: '/p/one',
+    serverName: 'srv1',
+    targetName: 'srv1-copy',
+    expectedSha256: 'sha-v1',
+    confirmStdio: false,
+  });
+  assert.ok(byTestId(panel.element, 'stdio-confirm-panel'));
+
+  const snapsBeforeCloneOk = calls.getSnapshot.length;
   byTestId(panel.element, 'btn-confirm-stdio').click();
   await flushAsync();
-  byTestId(panel.element, 'btn-clone-plug-one-srv1').click();
-  await flushAsync();
-  byTestId(panel.element, 'btn-clone-plug-one-srv1').click();
-  await flushAsync();
+  assert.deepEqual(calls.clonePluginServer.at(-1), {
+    pluginId: 'plug/one',
+    pluginDir: '/p/one',
+    serverName: 'srv1',
+    targetName: 'srv1-copy',
+    expectedSha256: 'sha-v1',
+    confirmStdio: true,
+  });
+  assert.equal(byTestId(panel.element, 'stdio-confirm-panel'), null);
+  assert.equal(byTestId(panel.element, 'status-banner'), null);
+  assert.equal(calls.getSnapshot.length, snapsBeforeCloneOk + 1);
 
-  // 6. Legacy import (CONFIRMATION_REQUIRED -> confirm, CONFLICT, !ok, dismiss)
+  byTestId(panel.element, 'btn-clone-plug-one-srv1').click();
+  await flushAsync();
+  assert.ok(byTestId(panel.element, 'status-banner').className.includes('mcp-banner-warn'));
+  assert.ok(byTestId(panel.element, 'btn-reload-latest'));
+
+  byTestId(panel.element, 'btn-clone-plug-one-srv1').click();
+  await flushAsync();
+  assert.ok(byTestId(panel.element, 'status-banner').className.includes('mcp-banner-error'));
+  assert.ok(byTestId(panel.element, 'status-banner').textContent.includes('clone err'));
+
+  // 6. Legacy import (CONFIRMATION_REQUIRED -> confirmStdio:true, CONFLICT, !ok, dismiss)
   legacyQueue.push({ ok: false, code: 'CONFIRMATION_REQUIRED' }, { ok: true }, { ok: false, code: 'CONFLICT' }, { ok: false, errors: ['imp err'] });
   byTestId(panel.element, 'btn-import-legacy-legacy1').click();
   await flushAsync();
+  assert.deepEqual(calls.importLegacyServer.at(-1), {
+    serverName: 'legacy1',
+    expectedSha256: 'sha-v1',
+    confirmStdio: false,
+  });
+  assert.ok(byTestId(panel.element, 'stdio-confirm-panel'));
+
+  const snapsBeforeLegacyOk = calls.getSnapshot.length;
   byTestId(panel.element, 'btn-confirm-stdio').click();
   await flushAsync();
+  assert.deepEqual(calls.importLegacyServer.at(-1), {
+    serverName: 'legacy1',
+    expectedSha256: 'sha-v1',
+    confirmStdio: true,
+  });
+  assert.equal(byTestId(panel.element, 'stdio-confirm-panel'), null);
+  assert.equal(byTestId(panel.element, 'status-banner'), null);
+  assert.equal(calls.getSnapshot.length, snapsBeforeLegacyOk + 1);
+
   byTestId(panel.element, 'btn-import-legacy-legacy1').click();
   await flushAsync();
+  assert.ok(byTestId(panel.element, 'status-banner').className.includes('mcp-banner-warn'));
+  assert.ok(byTestId(panel.element, 'btn-reload-latest'));
+
   byTestId(panel.element, 'btn-import-legacy-legacy1').click();
   await flushAsync();
+  assert.ok(byTestId(panel.element, 'status-banner').className.includes('mcp-banner-error'));
+  assert.ok(byTestId(panel.element, 'status-banner').textContent.includes('imp err'));
+
   byText(panel.element, 'button', 'Dismiss').click();
   assert.equal(byTestId(panel.element, 'legacy-import-banner'), null);
 
@@ -424,19 +543,23 @@ test('NMCP-TC-043 (Native Panel Unit): covers full CRUD, Stdio confirm gates, CA
   pasteIn.value = 'https://pasted.example/mcp';
   pasteIn.dispatch('input');
   pasteIn.dispatch('keydown', { key: 'Enter', ctrlKey: true, isComposing: true });
+  assert.equal(allByTestId(panel.element, 'paste-preview-entry').length, 0);
   pasteIn.dispatch('keydown', { key: 'Enter', ctrlKey: true });
   assert.equal(allByTestId(panel.element, 'paste-preview-entry').length, 1);
   byTestId(panel.element, 'btn-load-paste-entry').click();
   assert.ok(byTestId(panel.element, 'server-editor-card'));
+  assert.equal(byTestId(panel.element, 'input-server-name').value, 'pasted-srv');
   byTestId(panel.element, 'btn-cancel-editor').click();
 
   byTestId(panel.element, 'btn-preview-paste').click();
   byText(panel.element, 'button', 'mcp-remote').click();
   assert.ok(byTestId(panel.element, 'server-editor-card'));
+  assert.equal(byTestId(panel.element, 'input-stdio-command').value, 'npx');
   byTestId(panel.element, 'btn-cancel-editor').click();
   byText(panel.element, 'button', 'Hide').click();
+  assert.equal(byTestId(panel.element, 'smart-paste-card'), null);
 
-  // 8. Raw JSON tab (edit, CONFIRMATION_REQUIRED -> confirm, CONFLICT, !ok, switch back to servers)
+  // 8. Raw JSON tab (edit, CONFIRMATION_REQUIRED -> confirmStdio:true, CONFLICT, !ok, switch back to servers)
   byTestId(panel.element, 'tab-raw').click();
   await flushAsync();
   const rawTa = byTestId(panel.element, 'raw-json-textarea');
@@ -445,12 +568,35 @@ test('NMCP-TC-043 (Native Panel Unit): covers full CRUD, Stdio confirm gates, CA
   rawQueue.push({ ok: false, code: 'CONFIRMATION_REQUIRED' }, { ok: true }, { ok: false, code: 'CONFLICT' }, { ok: false, errors: ['bad json'] });
   byTestId(panel.element, 'btn-save-raw').click();
   await flushAsync();
+  assert.deepEqual(calls.saveRawJson.at(-1), {
+    rawText: '{"mcpServers":{}}\n',
+    expectedSha256: 'sha-v1',
+    confirmStdio: false,
+  });
+  assert.ok(byTestId(panel.element, 'stdio-confirm-panel'));
+
+  const snapsBeforeRawOk = calls.getSnapshot.length;
   byTestId(panel.element, 'btn-confirm-stdio').click();
   await flushAsync();
+  assert.deepEqual(calls.saveRawJson.at(-1), {
+    rawText: '{"mcpServers":{}}\n',
+    expectedSha256: 'sha-v1',
+    confirmStdio: true,
+  });
+  assert.equal(byTestId(panel.element, 'stdio-confirm-panel'), null);
+  assert.equal(byTestId(panel.element, 'status-banner'), null);
+  assert.equal(calls.getSnapshot.length, snapsBeforeRawOk + 1);
+  assert.deepEqual(calls.getSnapshot.at(-1), { includeRawText: true });
+
   byTestId(panel.element, 'btn-save-raw').click();
   await flushAsync();
+  assert.ok(byTestId(panel.element, 'status-banner').className.includes('mcp-banner-warn'));
+  assert.ok(byTestId(panel.element, 'btn-reload-latest'));
+
   byTestId(panel.element, 'btn-save-raw').click();
   await flushAsync();
+  assert.ok(byTestId(panel.element, 'status-banner').className.includes('mcp-banner-error'));
+  assert.ok(byTestId(panel.element, 'status-banner').textContent.includes('bad json'));
   byTestId(panel.element, 'tab-servers').click();
 
   // 9. Malformed JSON banner & backup restore (CONFLICT, !ok, ok)
@@ -468,13 +614,24 @@ test('NMCP-TC-043 (Native Panel Unit): covers full CRUD, Stdio confirm gates, CA
   await panel.refresh();
   await flushAsync();
   assert.ok(byTestId(panel.element, 'malformed-json-banner'));
+  assert.ok(byTestId(panel.element, 'malformed-json-banner').textContent.includes('line 3, col 7'));
   restoreQueue.push({ ok: false, code: 'CONFLICT' }, { ok: false, errors: ['restore err'] }, { ok: true });
   byTestId(panel.element, 'btn-restore-backup').click();
   await flushAsync();
+  assert.deepEqual(calls.restoreBackup.at(-1), { expectedSha256: 'sha-v1' });
+  assert.ok(byTestId(panel.element, 'status-banner').className.includes('mcp-banner-warn'));
+  assert.ok(byTestId(panel.element, 'btn-reload-latest'));
+
   byTestId(panel.element, 'btn-restore-backup').click();
   await flushAsync();
+  assert.ok(byTestId(panel.element, 'status-banner').className.includes('mcp-banner-error'));
+  assert.ok(byTestId(panel.element, 'status-banner').textContent.includes('restore err'));
+
+  const snapsBeforeRestoreOk = calls.getSnapshot.length;
   byTestId(panel.element, 'btn-restore-backup').click();
   await flushAsync();
+  assert.equal(byTestId(panel.element, 'status-banner'), null);
+  assert.equal(calls.getSnapshot.length, snapsBeforeRestoreOk + 1);
 
   // 10. loadSnapshot error & rejection & remote-bridge-disconnected recovery
   snapshotQueue = [{ ok: false, errors: ['generic fail'] }];
@@ -524,11 +681,16 @@ test('NMCP-TC-043 (Native Panel Unit): covers full CRUD, Stdio confirm gates, CA
   await flushAsync();
   assert.ok(byTestId(panel.element, 'remote-bridge-disconnected-notice'));
 
-  // Dispose + idempotent double dispose + post-dispose no-op
+  // Dispose + idempotent double dispose + post-dispose no-op guards
+  assert.ok(panel.element.children.length > 0);
   panel.dispose();
+  assert.equal(panel.element.children.length, 0, 'dispose() must clear rendered panel DOM');
+  const snapsAfterDispose = calls.getSnapshot.length;
   panel.dispose();
   panel.syncLang();
   await panel.refresh();
+  assert.equal(panel.element.children.length, 0, 'post-dispose syncLang() must not re-render DOM');
+  assert.equal(calls.getSnapshot.length, snapsAfterDispose, 'post-dispose refresh() must not invoke getSnapshot()');
 });
 
 test('NMCP-TC-044 (Native Panel Remote Draft I/O Unit): covers Remote Copy JSON, Download JSON, File Import (file.text, FileReader fallback, errors, Stdio gate), and standard classList/createTextNode DOM paths', async () => {
@@ -606,6 +768,7 @@ test('NMCP-TC-044 (Native Panel Remote Draft I/O Unit): covers Remote Copy JSON,
 
   let snapRawText = '{"mcpServers":{"draft1":{"url":"https://draft.example/mcp"}}}\n';
   let saveRawQueue = [];
+  const saveRawCalls = [];
   const service = {
     getSnapshot: async ({ includeRawText }) => ({
       ok: true,
@@ -621,7 +784,10 @@ test('NMCP-TC-044 (Native Panel Remote Draft I/O Unit): covers Remote Copy JSON,
       collisions: { pluginCollisions: [] },
       legacyImport: { exists: false, servers: [] },
     }),
-    saveRawJson: async () => (saveRawQueue.length ? saveRawQueue.shift() : { ok: true }),
+    saveRawJson: async (args) => {
+      saveRawCalls.push(args);
+      return saveRawQueue.length ? saveRawQueue.shift() : { ok: true };
+    },
   };
 
   const panel = createNativeMcpPanel({
@@ -642,6 +808,10 @@ test('NMCP-TC-044 (Native Panel Remote Draft I/O Unit): covers Remote Copy JSON,
   byTestId(panel.element, 'btn-copy-json').click();
   await flushAsync();
   assert.equal(copied.length, 1);
+  assert.ok(copied[0].includes('draft1'));
+  assert.ok(byTestId(panel.element, 'status-banner').className.includes('mcp-banner-info'));
+  assert.ok(byTestId(panel.element, 'status-banner').textContent.includes('클립보드에 복사했습니다'));
+  assert.ok(toasts.some((t) => t.variant === 'success' && t.message.includes('클립보드')));
 
   snapRawText = '';
   byTestId(panel.element, 'btn-copy-json').click();
@@ -651,10 +821,16 @@ test('NMCP-TC-044 (Native Panel Remote Draft I/O Unit): covers Remote Copy JSON,
   hasClipboard = false;
   byTestId(panel.element, 'btn-copy-json').click();
   await flushAsync();
+  assert.equal(copied.length, 2);
+  assert.ok(byTestId(panel.element, 'status-banner').className.includes('mcp-banner-warn'));
+  assert.ok(byTestId(panel.element, 'status-banner').textContent.includes('클립보드 복사를 사용할 수 없습니다'));
   hasClipboard = true;
   failCopy = true;
   byTestId(panel.element, 'btn-copy-json').click();
   await flushAsync();
+  assert.equal(copied.length, 2);
+  assert.ok(byTestId(panel.element, 'status-banner').className.includes('mcp-banner-warn'));
+  assert.ok(byTestId(panel.element, 'status-banner').textContent.includes('클립보드 복사를 사용할 수 없습니다'));
   failCopy = false;
 
   // Download JSON: success, missing createObjectURL, throwing createObjectURL
@@ -663,14 +839,22 @@ test('NMCP-TC-044 (Native Panel Remote Draft I/O Unit): covers Remote Copy JSON,
   await flushAsync();
   assert.equal(createdUrls.length, 1);
   assert.equal(revokedUrls.length, 1);
+  assert.ok(byTestId(panel.element, 'status-banner').className.includes('mcp-banner-info'));
+  assert.ok(byTestId(panel.element, 'status-banner').textContent.includes('다운로드했습니다'));
 
   hasObjectUrl = false;
   byTestId(panel.element, 'btn-download-json').click();
   await flushAsync();
+  assert.equal(createdUrls.length, 1);
+  assert.ok(byTestId(panel.element, 'status-banner').className.includes('mcp-banner-warn'));
+  assert.ok(byTestId(panel.element, 'status-banner').textContent.includes('다운로드에 실패했습니다'));
   hasObjectUrl = true;
   failObjectUrl = true;
   byTestId(panel.element, 'btn-download-json').click();
   await flushAsync();
+  assert.equal(createdUrls.length, 1);
+  assert.ok(byTestId(panel.element, 'status-banner').className.includes('mcp-banner-error'));
+  assert.ok(byTestId(panel.element, 'status-banner').textContent.includes('다운로드에 실패했습니다'));
   failObjectUrl = false;
 
   // File import: trigger hidden fileInput click, empty files, file.text() with Stdio confirm, FileReader ok/error/missing
@@ -679,32 +863,54 @@ test('NMCP-TC-044 (Native Panel Remote Draft I/O Unit): covers Remote Copy JSON,
   assert.equal(fileIn.clickCount, 1);
   fileIn.files = [];
   fileIn.dispatch('change');
+  await flushAsync();
+  assert.equal(saveRawCalls.length, 0);
 
   saveRawQueue.push({ ok: false, code: 'CONFIRMATION_REQUIRED' }, { ok: true });
   fileIn.files = [{ text: async () => '{"mcpServers":{"st":{"command":"node","args":["a.js"]}}}\n' }];
   fileIn.dispatch('change');
   await flushAsync();
+  assert.equal(saveRawCalls.length, 1);
+  assert.equal(saveRawCalls[0].confirmStdio, false);
+  assert.ok(saveRawCalls[0].rawText.includes('"st"'));
   assert.ok(byTestId(panel.element, 'stdio-confirm-panel'));
   byTestId(panel.element, 'btn-confirm-stdio').click();
   await flushAsync();
+  assert.equal(saveRawCalls.length, 2);
+  assert.equal(saveRawCalls[1].confirmStdio, true);
+  assert.ok(saveRawCalls[1].rawText.includes('"st"'));
+  assert.equal(byTestId(panel.element, 'stdio-confirm-panel'), null);
+  assert.ok(byTestId(panel.element, 'status-banner').className.includes('mcp-banner-info'));
+  assert.ok(byTestId(panel.element, 'status-banner').textContent.includes('가져왔습니다'));
 
   // FileReader fallback success
   readerMode = 'ok';
   fileIn.files = [{}];
   fileIn.dispatch('change');
   await flushAsync();
+  assert.equal(saveRawCalls.length, 3);
+  assert.equal(saveRawCalls[2].confirmStdio, false);
+  assert.ok(saveRawCalls[2].rawText.includes('"fromReader"'));
+  assert.ok(byTestId(panel.element, 'status-banner').className.includes('mcp-banner-info'));
+  assert.ok(byTestId(panel.element, 'status-banner').textContent.includes('가져왔습니다'));
 
-  // FileReader fallback error
+  // FileReader fallback error -> banner error, no saveRawJson call
   readerMode = 'error';
   fileIn.files = [{}];
   fileIn.dispatch('change');
   await flushAsync();
+  assert.equal(saveRawCalls.length, 3);
+  assert.ok(byTestId(panel.element, 'status-banner').className.includes('mcp-banner-error'));
+  assert.ok(byTestId(panel.element, 'status-banner').textContent.includes('JSON 파일 가져오기에 실패했습니다'));
 
-  // FileReader missing
+  // FileReader missing -> banner error, no saveRawJson call
   readerMode = 'missing';
   fileIn.files = [{}];
   fileIn.dispatch('change');
   await flushAsync();
+  assert.equal(saveRawCalls.length, 3);
+  assert.ok(byTestId(panel.element, 'status-banner').className.includes('mcp-banner-error'));
+  assert.ok(byTestId(panel.element, 'status-banner').textContent.includes('JSON 파일 가져오기에 실패했습니다'));
 
   // Raw tab dirty draft export path
   byTestId(panel.element, 'tab-raw').click();
@@ -717,4 +923,5 @@ test('NMCP-TC-044 (Native Panel Remote Draft I/O Unit): covers Remote Copy JSON,
   assert.ok(copied.some((c) => c.includes('dirty')));
 
   panel.dispose();
+  assert.equal(panel.element.children.length, 0);
 });

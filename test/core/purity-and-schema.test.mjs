@@ -14,21 +14,35 @@ import { detectCollisions } from '../../src/core/collision-detector.mjs';
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const CORE_DIR = path.resolve(__dirname, '../../src/core');
 
-test('NMCP-TC-001: src/core/** is 100% vendor-independent and free of Node/DOM/Sidecar/host imports', () => {
+test('NMCP-TC-001: src/core/** is 100% vendor-independent and free of Node/DOM/Sidecar/host/framework imports', () => {
   const files = fs.readdirSync(CORE_DIR).filter((f) => f.endsWith('.mjs')).sort();
   assert.equal(files.length, 9);
 
-  const bannedImportRe = /from\s+['"](?:node:|sidecar_sdk|electron)/i;
-  const bannedVendorRe = /\b(?:antigravity|sidecar_sdk|electron|__reactFiber|__ngContext__|child_process)\b/i;
-  const bannedDomGlobalRe = /(?<![./-])\b(?:window|document)\b(?!-)/;
+  const bannedModulePattern =
+    '(?:node:|fs|path|os|child_process|http|https|net|sidecar_sdk|electron|react(?:\\/|\\b)|@?angular(?:\\/|\\b))';
+  const bannedStaticImportRe = new RegExp(`from\\s+['"]${bannedModulePattern}`, 'i');
+  const bannedDynamicImportRe = new RegExp(`\\b(?:import|require)\\s*\\(\\s*['"]${bannedModulePattern}`, 'i');
+  const bannedRequireRe = /\brequire\s*\(/;
+  const bannedVendorRe =
+    /\b(?:antigravity|sidecar_sdk|electron|react|__reactFiber|angular|__ngContext__|child_process)\b/i;
+  const bannedDomGlobalRe = /(?<![./-])\b(?:window|document|localStorage|sessionStorage)\b(?!-)/;
+
+  // Self-verify detectors catch dynamic imports, require(), and framework imports
+  assert.equal(bannedDynamicImportRe.test("await import('node:fs')"), true);
+  assert.equal(bannedDynamicImportRe.test("require('child_process')"), true);
+  assert.equal(bannedStaticImportRe.test("import React from 'react'"), true);
+  assert.equal(bannedStaticImportRe.test("import { Component } from '@angular/core'"), true);
+  assert.equal(bannedRequireRe.test("const x = require('./a')"), true);
 
   for (const file of files) {
     const src = fs.readFileSync(path.join(CORE_DIR, file), 'utf8');
     // Strip block & line comments for pure code inspection
     const codeOnly = src.replace(/\/\*[\s\S]*?\*\//g, '').replace(/\/\/[^\n]*/g, '');
-    assert.equal(bannedImportRe.test(codeOnly), false, `Banned runtime import in src/core/${file}`);
-    assert.equal(bannedVendorRe.test(codeOnly), false, `Banned vendor/host identifier in src/core/${file}`);
-    assert.equal(bannedDomGlobalRe.test(codeOnly), false, `Banned DOM global in src/core/${file}`);
+    assert.equal(bannedStaticImportRe.test(codeOnly), false, `Banned static import in src/core/${file}`);
+    assert.equal(bannedDynamicImportRe.test(codeOnly), false, `Banned dynamic import/require in src/core/${file}`);
+    assert.equal(bannedRequireRe.test(codeOnly), false, `Banned CommonJS require() in src/core/${file}`);
+    assert.equal(bannedVendorRe.test(codeOnly), false, `Banned vendor/host/framework identifier in src/core/${file}`);
+    assert.equal(bannedDomGlobalRe.test(codeOnly), false, `Banned DOM/storage global in src/core/${file}`);
   }
 });
 
@@ -90,6 +104,77 @@ test('NMCP-TC-003: validator enforces Stdio & Streamable HTTP invariants, blocks
     headers: { Authorization: 'Bearer a', authorization: 'Bearer b' },
   });
   assert.equal(dupHeader.ok, false);
+
+  // CRLF & NUL injection defense in command, args, and HTTP headers
+  assert.equal(validateServerSpec({ command: 'node\r\nevil' }).ok, false);
+  assert.equal(validateServerSpec({ command: 'node\nevil' }).ok, false);
+  assert.equal(validateServerSpec({ command: 'node\0evil' }).ok, false);
+  assert.equal(validateServerSpec({ command: '   ' }).ok, false);
+  assert.equal(validateServerSpec({ command: 'node', args: 'not-array' }).ok, false);
+  assert.equal(validateServerSpec({ command: 'node', args: [123] }).ok, false);
+  assert.equal(validateServerSpec({ command: 'node', args: ['ok.js', 'evil\0arg'] }).ok, false);
+  assert.equal(
+    validateServerSpec({ url: 'https://mcp.example.com/mcp', headers: { 'X-Custom': 'val\r\nInjected: 1' } }).ok,
+    false
+  );
+  assert.equal(
+    validateServerSpec({ url: 'https://mcp.example.com/mcp', headers: { 'X-Custom': 'val\0null' } }).ok,
+    false
+  );
+  assert.equal(
+    validateServerSpec({ url: 'https://mcp.example.com/mcp', headers: { 'Bad Header': 'val' } }).ok,
+    false
+  );
+  assert.equal(
+    validateServerSpec({ url: 'https://mcp.example.com/mcp', headers: { 'X-Num': 123 } }).ok,
+    false
+  );
+  assert.equal(validateServerSpec({ url: 'https://mcp.example.com/mcp', headers: ['bad'] }).ok, false);
+
+  // Prototype-pollution key defense across server name, spec root, env, and headers
+  assert.equal(validateServerName('prototype').ok, false);
+  assert.equal(validateServerSpec(JSON.parse('{"__proto__":{"polluted":true},"url":"https://mcp.example.com/mcp"}')).ok, false);
+  assert.equal(validateServerSpec({ constructor: {}, url: 'https://mcp.example.com/mcp' }).ok, false);
+  assert.equal(validateServerSpec({ prototype: {}, url: 'https://mcp.example.com/mcp' }).ok, false);
+  assert.equal(
+    validateServerSpec({ command: 'node', env: JSON.parse('{"__proto__":"evil"}') }).ok,
+    false
+  );
+  assert.equal(
+    validateServerSpec({ command: 'node', env: { constructor: 'evil' } }).ok,
+    false
+  );
+  assert.equal(
+    validateServerSpec({ command: 'node', env: { prototype: 'evil' } }).ok,
+    false
+  );
+  assert.equal(
+    validateServerSpec({ url: 'https://mcp.example.com/mcp', headers: JSON.parse('{"__proto__":"evil"}') }).ok,
+    false
+  );
+  assert.equal(
+    validateServerSpec({ url: 'https://mcp.example.com/mcp', headers: { constructor: 'evil' } }).ok,
+    false
+  );
+  assert.equal(
+    validateServerSpec({ url: 'https://mcp.example.com/mcp', headers: { prototype: 'evil' } }).ok,
+    false
+  );
+
+  // Additional env / disabledTools / loopback / plain http warning invariants
+  assert.equal(validateServerSpec({ command: 'node', env: 'not-obj' }).ok, false);
+  assert.equal(validateServerSpec({ command: 'node', env: { '123INVALID': 'x' } }).ok, false);
+  assert.equal(validateServerSpec({ command: 'node', env: { GOOD_KEY: 123 } }).ok, false);
+  assert.equal(validateServerSpec({ command: 'node', env: { LD_PRELOAD: '/tmp/a.so' } }).ok, false);
+  assert.equal(validateServerSpec({ url: 'https://mcp.example.com/mcp', disabledTools: 'not-array' }).ok, false);
+  assert.equal(validateServerSpec({ url: 'https://mcp.example.com/mcp', disabledTools: [''] }).ok, false);
+  assert.equal(
+    validateServerSpec({ url: 'http://[::1]:8080/mcp', headers: { Authorization: 'Bearer local' } }).ok,
+    true
+  );
+  const plainHttpNoAuth = validateServerSpec({ url: 'http://plain.example.com/mcp' });
+  assert.equal(plainHttpNoAuth.ok, true);
+  assert.ok(plainHttpNoAuth.warnings.some((w) => w.includes('unencrypted http://')));
 });
 
 test('NMCP-TC-004: secret-redactor masks env, headers, URL credentials, and error tokens', () => {

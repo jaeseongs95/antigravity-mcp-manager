@@ -394,63 +394,143 @@ test('NMCP-TC-047 (MCP v3 Shell Unit): covers quick toggle errors/conflicts/disc
   let sectionSpec = null;
   let throwOnHandleUpdate = false;
 
+  const panelHandles = [];
+  const modalHandles = [];
+  const cmdHandles = [];
+  let statusHandle = null;
+  let sectionHandle = null;
+  let settingsHandle = null;
+  const unsubCounts = { storage: 0, theme: 0, locale: 0, events: 0 };
+
+  ctx.storage.onDidChange = (cb) => {
+    storageListeners.push(cb);
+    return () => {
+      unsubCounts.storage += 1;
+    };
+  };
+  ctx.theme.onDidChange = (cb) => {
+    themeListeners.push(cb);
+    return () => {
+      unsubCounts.theme += 1;
+    };
+  };
+  ctx.i18n.onDidChange = (cb) => {
+    localeListeners.push(cb);
+    return () => {
+      unsubCounts.locale += 1;
+    };
+  };
+  ctx.events.on = (ev, cb) => {
+    if (!eventListeners.has(ev)) eventListeners.set(ev, []);
+    eventListeners.get(ev).push(cb);
+    return () => {
+      unsubCounts.events += 1;
+    };
+  };
+
   ctx.ui.showToast = (t) => {
     toasts.push(t);
     return { id: 't', dismiss() {} };
   };
   ctx.ui.openPanel = (opts) => {
     panelOpts = opts;
-    return {
-      update() {
+    const h = {
+      lastTree: opts.tree,
+      lastState: opts.state,
+      titles: [opts.title],
+      closeCount: 0,
+      updateCount: 0,
+      update(tree, state) {
         if (throwOnHandleUpdate) throw new Error('closed');
+        h.updateCount += 1;
+        h.lastTree = tree;
+        h.lastState = state;
       },
-      setTitle() {
+      setTitle(title) {
         if (throwOnHandleUpdate) throw new Error('closed');
+        h.titles.push(title);
       },
       close() {
+        h.closeCount += 1;
         if (throwOnHandleUpdate) throw new Error('closed');
         if (opts.onClose) opts.onClose();
       },
     };
+    panelHandles.push(h);
+    return h;
   };
   ctx.ui.openModal = (opts) => {
     modalOpts = opts;
-    return {
+    const h = {
       bodyEl: makeFakeElement('div'),
-      setTitle() {
+      titles: [opts.title],
+      closeCount: 0,
+      setTitle(title) {
         if (throwOnHandleUpdate) throw new Error('closed');
+        h.titles.push(title);
       },
       close() {
+        h.closeCount += 1;
         if (throwOnHandleUpdate) throw new Error('closed');
         if (opts.onClose) opts.onClose();
       },
     };
+    modalHandles.push(h);
+    return h;
   };
   ctx.ui.registerStatusItem = (spec) => {
     statusSpec = spec;
-    return {
-      update() {
+    statusHandle = {
+      lastPatch: { ...spec },
+      disposeCount: 0,
+      update(patch) {
         if (throwOnHandleUpdate) throw new Error('disposed');
+        statusHandle.lastPatch = { ...statusHandle.lastPatch, ...patch };
       },
-      dispose() {},
+      dispose() {
+        statusHandle.disposeCount += 1;
+      },
     };
+    return statusHandle;
   };
   ctx.ui.registerSectionAction = (spec) => {
     sectionSpec = spec;
-    return {
-      update() {
+    sectionHandle = {
+      lastPatch: { ...spec },
+      disposeCount: 0,
+      update(patch) {
         if (throwOnHandleUpdate) throw new Error('disposed');
+        sectionHandle.lastPatch = { ...sectionHandle.lastPatch, ...patch };
       },
-      dispose() {},
+      dispose() {
+        sectionHandle.disposeCount += 1;
+      },
     };
+    return sectionHandle;
   };
   ctx.ui.registerSettingsPage = (spec) => {
     settingsSpec = spec;
-    return { open: () => 'opened-settings', update() {}, dispose() {} };
+    settingsHandle = {
+      disposeCount: 0,
+      open: () => 'opened-settings',
+      update() {},
+      dispose() {
+        settingsHandle.disposeCount += 1;
+      },
+    };
+    return settingsHandle;
   };
   ctx.ui.registerCommand = (id, spec) => {
     cmdSpecs.set(id, spec);
-    return { unregister() {} };
+    const h = {
+      id,
+      unregisterCount: 0,
+      unregister() {
+        h.unregisterCount += 1;
+      },
+    };
+    cmdHandles.push(h);
+    return h;
   };
 
   let snapQueue = [
@@ -465,14 +545,18 @@ test('NMCP-TC-047 (MCP v3 Shell Unit): covers quick toggle errors/conflicts/disc
     },
   ];
   let toggleQueue = [];
+  const toggleCalls = [];
+  let snapshotCallCount = 0;
 
   const runtime = createHostRuntime({ ctx, doc: makeFakeDoc() });
   const fakeService = {
     getSnapshot: async () => {
+      snapshotCallCount += 1;
       const next = snapQueue.length > 1 ? snapQueue.shift() : snapQueue[0];
       return typeof next === 'function' ? next() : next;
     },
-    toggleServerDisabled: async () => {
+    toggleServerDisabled: async (args) => {
+      toggleCalls.push(args);
       const next = toggleQueue.length ? toggleQueue.shift() : { ok: true };
       return typeof next === 'function' ? next() : next;
     },
@@ -482,7 +566,17 @@ test('NMCP-TC-047 (MCP v3 Shell Unit): covers quick toggle errors/conflicts/disc
     createConfigService: () => fakeService,
   };
 
-  // Exercise buildQuickPanelSchema in remote-bridge-disconnected & error states
+  // Exercise buildQuickPanelSchema across disconnected, error, malformed, and populated server states
+  const findNodeById = (node, id) => {
+    if (!node || typeof node !== 'object') return null;
+    if (node.id === id) return node;
+    for (const child of node.children || []) {
+      const hit = findNodeById(child, id);
+      if (hit) return hit;
+    }
+    return null;
+  };
+
   const discSchema = buildQuickPanelSchema({
     snapshot: null,
     mode: 'remote-bridge-disconnected',
@@ -491,68 +585,215 @@ test('NMCP-TC-047 (MCP v3 Shell Unit): covers quick toggle errors/conflicts/disc
     errorMessage: '',
     remoteBridgeConnected: false,
   });
-  assert.ok(discSchema.tree);
+  assert.equal(discSchema.state.lang, 'ko');
+  assert.equal(discSchema.state.mode, 'remote-bridge-disconnected');
+  assert.equal(discSchema.state.showRemoteBridgeNotice, true);
+  assert.equal(discSchema.state.serverCount, 0);
+  assert.equal(discSchema.state.hasError, false);
+  assert.equal(findNodeById(discSchema.tree, 'mcp-mode-badge').variant, 'warning');
+  assert.equal(findNodeById(discSchema.tree, 'mcp-mode-badge').text, '호스트 브리지 미연결');
+  assert.deepEqual(findNodeById(discSchema.tree, 'mcp-remote-bridge-notice').visibleWhen, {
+    field: 'showRemoteBridgeNotice',
+    eq: true,
+  });
+  assert.equal(findNodeById(discSchema.tree, 'mcp-server-list').items[0].id, 'empty-global');
+
+  const populatedSchema = buildQuickPanelSchema({
+    snapshot: {
+      globalConfig: {
+        malformed: true,
+        servers: [
+          { name: 'httpA', transport: 'streamable_http', disabled: false },
+          { name: 'stdioB', transport: 'stdio', disabled: true },
+        ],
+      },
+      pluginServers: [{ name: 'p1' }],
+    },
+    mode: 'host-bridge',
+    surface: 'desktop',
+    lang: 'en',
+    errorMessage: 'custom load error',
+    remoteBridgeConnected: true,
+  });
+  assert.deepEqual(populatedSchema.state, {
+    lang: 'en',
+    mode: 'host-bridge',
+    surface: 'desktop',
+    remoteBridgeConnected: true,
+    showRemoteBridgeNotice: false,
+    serverCount: 2,
+    enabledCount: 1,
+    pluginCount: 1,
+    malformed: true,
+    hasError: true,
+  });
+  assert.equal(findNodeById(populatedSchema.tree, 'mcp-mode-badge').variant, 'success');
+  assert.equal(findNodeById(populatedSchema.tree, 'mcp-error-alert').text, 'custom load error');
+  assert.equal(findNodeById(populatedSchema.tree, 'mcp-summary-text').text, 'Global: 2 (1 active) · Plugins: 1');
+  const listItems = findNodeById(populatedSchema.tree, 'mcp-server-list').items;
+  assert.equal(listItems.length, 2);
+  assert.deepEqual(listItems[0].payload, { name: 'httpA', disabled: true });
+  assert.equal(listItems[0].actionLabel, 'Disable');
+  assert.deepEqual(listItems[1].payload, { name: 'stdioB', disabled: false });
+  assert.equal(listItems[1].actionLabel, 'Enable');
 
   const shell = createMcpV3Shell({ runtime: wrappedRuntime, doc: makeFakeDoc() });
   shell.start();
   await flushAsync();
+  assert.equal(statusHandle.lastPatch.badge, '1');
 
-  // Trigger status item click -> opens Quick Panel, then re-open to test replacing previous handle
+  // Trigger status item click -> opens Quick Panel, then re-open closes previous handle
   statusSpec.onClick({ anchorEl: makeFakeElement('button') });
   await flushAsync();
+  assert.equal(panelHandles.length, 1);
+  assert.equal(panelHandles[0].closeCount, 0);
   statusSpec.onClick({});
   await flushAsync();
+  assert.equal(panelHandles.length, 2);
+  assert.equal(panelHandles[0].closeCount, 1, 'Re-opening Quick Panel must close the previous handle');
 
   // Trigger Quick Panel onChange (lang switch)
   panelOpts.onChange({ field: 'lang', value: 'ko' });
+  assert.equal(panelHandles[1].lastState.lang, 'ko');
+  assert.equal(panelHandles[1].titles.at(-1), 'MCP 매니저 · 빠른 요약');
   panelOpts.onChange({ field: 'lang', value: 'en' });
+  assert.equal(panelHandles[1].lastState.lang, 'en');
+  assert.equal(panelHandles[1].titles.at(-1), 'MCP Manager · Quick Overview');
 
-  // Open Full Modal via sectionAction, re-open to test previous close, render Settings Page twice
+  // Open Full Modal via sectionAction, re-open closes previous handle, render Settings Page twice
   sectionSpec.onClick();
   await flushAsync();
+  assert.equal(modalHandles.length, 1);
+  assert.equal(modalOpts.showLocaleSwitch, true);
   shell.openFullModal();
   await flushAsync();
+  assert.equal(modalHandles.length, 2);
+  assert.equal(modalHandles[0].closeCount, 1, 'Re-opening Full Modal must close the previous modal handle');
 
   const settingsCanvas = makeFakeElement('div');
   const settingsOverlay = { kind: 'inline-settings', setTitle() {} };
   settingsSpec.render(settingsCanvas, settingsOverlay);
   await flushAsync();
+  assert.ok(settingsCanvas.children.length > 0);
   settingsSpec.render(settingsCanvas, settingsOverlay);
   await flushAsync();
   assert.equal(shell.openSettingsPage(), 'opened-settings');
 
-  // Quick toggle: CONFLICT, remote-disconnected code, !ok, ok, thrown remote-disconnected, thrown generic
-  toggleQueue.push(
-    { ok: false, code: 'CONFLICT' },
-    { ok: false, code: REMOTE_HOST_NOT_CONNECTED_CODE, errors: [REMOTE_HOST_NOT_CONNECTED_CODE] },
-    { ok: false, errors: ['toggle failed'] },
-    { ok: true },
-    () => Promise.reject(new Error(REMOTE_HOST_NOT_CONNECTED_CODE)),
-    () => Promise.reject(new Error('unexpected boom'))
-  );
-  for (let i = 0; i < 6; i += 1) {
-    panelOpts.onAction({ actionId: 'toggle-server', payload: { name: 'a', disabled: true } });
-    await flushAsync();
-  }
-  assert.ok(toasts.some((t) => t.variant === 'warning'));
-  assert.ok(toasts.some((t) => t.variant === 'error'));
-  assert.ok(toasts.some((t) => t.variant === 'success'));
+  // Quick toggle: verify EACH of the 6 branches individually (payload, toast variant/message, reload, state)
+  const validSnap = {
+    ok: true,
+    globalConfig: {
+      exists: true,
+      sha256: 's1',
+      servers: [{ name: 'a', transport: 'streamable_http', disabled: false, spec: { url: 'https://a.example/mcp' } }],
+    },
+    pluginServers: [],
+  };
 
-  // Quick panel open-full-editor action
+  // 1) CONFLICT -> warning toast + reload
+  toasts.length = 0;
+  toggleQueue = [{ ok: false, code: 'CONFLICT' }];
+  const snapsBeforeConflict = snapshotCallCount;
+  panelOpts.onAction({ actionId: 'toggle-server', payload: { name: 'a', disabled: true } });
+  await flushAsync();
+  assert.deepEqual(toggleCalls.at(-1), { name: 'a', disabled: true, expectedSha256: 's1' });
+  assert.equal(toasts.length, 1);
+  assert.equal(toasts[0].variant, 'warning');
+  assert.ok(toasts[0].message.includes('CAS conflict'));
+  assert.equal(snapshotCallCount, snapsBeforeConflict + 1);
+
+  // 2) REMOTE_HOST_NOT_CONNECTED_CODE result -> warning toast + disconnected state + badge '!'
+  toasts.length = 0;
+  toggleQueue = [{ ok: false, code: REMOTE_HOST_NOT_CONNECTED_CODE, errors: [REMOTE_HOST_NOT_CONNECTED_CODE] }];
+  panelOpts.onAction({ actionId: 'toggle-server', payload: { name: 'a', disabled: true } });
+  await flushAsync();
+  assert.equal(toasts.length, 1);
+  assert.equal(toasts[0].variant, 'warning');
+  assert.ok(toasts[0].message.includes('Host Bridge'));
+  assert.equal(statusHandle.lastPatch.badge, '!');
+  // Restore snapshot for subsequent toggle checks
+  snapQueue = [validSnap];
+  await shell.refreshSnapshot();
+
+  // 3) Generic !ok -> error toast with server error message
+  toasts.length = 0;
+  toggleQueue = [{ ok: false, errors: ['toggle failed'] }];
+  panelOpts.onAction({ actionId: 'toggle-server', payload: { name: 'a', disabled: true } });
+  await flushAsync();
+  assert.equal(toasts.length, 1);
+  assert.equal(toasts[0].variant, 'error');
+  assert.equal(toasts[0].message, 'toggle failed');
+
+  // 4) ok: true -> success toast + reload snapshot
+  toasts.length = 0;
+  toggleQueue = [{ ok: true }];
+  const snapsBeforeToggleOk = snapshotCallCount;
+  panelOpts.onAction({ actionId: 'toggle-server', payload: { name: 'a', disabled: true } });
+  await flushAsync();
+  assert.equal(toasts.length, 1);
+  assert.equal(toasts[0].variant, 'success');
+  assert.ok(toasts[0].message.includes('Disabled "a"'));
+  assert.ok(snapshotCallCount > snapsBeforeToggleOk);
+
+  // 5) Rejected REMOTE_HOST_NOT_CONNECTED_CODE -> warning toast + badge '!'
+  toasts.length = 0;
+  toggleQueue = [() => Promise.reject(new Error(REMOTE_HOST_NOT_CONNECTED_CODE))];
+  panelOpts.onAction({ actionId: 'toggle-server', payload: { name: 'a', disabled: true } });
+  await flushAsync();
+  assert.equal(toasts.length, 1);
+  assert.equal(toasts[0].variant, 'warning');
+  assert.ok(toasts[0].message.includes('Host Bridge'));
+  assert.equal(statusHandle.lastPatch.badge, '!');
+  snapQueue = [validSnap];
+  await shell.refreshSnapshot();
+
+  // 6) Rejected generic error -> error toast with thrown message
+  toasts.length = 0;
+  toggleQueue = [() => Promise.reject(new Error('unexpected boom'))];
+  panelOpts.onAction({ actionId: 'toggle-server', payload: { name: 'a', disabled: true } });
+  await flushAsync();
+  assert.equal(toasts.length, 1);
+  assert.equal(toasts[0].variant, 'error');
+  assert.equal(toasts[0].message, 'unexpected boom');
+
+  // Quick panel open-full-editor action closes panel & opens modal
+  const activePanelBeforeOpenEditor = panelHandles.at(-1);
+  const modalsBeforeOpenEditor = modalHandles.length;
   panelOpts.onAction({ actionId: 'open-full-editor' });
   await flushAsync();
+  assert.equal(activePanelBeforeOpenEditor.closeCount, 1);
+  assert.equal(modalHandles.length, modalsBeforeOpenEditor + 1);
 
-  // Snapshot errors: !ok normal, !ok disconnected, thrown disconnected, thrown generic
+  // Snapshot errors: !ok normal, !ok disconnected, thrown disconnected, thrown generic, recovery
+  statusSpec.onClick({});
+  await flushAsync();
+  const errPanel = panelHandles.at(-1);
+  snapQueue = [{ ok: false, errors: ['bad snap'] }];
+  await shell.refreshSnapshot();
+  assert.equal(errPanel.lastState.hasError, true);
+  assert.equal(findNodeById(errPanel.lastTree, 'mcp-error-alert').text, 'bad snap');
+
+  snapQueue = [{ ok: false, code: REMOTE_HOST_NOT_CONNECTED_CODE }];
+  await shell.refreshSnapshot();
+  assert.equal(statusHandle.lastPatch.badge, '!');
+  assert.equal(errPanel.lastState.showRemoteBridgeNotice, true);
+
+  snapQueue = [() => Promise.reject(new Error(REMOTE_HOST_NOT_CONNECTED_CODE))];
+  await shell.refreshSnapshot();
+  assert.equal(statusHandle.lastPatch.badge, '!');
+
+  snapQueue = [() => Promise.reject(new Error('snap crash'))];
+  await shell.refreshSnapshot();
+  assert.equal(errPanel.lastState.hasError, true);
+  assert.equal(findNodeById(errPanel.lastTree, 'mcp-error-alert').text, 'snap crash');
+
   snapQueue = [
-    { ok: false, errors: ['bad snap'] },
-    { ok: false, code: REMOTE_HOST_NOT_CONNECTED_CODE },
-    () => Promise.reject(new Error(REMOTE_HOST_NOT_CONNECTED_CODE)),
-    () => Promise.reject(new Error('snap crash')),
     { ok: true, globalConfig: { exists: true, sha256: 's2', servers: [{ name: 'srv1', disabled: false }] }, pluginServers: [] },
   ];
-  for (let i = 0; i < 5; i += 1) {
-    await shell.refreshSnapshot();
-  }
+  await shell.refreshSnapshot();
+  assert.equal(errPanel.lastState.hasError, false);
+  assert.equal(errPanel.lastState.serverCount, 1);
+  assert.equal(statusHandle.lastPatch.badge, '1');
 
   // Regression guard for F12: Quick Panel refresh action must NOT emit a false-positive success toast
   // when getSnapshot() returns { ok: false } or throws AFTER a prior successful snapshot
@@ -582,31 +823,56 @@ test('NMCP-TC-047 (MCP v3 Shell Unit): covers quick toggle errors/conflicts/disc
   await flushAsync();
   assert.equal(toasts.filter((t) => t.variant === 'success').length, 1, 'Recovered reload must emit success toast');
 
-  // Trigger storage/theme/locale/remote-bridge events + handle errors during syncAllUi
+  // Trigger storage/theme/locale/remote-bridge events + handle errors during syncAllUi (must swallow handle throw safely)
   throwOnHandleUpdate = true;
-  storageListeners.forEach((fn) => fn({ key: LANG_STORAGE_KEY, newValue: 'ko' }));
-  storageListeners.forEach((fn) => fn({ key: STORAGE_DRAFT_KEY, newValue: {} }));
-  themeListeners.forEach((fn) => fn('light'));
-  localeListeners.forEach((fn) => fn('en-US'));
-  (eventListeners.get('host:remote-bridge-changed') || []).forEach((fn) => fn({ connected: true }));
+  assert.doesNotThrow(() => {
+    storageListeners.forEach((fn) => fn({ key: LANG_STORAGE_KEY, newValue: 'ko' }));
+    storageListeners.forEach((fn) => fn({ key: STORAGE_DRAFT_KEY, newValue: {} }));
+    themeListeners.forEach((fn) => fn('light'));
+    localeListeners.forEach((fn) => fn('en-US'));
+    (eventListeners.get('host:remote-bridge-changed') || []).forEach((fn) => fn({ connected: true }));
+  });
   await flushAsync();
 
-  // Close settings & modal callbacks, then trigger abort -> dispose (also test open-full-modal & dispose while handles active)
+  // Open modal & panel cleanly, verify abort -> dispose cleans up EVERY active handle, listener, and command
+  throwOnHandleUpdate = false;
   shell.openFullModal();
   await flushAsync();
   statusSpec.onClick({});
   await flushAsync();
-  // Trigger update throw on quickPanelHandle during refresh
   throwOnHandleUpdate = true;
   await shell.refreshSnapshot();
-  // Re-open full modal while fullModalPanel is active (tests lines 487-489)
   throwOnHandleUpdate = false;
   shell.openFullModal();
   await flushAsync();
-  // Dispose while fullModalPanel, settingsCanvasPanel, quickPanelHandle are active (tests lines 603-621)
+
+  const finalQuickPanel = panelHandles.at(-1);
+  const finalFullModal = modalHandles.at(-1);
+  assert.equal(finalQuickPanel.closeCount, 0);
+  assert.equal(finalFullModal.closeCount, 0);
+
   ac.abort();
   await flushAsync();
-  // Double dispose is no-op
-  shell.dispose();
+  assert.equal(finalQuickPanel.closeCount, 1, 'dispose() must close active quickPanelHandle');
+  assert.equal(finalFullModal.closeCount, 1, 'dispose() must close active fullModalHandle');
+  assert.equal(statusHandle.disposeCount, 1, 'dispose() must dispose statusItemHandle');
+  assert.equal(sectionHandle.disposeCount, 1, 'dispose() must dispose sectionActionHandle');
+  assert.equal(settingsHandle.disposeCount, 1, 'dispose() must dispose settingsPageHandle');
+  assert.equal(cmdHandles.length, 3);
+  assert.ok(cmdHandles.every((c) => c.unregisterCount === 1), 'dispose() must unregister all 3 commands');
+  assert.equal(unsubCounts.storage, 1);
+  assert.equal(unsubCounts.theme, 1);
+  assert.equal(unsubCounts.locale, 1);
+  assert.equal(unsubCounts.events, 1);
   assert.equal(shell.openSettingsPage(), null);
+  assert.equal(shell.openFullModal(), null);
+  assert.equal(shell.openQuickPanel(), null);
+
+  // Double dispose is idempotent (must not double-close or double-dispose any handle)
+  shell.dispose();
+  assert.equal(finalQuickPanel.closeCount, 1);
+  assert.equal(finalFullModal.closeCount, 1);
+  assert.equal(statusHandle.disposeCount, 1);
+  assert.equal(sectionHandle.disposeCount, 1);
+  assert.equal(settingsHandle.disposeCount, 1);
 });

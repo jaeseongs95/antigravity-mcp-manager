@@ -27,7 +27,7 @@ export const V3_IDS = Object.freeze({
   CMD_OPEN_SETTINGS: 'open-mcp-settings',
 });
 
-const SHELL_I18N = Object.freeze({
+export const SHELL_I18N = Object.freeze({
   en: Object.freeze({
     title: 'MCP Manager',
     panelTitle: 'MCP Manager · Quick Overview',
@@ -268,7 +268,7 @@ export function createMcpV3Shell({
   }
 
   function getMode() {
-    if (remoteBridgeDisconnected && surface === 'remote-web' && !isRemoteBridgeConnected()) {
+    if (remoteBridgeDisconnected && surface === 'remote-web') {
       return 'remote-bridge-disconnected';
     }
     return runtime.getConfigStoreMode();
