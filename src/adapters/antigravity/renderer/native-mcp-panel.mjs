@@ -738,7 +738,7 @@ export function createNativeMcpPanel({
   }
 
   function formatOAuthFailureReason(res) {
-    return (res?.errors || []).join(' ').trim() || res?.code || '';
+    return redactErrorMessage((res?.errors || []).join(' ').trim() || res?.code || '');
   }
 
   async function runOAuthRequest(serverName, failureKey, { toastOnFailure = false } = {}, task) {

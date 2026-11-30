@@ -11,6 +11,7 @@
  */
 
 import { ERROR_CODES } from '../../../core/model.mjs';
+import { redactErrorMessage } from '../../../core/secret-redactor.mjs';
 import { isSafeOAuthUrl, normalizeSafeOAuthUrl } from '../../../core/validator.mjs';
 
 export { isSafeOAuthUrl, normalizeSafeOAuthUrl };
@@ -73,9 +74,11 @@ function hasDeclaredScope(configBridge, scopeId, requiredAccess = null) {
   return true;
 }
 
-function mapHostBridgeReasonToErrorCode(reason) {
+const SAFE_HOST_ERROR_CODE_RE = /^[A-Z][A-Z0-9_]{1,63}$/;
+
+function mapHostBridgeReasonToErrorCode(reason, fallbackCode = ERROR_CODES.IO_ERROR) {
   const code = String(reason || '').trim();
-  if (!code) return ERROR_CODES.IO_ERROR;
+  if (!code) return fallbackCode;
   if (isRemoteBridgeDisconnectedReason(code)) {
     return REMOTE_HOST_NOT_CONNECTED_CODE;
   }
@@ -105,7 +108,7 @@ function mapHostBridgeReasonToErrorCode(reason) {
   ) {
     return ERROR_CODES.WRITE_JAIL_VIOLATION;
   }
-  return code;
+  return SAFE_HOST_ERROR_CODE_RE.test(code) ? code : fallbackCode;
 }
 
 export function resolveHostConfigBridge(ctx) {
@@ -307,13 +310,14 @@ export function createHostBridgeConfigStore(ctx) {
       const rawReason = String(res.hostRefreshReason || res.reason || '').trim() || null;
       const refreshed = Boolean(res.ok && res.hostRefreshed === true);
       if (!refreshed) {
+        const redactedReason = rawReason ? redactErrorMessage(rawReason) : 'ERR_HOST_REFRESH_REQUEST_FAILED';
         return {
           ok: false,
           supported: rawReason !== 'ERR_HOST_REFRESH_UNSUPPORTED',
           hostRefreshed: false,
-          hostRefreshReason: rawReason || 'ERR_HOST_REFRESH_REQUEST_FAILED',
-          code: mapHostBridgeReasonToErrorCode(rawReason || 'ERR_HOST_REFRESH_REQUEST_FAILED'),
-          error: rawReason || 'Host MCP server refresh failed.',
+          hostRefreshReason: redactedReason,
+          code: mapHostBridgeReasonToErrorCode(rawReason || 'ERR_HOST_REFRESH_REQUEST_FAILED', 'ERR_HOST_REFRESH_REQUEST_FAILED'),
+          error: rawReason ? redactErrorMessage(rawReason) : 'Host MCP server refresh failed.',
         };
       }
       return {
@@ -328,9 +332,9 @@ export function createHostBridgeConfigStore(ctx) {
         ok: false,
         supported: true,
         hostRefreshed: false,
-        hostRefreshReason: rawReason,
-        code: mapHostBridgeReasonToErrorCode(rawReason),
-        error: rawReason,
+        hostRefreshReason: redactErrorMessage(rawReason),
+        code: mapHostBridgeReasonToErrorCode(rawReason, 'ERR_HOST_REFRESH_REQUEST_FAILED'),
+        error: redactErrorMessage(rawReason),
       };
     }
   }
@@ -376,7 +380,7 @@ export function createHostBridgeRuntimeInspector(ctx) {
           toolNames: [],
           hasAuthToken: Boolean(entry.hasAuthToken),
           needsAuth: Boolean(entry.needsAuth),
-          error: typeof entry.error === 'string' && entry.error.trim() ? entry.error.trim() : null,
+          error: typeof entry.error === 'string' && entry.error.trim() ? redactErrorMessage(entry.error.trim()) : null,
         };
       }
       return {
@@ -411,12 +415,20 @@ export function createHostBridgeOAuthPort(ctx) {
       }
       if (!res.ok) {
         const rawReason = String(res.reason || res.error || fallbackReason).trim();
-        return { ok: false, code: mapHostBridgeReasonToErrorCode(rawReason), error: rawReason };
+        return {
+          ok: false,
+          code: mapHostBridgeReasonToErrorCode(rawReason, fallbackReason),
+          error: redactErrorMessage(rawReason),
+        };
       }
       return { ok: true, res };
     } catch (err) {
       const rawReason = String(err?.code || err?.message || fallbackReason).trim();
-      return { ok: false, code: mapHostBridgeReasonToErrorCode(rawReason), error: rawReason };
+      return {
+        ok: false,
+        code: mapHostBridgeReasonToErrorCode(rawReason, fallbackReason),
+        error: redactErrorMessage(rawReason),
+      };
     }
   }
 

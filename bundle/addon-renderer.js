@@ -198,46 +198,210 @@
   // --- module: core/secret-redactor.mjs ---
   /**
    * Secret Redaction & Masking (`src/core/secret-redactor.mjs`).
-   * Ensures env values, header values, and URL credentials never leak in redacted DTOs or logs.
+   * Ensures env values, header values, URL credentials, OAuth tokens, and JWTs
+   * never leak in redacted DTOs, UI surfaces, or error diagnostics.
    */
 
 
   const REDACTED_MASK = '••••••••';
 
-  const SENSITIVE_PARAM_NAME_RE = /token|key|secret|auth|pass|code|sig|assertion|jwt|credential/i;
+  const SENSITIVE_PARAM_NAME_RE = /token|key|secret|auth|pass|code|sig|assertion|jwt|credential|cookie|session/i;
   const SENSITIVE_BODY_KEY_RE =
-    /token|api_?key|api-key|secret|passwd|password|private_?key|code_verifier|client_assertion|credential|jwt/i;
+    /token|api_?key|api-key|secret|passwd|password|private_?key|code_verifier|client_assertion|credential|jwt|authorization|cookie|session|^code$|auth_?code|authorization_code|signature/i;
+  const SAFE_CODE_CONSTANT_RE = /^(?:ERR_[A-Z0-9_]{1,60}|\d{3})$/;
   const URL_KV_RE = /([?&#])([A-Za-z0-9._-]{1,128})=([^&#\s"'<>]+)/g;
-  const QUOTED_JSON_KV_RE = /("([A-Za-z0-9._-]{1,128})"\s*:\s*")([^"\r\n]+)(")/g;
   const BARE_KV_RE = /(\b([A-Za-z0-9._-]{1,128})=)([^\s&"'<>},;]+)/g;
-  const URL_EMBEDDED_CREDS_RE = /(https?:\/\/)([^:@/\s]+):([^@/\s]+)@/gi;
+  const URL_EMBEDDED_CREDS_RE = /([a-z][a-z0-9+.-]*:\/\/)([^@/\s?#]+)@/gi;
+  const ENCODED_SCHEME_RE = /[a-z][a-z0-9+.-]*%3a%2f%2f/gi;
+  const RAW_JWT_RE = /\bey[IJ][A-Za-z0-9_-]{4,}\.[A-Za-z0-9_-]{6,}\.[A-Za-z0-9_-]{6,}\b/g;
+  const COOKIE_HEADER_RE = /\b((?:set-)?cookie\s*:\s*)([^\r\n]+)/gi;
+  const AUTH_HEADER_RE = /\b((?:proxy-)?authorization\s*:\s*)(?:([A-Za-z0-9_-]{2,20})\s+)?([^\s\r\n"',;<>]+)/gi;
+  const APIKEY_HEADER_RE = /\b((?:x-api-key|api-key|x-auth-token|x-access-token|x-session-token|x-secret-key)\s*:\s*)([^\s\r\n"',;<>]+)/gi;
+  const PCT_PARAM_START_RE = /(%25){0,4}(?:%3[fF]|%26|%23)([A-Za-z0-9._-]{1,128})(%25){0,4}%3[dD]/g;
+  const QUOTED_KV_PREFIX_RE = /(?:"([A-Za-z0-9._-]{1,128})"\s*:\s*|\b([A-Za-z0-9._-]{1,128})\s*(?:=|:)\s*)(["'])/g;
 
-  function redactUrlParams(text) {
-    return text.replace(URL_KV_RE, (full, sep, key) =>
-      SENSITIVE_PARAM_NAME_RE.test(key) ? `${sep}${key}=REDACTED` : full
-    );
+  function isSensitiveKeyValue(key, value, { isUrlParam = false } = {}) {
+    const re = isUrlParam ? SENSITIVE_PARAM_NAME_RE : SENSITIVE_BODY_KEY_RE;
+    if (!re.test(key)) return false;
+    if (!isUrlParam && key.toLowerCase() === 'code' && SAFE_CODE_CONSTANT_RE.test(String(value || '').trim())) {
+      return false;
+    }
+    return true;
   }
 
-  function redactUrl(rawUrl) {
+  function redactEncodedEmbeddedCredentials(text) {
+    let out = '';
+    let lastIdx = 0;
+    ENCODED_SCHEME_RE.lastIndex = 0;
+    let match;
+    while ((match = ENCODED_SCHEME_RE.exec(text)) !== null) {
+      const schemeEnd = match.index + match[0].length;
+      let i = schemeEnd;
+      let foundAt = -1;
+      while (i < text.length) {
+        const ch = text[i];
+        if (ch === '/' || ch === '?' || ch === '#' || ch === '@' || ch === '"' || ch === "'" || /\s/.test(ch)) {
+          break;
+        }
+        if (ch === '%' && i + 2 < text.length) {
+          const hex = text.slice(i + 1, i + 3).toUpperCase();
+          if (hex === '40') {
+            foundAt = i;
+            break;
+          }
+          if (hex === '2F' || hex === '3F' || hex === '23' || hex === '20') {
+            break;
+          }
+          i += 3;
+          continue;
+        }
+        i += 1;
+      }
+      if (foundAt > schemeEnd) {
+        const userinfo = text.slice(schemeEnd, foundAt);
+        out += text.slice(lastIdx, schemeEnd);
+        out += /%3a/i.test(userinfo) ? 'REDACTED%3AREDACTED%40' : 'REDACTED%40';
+        lastIdx = foundAt + 3;
+        ENCODED_SCHEME_RE.lastIndex = lastIdx;
+      }
+    }
+    out += text.slice(lastIdx);
+    return out;
+  }
+
+  function redactEmbeddedCredentials(text) {
+    const rawDone = text.replace(URL_EMBEDDED_CREDS_RE, (_full, scheme, userinfo) =>
+      userinfo.includes(':') ? `${scheme}REDACTED:REDACTED@` : `${scheme}REDACTED@`
+    );
+    return redactEncodedEmbeddedCredentials(rawDone);
+  }
+
+  function isPercentEncodedDelimiter(text, idx) {
+    if (text[idx] !== '%') return false;
+    let p = idx;
+    while (p + 2 < text.length && text[p] === '%' && text[p + 1] === '2' && text[p + 2] === '5') {
+      p += 3;
+    }
+    if (p + 2 >= text.length || text[p] !== '%') return false;
+    const hex = text.slice(p + 1, p + 3).toUpperCase();
+    return hex === '26' || hex === '23' || hex === '20' || hex === '22' || hex === '27' || hex === '0A' || hex === '0D';
+  }
+
+  function redactPercentEncodedParams(text) {
+    let out = '';
+    let lastIdx = 0;
+    PCT_PARAM_START_RE.lastIndex = 0;
+    let match;
+    while ((match = PCT_PARAM_START_RE.exec(text)) !== null) {
+      const start = match.index;
+      const prefixEnd = start + match[0].length;
+      const key = match[2];
+      let end = prefixEnd;
+      while (end < text.length) {
+        const ch = text[end];
+        if (ch === '&' || ch === '#' || ch === '"' || ch === "'" || ch === '<' || ch === '>' || /\s/.test(ch)) {
+          break;
+        }
+        if (ch === '%' && isPercentEncodedDelimiter(text, end)) {
+          break;
+        }
+        end += 1;
+      }
+      const rawVal = text.slice(prefixEnd, end);
+      out += text.slice(lastIdx, prefixEnd);
+      out += isSensitiveKeyValue(key, rawVal, { isUrlParam: true }) ? 'REDACTED' : rawVal;
+      lastIdx = end;
+      PCT_PARAM_START_RE.lastIndex = end;
+    }
+    out += text.slice(lastIdx);
+    return out;
+  }
+
+  function redactQuotedKeyValues(text) {
+    let out = '';
+    let lastIdx = 0;
+    QUOTED_KV_PREFIX_RE.lastIndex = 0;
+    let match;
+    while ((match = QUOTED_KV_PREFIX_RE.exec(text)) !== null) {
+      const start = match.index;
+      if (start < lastIdx) continue;
+      const key = match[1] || match[2];
+      const quote = match[3];
+      const valStart = start + match[0].length;
+      let i = valStart;
+      while (i < text.length) {
+        const ch = text[i];
+        if (ch === '\\' && i + 1 < text.length) {
+          i += 2;
+          continue;
+        }
+        if (ch === quote || ch === '\r' || ch === '\n') {
+          break;
+        }
+        i += 1;
+      }
+      const rawVal = text.slice(valStart, i);
+      const hasCloseQuote = i < text.length && text[i] === quote;
+      const endIdx = hasCloseQuote ? i + 1 : i;
+      if (isSensitiveKeyValue(key, rawVal, { isUrlParam: false })) {
+        out += text.slice(lastIdx, valStart);
+        out += 'REDACTED';
+        if (hasCloseQuote) out += quote;
+        lastIdx = endIdx;
+        QUOTED_KV_PREFIX_RE.lastIndex = endIdx;
+      } else if (rawVal.includes('://') || rawVal.includes('%3') || rawVal.includes('=')) {
+        const nestedRedacted = redactUrlParams(redactPercentEncodedParams(redactEmbeddedCredentials(rawVal)));
+        out += text.slice(lastIdx, valStart);
+        out += nestedRedacted;
+        if (hasCloseQuote) out += quote;
+        lastIdx = endIdx;
+        QUOTED_KV_PREFIX_RE.lastIndex = endIdx;
+      }
+    }
+    out += text.slice(lastIdx);
+    return out;
+  }
+
+  function redactUrlParams(text) {
+    return text.replace(URL_KV_RE, (full, sep, key, val) => {
+      if (isSensitiveKeyValue(key, val, { isUrlParam: true })) {
+        return `${sep}${key}=REDACTED`;
+      }
+      return full;
+    });
+  }
+
+  function redactUrlInternal(rawUrl, depth = 0) {
     if (typeof rawUrl !== 'string' || !rawUrl.trim()) return '';
+    if (depth > 3) return redactEmbeddedCredentials(redactUrlParams(redactPercentEncodedParams(rawUrl)));
     try {
       const parsed = new URL(rawUrl.trim());
-      if (parsed.username || parsed.password) {
-        parsed.username = 'REDACTED';
-        parsed.password = 'REDACTED';
+      if (parsed.username) parsed.username = 'REDACTED';
+      if (parsed.password) parsed.password = 'REDACTED';
+      if (parsed.pathname && /%(?:25)*(?:23|3[fF]|26)/i.test(parsed.pathname)) {
+        parsed.pathname = redactPercentEncodedParams(parsed.pathname);
       }
-      for (const key of [...parsed.searchParams.keys()]) {
-        if (SENSITIVE_PARAM_NAME_RE.test(key)) {
+      for (const [key, val] of [...parsed.searchParams.entries()]) {
+        if (isSensitiveKeyValue(key, val, { isUrlParam: true })) {
           parsed.searchParams.set(key, 'REDACTED');
+        } else if (val && (/^[a-z][a-z0-9+.-]*:\/\//i.test(val) || /%(?:25)*3[dD]|=/.test(val))) {
+          const nextVal = /^[a-z][a-z0-9+.-]*:\/\//i.test(val)
+            ? redactUrlInternal(val, depth + 1)
+            : redactEmbeddedCredentials(redactUrlParams(redactPercentEncodedParams(val)));
+          parsed.searchParams.set(key, nextVal);
         }
       }
       if (parsed.hash) {
-        parsed.hash = redactUrlParams(parsed.hash);
+        parsed.hash = redactEmbeddedCredentials(redactUrlParams(redactPercentEncodedParams(parsed.hash)));
       }
       return parsed.href;
     } catch {
-      return redactUrlParams(rawUrl).replace(URL_EMBEDDED_CREDS_RE, '$1REDACTED:REDACTED@');
+      return redactEmbeddedCredentials(redactUrlParams(redactPercentEncodedParams(rawUrl)));
     }
+  }
+
+  function redactUrl(rawUrl) {
+    return redactUrlInternal(rawUrl, 0);
   }
 
   function maskSecretMap(mapObj) {
@@ -267,17 +431,24 @@
   }
 
   function redactErrorMessage(message) {
-    const step1 = String(message || '')
+    let text = String(message || '')
       .replace(/(Bearer\s+)[A-Za-z0-9._~+/=-]+/gi, '$1REDACTED')
       .replace(/(Basic\s+)[A-Za-z0-9+/=]+/gi, '$1REDACTED');
-    const step2 = redactUrlParams(step1)
-      .replace(QUOTED_JSON_KV_RE, (full, prefix, key, _val, suffix) =>
-        SENSITIVE_BODY_KEY_RE.test(key) ? `${prefix}REDACTED${suffix}` : full
+    text = redactQuotedKeyValues(text);
+    text = text
+      .replace(COOKIE_HEADER_RE, '$1REDACTED')
+      .replace(AUTH_HEADER_RE, (_full, headerPrefix, scheme) =>
+        scheme ? `${headerPrefix}${scheme} REDACTED` : `${headerPrefix}REDACTED`
       )
-      .replace(BARE_KV_RE, (full, prefix, key) =>
-        SENSITIVE_BODY_KEY_RE.test(key) ? `${prefix}REDACTED` : full
-      );
-    return step2.replace(URL_EMBEDDED_CREDS_RE, '$1REDACTED:REDACTED@');
+      .replace(APIKEY_HEADER_RE, '$1REDACTED');
+    text = redactPercentEncodedParams(text);
+    text = redactUrlParams(text);
+    text = text.replace(BARE_KV_RE, (full, prefix, key, val) =>
+      isSensitiveKeyValue(key, val, { isUrlParam: false }) ? `${prefix}REDACTED` : full
+    );
+    text = redactEmbeddedCredentials(text);
+    text = text.replace(RAW_JWT_RE, 'REDACTED');
+    return text;
   }
 
   // --- module: core/collision-detector.mjs ---
@@ -347,10 +518,10 @@
   const HEADER_NAME_RE = /^[!#$%&'*+\-.^_`|~0-9A-Za-z]+$/;
   const ENV_KEY_RE = /^[A-Za-z_][A-Za-z0-9_]{0,127}$/;
   const SENSITIVE_HEADER_RE = /^(authorization|proxy-authorization|x-api-key|api-key|x-auth-token|cookie)$/i;
-  const RAW_URL_FORBIDDEN_CHAR_RE = /[\x00-\x20\x7f-\x9f\s\ufeff]/;
-  const HEADER_VALUE_CONTROL_RE = /[\x00-\x1f\x7f-\x9f]/;
-  const COMMAND_CONTROL_RE = /[\x00-\x1f\x7f-\x9f\u2028\u2029]/;
-  const ARG_CONTROL_RE = /[\r\n\0\u2028\u2029]/;
+  const RAW_URL_FORBIDDEN_CHAR_RE = /[\x00-\x20\x7f-\x9f\s\u00ad\u061c\u180e\u200b-\u200f\u2028-\u202f\u2060-\u206f\ufeff]/;
+  const HEADER_VALUE_CONTROL_RE = /[\x00-\x1f\x7f-\x9f\u00ad\u061c\u180e\u200b-\u200f\u2028-\u202f\u2060-\u206f\ufeff]/;
+  const COMMAND_CONTROL_RE = /[\x00-\x1f\x7f-\x9f\u061c\u180e\u200b-\u200f\u2028-\u202f\u2060-\u206f\ufeff]/;
+  const ARG_CONTROL_RE = /[\r\n\0\u061c\u200e\u200f\u2028-\u202e\u2066-\u2069]/;
 
   function isLoopbackHostname(hostname) {
     const clean = String(hostname || '').trim().toLowerCase().replace(/^\[|\]$/g, '');
@@ -1079,6 +1250,13 @@
    */
 
 
+  const SAFE_ERROR_CODE_RE = /^[A-Z][A-Z0-9_]{1,63}$/;
+
+  function sanitizeErrorCode(rawCode, fallbackCode) {
+    const clean = typeof rawCode === 'string' ? rawCode.trim() : '';
+    return SAFE_ERROR_CODE_RE.test(clean) ? clean : fallbackCode;
+  }
+
   function restoreMaskedUrlQuery(existingUrl, incomingUrl) {
     if (typeof existingUrl !== 'string' || typeof incomingUrl !== 'string') return incomingUrl;
     try {
@@ -1395,7 +1573,7 @@
       if (!writeRes.ok) {
         return {
           ok: false,
-          code: writeRes.code || ERROR_CODES.IO_ERROR,
+          code: sanitizeErrorCode(writeRes.code, ERROR_CODES.IO_ERROR),
           errors: [redactErrorMessage(writeRes.error || 'Failed to write mcp_config.json')],
           actualSha256: writeRes.actualSha256 ?? null,
         };
@@ -1432,7 +1610,7 @@
       if (!writeRes.ok) {
         return {
           ok: false,
-          code: writeRes.code || ERROR_CODES.IO_ERROR,
+          code: sanitizeErrorCode(writeRes.code, ERROR_CODES.IO_ERROR),
           errors: [redactErrorMessage(writeRes.error || 'Failed to toggle server')],
           actualSha256: writeRes.actualSha256 ?? null,
         };
@@ -1465,7 +1643,7 @@
       if (!writeRes.ok) {
         return {
           ok: false,
-          code: writeRes.code || ERROR_CODES.IO_ERROR,
+          code: sanitizeErrorCode(writeRes.code, ERROR_CODES.IO_ERROR),
           errors: [redactErrorMessage(writeRes.error || 'Failed to delete server')],
           actualSha256: writeRes.actualSha256 ?? null,
         };
@@ -1595,7 +1773,7 @@
       if (!writeRes.ok) {
         return {
           ok: false,
-          code: writeRes.code || ERROR_CODES.IO_ERROR,
+          code: sanitizeErrorCode(writeRes.code, ERROR_CODES.IO_ERROR),
           errors: [redactErrorMessage(writeRes.error || 'Failed to save raw JSON')],
           actualSha256: writeRes.actualSha256 ?? null,
         };
@@ -1612,7 +1790,12 @@
       }
       const res = await this.configStore.restoreLastBackup({ expectedSha256 });
       if (!res.ok) {
-        return { ok: false, code: res.code || ERROR_CODES.IO_ERROR, errors: [res.error || 'No backup available to restore.'], actualSha256: res.actualSha256 ?? null };
+        return {
+          ok: false,
+          code: sanitizeErrorCode(res.code, ERROR_CODES.IO_ERROR),
+          errors: [redactErrorMessage(res.error || 'No backup available to restore.')],
+          actualSha256: res.actualSha256 ?? null,
+        };
       }
       return { ok: true, sha256: res.sha256, ...extractHostRefreshMeta(res) };
     }
@@ -1656,17 +1839,18 @@
           supported: res?.supported !== false,
           hostRefreshed: false,
           hostRefreshReason: reason || 'ERR_HOST_REFRESH_REQUEST_FAILED',
-          code: res?.code || reason || ERROR_CODES.IO_ERROR,
+          code: sanitizeErrorCode(res?.code || reason, ERROR_CODES.IO_ERROR),
           errors: [errMsg],
         };
       } catch (err) {
         const errMsg = redactErrorMessage(err?.message || 'Host MCP server refresh failed.');
+        const safeErrCode = sanitizeErrorCode(err?.code, ERROR_CODES.IO_ERROR);
         return {
           ok: false,
           supported: true,
           hostRefreshed: false,
-          hostRefreshReason: err?.code || 'ERR_HOST_REFRESH_REQUEST_FAILED',
-          code: err?.code || ERROR_CODES.IO_ERROR,
+          hostRefreshReason: sanitizeErrorCode(err?.code, 'ERR_HOST_REFRESH_REQUEST_FAILED'),
+          code: safeErrCode,
           errors: [errMsg],
         };
       }
@@ -1692,8 +1876,9 @@
       try {
         const res = await this.oauthPort[methodName](payload);
         if (!res?.ok) {
-          const code = String(res?.code || res?.reason || fallbackCode).trim();
-          const errMsg = redactErrorMessage(res?.error || code || fallbackMessage);
+          const rawCode = String(res?.code || res?.reason || '').trim();
+          const code = sanitizeErrorCode(rawCode, fallbackCode);
+          const errMsg = redactErrorMessage(res?.error || res?.reason || rawCode || fallbackMessage);
           return { ok: false, supported: true, code, errors: [errMsg] };
         }
         return {
@@ -1703,7 +1888,7 @@
           ...mapSuccess(res),
         };
       } catch (err) {
-        const code = String(err?.code || fallbackCode).trim();
+        const code = sanitizeErrorCode(err?.code, fallbackCode);
         const errMsg = redactErrorMessage(err?.message || fallbackMessage);
         return { ok: false, supported: true, code, errors: [errMsg] };
       }
@@ -1857,9 +2042,11 @@
     return true;
   }
 
-  function mapHostBridgeReasonToErrorCode(reason) {
+  const SAFE_HOST_ERROR_CODE_RE = /^[A-Z][A-Z0-9_]{1,63}$/;
+
+  function mapHostBridgeReasonToErrorCode(reason, fallbackCode = ERROR_CODES.IO_ERROR) {
     const code = String(reason || '').trim();
-    if (!code) return ERROR_CODES.IO_ERROR;
+    if (!code) return fallbackCode;
     if (isRemoteBridgeDisconnectedReason(code)) {
       return REMOTE_HOST_NOT_CONNECTED_CODE;
     }
@@ -1889,7 +2076,7 @@
     ) {
       return ERROR_CODES.WRITE_JAIL_VIOLATION;
     }
-    return code;
+    return SAFE_HOST_ERROR_CODE_RE.test(code) ? code : fallbackCode;
   }
 
   function resolveHostConfigBridge(ctx) {
@@ -2091,13 +2278,14 @@
         const rawReason = String(res.hostRefreshReason || res.reason || '').trim() || null;
         const refreshed = Boolean(res.ok && res.hostRefreshed === true);
         if (!refreshed) {
+          const redactedReason = rawReason ? redactErrorMessage(rawReason) : 'ERR_HOST_REFRESH_REQUEST_FAILED';
           return {
             ok: false,
             supported: rawReason !== 'ERR_HOST_REFRESH_UNSUPPORTED',
             hostRefreshed: false,
-            hostRefreshReason: rawReason || 'ERR_HOST_REFRESH_REQUEST_FAILED',
-            code: mapHostBridgeReasonToErrorCode(rawReason || 'ERR_HOST_REFRESH_REQUEST_FAILED'),
-            error: rawReason || 'Host MCP server refresh failed.',
+            hostRefreshReason: redactedReason,
+            code: mapHostBridgeReasonToErrorCode(rawReason || 'ERR_HOST_REFRESH_REQUEST_FAILED', 'ERR_HOST_REFRESH_REQUEST_FAILED'),
+            error: rawReason ? redactErrorMessage(rawReason) : 'Host MCP server refresh failed.',
           };
         }
         return {
@@ -2112,9 +2300,9 @@
           ok: false,
           supported: true,
           hostRefreshed: false,
-          hostRefreshReason: rawReason,
-          code: mapHostBridgeReasonToErrorCode(rawReason),
-          error: rawReason,
+          hostRefreshReason: redactErrorMessage(rawReason),
+          code: mapHostBridgeReasonToErrorCode(rawReason, 'ERR_HOST_REFRESH_REQUEST_FAILED'),
+          error: redactErrorMessage(rawReason),
         };
       }
     }
@@ -2160,7 +2348,7 @@
             toolNames: [],
             hasAuthToken: Boolean(entry.hasAuthToken),
             needsAuth: Boolean(entry.needsAuth),
-            error: typeof entry.error === 'string' && entry.error.trim() ? entry.error.trim() : null,
+            error: typeof entry.error === 'string' && entry.error.trim() ? redactErrorMessage(entry.error.trim()) : null,
           };
         }
         return {
@@ -2195,12 +2383,20 @@
         }
         if (!res.ok) {
           const rawReason = String(res.reason || res.error || fallbackReason).trim();
-          return { ok: false, code: mapHostBridgeReasonToErrorCode(rawReason), error: rawReason };
+          return {
+            ok: false,
+            code: mapHostBridgeReasonToErrorCode(rawReason, fallbackReason),
+            error: redactErrorMessage(rawReason),
+          };
         }
         return { ok: true, res };
       } catch (err) {
         const rawReason = String(err?.code || err?.message || fallbackReason).trim();
-        return { ok: false, code: mapHostBridgeReasonToErrorCode(rawReason), error: rawReason };
+        return {
+          ok: false,
+          code: mapHostBridgeReasonToErrorCode(rawReason, fallbackReason),
+          error: redactErrorMessage(rawReason),
+        };
       }
     }
 
@@ -3395,7 +3591,7 @@
     }
 
     function formatOAuthFailureReason(res) {
-      return (res?.errors || []).join(' ').trim() || res?.code || '';
+      return redactErrorMessage((res?.errors || []).join(' ').trim() || res?.code || '');
     }
 
     async function runOAuthRequest(serverName, failureKey, { toastOnFailure = false } = {}, task) {
