@@ -46,7 +46,15 @@
 
 /**
  * @typedef {Object} RuntimeInspectorPort
- * @property {(workspaceUris?: string[]) => Promise<{ available: boolean, servers: Record<string, { status: string, toolCount: number, toolNames: string[], error: string|null, hasAuthToken: boolean }>, plugins: Array<{ name: string, dir: string, disabled: boolean, isGlobal: boolean, mcpServerNames: string[] }> }>} inspectRuntime
+ * @property {(workspaceUris?: string[]) => Promise<{ available: boolean, isLoading?: boolean, servers: Record<string, { status: string, toolCount: number, toolNames?: string[], error: string|null, hasAuthToken: boolean, needsAuth?: boolean }>, plugins: Array<{ name: string, dir: string, disabled: boolean, isGlobal: boolean, mcpServerNames: string[] }> }>} inspectRuntime
+ */
+
+/**
+ * @typedef {Object} McpOAuthPort
+ * @property {() => boolean} [supportsOAuth]
+ * @property {(req: { serverName: string, openBrowser?: boolean, mode?: string }) => Promise<{ ok: boolean, serverName?: string, mode?: string|null, authUrl?: string|null, opened?: boolean, code?: string, error?: string }>} startOAuthSignIn
+ * @property {(req: { serverName: string, authorizationCode: string }) => Promise<{ ok: boolean, serverName?: string, hostRefreshed?: boolean, hostRefreshReason?: string|null, code?: string, error?: string }>} completeOAuthSignIn
+ * @property {(req: { serverName: string, account?: string }) => Promise<{ ok: boolean, serverName?: string, hostRefreshed?: boolean, hostRefreshReason?: string|null, code?: string, error?: string }>} disconnectOAuth
  */
 
 export const DEFAULT_GENERIC_DIALECT = Object.freeze({

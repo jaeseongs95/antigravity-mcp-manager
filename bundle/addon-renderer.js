@@ -145,7 +145,15 @@
 
   /**
    * @typedef {Object} RuntimeInspectorPort
-   * @property {(workspaceUris?: string[]) => Promise<{ available: boolean, servers: Record<string, { status: string, toolCount: number, toolNames: string[], error: string|null, hasAuthToken: boolean }>, plugins: Array<{ name: string, dir: string, disabled: boolean, isGlobal: boolean, mcpServerNames: string[] }> }>} inspectRuntime
+   * @property {(workspaceUris?: string[]) => Promise<{ available: boolean, isLoading?: boolean, servers: Record<string, { status: string, toolCount: number, toolNames?: string[], error: string|null, hasAuthToken: boolean, needsAuth?: boolean }>, plugins: Array<{ name: string, dir: string, disabled: boolean, isGlobal: boolean, mcpServerNames: string[] }> }>} inspectRuntime
+   */
+
+  /**
+   * @typedef {Object} McpOAuthPort
+   * @property {() => boolean} [supportsOAuth]
+   * @property {(req: { serverName: string, openBrowser?: boolean, mode?: string }) => Promise<{ ok: boolean, serverName?: string, mode?: string|null, authUrl?: string|null, opened?: boolean, code?: string, error?: string }>} startOAuthSignIn
+   * @property {(req: { serverName: string, authorizationCode: string }) => Promise<{ ok: boolean, serverName?: string, hostRefreshed?: boolean, hostRefreshReason?: string|null, code?: string, error?: string }>} completeOAuthSignIn
+   * @property {(req: { serverName: string, account?: string }) => Promise<{ ok: boolean, serverName?: string, hostRefreshed?: boolean, hostRefreshReason?: string|null, code?: string, error?: string }>} disconnectOAuth
    */
 
   const DEFAULT_GENERIC_DIALECT = Object.freeze({
@@ -1042,12 +1050,26 @@
     };
   }
 
+  function normalizeRuntimeServer(rt) {
+    if (!rt || typeof rt !== 'object') return null;
+    const rawErr = typeof rt.error === 'string' && rt.error.trim() ? redactErrorMessage(rt.error.trim()) : null;
+    return {
+      ...rt,
+      status: String(rt.status || 'UNKNOWN'),
+      toolCount: Number.isFinite(Number(rt.toolCount)) ? Math.max(0, Number(rt.toolCount)) : 0,
+      hasAuthToken: Boolean(rt.hasAuthToken),
+      needsAuth: Boolean(rt.needsAuth),
+      error: rawErr,
+    };
+  }
+
   class McpManagerService {
-    constructor({ configStore, dialect = DEFAULT_GENERIC_DIALECT, runtimeInspector = null }) {
+    constructor({ configStore, dialect = DEFAULT_GENERIC_DIALECT, runtimeInspector = null, oauthPort = null }) {
       assertConfigStorePort(configStore);
       this.configStore = configStore;
       this.dialect = { ...DEFAULT_GENERIC_DIALECT, ...dialect };
       this.runtimeInspector = runtimeInspector;
+      this.oauthPort = oauthPort;
     }
 
     async getSnapshot({ workspaceUris = [], includeRawText = false } = {}) {
@@ -1112,7 +1134,7 @@
           null;
         for (const [sName, sSpec] of Object.entries(pParsed.servers)) {
           const val = validateServerSpec(sSpec);
-          const rt = runtime.servers && Object.hasOwn(runtime.servers, sName) ? runtime.servers[sName] : null;
+          const rt = runtime.servers && Object.hasOwn(runtime.servers, sName) ? normalizeRuntimeServer(runtime.servers[sName]) : null;
           pluginServers.push({
             name: sName,
             pluginId,
@@ -1155,7 +1177,7 @@
       if (parsedGlobal.ok) {
         for (const [sName, sSpec] of Object.entries(parsedGlobal.servers)) {
           const val = validateServerSpec(sSpec);
-          const rt = runtime.servers && Object.hasOwn(runtime.servers, sName) ? runtime.servers[sName] : null;
+          const rt = runtime.servers && Object.hasOwn(runtime.servers, sName) ? normalizeRuntimeServer(runtime.servers[sName]) : null;
           globalServers.push({
             name: sName,
             transport: val.transport,
@@ -1195,9 +1217,11 @@
         },
         collisions,
         runtimeAvailable: Boolean(runtime.available),
+        runtimeLoading: Boolean(runtime.isLoading),
         runtimePlugins: Array.isArray(runtime.plugins) ? runtime.plugins : [],
         capabilities: {
           supportsNativeDisabled: Boolean(this.dialect.supportsNativeDisabled),
+          supportsOAuth: this.supportsOAuth(),
         },
       };
     }
@@ -1529,6 +1553,101 @@
         };
       }
     }
+
+    supportsOAuth() {
+      if (!this.oauthPort || typeof this.oauthPort.startOAuthSignIn !== 'function') return false;
+      if (typeof this.oauthPort.supportsOAuth === 'function') {
+        return Boolean(this.oauthPort.supportsOAuth());
+      }
+      return true;
+    }
+
+    async _runOAuthPortAction(methodName, serverName, payload, fallbackCode, fallbackMessage, mapSuccess) {
+      if (!this.supportsOAuth() || typeof this.oauthPort[methodName] !== 'function') {
+        return {
+          ok: false,
+          supported: false,
+          code: 'ERR_OAUTH_UNSUPPORTED',
+          errors: ['MCP OAuth is not supported by this host version.'],
+        };
+      }
+      try {
+        const res = await this.oauthPort[methodName](payload);
+        if (!res?.ok) {
+          const code = String(res?.code || res?.reason || fallbackCode).trim();
+          const errMsg = redactErrorMessage(res?.error || code || fallbackMessage);
+          return { ok: false, supported: true, code, errors: [errMsg] };
+        }
+        return {
+          ok: true,
+          supported: true,
+          serverName: res.serverName || serverName,
+          ...mapSuccess(res),
+        };
+      } catch (err) {
+        const code = String(err?.code || fallbackCode).trim();
+        const errMsg = redactErrorMessage(err?.message || fallbackMessage);
+        return { ok: false, supported: true, code, errors: [errMsg] };
+      }
+    }
+
+    async startServerOAuth({ serverName, openBrowser, mode } = {}) {
+      const nameCheck = validateServerName(serverName);
+      if (!nameCheck.ok) {
+        return { ok: false, supported: this.supportsOAuth(), code: ERROR_CODES.VALIDATION_ERROR, errors: nameCheck.errors };
+      }
+      return this._runOAuthPortAction(
+        'startOAuthSignIn',
+        serverName,
+        { serverName, openBrowser, mode },
+        'ERR_OAUTH_START_FAILED',
+        'Failed to start MCP OAuth sign-in.',
+        (res) => ({
+          mode: typeof res.mode === 'string' && res.mode.trim() ? res.mode.trim() : null,
+          authUrl: typeof res.authUrl === 'string' && res.authUrl.trim() ? res.authUrl.trim() : null,
+          opened: Boolean(res.opened),
+        })
+      );
+    }
+
+    async completeServerOAuth({ serverName, authorizationCode } = {}) {
+      const nameCheck = validateServerName(serverName);
+      if (!nameCheck.ok) {
+        return { ok: false, supported: this.supportsOAuth(), code: ERROR_CODES.VALIDATION_ERROR, errors: nameCheck.errors };
+      }
+      const cleanCode = typeof authorizationCode === 'string' ? authorizationCode.trim() : '';
+      if (!cleanCode) {
+        return {
+          ok: false,
+          supported: this.supportsOAuth(),
+          code: ERROR_CODES.VALIDATION_ERROR,
+          errors: ['Authorization code is required.'],
+        };
+      }
+      return this._runOAuthPortAction(
+        'completeOAuthSignIn',
+        serverName,
+        { serverName, authorizationCode: cleanCode },
+        'ERR_OAUTH_COMPLETE_FAILED',
+        'Failed to complete MCP OAuth sign-in.',
+        (res) => extractHostRefreshMeta(res)
+      );
+    }
+
+    async disconnectServerOAuth({ serverName, account } = {}) {
+      const nameCheck = validateServerName(serverName);
+      if (!nameCheck.ok) {
+        return { ok: false, supported: this.supportsOAuth(), code: ERROR_CODES.VALIDATION_ERROR, errors: nameCheck.errors };
+      }
+      return this._runOAuthPortAction(
+        'disconnectOAuth',
+        serverName,
+        { serverName, account },
+        'ERR_OAUTH_DISCONNECT_FAILED',
+        'Failed to disconnect MCP OAuth session.',
+        (res) => extractHostRefreshMeta(res)
+      );
+    }
   }
 
   // --- module: host-config-store.mjs ---
@@ -1550,6 +1669,25 @@
     PLUGIN_MCP: 'antigravity:plugin-mcp-configs',
     LEGACY_MCP: 'antigravity:mcp-config-legacy',
   });
+
+  const HOST_MCP_ACTIONS = Object.freeze({
+    GET_STATES: 'get-states',
+    START_OAUTH: 'start-oauth',
+    COMPLETE_OAUTH: 'complete-oauth',
+    DISCONNECT_OAUTH: 'disconnect-oauth',
+  });
+
+  function isSafeOAuthUrl(rawUrl) {
+    if (typeof rawUrl !== 'string' || !rawUrl.trim()) return false;
+    try {
+      const parsed = new URL(rawUrl.trim());
+      if (parsed.username || parsed.password) return false;
+      if (parsed.protocol === 'https:') return true;
+      return parsed.protocol === 'http:' && isLoopbackHostname(parsed.hostname);
+    } catch {
+      return false;
+    }
+  }
 
   const REMOTE_HOST_NOT_CONNECTED_CODE = 'ERR_REMOTE_HOST_NOT_CONNECTED';
 
@@ -1868,6 +2006,138 @@
     });
   }
 
+  function normalizeHostRefreshFields(res) {
+    if (typeof res?.hostRefreshed !== 'boolean') return {};
+    const hostRefreshReason =
+      typeof res.hostRefreshReason === 'string' && res.hostRefreshReason.trim()
+        ? res.hostRefreshReason.trim()
+        : null;
+    return { hostRefreshed: res.hostRefreshed, hostRefreshReason };
+  }
+
+  function createHostBridgeRuntimeInspector(ctx) {
+    const bridge = resolveHostConfigBridge(ctx);
+    if (!bridge || typeof bridge.invokeAction !== 'function') {
+      return null;
+    }
+
+    async function inspectRuntime() {
+      try {
+        const res = await bridge.invokeAction(HOST_CONFIG_SCOPES.GLOBAL_MCP, HOST_MCP_ACTIONS.GET_STATES, {});
+        if (!res || typeof res !== 'object' || res.ok !== true) {
+          return { available: false, isLoading: false, servers: {}, plugins: [] };
+        }
+        const rawServers = res.servers && typeof res.servers === 'object' ? res.servers : {};
+        const servers = Object.create(null);
+        for (const [name, entry] of Object.entries(rawServers)) {
+          if (!name || !entry || typeof entry !== 'object') continue;
+          servers[name] = {
+            status: String(entry.status || 'UNKNOWN'),
+            toolCount: Number.isFinite(Number(entry.toolCount)) ? Math.max(0, Number(entry.toolCount)) : 0,
+            toolNames: [],
+            hasAuthToken: Boolean(entry.hasAuthToken),
+            needsAuth: Boolean(entry.needsAuth),
+            error: typeof entry.error === 'string' && entry.error.trim() ? entry.error.trim() : null,
+          };
+        }
+        return {
+          available: true,
+          isLoading: Boolean(res.isLoading),
+          servers,
+          plugins: [],
+        };
+      } catch {
+        return { available: false, isLoading: false, servers: {}, plugins: [] };
+      }
+    }
+
+    return Object.freeze({ inspectRuntime });
+  }
+
+  function createHostBridgeOAuthPort(ctx) {
+    const bridge = resolveHostConfigBridge(ctx);
+    if (!bridge || typeof bridge.invokeAction !== 'function') {
+      return null;
+    }
+
+    function supportsOAuth() {
+      return true;
+    }
+
+    async function invokeOAuthAction(actionId, payload, fallbackReason) {
+      try {
+        const res = await bridge.invokeAction(HOST_CONFIG_SCOPES.GLOBAL_MCP, actionId, payload);
+        if (!res || typeof res !== 'object') {
+          return { ok: false, code: ERROR_CODES.IO_ERROR, error: 'Host Config Bridge returned an invalid OAuth response.' };
+        }
+        if (!res.ok) {
+          const rawReason = String(res.reason || res.error || fallbackReason).trim();
+          return { ok: false, code: mapHostBridgeReasonToErrorCode(rawReason), error: rawReason };
+        }
+        return { ok: true, res };
+      } catch (err) {
+        const rawReason = String(err?.code || err?.message || fallbackReason).trim();
+        return { ok: false, code: mapHostBridgeReasonToErrorCode(rawReason), error: rawReason };
+      }
+    }
+
+    async function startOAuthSignIn({ serverName, openBrowser, mode } = {}) {
+      const payload = { serverName: String(serverName || '') };
+      if (typeof openBrowser === 'boolean') payload.openBrowser = openBrowser;
+      if (typeof mode === 'string' && mode.trim()) payload.mode = mode.trim();
+
+      const outcome = await invokeOAuthAction(HOST_MCP_ACTIONS.START_OAUTH, payload, 'ERR_OAUTH_START_FAILED');
+      if (!outcome.ok) return outcome;
+      const { res } = outcome;
+      const rawUrl = typeof res.authUrl === 'string' ? res.authUrl.trim() : '';
+      if (rawUrl && !isSafeOAuthUrl(rawUrl)) {
+        return { ok: false, code: 'ERR_OAUTH_INVALID_URL', error: 'ERR_OAUTH_INVALID_URL' };
+      }
+      return {
+        ok: true,
+        serverName: typeof res.serverName === 'string' && res.serverName.trim() ? res.serverName.trim() : payload.serverName,
+        mode: typeof res.mode === 'string' && res.mode.trim() ? res.mode.trim() : null,
+        authUrl: rawUrl || null,
+        opened: Boolean(res.opened),
+      };
+    }
+
+    async function completeOAuthSignIn({ serverName, authorizationCode } = {}) {
+      const payload = {
+        serverName: String(serverName || ''),
+        authorizationCode: String(authorizationCode || ''),
+      };
+      const outcome = await invokeOAuthAction(HOST_MCP_ACTIONS.COMPLETE_OAUTH, payload, 'ERR_OAUTH_COMPLETE_FAILED');
+      if (!outcome.ok) return outcome;
+      const { res } = outcome;
+      return {
+        ok: true,
+        serverName: typeof res.serverName === 'string' && res.serverName.trim() ? res.serverName.trim() : payload.serverName,
+        ...normalizeHostRefreshFields(res),
+      };
+    }
+
+    async function disconnectOAuth({ serverName, account } = {}) {
+      const payload = { serverName: String(serverName || '') };
+      if (typeof account === 'string' && account.trim()) payload.account = account.trim();
+      const outcome = await invokeOAuthAction(HOST_MCP_ACTIONS.DISCONNECT_OAUTH, payload, 'ERR_OAUTH_DISCONNECT_FAILED');
+      if (!outcome.ok) return outcome;
+      const { res } = outcome;
+      return {
+        ok: true,
+        serverName: typeof res.serverName === 'string' && res.serverName.trim() ? res.serverName.trim() : payload.serverName,
+        ...normalizeHostRefreshFields(res),
+      };
+    }
+
+    return Object.freeze({
+      supportsOAuth,
+      startOAuthSignIn,
+      completeOAuthSignIn,
+      disconnectOAuth,
+    });
+  }
+
   // --- module: storage-draft-config-store.mjs ---
   /**
    * AddonContextV3 Storage-Backed Draft Config Store (`src/adapters/antigravity/renderer/storage-draft-config-store.mjs`).
@@ -2065,7 +2335,7 @@
     const v3 = assertAddonContextV3(ctx);
     const pluginId = String(v3.meta.pluginId || 'antigravity-mcp-manager');
     const displayName = String(v3.meta.displayName || 'Antigravity MCP Manager');
-    const version = String(v3.meta.version || '4.3.4');
+    const version = String(v3.meta.version || '4.4.0');
     const trustLevel = String(v3.meta.trustLevel || 'restricted');
     const surface = v3.env.surface === 'remote-web' ? 'remote-web' : 'desktop';
 
@@ -2149,7 +2419,9 @@
     function createConfigService() {
       if (hasConfigBridge()) {
         const configStore = createHostBridgeConfigStore(v3);
-        return new McpManagerService({ configStore });
+        const runtimeInspector = createHostBridgeRuntimeInspector(v3);
+        const oauthPort = createHostBridgeOAuthPort(v3);
+        return new McpManagerService({ configStore, runtimeInspector, oauthPort });
       }
       const configStore = createStorageDraftConfigStore(v3.storage, { key: STORAGE_DRAFT_KEY });
       return new McpManagerService({ configStore });
@@ -2365,7 +2637,38 @@
       noGlobalServers: 'No global MCP servers configured yet.',
       statusDisabled: 'Disabled',
       statusReady: 'Ready',
+      statusPending: 'Connecting…',
+      statusError: 'Error',
+      statusDisabledByAdmin: 'Disabled by Admin',
       statusConfigured: 'Configured',
+      authAuthenticated: 'Authenticated',
+      authRequired: 'Auth Required',
+      authenticate: 'Authenticate',
+      authenticating: 'Authenticating…',
+      signOut: 'Sign Out',
+      oauthFlowTitle: (name) => `OAuth Sign-In: ${name || ''}`,
+      oauthOpenPage: 'Open Sign-In Page',
+      oauthPasteHint: 'Open the sign-in page, copy the authorization code, and paste it below to complete authentication.',
+      oauthRemoteOpenHint: 'Open the sign-in page in a new tab to complete login, then click Check Status.',
+      oauthCodeLabel: 'Authorization Code',
+      oauthCodePlaceholder: 'Paste authorization code',
+      oauthCompleteBtn: 'Complete Sign-In',
+      oauthCheckStatusBtn: 'Check Status',
+      oauthBrowserOpenedNotice: (name) =>
+        `Opened browser for "${name}" OAuth sign-in. Complete login in your browser; status updates automatically.`,
+      oauthCompletedNotice: (name) => `Authenticated "${name}" successfully.`,
+      oauthPollTimeoutNotice: (name) =>
+        `Still waiting for "${name}" OAuth sign-in. After completing login in your browser, click Reload Config.`,
+      oauthStartFailed: (name, reason) =>
+        `Failed to start OAuth sign-in for "${name}"${reason ? ` (${reason})` : ''}.`,
+      oauthCompleteFailed: (name, reason) =>
+        `Failed to complete OAuth sign-in for "${name}"${reason ? ` (${reason})` : ''}.`,
+      oauthCodeRequired: 'Please enter the authorization code.',
+      oauthDisconnectConfirmTitle: (name) => `Sign Out: ${name || ''}`,
+      oauthDisconnectConfirmMessage: (name) => `Disconnect the saved OAuth session for "${name}"?`,
+      oauthDisconnectedNotice: (name) => `Signed out of "${name}".`,
+      oauthDisconnectFailed: (name, reason) =>
+        `Failed to sign out of "${name}"${reason ? ` (${reason})` : ''}.`,
       toolsSuffix: (count) => ` · ${count} tools`,
       transportUnknown: 'unknown',
       enable: 'Enable',
@@ -2467,7 +2770,38 @@
       noGlobalServers: '등록된 전역 MCP 서버가 없습니다.',
       statusDisabled: '비활성화됨',
       statusReady: '준비됨',
+      statusPending: '연결 중',
+      statusError: '오류',
+      statusDisabledByAdmin: '관리자 비활성화',
       statusConfigured: '설정됨',
+      authAuthenticated: '인증됨',
+      authRequired: '인증 필요',
+      authenticate: '인증하기',
+      authenticating: '인증 중…',
+      signOut: '로그아웃',
+      oauthFlowTitle: (name) => `OAuth 인증: ${name || ''}`,
+      oauthOpenPage: '인증 페이지 열기',
+      oauthPasteHint: '인증 페이지를 열어 로그인한 뒤 발급된 인증 코드를 아래에 붙여넣고 인증을 완료하세요.',
+      oauthRemoteOpenHint: '새 탭에서 인증 페이지를 열어 로그인을 완료한 뒤 상태 확인을 누르세요.',
+      oauthCodeLabel: '인증 코드',
+      oauthCodePlaceholder: '인증 코드를 붙여넣으세요',
+      oauthCompleteBtn: '인증 완료',
+      oauthCheckStatusBtn: '상태 확인',
+      oauthBrowserOpenedNotice: (name) =>
+        `"${name}" MCP 인증 페이지를 브라우저에서 열었습니다. 브라우저에서 로그인을 완료하면 상태가 자동으로 갱신됩니다.`,
+      oauthCompletedNotice: (name) => `"${name}" MCP 인증이 완료되었습니다.`,
+      oauthPollTimeoutNotice: (name) =>
+        `"${name}" 인증 완료를 기다리고 있습니다. 브라우저에서 로그인을 마친 뒤 설정 다시 읽기를 눌러주세요.`,
+      oauthStartFailed: (name, reason) =>
+        `"${name}" OAuth 인증을 시작하지 못했습니다${reason ? ` (${reason})` : ''}.`,
+      oauthCompleteFailed: (name, reason) =>
+        `"${name}" OAuth 인증 완료 처리에 실패했습니다${reason ? ` (${reason})` : ''}.`,
+      oauthCodeRequired: '인증 코드를 입력해 주세요.',
+      oauthDisconnectConfirmTitle: (name) => `로그아웃: ${name || ''}`,
+      oauthDisconnectConfirmMessage: (name) => `"${name}" MCP 서버의 저장된 OAuth 인증을 해제할까요?`,
+      oauthDisconnectedNotice: (name) => `"${name}" MCP 인증을 해제했습니다.`,
+      oauthDisconnectFailed: (name, reason) =>
+        `"${name}" 로그아웃에 실패했습니다${reason ? ` (${reason})` : ''}.`,
       toolsSuffix: (count) => ` · 도구 ${count}개`,
       transportUnknown: '알 수 없음',
       enable: '활성화',
@@ -2481,6 +2815,75 @@
     }),
   });
 
+  function resolveRuntimeStatusPresentation(server, t) {
+    if (server?.disabled) {
+      return {
+        statusText: t('statusDisabled'),
+        statusClass: 'mcp-badge-muted',
+        authBadgeText: null,
+        authBadgeClass: '',
+        needsAuth: false,
+        isAuthenticated: false,
+        errorText: null,
+      };
+    }
+    const rt = server?.runtime;
+    if (!rt || typeof rt !== 'object') {
+      return {
+        statusText: t('statusConfigured'),
+        statusClass: 'mcp-badge-muted',
+        authBadgeText: null,
+        authBadgeClass: '',
+        needsAuth: false,
+        isAuthenticated: false,
+        errorText: null,
+      };
+    }
+    const isAuthenticated = Boolean(rt.hasAuthToken);
+    const needsAuth = !isAuthenticated && Boolean(rt.needsAuth);
+    const errorText = typeof rt.error === 'string' && rt.error.trim() ? rt.error.trim() : null;
+
+    let statusText = null;
+    let statusClass = 'mcp-badge-muted';
+    if (rt.status === 'MCP_SERVER_STATUS_READY') {
+      statusText = `${t('statusReady')}${rt.toolCount ? t('toolsSuffix', rt.toolCount) : ''}`;
+      statusClass = 'mcp-badge-ok';
+    } else if (rt.status === 'MCP_SERVER_STATUS_PENDING') {
+      statusText = t('statusPending');
+    } else if (rt.status === 'MCP_SERVER_STATUS_DISABLED_BY_ADMIN') {
+      statusText = t('statusDisabledByAdmin');
+      statusClass = 'mcp-badge-warn';
+    } else if (rt.status === 'MCP_SERVER_STATUS_ERROR') {
+      if (!needsAuth) {
+        statusText = t('statusError');
+        statusClass = 'mcp-badge-err';
+      }
+    } else {
+      statusText = `${rt.status || t('statusConfigured')}${rt.toolCount ? t('toolsSuffix', rt.toolCount) : ''}`;
+      statusClass = errorText ? 'mcp-badge-err' : 'mcp-badge-muted';
+    }
+
+    let authBadgeText = null;
+    let authBadgeClass = '';
+    if (needsAuth) {
+      authBadgeText = t('authRequired');
+      authBadgeClass = 'mcp-badge-warn';
+    } else if (isAuthenticated) {
+      authBadgeText = t('authAuthenticated');
+      authBadgeClass = 'mcp-badge-ok';
+    }
+
+    return {
+      statusText,
+      statusClass,
+      authBadgeText,
+      authBadgeClass,
+      needsAuth,
+      isAuthenticated,
+      errorText,
+    };
+  }
+
   function createNativeMcpPanel({
     runtime,
     service,
@@ -2492,6 +2895,8 @@
     onSnapshotChange = () => {},
     doc = document,
     win: winOverride = null,
+    oauthPollIntervalMs = 2000,
+    oauthPollMaxAttempts = 30,
   }) {
     if (!service) {
       throw new Error('ERR_MISSING_MCP_MANAGER_SERVICE');
@@ -2542,6 +2947,11 @@
     let snapshotRequestSeq = 0;
     let busy = false;
     let mutating = false;
+    let authBusyServer = null;
+    let oauthFlowState = null;
+    let oauthPollTimer = null;
+    let oauthPollServer = null;
+    let oauthPollAttempts = 0;
 
     function getLang() {
       const resolved =
@@ -2764,18 +3174,341 @@
     shell.appendChild(mainRegion);
     root.appendChild(shell);
 
+    function stopOAuthPoll() {
+      if (oauthPollTimer !== null) {
+        clearTimeout(oauthPollTimer);
+        oauthPollTimer = null;
+      }
+      oauthPollServer = null;
+      oauthPollAttempts = 0;
+    }
+
+    function scrubOAuthFlowState() {
+      if (oauthFlowState) {
+        oauthFlowState.codeDraft = '';
+        oauthFlowState = null;
+      }
+    }
+
     function scrubSensitiveState({ keepRawIfMalformed = false } = {}) {
       if (editorState) {
         editorState.envRows = [];
         editorState.headerRows = [];
         editorState = null;
       }
+      scrubOAuthFlowState();
       pendingStdioConfirm = null;
       pasteInputDraft = '';
       if (!keepRawIfMalformed || !snapshot?.globalConfig?.malformed) {
         rawDraft = '';
         rawDraftDirty = false;
       }
+    }
+
+    function canUseOAuth() {
+      return (
+        !isRemoteDraftMode() &&
+        typeof service.supportsOAuth === 'function' &&
+        service.supportsOAuth() &&
+        typeof service.startServerOAuth === 'function'
+      );
+    }
+
+    function isServerAuthResolved(snap, serverName) {
+      const entry = (snap?.globalConfig?.servers || []).find((srv) => srv.name === serverName);
+      if (!entry?.runtime) return false;
+      if (entry.runtime.hasAuthToken) return true;
+      return entry.runtime.status === 'MCP_SERVER_STATUS_READY' && !entry.runtime.needsAuth;
+    }
+
+    function startOAuthPoll(serverName) {
+      stopOAuthPoll();
+      if (disposed || oauthPollMaxAttempts <= 0) return;
+      oauthPollServer = serverName;
+      oauthPollAttempts = 0;
+
+      const scheduleNext = () => {
+        if (disposed || oauthPollServer !== serverName) return;
+        oauthPollTimer = setTimeout(async () => {
+          oauthPollTimer = null;
+          if (disposed || oauthPollServer !== serverName) return;
+          oauthPollAttempts += 1;
+          if (!mutating) {
+            await loadSnapshot(false);
+          }
+          if (disposed || oauthPollServer !== serverName) return;
+          if (isServerAuthResolved(snapshot, serverName)) {
+            stopOAuthPoll();
+            scrubOAuthFlowState();
+            const msg = t('oauthCompletedNotice', serverName);
+            setBanner('info', msg);
+            runtime.showToast?.({ message: msg, variant: 'success' });
+            renderAll();
+            return;
+          }
+          if (oauthPollAttempts >= oauthPollMaxAttempts) {
+            stopOAuthPoll();
+            setBanner('info', t('oauthPollTimeoutNotice', serverName));
+            return;
+          }
+          scheduleNext();
+        }, Math.max(10, Number(oauthPollIntervalMs) || 2000));
+      };
+
+      scheduleNext();
+    }
+
+    function markRemoteBridgeDisconnected() {
+      stopOAuthPoll();
+      scrubOAuthFlowState();
+      remoteBridgeDisconnected = true;
+      snapshot = null;
+      bannerState = null;
+      syncStaticLabels();
+      renderAll();
+    }
+
+    function formatOAuthFailureReason(res) {
+      return (res?.errors || []).join(' ').trim() || res?.code || '';
+    }
+
+    async function runOAuthRequest(serverName, failureKey, { toastOnFailure = false } = {}, task) {
+      authBusyServer = serverName;
+      renderAll();
+      try {
+        const res = await task();
+        if (disposed) return null;
+        if (isRemoteBridgeDisconnectedReason(res?.code || (res?.errors || []).join(' '))) {
+          markRemoteBridgeDisconnected();
+          return null;
+        }
+        if (!res?.ok) {
+          const msg = t(failureKey, serverName, formatOAuthFailureReason(res));
+          setBanner('error', msg);
+          if (toastOnFailure) runtime.showToast?.({ message: msg, variant: 'warning' });
+          return null;
+        }
+        return res;
+      } catch (err) {
+        if (disposed) return null;
+        if (isRemoteBridgeDisconnectedReason(err)) {
+          markRemoteBridgeDisconnected();
+          return null;
+        }
+        setBanner('error', t(failureKey, serverName, err?.code || err?.message || ''));
+        return null;
+      } finally {
+        if (!disposed) {
+          authBusyServer = null;
+          renderAll();
+        }
+      }
+    }
+
+    async function handleStartOAuth(server) {
+      if (!server?.name || disposed || authBusyServer || !canUseOAuth()) return;
+      const serverName = server.name;
+      stopOAuthPoll();
+      scrubOAuthFlowState();
+      const isRemoteSurface = typeof runtime.getSurface === 'function' && runtime.getSurface() === 'remote-web';
+      const res = await runOAuthRequest(serverName, 'oauthStartFailed', { toastOnFailure: true }, () =>
+        service.startServerOAuth({ serverName, openBrowser: !isRemoteSurface })
+      );
+      if (!res || disposed) return;
+
+      const safeUrl = isSafeOAuthUrl(res.authUrl) ? res.authUrl : null;
+      const isPasteMode = res.mode === 'PLUGIN_AUTH_SIGN_IN_MODE_PASTE';
+      if (res.opened && !isPasteMode) {
+        const msg = t('oauthBrowserOpenedNotice', serverName);
+        setBanner('info', msg, [
+          {
+            label: t('oauthCheckStatusBtn'),
+            testid: 'btn-check-oauth-status',
+            onClick: () => void handleCheckOAuthStatus(serverName),
+          },
+          {
+            label: t('cancel'),
+            testid: 'btn-cancel-oauth-banner',
+            onClick: () => {
+              stopOAuthPoll();
+              clearBanner();
+            },
+          },
+        ]);
+        runtime.showToast?.({ message: msg, variant: 'info' });
+        startOAuthPoll(serverName);
+        return;
+      }
+      oauthFlowState = {
+        serverName,
+        mode: res.mode || 'PLUGIN_AUTH_SIGN_IN_MODE_REDIRECT',
+        authUrl: safeUrl,
+        opened: Boolean(res.opened),
+        codeDraft: '',
+      };
+      clearBanner();
+      if (!isPasteMode) {
+        startOAuthPoll(serverName);
+      }
+      renderAll();
+    }
+
+    async function handleCheckOAuthStatus(serverName) {
+      if (disposed) return;
+      await loadSnapshot(false);
+      if (disposed) return;
+      if (isServerAuthResolved(snapshot, serverName)) {
+        stopOAuthPoll();
+        scrubOAuthFlowState();
+        const msg = t('oauthCompletedNotice', serverName);
+        setBanner('info', msg);
+        runtime.showToast?.({ message: msg, variant: 'success' });
+        renderAll();
+      }
+    }
+
+    async function handleCompleteOAuth() {
+      if (!oauthFlowState || disposed || authBusyServer || typeof service.completeServerOAuth !== 'function') return;
+      const serverName = oauthFlowState.serverName;
+      const code = String(oauthFlowState.codeDraft || '').trim();
+      if (!code) {
+        setBanner('warn', t('oauthCodeRequired'));
+        return;
+      }
+      const res = await runOAuthRequest(serverName, 'oauthCompleteFailed', {}, () =>
+        service.completeServerOAuth({ serverName, authorizationCode: code })
+      );
+      if (!res || disposed) return;
+      stopOAuthPoll();
+      scrubOAuthFlowState();
+      const msg = t('oauthCompletedNotice', serverName);
+      setBanner('info', msg);
+      runtime.showToast?.({ message: msg, variant: 'success' });
+      await loadSnapshot(false);
+    }
+
+    async function handleDisconnectOAuth(server) {
+      if (!server?.name || disposed || authBusyServer || typeof service.disconnectServerOAuth !== 'function') return;
+      const serverName = server.name;
+      const confirmed = await runtime.confirm({
+        title: t('oauthDisconnectConfirmTitle', serverName),
+        message: t('oauthDisconnectConfirmMessage', serverName),
+        confirmLabel: t('signOut'),
+        cancelLabel: t('cancel'),
+      });
+      if (!confirmed || disposed) return;
+      stopOAuthPoll();
+      scrubOAuthFlowState();
+      const res = await runOAuthRequest(serverName, 'oauthDisconnectFailed', {}, () =>
+        service.disconnectServerOAuth({ serverName })
+      );
+      if (!res || disposed) return;
+      const msg = t('oauthDisconnectedNotice', serverName);
+      setBanner('info', msg);
+      runtime.showToast?.({ message: msg, variant: 'success' });
+      await loadSnapshot(false);
+    }
+
+    function renderOAuthFlowCard() {
+      if (!oauthFlowState) return null;
+      const flow = oauthFlowState;
+      const isPasteMode = flow.mode === 'PLUGIN_AUTH_SIGN_IN_MODE_PASTE';
+      const isBusy = authBusyServer === flow.serverName;
+      return el(
+        'section',
+        {
+          className: 'mcp-card',
+          dataset: { testid: 'oauth-flow-panel' },
+          onKeydown: (e) => {
+            if (isImeComposing(e)) return;
+            if (e.key === 'Escape') {
+              e.preventDefault();
+              e.stopPropagation();
+              stopOAuthPoll();
+              scrubOAuthFlowState();
+              renderAll();
+            }
+          },
+        },
+        el('strong', null, t('oauthFlowTitle', flow.serverName)),
+        el('div', { className: 'mcp-subtitle' }, isPasteMode ? t('oauthPasteHint') : t('oauthRemoteOpenHint')),
+        flow.authUrl
+          ? el(
+              'div',
+              { className: 'mcp-row-actions' },
+              el(
+                'a',
+                {
+                  href: flow.authUrl,
+                  target: '_blank',
+                  rel: 'noopener noreferrer',
+                  className: 'mcp-btn mcp-btn-primary mcp-btn-sm mcp-btn-link',
+                  dataset: { testid: 'link-oauth-url' },
+                },
+                t('oauthOpenPage')
+              )
+            )
+          : null,
+        isPasteMode
+          ? el(
+              'div',
+              { className: 'mcp-field' },
+              el('label', null, t('oauthCodeLabel')),
+              el('input', {
+                type: 'password',
+                className: 'mcp-input',
+                autocomplete: 'off',
+                placeholder: t('oauthCodePlaceholder'),
+                value: flow.codeDraft,
+                dataset: { testid: 'input-oauth-code', secretInput: 'true' },
+                onInput: (e) => {
+                  flow.codeDraft = e.target.value;
+                },
+              })
+            )
+          : null,
+        el(
+          'div',
+          { className: 'mcp-row-actions' },
+          isPasteMode
+            ? el(
+                'button',
+                {
+                  type: 'button',
+                  className: 'mcp-btn mcp-btn-primary mcp-btn-sm',
+                  disabled: isBusy,
+                  dataset: { testid: 'btn-complete-oauth' },
+                  onClick: () => void handleCompleteOAuth(),
+                },
+                t('oauthCompleteBtn')
+              )
+            : el(
+                'button',
+                {
+                  type: 'button',
+                  className: 'mcp-btn mcp-btn-sm',
+                  disabled: isBusy,
+                  dataset: { testid: 'btn-check-oauth-status' },
+                  onClick: () => void handleCheckOAuthStatus(flow.serverName),
+                },
+                t('oauthCheckStatusBtn')
+              ),
+          el(
+            'button',
+            {
+              type: 'button',
+              className: 'mcp-btn mcp-btn-sm',
+              dataset: { testid: 'btn-cancel-oauth' },
+              onClick: () => {
+                stopOAuthPoll();
+                scrubOAuthFlowState();
+                renderAll();
+              },
+            },
+            t('cancel')
+          )
+        )
+      );
     }
 
     function setBanner(kind, message, actions = []) {
@@ -2977,7 +3710,18 @@
       const hr = await service.refreshHostMcpServers();
       if (disposed || seq !== snapshotRequestSeq) return false;
       if (hr?.ok && hr?.hostRefreshed === true) {
-        const msg = t('reloadedAndHostRefreshedNotice', count);
+        const fresh = await service.getSnapshot({ includeRawText: activeTab === 'raw' }).catch(() => null);
+        if (disposed || seq !== snapshotRequestSeq) return false;
+        if (fresh?.ok) {
+          snapshot = fresh;
+          if (typeof onSnapshotChange === 'function') {
+            try {
+              onSnapshotChange(fresh);
+            } catch {}
+          }
+        }
+        const freshCount = Array.isArray(snapshot?.globalConfig?.servers) ? snapshot.globalConfig.servers.length : count;
+        const msg = t('reloadedAndHostRefreshedNotice', freshCount);
         bannerState = { kind: 'info', message: msg, actions: [] };
         runtime.showToast?.({ message: msg, variant: 'success' });
         return true;
@@ -4018,24 +4762,19 @@
         }
       }
 
+      if (oauthFlowState) {
+        nodes.push(renderOAuthFlowCard());
+      }
+
       const formatTransport = (tr) =>
         tr === 'streamable_http' ? 'HTTP' : tr === 'stdio' ? 'Stdio' : tr || t('transportUnknown');
+      const oauthSupported = canUseOAuth();
       const globalServers = snapshot?.globalConfig?.servers || [];
       nodes.push(el('h2', { className: 'mcp-section-title' }, t('globalServersTitle', globalServers.length)));
       const globalList = el('div', { className: 'mcp-server-list' });
       for (const s of globalServers) {
-        const rtStatus = s.disabled
-          ? t('statusDisabled')
-          : s.runtime?.status === 'MCP_SERVER_STATUS_READY'
-            ? t('statusReady')
-            : s.runtime?.status || t('statusConfigured');
-        const badgeClass = s.disabled
-          ? 'mcp-badge-muted'
-          : s.runtime?.error
-            ? 'mcp-badge-err'
-            : s.runtime?.status === 'MCP_SERVER_STATUS_READY'
-              ? 'mcp-badge-ok'
-              : 'mcp-badge-muted';
+        const stView = resolveRuntimeStatusPresentation(s, t);
+        const isAuthBusy = authBusyServer === s.name;
         globalList.appendChild(
           el(
             'div',
@@ -4053,20 +4792,67 @@
                 el(
                   'div',
                   { className: 'mcp-server-badges' },
-                  el(
-                    'span',
-                    { className: `mcp-badge ${badgeClass}` },
-                    `${rtStatus}${s.runtime?.toolCount ? t('toolsSuffix', s.runtime.toolCount) : ''}`
-                  ),
+                  stView.authBadgeText
+                    ? el(
+                        'span',
+                        {
+                          className: `mcp-badge ${stView.authBadgeClass}`,
+                          dataset: { testid: `auth-badge-${s.name}` },
+                        },
+                        stView.authBadgeText
+                      )
+                    : null,
+                  stView.statusText
+                    ? el(
+                        'span',
+                        {
+                          className: `mcp-badge ${stView.statusClass}`,
+                          dataset: { testid: `status-badge-${s.name}` },
+                        },
+                        stView.statusText
+                      )
+                    : null,
                   el('span', { className: 'mcp-badge mcp-badge-muted' }, formatTransport(s.transport))
                 )
               ),
               el('div', { className: 'mcp-server-meta' }, s.spec?.url || s.spec?.serverUrl || s.spec?.command || ''),
-              s.runtime?.error ? el('div', { className: 'mcp-badge mcp-badge-err' }, s.runtime.error) : null
+              stView.errorText
+                ? el(
+                    'div',
+                    { className: 'mcp-server-error', dataset: { testid: `server-error-${s.name}` } },
+                    stView.errorText
+                  )
+                : null
             ),
             el(
               'div',
               { className: 'mcp-row-actions mcp-server-row-actions' },
+              oauthSupported && stView.needsAuth
+                ? el(
+                    'button',
+                    {
+                      type: 'button',
+                      className: 'mcp-btn mcp-btn-primary mcp-btn-sm',
+                      disabled: Boolean(authBusyServer),
+                      dataset: { testid: `btn-auth-${s.name}` },
+                      onClick: () => void handleStartOAuth(s),
+                    },
+                    isAuthBusy ? t('authenticating') : t('authenticate')
+                  )
+                : null,
+              oauthSupported && stView.isAuthenticated && typeof service.disconnectServerOAuth === 'function'
+                ? el(
+                    'button',
+                    {
+                      type: 'button',
+                      className: 'mcp-btn mcp-btn-sm',
+                      disabled: Boolean(authBusyServer),
+                      dataset: { testid: `btn-logout-${s.name}` },
+                      onClick: () => void handleDisconnectOAuth(s),
+                    },
+                    t('signOut')
+                  )
+                : null,
               el(
                 'button',
                 {
@@ -4254,6 +5040,7 @@
     function dispose() {
       if (disposed) return;
       disposed = true;
+      stopOAuthPoll();
       scrubSensitiveState({ keepRawIfMalformed: false });
       clearNode(root);
     }
@@ -4462,6 +5249,15 @@
       '  outline: 2px solid var(--ag-primary, #2563eb);',
       '  outline-offset: 1px;',
       '}',
+      '.mcp-btn:disabled {',
+      '  opacity: 0.55;',
+      '  cursor: not-allowed;',
+      '}',
+      '.mcp-btn-link {',
+      '  display: inline-flex;',
+      '  align-items: center;',
+      '  text-decoration: none;',
+      '}',
       '.mcp-btn-primary {',
       '  background: var(--ag-primary, #2563eb);',
       '  color: var(--ag-primary-fg, #ffffff);',
@@ -4652,6 +5448,11 @@
       '  color: var(--ag-text-muted, #94a3b8);',
       '  word-break: break-all;',
       '}',
+      '.mcp-server-error {',
+      '  font-size: 11.5px;',
+      '  color: var(--ag-danger, #ef4444);',
+      '  word-break: break-word;',
+      '}',
       '.mcp-row-actions {',
       '  display: flex;',
       '  align-items: center;',
@@ -4772,6 +5573,12 @@
       noServersItem: 'No global MCP servers configured yet.',
       enableAction: 'Enable',
       disableAction: 'Disable',
+      authRequiredLabel: 'Auth Required',
+      authenticatedLabel: 'Authenticated',
+      authenticateAction: 'Authenticate',
+      oauthBrowserOpenedToast: (name) => `Opened browser for "${name}" OAuth sign-in.`,
+      oauthNeedsManualToast: (name) => `Complete "${name}" OAuth sign-in in the Full Editor.`,
+      oauthStartFailedToast: (name) => `Failed to start OAuth sign-in for "${name}".`,
       languageLabel: 'Language',
       openEditorBtn: 'Open Full Editor',
       openSettingsBtn: 'Settings Page',
@@ -4821,6 +5628,12 @@
       noServersItem: '등록된 전역 MCP 서버가 없습니다.',
       enableAction: '활성화',
       disableAction: '비활성화',
+      authRequiredLabel: '인증 필요',
+      authenticatedLabel: '인증됨',
+      authenticateAction: '인증하기',
+      oauthBrowserOpenedToast: (name) => `"${name}" OAuth 인증 페이지를 브라우저에서 열었습니다.`,
+      oauthNeedsManualToast: (name) => `전체 편집기에서 "${name}" OAuth 인증을 완료해 주세요.`,
+      oauthStartFailedToast: (name) => `"${name}" OAuth 인증을 시작하지 못했습니다.`,
       languageLabel: '언어',
       openEditorBtn: '전체 편집기 열기',
       openSettingsBtn: '설정 페이지',
@@ -4852,6 +5665,7 @@
     lang,
     errorMessage = '',
     remoteBridgeConnected = false,
+    supportsOAuth = false,
   }) {
     const dict = SHELL_I18N[lang === 'ko' ? 'ko' : 'en'];
     const globalServers = snapshot?.globalConfig?.servers || [];
@@ -4871,13 +5685,35 @@
 
     const serverItems =
       globalServers.length > 0
-        ? globalServers.map((s) => ({
-            id: `srv-${s.name}`,
-            label: `${s.name} · ${s.disabled ? dict.disableAction : s.transport === 'stdio' ? 'Stdio' : 'HTTP'}`,
-            actionId: 'toggle-server',
-            actionLabel: s.disabled ? dict.enableAction : dict.disableAction,
-            payload: { name: s.name, disabled: !s.disabled },
-          }))
+        ? globalServers.map((s) => {
+            const needsAuth = !s.disabled && !s.runtime?.hasAuthToken && Boolean(s.runtime?.needsAuth);
+            const isAuthenticated = !s.disabled && Boolean(s.runtime?.hasAuthToken);
+            const statusSuffix = s.disabled
+              ? dict.disableAction
+              : needsAuth
+                ? dict.authRequiredLabel
+                : isAuthenticated
+                  ? dict.authenticatedLabel
+                  : s.transport === 'stdio'
+                    ? 'Stdio'
+                    : 'HTTP';
+            if (needsAuth && supportsOAuth) {
+              return {
+                id: `srv-${s.name}`,
+                label: `${s.name} · ${statusSuffix}`,
+                actionId: 'start-oauth',
+                actionLabel: dict.authenticateAction,
+                payload: { name: s.name },
+              };
+            }
+            return {
+              id: `srv-${s.name}`,
+              label: `${s.name} · ${statusSuffix}`,
+              actionId: 'toggle-server',
+              actionLabel: s.disabled ? dict.enableAction : dict.disableAction,
+              payload: { name: s.name, disabled: !s.disabled },
+            };
+          })
         : [{ id: 'empty-global', label: dict.noServersItem }];
 
     const tree = {
@@ -5056,6 +5892,15 @@
       }
     }
 
+    function supportsOAuth() {
+      return (
+        getMode() === 'host-bridge' &&
+        typeof service.supportsOAuth === 'function' &&
+        service.supportsOAuth() &&
+        typeof service.startServerOAuth === 'function'
+      );
+    }
+
     function syncQuickPanel() {
       if (!quickPanelHandle || disposed) return;
       const { tree, state } = buildQuickPanelSchema({
@@ -5065,6 +5910,7 @@
         lang: getLang(),
         errorMessage: latestError,
         remoteBridgeConnected: isRemoteBridgeConnected(),
+        supportsOAuth: supportsOAuth(),
       });
       try {
         quickPanelHandle.update(tree, state);
@@ -5177,6 +6023,52 @@
       runtime.showToast({ message: dict().reloadedHostRefreshFailedToast(count), variant: 'warning' });
     }
 
+    function markQuickRemoteDisconnected() {
+      remoteBridgeDisconnected = true;
+      latestSnapshot = null;
+      latestError = '';
+      runtime.showToast({ message: dict().remoteBridgeDisconnectedNotice, variant: 'warning' });
+      syncAllUi();
+    }
+
+    async function handleQuickStartOAuth(payload) {
+      if (!payload || !payload.name || disposed || !supportsOAuth()) return;
+      const name = String(payload.name);
+      try {
+        const res = await service.startServerOAuth({
+          serverName: name,
+          openBrowser: surface !== 'remote-web',
+        });
+        if (disposed) return;
+        if (isRemoteBridgeDisconnectedReason(res?.code || (res?.errors || []).join(' '))) {
+          markQuickRemoteDisconnected();
+          return;
+        }
+        if (!res?.ok) {
+          runtime.showToast({ message: dict().oauthStartFailedToast(name), variant: 'error' });
+          return;
+        }
+        if (res.opened && res.mode !== 'PLUGIN_AUTH_SIGN_IN_MODE_PASTE') {
+          runtime.showToast({ message: dict().oauthBrowserOpenedToast(name), variant: 'info' });
+          return;
+        }
+        runtime.showToast({ message: dict().oauthNeedsManualToast(name), variant: 'info' });
+        if (quickPanelHandle) {
+          try {
+            quickPanelHandle.close();
+          } catch {}
+        }
+        openFullModal();
+      } catch (err) {
+        if (disposed) return;
+        if (isRemoteBridgeDisconnectedReason(err)) {
+          markQuickRemoteDisconnected();
+        } else {
+          runtime.showToast({ message: dict().oauthStartFailedToast(name), variant: 'error' });
+        }
+      }
+    }
+
     async function handleQuickToggle(payload) {
       if (!payload || !payload.name || disposed) return;
       if (!latestSnapshot) {
@@ -5196,11 +6088,7 @@
           return;
         }
         if (isRemoteBridgeDisconnectedReason(res.code || (res.errors || []).join(' '))) {
-          remoteBridgeDisconnected = true;
-          latestSnapshot = null;
-          latestError = '';
-          runtime.showToast({ message: dict().remoteBridgeDisconnectedNotice, variant: 'warning' });
-          syncAllUi();
+          markQuickRemoteDisconnected();
           return;
         }
         if (!res.ok) {
@@ -5214,11 +6102,7 @@
       } catch (err) {
         if (!disposed) {
           if (isRemoteBridgeDisconnectedReason(err)) {
-            remoteBridgeDisconnected = true;
-            latestSnapshot = null;
-            latestError = '';
-            runtime.showToast({ message: dict().remoteBridgeDisconnectedNotice, variant: 'warning' });
-            syncAllUi();
+            markQuickRemoteDisconnected();
           } else {
             runtime.showToast({ message: err?.message || dict().toggleFailedToast, variant: 'error' });
           }
@@ -5308,6 +6192,7 @@
         lang: getLang(),
         errorMessage: latestError,
         remoteBridgeConnected: isRemoteBridgeConnected(),
+        supportsOAuth: supportsOAuth(),
       });
 
       const placement = {
@@ -5343,6 +6228,8 @@
             void handleQuickRefresh().catch(() => {});
           } else if (ev.actionId === 'toggle-server') {
             void handleQuickToggle(ev.payload);
+          } else if (ev.actionId === 'start-oauth') {
+            void handleQuickStartOAuth(ev.payload);
           }
         },
         onClose: () => {

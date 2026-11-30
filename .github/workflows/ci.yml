@@ -29,11 +29,11 @@ jobs:
         with:
           node-version: '22'
 
-      - name: Checkout Extenra v3.3.5 (SDK & renderer kernel bundle for 0-skip parity tests)
+      - name: Checkout Extenra v3.3.12 (SDK & renderer kernel bundle for 0-skip parity tests)
         shell: bash
         run: |
           rm -rf "${RUNNER_TEMP}/extenra"
-          git clone --depth 1 --branch v3.3.5 https://github.com/jaeseongs95/extenra.git "${RUNNER_TEMP}/extenra"
+          git clone --depth 1 --branch v3.3.12 https://github.com/jaeseongs95/extenra.git "${RUNNER_TEMP}/extenra"
 
       - name: Install dependencies
         run: npm ci

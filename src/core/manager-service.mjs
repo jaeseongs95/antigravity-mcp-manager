@@ -86,12 +86,26 @@ function extractHostRefreshMeta(res) {
   };
 }
 
+function normalizeRuntimeServer(rt) {
+  if (!rt || typeof rt !== 'object') return null;
+  const rawErr = typeof rt.error === 'string' && rt.error.trim() ? redactErrorMessage(rt.error.trim()) : null;
+  return {
+    ...rt,
+    status: String(rt.status || 'UNKNOWN'),
+    toolCount: Number.isFinite(Number(rt.toolCount)) ? Math.max(0, Number(rt.toolCount)) : 0,
+    hasAuthToken: Boolean(rt.hasAuthToken),
+    needsAuth: Boolean(rt.needsAuth),
+    error: rawErr,
+  };
+}
+
 export class McpManagerService {
-  constructor({ configStore, dialect = DEFAULT_GENERIC_DIALECT, runtimeInspector = null }) {
+  constructor({ configStore, dialect = DEFAULT_GENERIC_DIALECT, runtimeInspector = null, oauthPort = null }) {
     assertConfigStorePort(configStore);
     this.configStore = configStore;
     this.dialect = { ...DEFAULT_GENERIC_DIALECT, ...dialect };
     this.runtimeInspector = runtimeInspector;
+    this.oauthPort = oauthPort;
   }
 
   async getSnapshot({ workspaceUris = [], includeRawText = false } = {}) {
@@ -156,7 +170,7 @@ export class McpManagerService {
         null;
       for (const [sName, sSpec] of Object.entries(pParsed.servers)) {
         const val = validateServerSpec(sSpec);
-        const rt = runtime.servers && Object.hasOwn(runtime.servers, sName) ? runtime.servers[sName] : null;
+        const rt = runtime.servers && Object.hasOwn(runtime.servers, sName) ? normalizeRuntimeServer(runtime.servers[sName]) : null;
         pluginServers.push({
           name: sName,
           pluginId,
@@ -199,7 +213,7 @@ export class McpManagerService {
     if (parsedGlobal.ok) {
       for (const [sName, sSpec] of Object.entries(parsedGlobal.servers)) {
         const val = validateServerSpec(sSpec);
-        const rt = runtime.servers && Object.hasOwn(runtime.servers, sName) ? runtime.servers[sName] : null;
+        const rt = runtime.servers && Object.hasOwn(runtime.servers, sName) ? normalizeRuntimeServer(runtime.servers[sName]) : null;
         globalServers.push({
           name: sName,
           transport: val.transport,
@@ -239,9 +253,11 @@ export class McpManagerService {
       },
       collisions,
       runtimeAvailable: Boolean(runtime.available),
+      runtimeLoading: Boolean(runtime.isLoading),
       runtimePlugins: Array.isArray(runtime.plugins) ? runtime.plugins : [],
       capabilities: {
         supportsNativeDisabled: Boolean(this.dialect.supportsNativeDisabled),
+        supportsOAuth: this.supportsOAuth(),
       },
     };
   }
@@ -572,5 +588,100 @@ export class McpManagerService {
         errors: [errMsg],
       };
     }
+  }
+
+  supportsOAuth() {
+    if (!this.oauthPort || typeof this.oauthPort.startOAuthSignIn !== 'function') return false;
+    if (typeof this.oauthPort.supportsOAuth === 'function') {
+      return Boolean(this.oauthPort.supportsOAuth());
+    }
+    return true;
+  }
+
+  async _runOAuthPortAction(methodName, serverName, payload, fallbackCode, fallbackMessage, mapSuccess) {
+    if (!this.supportsOAuth() || typeof this.oauthPort[methodName] !== 'function') {
+      return {
+        ok: false,
+        supported: false,
+        code: 'ERR_OAUTH_UNSUPPORTED',
+        errors: ['MCP OAuth is not supported by this host version.'],
+      };
+    }
+    try {
+      const res = await this.oauthPort[methodName](payload);
+      if (!res?.ok) {
+        const code = String(res?.code || res?.reason || fallbackCode).trim();
+        const errMsg = redactErrorMessage(res?.error || code || fallbackMessage);
+        return { ok: false, supported: true, code, errors: [errMsg] };
+      }
+      return {
+        ok: true,
+        supported: true,
+        serverName: res.serverName || serverName,
+        ...mapSuccess(res),
+      };
+    } catch (err) {
+      const code = String(err?.code || fallbackCode).trim();
+      const errMsg = redactErrorMessage(err?.message || fallbackMessage);
+      return { ok: false, supported: true, code, errors: [errMsg] };
+    }
+  }
+
+  async startServerOAuth({ serverName, openBrowser, mode } = {}) {
+    const nameCheck = validateServerName(serverName);
+    if (!nameCheck.ok) {
+      return { ok: false, supported: this.supportsOAuth(), code: ERROR_CODES.VALIDATION_ERROR, errors: nameCheck.errors };
+    }
+    return this._runOAuthPortAction(
+      'startOAuthSignIn',
+      serverName,
+      { serverName, openBrowser, mode },
+      'ERR_OAUTH_START_FAILED',
+      'Failed to start MCP OAuth sign-in.',
+      (res) => ({
+        mode: typeof res.mode === 'string' && res.mode.trim() ? res.mode.trim() : null,
+        authUrl: typeof res.authUrl === 'string' && res.authUrl.trim() ? res.authUrl.trim() : null,
+        opened: Boolean(res.opened),
+      })
+    );
+  }
+
+  async completeServerOAuth({ serverName, authorizationCode } = {}) {
+    const nameCheck = validateServerName(serverName);
+    if (!nameCheck.ok) {
+      return { ok: false, supported: this.supportsOAuth(), code: ERROR_CODES.VALIDATION_ERROR, errors: nameCheck.errors };
+    }
+    const cleanCode = typeof authorizationCode === 'string' ? authorizationCode.trim() : '';
+    if (!cleanCode) {
+      return {
+        ok: false,
+        supported: this.supportsOAuth(),
+        code: ERROR_CODES.VALIDATION_ERROR,
+        errors: ['Authorization code is required.'],
+      };
+    }
+    return this._runOAuthPortAction(
+      'completeOAuthSignIn',
+      serverName,
+      { serverName, authorizationCode: cleanCode },
+      'ERR_OAUTH_COMPLETE_FAILED',
+      'Failed to complete MCP OAuth sign-in.',
+      (res) => extractHostRefreshMeta(res)
+    );
+  }
+
+  async disconnectServerOAuth({ serverName, account } = {}) {
+    const nameCheck = validateServerName(serverName);
+    if (!nameCheck.ok) {
+      return { ok: false, supported: this.supportsOAuth(), code: ERROR_CODES.VALIDATION_ERROR, errors: nameCheck.errors };
+    }
+    return this._runOAuthPortAction(
+      'disconnectOAuth',
+      serverName,
+      { serverName, account },
+      'ERR_OAUTH_DISCONNECT_FAILED',
+      'Failed to disconnect MCP OAuth session.',
+      (res) => extractHostRefreshMeta(res)
+    );
   }
 }

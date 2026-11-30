@@ -245,6 +245,16 @@ test('NMCP-TC-025 (Unit): Shipped v3 I18N dictionaries (NATIVE_PANEL_I18N + SHEL
       toolsSuffix: [[0], [7]],
       pluginBadge: [['PlugOne', false], ['PlugTwo', true]],
       collidesWithGlobal: [['ledger']],
+      oauthFlowTitle: [['test_server_mcp'], ['']],
+      oauthBrowserOpenedNotice: [['test_server_mcp']],
+      oauthCompletedNotice: [['test_server_mcp']],
+      oauthPollTimeoutNotice: [['test_server_mcp']],
+      oauthStartFailed: [['test_server_mcp', 'ERR_OAUTH_INVALID_URL'], ['test_server_mcp', '']],
+      oauthCompleteFailed: [['test_server_mcp', 'ERR_OAUTH_COMPLETE_FAILED'], ['test_server_mcp', '']],
+      oauthDisconnectConfirmTitle: [['prod_server_mcp'], ['']],
+      oauthDisconnectConfirmMessage: [['prod_server_mcp']],
+      oauthDisconnectedNotice: [['prod_server_mcp']],
+      oauthDisconnectFailed: [['prod_server_mcp', 'ERR_OAUTH_DISCONNECT_FAILED'], ['prod_server_mcp', '']],
     },
   });
   assert.equal(NATIVE_PANEL_I18N.en.reloadedConfigNotice(1).includes('1 global server)'), true);
@@ -268,6 +278,9 @@ test('NMCP-TC-025 (Unit): Shipped v3 I18N dictionaries (NATIVE_PANEL_I18N + SHEL
       toggledToast: [['ledger', true], ['ledger', false]],
       toggledPendingHostRefreshToast: [['ledger', true], ['ledger', false]],
       toggledHostRefreshFailedToast: [['ledger', true], ['ledger', false]],
+      oauthBrowserOpenedToast: [['test_server_mcp']],
+      oauthNeedsManualToast: [['test_server_mcp']],
+      oauthStartFailedToast: [['test_server_mcp']],
     },
   });
   assert.equal(SHELL_I18N.en.statusTooltip('remote-bridge-disconnected', 0).includes('Disconnected'), true);

@@ -1363,3 +1363,179 @@ test('NMCP-TC-042 (Real Chromium CDP E2E + Real Extenra v3.3.5 kernel-bundle.cjs
     } catch {}
   }
 });
+
+test('NMCP-TC-058 (@extenra/sdk v3.3.12 Scope Actions OAuth Parity): assembled addon-renderer.js renders live auth badges and completes REDIRECT/PASTE/disconnect flows via real createTestHost({ onConfigScopeAction }) (with v3.3.5 graceful fallback)', async (t) => {
+  const sdk = loadAddonHostSdk();
+  if (!sdk || typeof sdk.createTestHost !== 'function') {
+    if (IS_CI) {
+      assert.fail('@extenra/sdk must be available in CI (set EXTENRA_ROOT / EXTENRA_SDK_PATH) — zero skips allowed');
+    }
+    t.skip('@extenra/sdk sibling repository is not present in this checkout');
+    return;
+  }
+
+  const manifest = JSON.parse(fs.readFileSync(MANIFEST_PATH, 'utf8'));
+  const { desktopTargets } = loadExtenraHostProfiles();
+  const actionLog = [];
+  let testAuthed = false;
+  let prodAuthed = true;
+  let nextStartMode = 'PLUGIN_AUTH_SIGN_IN_MODE_REDIRECT';
+
+  const host = sdk.createTestHost({
+    surface: 'desktop',
+    locale: 'ko-KR',
+    themeMode: 'dark',
+    viewport: { width: 1280, height: 800 },
+    uiSectionTargets: desktopTargets,
+    confirmResult: true,
+    configScopes: {
+      'antigravity:mcp-config': {
+        data: {
+          mcpServers: {
+            test_server_mcp: { url: 'https://ssh-test-mcp.jaeseong.dev/mcp' },
+            prod_server_mcp: { url: 'https://ssh-mcp-portal.jaeseong.dev/mcp' },
+          },
+        },
+        sha256: 'oauth-init-sha',
+      },
+    },
+    onConfigScopeAction: async (scopeId, actionId, payload, meta) => {
+      actionLog.push({ scopeId, actionId, payload, pluginId: meta?.pluginId || null });
+      if (actionId === 'get-states') {
+        return {
+          ok: true,
+          scopeId,
+          actionId,
+          isLoading: false,
+          servers: {
+            test_server_mcp: testAuthed
+              ? { status: 'MCP_SERVER_STATUS_READY', toolCount: 27, hasAuthToken: true, needsAuth: false, error: null }
+              : { status: 'MCP_SERVER_STATUS_ERROR', toolCount: 0, hasAuthToken: false, needsAuth: true, error: 'Unauthorized' },
+            prod_server_mcp: prodAuthed
+              ? { status: 'MCP_SERVER_STATUS_READY', toolCount: 27, hasAuthToken: true, needsAuth: false, error: null }
+              : { status: 'MCP_SERVER_STATUS_ERROR', toolCount: 0, hasAuthToken: false, needsAuth: true, error: 'Unauthorized' },
+          },
+          reason: null,
+        };
+      }
+      if (actionId === 'start-oauth') {
+        return {
+          ok: true,
+          scopeId,
+          actionId,
+          serverName: payload.serverName,
+          mode: nextStartMode,
+          authUrl: 'https://auth.jaeseong.dev/oauth/authorize',
+          opened: nextStartMode === 'PLUGIN_AUTH_SIGN_IN_MODE_REDIRECT' && payload.openBrowser !== false,
+          reason: null,
+        };
+      }
+      if (actionId === 'complete-oauth') {
+        testAuthed = true;
+        return {
+          ok: true,
+          scopeId,
+          actionId,
+          serverName: payload.serverName,
+          hostRefreshed: true,
+          hostRefreshReason: null,
+          reason: null,
+        };
+      }
+      if (actionId === 'disconnect-oauth') {
+        if (payload.serverName === 'prod_server_mcp') prodAuthed = false;
+        return {
+          ok: true,
+          scopeId,
+          actionId,
+          serverName: payload.serverName,
+          hostRefreshed: true,
+          hostRefreshReason: null,
+          reason: null,
+        };
+      }
+      return { ok: false, reason: 'ERR_UNKNOWN_ACTION' };
+    },
+  });
+
+  const ctx = await host.mountPlugin(manifest, (addonCtx) => {
+    runAssembledRendererInSdkHost(host, addonCtx);
+  });
+  await flushMicrotasks(60);
+
+  const modalHandle = ctx.ui.invokeCommand(manifest.pluginId, V3_IDS.CMD_OPEN_MANAGER);
+  await flushMicrotasks(80);
+  const panelRoot = modalHandle.bodyEl.querySelector('[data-agy-mcp-native-panel="true"]');
+  assert.ok(panelRoot, 'Full Editor Modal must mount NativeMcpPanel');
+
+  const supportsScopeActions = typeof ctx.configBridge?.invokeAction === 'function';
+  if (!supportsScopeActions) {
+    // Older Extenra (e.g. v3.3.5 in CI) gracefully falls back to Configured without OAuth buttons
+    assert.equal(panelRoot.querySelector('[data-testid="status-badge-test_server_mcp"]').textContent, '설정됨');
+    assert.equal(panelRoot.querySelector('[data-testid="btn-auth-test_server_mcp"]'), null);
+    assert.equal(panelRoot.querySelector('[data-testid="btn-logout-prod_server_mcp"]'), null);
+    assert.equal(host.kernel.getErrors().length, 0);
+    assert.equal(host.disposePlugin(manifest.pluginId), true);
+    return;
+  }
+
+  // Extenra v3.3.12+ live get-states + OAuth parity
+  assert.ok(actionLog.some((a) => a.scopeId === 'antigravity:mcp-config' && a.actionId === 'get-states'));
+  assert.equal(panelRoot.querySelector('[data-testid="auth-badge-test_server_mcp"]').textContent, '인증 필요');
+  assert.equal(panelRoot.querySelector('[data-testid="btn-auth-test_server_mcp"]').textContent, '인증하기');
+  assert.equal(panelRoot.querySelector('[data-testid="auth-badge-prod_server_mcp"]').textContent, '인증됨');
+  assert.equal(panelRoot.querySelector('[data-testid="status-badge-prod_server_mcp"]').textContent, '준비됨 · 도구 27개');
+  assert.equal(panelRoot.querySelector('[data-testid="btn-logout-prod_server_mcp"]').textContent, '로그아웃');
+
+  // 1. Desktop REDIRECT flow + manual check status
+  panelRoot.querySelector('[data-testid="btn-auth-test_server_mcp"]').click();
+  await flushMicrotasks(60);
+  const startCall = actionLog.find((a) => a.actionId === 'start-oauth');
+  assert.ok(startCall, 'Clicking Authenticate must invoke start-oauth scope action');
+  assert.equal(startCall.payload.serverName, 'test_server_mcp');
+  assert.equal(startCall.payload.openBrowser, true);
+  assert.ok(panelRoot.querySelector('[data-testid="btn-check-oauth-status"]'));
+
+  testAuthed = true;
+  panelRoot.querySelector('[data-testid="btn-check-oauth-status"]').click();
+  await flushMicrotasks(60);
+  assert.equal(panelRoot.querySelector('[data-testid="auth-badge-test_server_mcp"]').textContent, '인증됨');
+
+  // 2. Disconnect OAuth on prod_server_mcp -> confirm in real Extenra confirm dialog
+  panelRoot.querySelector('[data-testid="btn-logout-prod_server_mcp"]').click();
+  await flushMicrotasks(40);
+  const confirmDialog = host.doc.body
+    .querySelectorAll('dialog')
+    .find((d) => {
+      const sr = d.firstChild?.shadowRoot || d.shadowRoot;
+      return Boolean(sr && sr.querySelector('[data-ag-dialog-confirm="1"]'));
+    });
+  assert.ok(confirmDialog, 'Clicking Sign Out must open Extenra native confirm dialog');
+  const confirmShadow = confirmDialog.firstChild?.shadowRoot || confirmDialog.shadowRoot;
+  confirmShadow.querySelector('[data-ag-dialog-confirm="1"]').click({ isTrusted: true });
+  await flushMicrotasks(80);
+  assert.ok(actionLog.some((a) => a.actionId === 'disconnect-oauth' && a.payload.serverName === 'prod_server_mcp'));
+  assert.equal(panelRoot.querySelector('[data-testid="auth-badge-prod_server_mcp"]').textContent, '인증 필요');
+
+  // 3. PASTE flow on prod_server_mcp (after logout) -> complete-oauth
+  nextStartMode = 'PLUGIN_AUTH_SIGN_IN_MODE_PASTE';
+  panelRoot.querySelector('[data-testid="btn-auth-prod_server_mcp"]').click();
+  await flushMicrotasks(60);
+  const codeInput = panelRoot.querySelector('[data-testid="input-oauth-code"]');
+  assert.ok(codeInput, 'PASTE mode must render input-oauth-code');
+  codeInput.value = 'extenra-v3312-code';
+  codeInput.dispatchEvent({ type: 'input', target: codeInput });
+  panelRoot.querySelector('[data-testid="btn-complete-oauth"]').click();
+  await flushMicrotasks(60);
+  assert.ok(
+    actionLog.some(
+      (a) =>
+        a.actionId === 'complete-oauth' &&
+        a.payload.serverName === 'prod_server_mcp' &&
+        a.payload.authorizationCode === 'extenra-v3312-code'
+    )
+  );
+
+  assert.equal(host.kernel.getErrors().length, 0, 'Real Extenra v3.3.12 SDK host must record 0 plugin errors');
+  assert.equal(host.disposePlugin(manifest.pluginId), true);
+});

@@ -11,7 +11,12 @@
  */
 
 import { McpManagerService } from '../../../core/manager-service.mjs';
-import { createHostBridgeConfigStore, resolveHostConfigBridge } from './host-config-store.mjs';
+import {
+  createHostBridgeConfigStore,
+  createHostBridgeOAuthPort,
+  createHostBridgeRuntimeInspector,
+  resolveHostConfigBridge,
+} from './host-config-store.mjs';
 import { STORAGE_DRAFT_KEY, createStorageDraftConfigStore } from './storage-draft-config-store.mjs';
 
 export const LANG_STORAGE_KEY = 'lang';
@@ -56,7 +61,7 @@ export function createHostRuntime({ ctx, doc = typeof document !== 'undefined' ?
   const v3 = assertAddonContextV3(ctx);
   const pluginId = String(v3.meta.pluginId || 'antigravity-mcp-manager');
   const displayName = String(v3.meta.displayName || 'Antigravity MCP Manager');
-  const version = String(v3.meta.version || '4.3.4');
+  const version = String(v3.meta.version || '4.4.0');
   const trustLevel = String(v3.meta.trustLevel || 'restricted');
   const surface = v3.env.surface === 'remote-web' ? 'remote-web' : 'desktop';
 
@@ -140,7 +145,9 @@ export function createHostRuntime({ ctx, doc = typeof document !== 'undefined' ?
   function createConfigService() {
     if (hasConfigBridge()) {
       const configStore = createHostBridgeConfigStore(v3);
-      return new McpManagerService({ configStore });
+      const runtimeInspector = createHostBridgeRuntimeInspector(v3);
+      const oauthPort = createHostBridgeOAuthPort(v3);
+      return new McpManagerService({ configStore, runtimeInspector, oauthPort });
     }
     const configStore = createStorageDraftConfigStore(v3.storage, { key: STORAGE_DRAFT_KEY });
     return new McpManagerService({ configStore });
