@@ -11,12 +11,32 @@
  */
 
 import { ERROR_CODES } from '../../../core/model.mjs';
+import { isLoopbackHostname } from '../../../core/validator.mjs';
 
 export const HOST_CONFIG_SCOPES = Object.freeze({
   GLOBAL_MCP: 'antigravity:mcp-config',
   PLUGIN_MCP: 'antigravity:plugin-mcp-configs',
   LEGACY_MCP: 'antigravity:mcp-config-legacy',
 });
+
+export const HOST_MCP_ACTIONS = Object.freeze({
+  GET_STATES: 'get-states',
+  START_OAUTH: 'start-oauth',
+  COMPLETE_OAUTH: 'complete-oauth',
+  DISCONNECT_OAUTH: 'disconnect-oauth',
+});
+
+export function isSafeOAuthUrl(rawUrl) {
+  if (typeof rawUrl !== 'string' || !rawUrl.trim()) return false;
+  try {
+    const parsed = new URL(rawUrl.trim());
+    if (parsed.username || parsed.password) return false;
+    if (parsed.protocol === 'https:') return true;
+    return parsed.protocol === 'http:' && isLoopbackHostname(parsed.hostname);
+  } catch {
+    return false;
+  }
+}
 
 export const REMOTE_HOST_NOT_CONNECTED_CODE = 'ERR_REMOTE_HOST_NOT_CONNECTED';
 
@@ -332,5 +352,137 @@ export function createHostBridgeConfigStore(ctx) {
     readLegacyConfig,
     supportsHostRefresh,
     refreshGlobalConfig,
+  });
+}
+
+function normalizeHostRefreshFields(res) {
+  if (typeof res?.hostRefreshed !== 'boolean') return {};
+  const hostRefreshReason =
+    typeof res.hostRefreshReason === 'string' && res.hostRefreshReason.trim()
+      ? res.hostRefreshReason.trim()
+      : null;
+  return { hostRefreshed: res.hostRefreshed, hostRefreshReason };
+}
+
+export function createHostBridgeRuntimeInspector(ctx) {
+  const bridge = resolveHostConfigBridge(ctx);
+  if (!bridge || typeof bridge.invokeAction !== 'function') {
+    return null;
+  }
+
+  async function inspectRuntime() {
+    try {
+      const res = await bridge.invokeAction(HOST_CONFIG_SCOPES.GLOBAL_MCP, HOST_MCP_ACTIONS.GET_STATES, {});
+      if (!res || typeof res !== 'object' || res.ok !== true) {
+        return { available: false, isLoading: false, servers: {}, plugins: [] };
+      }
+      const rawServers = res.servers && typeof res.servers === 'object' ? res.servers : {};
+      const servers = Object.create(null);
+      for (const [name, entry] of Object.entries(rawServers)) {
+        if (!name || !entry || typeof entry !== 'object') continue;
+        servers[name] = {
+          status: String(entry.status || 'UNKNOWN'),
+          toolCount: Number.isFinite(Number(entry.toolCount)) ? Math.max(0, Number(entry.toolCount)) : 0,
+          toolNames: [],
+          hasAuthToken: Boolean(entry.hasAuthToken),
+          needsAuth: Boolean(entry.needsAuth),
+          error: typeof entry.error === 'string' && entry.error.trim() ? entry.error.trim() : null,
+        };
+      }
+      return {
+        available: true,
+        isLoading: Boolean(res.isLoading),
+        servers,
+        plugins: [],
+      };
+    } catch {
+      return { available: false, isLoading: false, servers: {}, plugins: [] };
+    }
+  }
+
+  return Object.freeze({ inspectRuntime });
+}
+
+export function createHostBridgeOAuthPort(ctx) {
+  const bridge = resolveHostConfigBridge(ctx);
+  if (!bridge || typeof bridge.invokeAction !== 'function') {
+    return null;
+  }
+
+  function supportsOAuth() {
+    return true;
+  }
+
+  async function invokeOAuthAction(actionId, payload, fallbackReason) {
+    try {
+      const res = await bridge.invokeAction(HOST_CONFIG_SCOPES.GLOBAL_MCP, actionId, payload);
+      if (!res || typeof res !== 'object') {
+        return { ok: false, code: ERROR_CODES.IO_ERROR, error: 'Host Config Bridge returned an invalid OAuth response.' };
+      }
+      if (!res.ok) {
+        const rawReason = String(res.reason || res.error || fallbackReason).trim();
+        return { ok: false, code: mapHostBridgeReasonToErrorCode(rawReason), error: rawReason };
+      }
+      return { ok: true, res };
+    } catch (err) {
+      const rawReason = String(err?.code || err?.message || fallbackReason).trim();
+      return { ok: false, code: mapHostBridgeReasonToErrorCode(rawReason), error: rawReason };
+    }
+  }
+
+  async function startOAuthSignIn({ serverName, openBrowser, mode } = {}) {
+    const payload = { serverName: String(serverName || '') };
+    if (typeof openBrowser === 'boolean') payload.openBrowser = openBrowser;
+    if (typeof mode === 'string' && mode.trim()) payload.mode = mode.trim();
+
+    const outcome = await invokeOAuthAction(HOST_MCP_ACTIONS.START_OAUTH, payload, 'ERR_OAUTH_START_FAILED');
+    if (!outcome.ok) return outcome;
+    const { res } = outcome;
+    const rawUrl = typeof res.authUrl === 'string' ? res.authUrl.trim() : '';
+    if (rawUrl && !isSafeOAuthUrl(rawUrl)) {
+      return { ok: false, code: 'ERR_OAUTH_INVALID_URL', error: 'ERR_OAUTH_INVALID_URL' };
+    }
+    return {
+      ok: true,
+      serverName: typeof res.serverName === 'string' && res.serverName.trim() ? res.serverName.trim() : payload.serverName,
+      mode: typeof res.mode === 'string' && res.mode.trim() ? res.mode.trim() : null,
+      authUrl: rawUrl || null,
+      opened: Boolean(res.opened),
+    };
+  }
+
+  async function completeOAuthSignIn({ serverName, authorizationCode } = {}) {
+    const payload = {
+      serverName: String(serverName || ''),
+      authorizationCode: String(authorizationCode || ''),
+    };
+    const outcome = await invokeOAuthAction(HOST_MCP_ACTIONS.COMPLETE_OAUTH, payload, 'ERR_OAUTH_COMPLETE_FAILED');
+    if (!outcome.ok) return outcome;
+    const { res } = outcome;
+    return {
+      ok: true,
+      serverName: typeof res.serverName === 'string' && res.serverName.trim() ? res.serverName.trim() : payload.serverName,
+      ...normalizeHostRefreshFields(res),
+    };
+  }
+
+  async function disconnectOAuth({ serverName, account } = {}) {
+    const payload = { serverName: String(serverName || '') };
+    if (typeof account === 'string' && account.trim()) payload.account = account.trim();
+    const outcome = await invokeOAuthAction(HOST_MCP_ACTIONS.DISCONNECT_OAUTH, payload, 'ERR_OAUTH_DISCONNECT_FAILED');
+    if (!outcome.ok) return outcome;
+    const { res } = outcome;
+    return {
+      ok: true,
+      serverName: typeof res.serverName === 'string' && res.serverName.trim() ? res.serverName.trim() : payload.serverName,
+      ...normalizeHostRefreshFields(res),
+    };
+  }
+
+  return Object.freeze({
+    supportsOAuth,
+    startOAuthSignIn,
+    completeOAuthSignIn,
+    disconnectOAuth,
   });
 }
