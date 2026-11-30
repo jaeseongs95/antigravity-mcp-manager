@@ -10,7 +10,8 @@
  *   `HostBridgeConfigStore`), remaining completely decoupled from Electron IPC or filesystem.
  */
 
-import { isRemoteBridgeDisconnectedReason, isSafeOAuthUrl } from './host-config-store.mjs';
+import { redactErrorMessage } from '../../../core/secret-redactor.mjs';
+import { isRemoteBridgeDisconnectedReason, normalizeSafeOAuthUrl } from './host-config-store.mjs';
 
 export const NATIVE_PANEL_ATTR = 'data-agy-mcp-native-panel';
 
@@ -763,7 +764,8 @@ export function createNativeMcpPanel({
         markRemoteBridgeDisconnected();
         return null;
       }
-      setBanner('error', t(failureKey, serverName, err?.code || err?.message || ''));
+      const rawReason = err?.code || err?.message || '';
+      setBanner('error', t(failureKey, serverName, redactErrorMessage(rawReason)));
       return null;
     } finally {
       if (!disposed) {
@@ -784,7 +786,7 @@ export function createNativeMcpPanel({
     );
     if (!res || disposed) return;
 
-    const safeUrl = isSafeOAuthUrl(res.authUrl) ? res.authUrl : null;
+    const safeUrl = normalizeSafeOAuthUrl(res.authUrl);
     const isPasteMode = res.mode === 'PLUGIN_AUTH_SIGN_IN_MODE_PASTE';
     if (res.opened && !isPasteMode) {
       const msg = t('oauthBrowserOpenedNotice', serverName);
@@ -1073,7 +1075,7 @@ export function createNativeMcpPanel({
         syncStaticLabels();
         renderAll();
       } else {
-        const msg = t('hostRefreshFailedNotice', err?.code || err?.message || '');
+        const msg = t('hostRefreshFailedNotice', redactErrorMessage(err?.code || err?.message || ''));
         setBanner('warn', msg, buildRetryHostRefreshActions());
       }
     } finally {
@@ -1100,39 +1102,39 @@ export function createNativeMcpPanel({
     renderAll();
   }
 
+  function mapToKvRows(record) {
+    return Object.entries(record || {}).map(([key, value]) => ({ key, value }));
+  }
+
+  function kvRowsToMap(rows) {
+    const out = {};
+    for (const row of rows) {
+      const k = row.key.trim();
+      if (k) out[k] = row.value;
+    }
+    return Object.keys(out).length > 0 ? out : null;
+  }
+
   function openEditorForServer(serverEntry = null) {
     pendingStdioConfirm = null;
-    if (!serverEntry) {
-      editorState = {
-        mode: 'create',
-        originalName: null,
-        name: '',
-        transport: 'streamable_http',
-        url: '',
-        command: '',
-        argsText: '',
-        envRows: [],
-        headerRows: [],
-        disabled: false,
-      };
-    } else {
-      const spec = serverEntry.spec || {};
-      const isStdio = spec.command !== undefined;
-      editorState = {
-        mode: 'edit',
-        originalName: serverEntry.name,
-        name: serverEntry.name,
-        transport: isStdio ? 'stdio' : 'streamable_http',
-        url: spec.url || spec.serverUrl || '',
-        command: spec.command || '',
-        argsText: Array.isArray(spec.args)
-          ? spec.args.map((a) => String(a).replace(/[\r\n\0]+/g, '')).join('\n')
-          : '',
-        envRows: Object.entries(spec.env || {}).map(([k, v]) => ({ key: k, value: v })),
-        headerRows: Object.entries(spec.headers || {}).map(([k, v]) => ({ key: k, value: v })),
-        disabled: Boolean(serverEntry.disabled),
-      };
-    }
+    const spec = serverEntry?.spec || {};
+    const isEdit = Boolean(serverEntry);
+    const isStdio = isEdit && spec.command !== undefined;
+    const safeArgs = Array.isArray(spec.args)
+      ? spec.args.map((a) => String(a).replace(/[\r\n\0]+/g, '')).join('\n')
+      : '';
+    editorState = {
+      mode: isEdit ? 'edit' : 'create',
+      originalName: isEdit ? serverEntry.name : null,
+      name: isEdit ? serverEntry.name : '',
+      transport: isStdio ? 'stdio' : 'streamable_http',
+      url: isEdit ? spec.url || spec.serverUrl || '' : '',
+      command: isEdit ? spec.command || '' : '',
+      argsText: isEdit ? safeArgs : '',
+      envRows: isEdit ? mapToKvRows(spec.env) : [],
+      headerRows: isEdit ? mapToKvRows(spec.headers) : [],
+      disabled: isEdit ? Boolean(serverEntry.disabled) : false,
+    };
     activeTab = 'servers';
     renderAll();
   }
@@ -1142,23 +1144,14 @@ export function createNativeMcpPanel({
     const spec = {};
     if (editorState.transport === 'stdio') {
       spec.command = editorState.command.trim();
-      const args = editorState.argsText
-        .split('\n')
-        .map((line) => line.trim())
-        .filter(Boolean);
+      const args = editorState.argsText.split('\n').map((l) => l.trim()).filter(Boolean);
       if (args.length > 0) spec.args = args;
-      const env = {};
-      for (const row of editorState.envRows) {
-        if (row.key.trim()) env[row.key.trim()] = row.value;
-      }
-      if (Object.keys(env).length > 0) spec.env = env;
+      const env = kvRowsToMap(editorState.envRows);
+      if (env) spec.env = env;
     } else {
       spec.url = editorState.url.trim();
-      const headers = {};
-      for (const row of editorState.headerRows) {
-        if (row.key.trim()) headers[row.key.trim()] = row.value;
-      }
-      if (Object.keys(headers).length > 0) spec.headers = headers;
+      const headers = kvRowsToMap(editorState.headerRows);
+      if (headers) spec.headers = headers;
     }
     if (editorState.disabled) spec.disabled = true;
     return spec;
@@ -1274,9 +1267,14 @@ export function createNativeMcpPanel({
         renderAll();
         return;
       }
-      setBanner('error', err?.message || t('loadFailed'));
+      setBanner('error', redactErrorMessage(err?.message || '') || t('loadFailed'));
       syncStaticLabels();
     }
+  }
+
+  function toConfirmPreview(data, fallback) {
+    const base = data?.confirmationPreview || fallback;
+    return { ...base, warnings: base.warnings || data?.warnings || [] };
   }
 
   async function runMutation(fallbackErrorKey, task) {
@@ -1297,7 +1295,7 @@ export function createNativeMcpPanel({
         syncStaticLabels();
         renderAll();
       } else {
-        setBanner('error', err?.message || t(fallbackErrorKey));
+        setBanner('error', redactErrorMessage(err?.message || '') || t(fallbackErrorKey));
       }
     } finally {
       mutating = false;
@@ -1318,16 +1316,15 @@ export function createNativeMcpPanel({
       const data = await service.upsertServer(payload);
       if (disposed) return false;
       if (data.code === 'CONFIRMATION_REQUIRED') {
-        const preview = data.confirmationPreview || {
-          name: payload.name,
-          command: spec.command,
-          args: spec.args || [],
-          envKeys: spec.env ? Object.keys(spec.env) : [],
-        };
         pendingStdioConfirm = {
           kind: 'upsert',
           payload,
-          preview: { ...preview, warnings: preview.warnings || data.warnings || [] },
+          preview: toConfirmPreview(data, {
+            name: payload.name,
+            command: spec.command,
+            args: spec.args || [],
+            envKeys: spec.env ? Object.keys(spec.env) : [],
+          }),
         };
         renderAll();
         return false;
@@ -1364,7 +1361,12 @@ export function createNativeMcpPanel({
         pendingStdioConfirm = {
           kind: 'clone',
           payload,
-          preview: data.confirmationPreview || { name: targetName, command: ps.spec?.command || '', args: ps.spec?.args || [] },
+          preview: toConfirmPreview(data, {
+            name: targetName,
+            command: ps.spec?.command || '',
+            args: ps.spec?.args || [],
+            envKeys: ps.spec?.env ? Object.keys(ps.spec.env) : [],
+          }),
         };
         renderAll();
         return false;
@@ -1397,7 +1399,12 @@ export function createNativeMcpPanel({
         pendingStdioConfirm = {
           kind: 'legacy',
           payload,
-          preview: data.confirmationPreview || { name: ls.name, command: ls.spec?.command || '', args: ls.spec?.args || [] },
+          preview: toConfirmPreview(data, {
+            name: ls.name,
+            command: ls.spec?.command || '',
+            args: ls.spec?.args || [],
+            envKeys: ls.spec?.env ? Object.keys(ls.spec.env) : [],
+          }),
         };
         renderAll();
         return false;
@@ -1428,17 +1435,16 @@ export function createNativeMcpPanel({
       const data = await service.saveRawJson(payload);
       if (disposed) return false;
       if (data.code === 'CONFIRMATION_REQUIRED') {
-        const preview = data.confirmationPreview || {
-          name: t('rawStdioPreviewName'),
-          command: t('rawStdioPreviewCmd'),
-          args: [],
-          envKeys: [],
-        };
         pendingStdioConfirm = {
           kind: 'raw',
           payload,
           successNoticeKey,
-          preview: { ...preview, warnings: preview.warnings || data.warnings || [] },
+          preview: toConfirmPreview(data, {
+            name: t('rawStdioPreviewName'),
+            command: t('rawStdioPreviewCmd'),
+            args: [],
+            envKeys: [],
+          }),
         };
         renderAll();
         return false;

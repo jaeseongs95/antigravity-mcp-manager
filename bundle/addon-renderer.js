@@ -204,6 +204,20 @@
 
   const REDACTED_MASK = '••••••••';
 
+  const SENSITIVE_PARAM_NAME_RE = /token|key|secret|auth|pass|code|sig|assertion|jwt|credential/i;
+  const SENSITIVE_BODY_KEY_RE =
+    /token|api_?key|api-key|secret|passwd|password|private_?key|code_verifier|client_assertion|credential|jwt/i;
+  const URL_KV_RE = /([?&#])([A-Za-z0-9._-]{1,128})=([^&#\s"'<>]+)/g;
+  const QUOTED_JSON_KV_RE = /("([A-Za-z0-9._-]{1,128})"\s*:\s*")([^"\r\n]+)(")/g;
+  const BARE_KV_RE = /(\b([A-Za-z0-9._-]{1,128})=)([^\s&"'<>},;]+)/g;
+  const URL_EMBEDDED_CREDS_RE = /(https?:\/\/)([^:@/\s]+):([^@/\s]+)@/gi;
+
+  function redactUrlParams(text) {
+    return text.replace(URL_KV_RE, (full, sep, key) =>
+      SENSITIVE_PARAM_NAME_RE.test(key) ? `${sep}${key}=REDACTED` : full
+    );
+  }
+
   function redactUrl(rawUrl) {
     if (typeof rawUrl !== 'string' || !rawUrl.trim()) return '';
     try {
@@ -213,13 +227,16 @@
         parsed.password = 'REDACTED';
       }
       for (const key of [...parsed.searchParams.keys()]) {
-        if (/token|key|secret|auth|pass|code|sig/i.test(key)) {
+        if (SENSITIVE_PARAM_NAME_RE.test(key)) {
           parsed.searchParams.set(key, 'REDACTED');
         }
       }
+      if (parsed.hash) {
+        parsed.hash = redactUrlParams(parsed.hash);
+      }
       return parsed.href;
     } catch {
-      return rawUrl.replace(/([?&](?:token|api_?key|secret|auth|password|code)=)[^&\s]+/gi, '$1REDACTED');
+      return redactUrlParams(rawUrl).replace(URL_EMBEDDED_CREDS_RE, '$1REDACTED:REDACTED@');
     }
   }
 
@@ -250,11 +267,17 @@
   }
 
   function redactErrorMessage(message) {
-    return String(message || '')
+    const step1 = String(message || '')
       .replace(/(Bearer\s+)[A-Za-z0-9._~+/=-]+/gi, '$1REDACTED')
-      .replace(/(Basic\s+)[A-Za-z0-9+/=]+/gi, '$1REDACTED')
-      .replace(/([?&](?:token|api_?key|secret|auth|password|code)=)[^&\s"']+/gi, '$1REDACTED')
-      .replace(/(https?:\/\/)([^:@/\s]+):([^@/\s]+)@/gi, '$1REDACTED:REDACTED@');
+      .replace(/(Basic\s+)[A-Za-z0-9+/=]+/gi, '$1REDACTED');
+    const step2 = redactUrlParams(step1)
+      .replace(QUOTED_JSON_KV_RE, (full, prefix, key, _val, suffix) =>
+        SENSITIVE_BODY_KEY_RE.test(key) ? `${prefix}REDACTED${suffix}` : full
+      )
+      .replace(BARE_KV_RE, (full, prefix, key) =>
+        SENSITIVE_BODY_KEY_RE.test(key) ? `${prefix}REDACTED` : full
+      );
+    return step2.replace(URL_EMBEDDED_CREDS_RE, '$1REDACTED:REDACTED@');
   }
 
   // --- module: core/collision-detector.mjs ---
@@ -324,12 +347,34 @@
   const HEADER_NAME_RE = /^[!#$%&'*+\-.^_`|~0-9A-Za-z]+$/;
   const ENV_KEY_RE = /^[A-Za-z_][A-Za-z0-9_]{0,127}$/;
   const SENSITIVE_HEADER_RE = /^(authorization|proxy-authorization|x-api-key|api-key|x-auth-token|cookie)$/i;
-  const RAW_URL_CONTROL_OR_SPACE_RE = /[\x00-\x20\x7f]/;
-  const ARG_CONTROL_RE = /[\r\n\0]/;
+  const RAW_URL_FORBIDDEN_CHAR_RE = /[\x00-\x20\x7f-\x9f\s\ufeff]/;
+  const HEADER_VALUE_CONTROL_RE = /[\x00-\x1f\x7f-\x9f]/;
+  const COMMAND_CONTROL_RE = /[\x00-\x1f\x7f-\x9f\u2028\u2029]/;
+  const ARG_CONTROL_RE = /[\r\n\0\u2028\u2029]/;
 
   function isLoopbackHostname(hostname) {
     const clean = String(hostname || '').trim().toLowerCase().replace(/^\[|\]$/g, '');
     return clean === 'localhost' || clean === '127.0.0.1' || clean === '::1';
+  }
+
+  function normalizeSafeOAuthUrl(rawUrl) {
+    if (typeof rawUrl !== 'string' || !rawUrl) return null;
+    if (RAW_URL_FORBIDDEN_CHAR_RE.test(rawUrl)) return null;
+    try {
+      const parsed = new URL(rawUrl);
+      if (parsed.username || parsed.password) return null;
+      if (parsed.protocol === 'https:') return parsed.href;
+      if (parsed.protocol === 'http:' && isLoopbackHostname(parsed.hostname)) {
+        return parsed.href;
+      }
+      return null;
+    } catch {
+      return null;
+    }
+  }
+
+  function isSafeOAuthUrl(rawUrl) {
+    return normalizeSafeOAuthUrl(rawUrl) !== null;
   }
 
   function isLegacySseUrl(rawUrl) {
@@ -416,8 +461,8 @@
         errors.push(`Duplicate HTTP header "${hk}" (case-insensitive).`);
       }
       seenLower.add(lower);
-      if (typeof hv !== 'string' || /[\r\n\0]/.test(hv)) {
-        errors.push(`Header "${hk}" value must be a single-line string.`);
+      if (typeof hv !== 'string' || HEADER_VALUE_CONTROL_RE.test(hv)) {
+        errors.push(`Header "${hk}" value must be a single-line string without control characters.`);
       }
     }
   }
@@ -463,7 +508,7 @@
 
       if (typeof spec.command !== 'string' || !spec.command.trim()) {
         errors.push('"command" must be a non-empty string.');
-      } else if (/[\r\n\0]/.test(spec.command)) {
+      } else if (COMMAND_CONTROL_RE.test(spec.command)) {
         errors.push('"command" must not contain control characters.');
       }
 
@@ -485,7 +530,7 @@
     if (hasUrl) {
       if (typeof urlInfo.url !== 'string' || !urlInfo.url.trim()) {
         errors.push(`"${urlInfo.key}" must be a non-empty string.`);
-      } else if (RAW_URL_CONTROL_OR_SPACE_RE.test(urlInfo.url)) {
+      } else if (RAW_URL_FORBIDDEN_CHAR_RE.test(urlInfo.url)) {
         errors.push(`"${urlInfo.key}" must not contain control characters or unencoded whitespace.`);
       } else {
         let parsed = null;
@@ -1337,6 +1382,7 @@
             command: unmaskedSpec.command,
             args: unmaskedSpec.args || [],
             envKeys: isPlainObject(unmaskedSpec.env) ? Object.keys(unmaskedSpec.env) : [],
+            warnings: specCheck.warnings,
           },
         };
       }
@@ -1668,7 +1714,7 @@
       if (!nameCheck.ok) {
         return { ok: false, supported: this.supportsOAuth(), code: ERROR_CODES.VALIDATION_ERROR, errors: nameCheck.errors };
       }
-      return this._runOAuthPortAction(
+      const result = await this._runOAuthPortAction(
         'startOAuthSignIn',
         serverName,
         { serverName, openBrowser, mode },
@@ -1676,10 +1722,26 @@
         'Failed to start MCP OAuth sign-in.',
         (res) => ({
           mode: typeof res.mode === 'string' && res.mode.trim() ? res.mode.trim() : null,
-          authUrl: typeof res.authUrl === 'string' && res.authUrl.trim() ? res.authUrl.trim() : null,
+          rawAuthUrl: res.authUrl,
           opened: Boolean(res.opened),
         })
       );
+      if (!result.ok) return result;
+
+      const { rawAuthUrl, ...rest } = result;
+      if (rawAuthUrl === undefined || rawAuthUrl === null || rawAuthUrl === '') {
+        return { ...rest, authUrl: null };
+      }
+      const normalizedAuthUrl = normalizeSafeOAuthUrl(rawAuthUrl);
+      if (!normalizedAuthUrl) {
+        return {
+          ok: false,
+          supported: true,
+          code: 'ERR_OAUTH_INVALID_URL',
+          errors: ['OAuth provider returned an invalid or unsafe authorization URL.'],
+        };
+      }
+      return { ...rest, authUrl: normalizedAuthUrl };
     }
 
     async completeServerOAuth({ serverName, authorizationCode } = {}) {
@@ -1736,6 +1798,7 @@
    */
 
 
+
   const HOST_CONFIG_SCOPES = Object.freeze({
     GLOBAL_MCP: 'antigravity:mcp-config',
     PLUGIN_MCP: 'antigravity:plugin-mcp-configs',
@@ -1748,18 +1811,6 @@
     COMPLETE_OAUTH: 'complete-oauth',
     DISCONNECT_OAUTH: 'disconnect-oauth',
   });
-
-  function isSafeOAuthUrl(rawUrl) {
-    if (typeof rawUrl !== 'string' || !rawUrl.trim()) return false;
-    try {
-      const parsed = new URL(rawUrl.trim());
-      if (parsed.username || parsed.password) return false;
-      if (parsed.protocol === 'https:') return true;
-      return parsed.protocol === 'http:' && isLoopbackHostname(parsed.hostname);
-    } catch {
-      return false;
-    }
-  }
 
   const REMOTE_HOST_NOT_CONNECTED_CODE = 'ERR_REMOTE_HOST_NOT_CONNECTED';
 
@@ -2161,15 +2212,18 @@
       const outcome = await invokeOAuthAction(HOST_MCP_ACTIONS.START_OAUTH, payload, 'ERR_OAUTH_START_FAILED');
       if (!outcome.ok) return outcome;
       const { res } = outcome;
-      const rawUrl = typeof res.authUrl === 'string' ? res.authUrl.trim() : '';
-      if (rawUrl && !isSafeOAuthUrl(rawUrl)) {
-        return { ok: false, code: 'ERR_OAUTH_INVALID_URL', error: 'ERR_OAUTH_INVALID_URL' };
+      let normalizedAuthUrl = null;
+      if (res.authUrl !== undefined && res.authUrl !== null && res.authUrl !== '') {
+        normalizedAuthUrl = normalizeSafeOAuthUrl(res.authUrl);
+        if (!normalizedAuthUrl) {
+          return { ok: false, code: 'ERR_OAUTH_INVALID_URL', error: 'ERR_OAUTH_INVALID_URL' };
+        }
       }
       return {
         ok: true,
         serverName: typeof res.serverName === 'string' && res.serverName.trim() ? res.serverName.trim() : payload.serverName,
         mode: typeof res.mode === 'string' && res.mode.trim() ? res.mode.trim() : null,
-        authUrl: rawUrl || null,
+        authUrl: normalizedAuthUrl,
         opened: Boolean(res.opened),
       };
     }
@@ -3367,7 +3421,8 @@
           markRemoteBridgeDisconnected();
           return null;
         }
-        setBanner('error', t(failureKey, serverName, err?.code || err?.message || ''));
+        const rawReason = err?.code || err?.message || '';
+        setBanner('error', t(failureKey, serverName, redactErrorMessage(rawReason)));
         return null;
       } finally {
         if (!disposed) {
@@ -3388,7 +3443,7 @@
       );
       if (!res || disposed) return;
 
-      const safeUrl = isSafeOAuthUrl(res.authUrl) ? res.authUrl : null;
+      const safeUrl = normalizeSafeOAuthUrl(res.authUrl);
       const isPasteMode = res.mode === 'PLUGIN_AUTH_SIGN_IN_MODE_PASTE';
       if (res.opened && !isPasteMode) {
         const msg = t('oauthBrowserOpenedNotice', serverName);
@@ -3677,7 +3732,7 @@
           syncStaticLabels();
           renderAll();
         } else {
-          const msg = t('hostRefreshFailedNotice', err?.code || err?.message || '');
+          const msg = t('hostRefreshFailedNotice', redactErrorMessage(err?.code || err?.message || ''));
           setBanner('warn', msg, buildRetryHostRefreshActions());
         }
       } finally {
@@ -3704,39 +3759,39 @@
       renderAll();
     }
 
+    function mapToKvRows(record) {
+      return Object.entries(record || {}).map(([key, value]) => ({ key, value }));
+    }
+
+    function kvRowsToMap(rows) {
+      const out = {};
+      for (const row of rows) {
+        const k = row.key.trim();
+        if (k) out[k] = row.value;
+      }
+      return Object.keys(out).length > 0 ? out : null;
+    }
+
     function openEditorForServer(serverEntry = null) {
       pendingStdioConfirm = null;
-      if (!serverEntry) {
-        editorState = {
-          mode: 'create',
-          originalName: null,
-          name: '',
-          transport: 'streamable_http',
-          url: '',
-          command: '',
-          argsText: '',
-          envRows: [],
-          headerRows: [],
-          disabled: false,
-        };
-      } else {
-        const spec = serverEntry.spec || {};
-        const isStdio = spec.command !== undefined;
-        editorState = {
-          mode: 'edit',
-          originalName: serverEntry.name,
-          name: serverEntry.name,
-          transport: isStdio ? 'stdio' : 'streamable_http',
-          url: spec.url || spec.serverUrl || '',
-          command: spec.command || '',
-          argsText: Array.isArray(spec.args)
-            ? spec.args.map((a) => String(a).replace(/[\r\n\0]+/g, '')).join('\n')
-            : '',
-          envRows: Object.entries(spec.env || {}).map(([k, v]) => ({ key: k, value: v })),
-          headerRows: Object.entries(spec.headers || {}).map(([k, v]) => ({ key: k, value: v })),
-          disabled: Boolean(serverEntry.disabled),
-        };
-      }
+      const spec = serverEntry?.spec || {};
+      const isEdit = Boolean(serverEntry);
+      const isStdio = isEdit && spec.command !== undefined;
+      const safeArgs = Array.isArray(spec.args)
+        ? spec.args.map((a) => String(a).replace(/[\r\n\0]+/g, '')).join('\n')
+        : '';
+      editorState = {
+        mode: isEdit ? 'edit' : 'create',
+        originalName: isEdit ? serverEntry.name : null,
+        name: isEdit ? serverEntry.name : '',
+        transport: isStdio ? 'stdio' : 'streamable_http',
+        url: isEdit ? spec.url || spec.serverUrl || '' : '',
+        command: isEdit ? spec.command || '' : '',
+        argsText: isEdit ? safeArgs : '',
+        envRows: isEdit ? mapToKvRows(spec.env) : [],
+        headerRows: isEdit ? mapToKvRows(spec.headers) : [],
+        disabled: isEdit ? Boolean(serverEntry.disabled) : false,
+      };
       activeTab = 'servers';
       renderAll();
     }
@@ -3746,23 +3801,14 @@
       const spec = {};
       if (editorState.transport === 'stdio') {
         spec.command = editorState.command.trim();
-        const args = editorState.argsText
-          .split('\n')
-          .map((line) => line.trim())
-          .filter(Boolean);
+        const args = editorState.argsText.split('\n').map((l) => l.trim()).filter(Boolean);
         if (args.length > 0) spec.args = args;
-        const env = {};
-        for (const row of editorState.envRows) {
-          if (row.key.trim()) env[row.key.trim()] = row.value;
-        }
-        if (Object.keys(env).length > 0) spec.env = env;
+        const env = kvRowsToMap(editorState.envRows);
+        if (env) spec.env = env;
       } else {
         spec.url = editorState.url.trim();
-        const headers = {};
-        for (const row of editorState.headerRows) {
-          if (row.key.trim()) headers[row.key.trim()] = row.value;
-        }
-        if (Object.keys(headers).length > 0) spec.headers = headers;
+        const headers = kvRowsToMap(editorState.headerRows);
+        if (headers) spec.headers = headers;
       }
       if (editorState.disabled) spec.disabled = true;
       return spec;
@@ -3878,9 +3924,14 @@
           renderAll();
           return;
         }
-        setBanner('error', err?.message || t('loadFailed'));
+        setBanner('error', redactErrorMessage(err?.message || '') || t('loadFailed'));
         syncStaticLabels();
       }
+    }
+
+    function toConfirmPreview(data, fallback) {
+      const base = data?.confirmationPreview || fallback;
+      return { ...base, warnings: base.warnings || data?.warnings || [] };
     }
 
     async function runMutation(fallbackErrorKey, task) {
@@ -3901,7 +3952,7 @@
           syncStaticLabels();
           renderAll();
         } else {
-          setBanner('error', err?.message || t(fallbackErrorKey));
+          setBanner('error', redactErrorMessage(err?.message || '') || t(fallbackErrorKey));
         }
       } finally {
         mutating = false;
@@ -3922,16 +3973,15 @@
         const data = await service.upsertServer(payload);
         if (disposed) return false;
         if (data.code === 'CONFIRMATION_REQUIRED') {
-          const preview = data.confirmationPreview || {
-            name: payload.name,
-            command: spec.command,
-            args: spec.args || [],
-            envKeys: spec.env ? Object.keys(spec.env) : [],
-          };
           pendingStdioConfirm = {
             kind: 'upsert',
             payload,
-            preview: { ...preview, warnings: preview.warnings || data.warnings || [] },
+            preview: toConfirmPreview(data, {
+              name: payload.name,
+              command: spec.command,
+              args: spec.args || [],
+              envKeys: spec.env ? Object.keys(spec.env) : [],
+            }),
           };
           renderAll();
           return false;
@@ -3968,7 +4018,12 @@
           pendingStdioConfirm = {
             kind: 'clone',
             payload,
-            preview: data.confirmationPreview || { name: targetName, command: ps.spec?.command || '', args: ps.spec?.args || [] },
+            preview: toConfirmPreview(data, {
+              name: targetName,
+              command: ps.spec?.command || '',
+              args: ps.spec?.args || [],
+              envKeys: ps.spec?.env ? Object.keys(ps.spec.env) : [],
+            }),
           };
           renderAll();
           return false;
@@ -4001,7 +4056,12 @@
           pendingStdioConfirm = {
             kind: 'legacy',
             payload,
-            preview: data.confirmationPreview || { name: ls.name, command: ls.spec?.command || '', args: ls.spec?.args || [] },
+            preview: toConfirmPreview(data, {
+              name: ls.name,
+              command: ls.spec?.command || '',
+              args: ls.spec?.args || [],
+              envKeys: ls.spec?.env ? Object.keys(ls.spec.env) : [],
+            }),
           };
           renderAll();
           return false;
@@ -4032,17 +4092,16 @@
         const data = await service.saveRawJson(payload);
         if (disposed) return false;
         if (data.code === 'CONFIRMATION_REQUIRED') {
-          const preview = data.confirmationPreview || {
-            name: t('rawStdioPreviewName'),
-            command: t('rawStdioPreviewCmd'),
-            args: [],
-            envKeys: [],
-          };
           pendingStdioConfirm = {
             kind: 'raw',
             payload,
             successNoticeKey,
-            preview: { ...preview, warnings: preview.warnings || data.warnings || [] },
+            preview: toConfirmPreview(data, {
+              name: t('rawStdioPreviewName'),
+              command: t('rawStdioPreviewCmd'),
+              args: [],
+              envKeys: [],
+            }),
           };
           renderAll();
           return false;
@@ -6071,7 +6130,7 @@
           latestSnapshot = null;
           latestError = '';
         } else {
-          latestError = err?.message || dict().loadErrorAlert;
+          latestError = redactErrorMessage(err?.message || '') || dict().loadErrorAlert;
         }
       }
       syncStatusItem();
@@ -6198,7 +6257,7 @@
           if (isRemoteBridgeDisconnectedReason(err)) {
             markQuickRemoteDisconnected();
           } else {
-            runtime.showToast({ message: err?.message || dict().toggleFailedToast, variant: 'error' });
+            runtime.showToast({ message: redactErrorMessage(err?.message || '') || dict().toggleFailedToast, variant: 'error' });
           }
         }
       }

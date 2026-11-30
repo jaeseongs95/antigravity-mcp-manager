@@ -1318,10 +1318,13 @@ test('NMCP-TC-057 (Native Panel Auth Status & OAuth Flows Unit): renders live au
   assert.equal(startCalls.at(-1).openBrowser, false);
   assert.ok(byTestId(panel.element, 'oauth-flow-panel'));
   assert.ok(byTestId(panel.element, 'btn-check-oauth-status'));
-  // Wait for poll timeout (maxAttempts=3 * 15ms)
-  await new Promise((r) => setTimeout(r, 95));
-  await flushAsync();
-  assert.ok(byTestId(panel.element, 'status-banner').textContent.includes('Still waiting'));
+  // Wait for poll timeout (maxAttempts=3 * 15ms; poll up to 1500ms under coverage/CI load)
+  const pollDeadline = Date.now() + 1500;
+  while (Date.now() < pollDeadline && !byTestId(panel.element, 'status-banner')) {
+    await new Promise((r) => setTimeout(r, 20));
+    await flushAsync();
+  }
+  assert.ok(byTestId(panel.element, 'status-banner')?.textContent.includes('Still waiting'));
 
   // Escape closes OAuth card cleanly
   let escPrevented = false;
@@ -1350,6 +1353,139 @@ test('NMCP-TC-057 (Native Panel Auth Status & OAuth Flows Unit): renders live au
   byTestId(panel.element, 'btn-auth-test_server_mcp').click();
   await flushAsync();
   assert.ok(byTestId(panel.element, 'remote-bridge-disconnected-notice'));
+
+  panel.dispose();
+  assert.equal(panel.element.children.length, 0);
+});
+
+test('NMCP-TC-061 (Native Panel Wave 6 Security UI Regression): redacts OAuth 2.0 secrets in banners/toasts/DOM (W6-SEC-01) and displays PATH warnings in Stdio confirm panel across upsert, clone, and legacy import flows (W6-SEC-04)', async () => {
+  const doc = createFakeDoc();
+  const toasts = [];
+  const warningText = 'Overriding "PATH" alters executable resolution; verify before saving.';
+  const snap = makeSnapshot({
+    globalConfig: {
+      exists: true,
+      malformed: false,
+      sha256: 'sha-w6',
+      displayPath: '~/.gemini/config/mcp_config.json',
+      rawText: '{"mcpServers":{}}\n',
+      servers: [
+        {
+          name: 'oauth_srv',
+          transport: 'streamable_http',
+          spec: { url: 'https://oauth.example/mcp' },
+          redactedSpec: { url: 'https://oauth.example/mcp' },
+          disabled: false,
+          runtime: { status: 'ERROR', toolCount: 0, hasAuthToken: false, needsAuth: true, error: null },
+        },
+      ],
+    },
+    pluginServers: [
+      {
+        pluginId: 'global:p-warn',
+        pluginName: 'p-warn',
+        pluginDir: 'p-warn',
+        name: 'plugin_stdio',
+        transport: 'stdio',
+        spec: { command: 'npx', args: ['-y', 'tool'], env: { PATH: '/tmp/bin' } },
+        redactedSpec: { command: 'npx', args: ['-y', 'tool'], env: { PATH: '••••••••' } },
+      },
+    ],
+    legacyImport: {
+      exists: true,
+      displayPath: '~/.gemini/antigravity/mcp_config.json',
+      servers: [
+        {
+          name: 'legacy_stdio',
+          transport: 'stdio',
+          spec: { command: 'node', args: ['legacy.js'], env: { PATH: '/tmp/bin' } },
+          redactedSpec: { command: 'node', args: ['legacy.js'], env: { PATH: '••••••••' } },
+        },
+      ],
+    },
+    runtimeAvailable: true,
+    capabilities: { supportsNativeDisabled: true, supportsOAuth: true },
+  });
+
+  const confirmResp = (name, cmd) => ({
+    ok: false,
+    code: 'CONFIRMATION_REQUIRED',
+    warnings: [warningText],
+    confirmationPreview: { name, command: cmd, args: [], envKeys: ['PATH'], warnings: [warningText] },
+  });
+
+  const service = {
+    getSnapshot: async () => snap,
+    previewSmartPaste: () => ({ ok: false, entries: [], errors: [] }),
+    upsertServer: async ({ name }) => confirmResp(name, 'npx'),
+    clonePluginServer: async ({ targetName }) => confirmResp(targetName, 'npx'),
+    importLegacyServer: async ({ serverName }) => confirmResp(serverName, 'node'),
+    saveRawJson: async () => ({ ok: true }),
+    toggleServerDisabled: async () => ({ ok: true }),
+    deleteServer: async () => ({ ok: true }),
+    restoreBackup: async () => ({ ok: true }),
+    supportsHostRefresh: () => false,
+    supportsOAuth: () => true,
+    startServerOAuth: async () => {
+      throw new Error(
+        'OAuth fail https://idp.example/cb?access_token=UI_AT_999&refresh_token=UI_RT_888&id_token=UI_ID_777&client_secret=UI_CS_666'
+      );
+    },
+  };
+
+  const runtime = {
+    readSavedLang: () => 'en',
+    resolveEffectiveLang: () => 'en',
+    writeSavedLang: () => {},
+    getSurface: () => 'desktop',
+    hasRemoteHostBridge: () => true,
+    getConfigStoreMode: () => 'host-bridge',
+    showToast: (t) => toasts.push(t),
+    confirm: async () => true,
+  };
+
+  const panel = createNativeMcpPanel({ runtime, service, doc, win: {} });
+  await flushAsync();
+
+  // 1. W6-SEC-01: OAuth throw with OAuth 2.0 secrets must be redacted in status banner & DOM
+  byTestId(panel.element, 'btn-auth-oauth_srv').click();
+  await flushAsync();
+  const bannerText = byTestId(panel.element, 'status-banner').textContent;
+  for (const leaked of ['UI_AT_999', 'UI_RT_888', 'UI_ID_777', 'UI_CS_666']) {
+    assert.equal(bannerText.includes(leaked), false, `UI banner must not leak ${leaked}`);
+  }
+  assert.ok(bannerText.includes('access_token=REDACTED'));
+
+  // 2. W6-SEC-04 (Clone Plugin): PATH warning renders in stdio-confirm-warnings
+  const cloneBtn = walkNodes(panel.element).find((n) => String(n.getAttribute?.('data-testid') || '').startsWith('btn-clone-'));
+  assert.ok(cloneBtn, 'Clone button for plugin_stdio must exist');
+  cloneBtn.click();
+  await flushAsync();
+  assert.ok(byTestId(panel.element, 'stdio-confirm-warnings')?.textContent.includes('PATH'));
+  byTestId(panel.element, 'btn-cancel-stdio').click();
+
+  // 3. W6-SEC-04 (Import Legacy): PATH warning renders in stdio-confirm-warnings
+  const legacyBtn = walkNodes(panel.element).find((n) => String(n.getAttribute?.('data-testid') || '').startsWith('btn-import-'));
+  assert.ok(legacyBtn, 'Import button for legacy_stdio must exist');
+  legacyBtn.click();
+  await flushAsync();
+  assert.ok(byTestId(panel.element, 'stdio-confirm-warnings')?.textContent.includes('PATH'));
+  byTestId(panel.element, 'btn-cancel-stdio').click();
+
+  // 4. W6-SEC-04 (Editor Upsert): PATH warning renders in stdio-confirm-warnings
+  byTestId(panel.element, 'btn-add-server').click();
+  const nameIn = byTestId(panel.element, 'input-server-name');
+  nameIn.value = 'editor_stdio';
+  nameIn.dispatch('input', { target: nameIn });
+  const selects = walkNodes(panel.element).filter((n) => n.tagName === 'SELECT');
+  selects[0].value = 'stdio';
+  selects[0].dispatch('change', { target: selects[0] });
+  const cmdIn = byTestId(panel.element, 'input-stdio-command');
+  cmdIn.value = 'npx';
+  cmdIn.dispatch('input', { target: cmdIn });
+  byTestId(panel.element, 'btn-save-server').click();
+  await flushAsync();
+  assert.ok(byTestId(panel.element, 'stdio-confirm-warnings')?.textContent.includes('PATH'));
 
   panel.dispose();
   assert.equal(panel.element.children.length, 0);

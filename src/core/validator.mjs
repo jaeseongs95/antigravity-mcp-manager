@@ -16,12 +16,34 @@ const SERVER_NAME_RE = /^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$/;
 const HEADER_NAME_RE = /^[!#$%&'*+\-.^_`|~0-9A-Za-z]+$/;
 const ENV_KEY_RE = /^[A-Za-z_][A-Za-z0-9_]{0,127}$/;
 const SENSITIVE_HEADER_RE = /^(authorization|proxy-authorization|x-api-key|api-key|x-auth-token|cookie)$/i;
-const RAW_URL_CONTROL_OR_SPACE_RE = /[\x00-\x20\x7f]/;
-const ARG_CONTROL_RE = /[\r\n\0]/;
+export const RAW_URL_FORBIDDEN_CHAR_RE = /[\x00-\x20\x7f-\x9f\s\ufeff]/;
+const HEADER_VALUE_CONTROL_RE = /[\x00-\x1f\x7f-\x9f]/;
+const COMMAND_CONTROL_RE = /[\x00-\x1f\x7f-\x9f\u2028\u2029]/;
+const ARG_CONTROL_RE = /[\r\n\0\u2028\u2029]/;
 
 export function isLoopbackHostname(hostname) {
   const clean = String(hostname || '').trim().toLowerCase().replace(/^\[|\]$/g, '');
   return clean === 'localhost' || clean === '127.0.0.1' || clean === '::1';
+}
+
+export function normalizeSafeOAuthUrl(rawUrl) {
+  if (typeof rawUrl !== 'string' || !rawUrl) return null;
+  if (RAW_URL_FORBIDDEN_CHAR_RE.test(rawUrl)) return null;
+  try {
+    const parsed = new URL(rawUrl);
+    if (parsed.username || parsed.password) return null;
+    if (parsed.protocol === 'https:') return parsed.href;
+    if (parsed.protocol === 'http:' && isLoopbackHostname(parsed.hostname)) {
+      return parsed.href;
+    }
+    return null;
+  } catch {
+    return null;
+  }
+}
+
+export function isSafeOAuthUrl(rawUrl) {
+  return normalizeSafeOAuthUrl(rawUrl) !== null;
 }
 
 export function isLegacySseUrl(rawUrl) {
@@ -108,8 +130,8 @@ function validateHeadersMap(headers, errors) {
       errors.push(`Duplicate HTTP header "${hk}" (case-insensitive).`);
     }
     seenLower.add(lower);
-    if (typeof hv !== 'string' || /[\r\n\0]/.test(hv)) {
-      errors.push(`Header "${hk}" value must be a single-line string.`);
+    if (typeof hv !== 'string' || HEADER_VALUE_CONTROL_RE.test(hv)) {
+      errors.push(`Header "${hk}" value must be a single-line string without control characters.`);
     }
   }
 }
@@ -155,7 +177,7 @@ export function validateServerSpec(spec) {
 
     if (typeof spec.command !== 'string' || !spec.command.trim()) {
       errors.push('"command" must be a non-empty string.');
-    } else if (/[\r\n\0]/.test(spec.command)) {
+    } else if (COMMAND_CONTROL_RE.test(spec.command)) {
       errors.push('"command" must not contain control characters.');
     }
 
@@ -177,7 +199,7 @@ export function validateServerSpec(spec) {
   if (hasUrl) {
     if (typeof urlInfo.url !== 'string' || !urlInfo.url.trim()) {
       errors.push(`"${urlInfo.key}" must be a non-empty string.`);
-    } else if (RAW_URL_CONTROL_OR_SPACE_RE.test(urlInfo.url)) {
+    } else if (RAW_URL_FORBIDDEN_CHAR_RE.test(urlInfo.url)) {
       errors.push(`"${urlInfo.key}" must not contain control characters or unencoded whitespace.`);
     } else {
       let parsed = null;

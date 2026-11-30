@@ -1,146 +1,150 @@
 # Changelog
 
-## 4.3.5 — Extenra `v3.3.11` Immediate Host MCP Refresh (`hostRefreshed` / `configBridge.refresh`), Sync Feedback Banners & Retry Action
-- **Immediate Host MCP Server List Sync (`src/adapters/antigravity/renderer/host-config-store.mjs`, `src/core/manager-service.mjs`)**:
-  - Propagated Extenra `v3.3.11+` `configBridge.write('antigravity:mcp-config', ...)` post-write `RefreshMcpServers` outcome (`hostRefreshed: boolean` and redacted `hostRefreshReason: string | null`) through `HostBridgeConfigStore` and all 5 write mutations in `McpManagerService` (`upsertServer`, `toggleServerDisabled`, `deleteServer`, `saveRawJson`, `restoreBackup`), while keeping backward compatibility when omitted by Extenra `v3.3.5`–`v3.3.10`.
-  - Added `supportsHostRefresh()` and `refreshGlobalConfig()` / `refreshHostMcpServers()` wired to `ctx.configBridge.refresh?.('antigravity:mcp-config')`.
-- **Transparent Sync Banners, Retry Button & Quick Panel Toasts (`src/adapters/antigravity/renderer/native-mcp-panel.mjs`, `mcp-v3-shell.mjs`, `bundle/addon-renderer.js`)**:
-  - Surfaced 3-state post-mutation feedback across all CRUD actions (`hostRefreshed: true` immediate sync confirmation, `hostRefreshed: false` warning banner with diagnostic code and interactive `Retry Host Refresh` / `호스트 갱신 재시도` button, and `hostRefreshed: undefined` fallback guidance for Extenra `<= v3.3.10`).
-  - Wired manual `Reload Config` (`btn-refresh` and Quick Panel `refresh`) to also invoke `ctx.configBridge.refresh('antigravity:mcp-config')` when supported.
-- **Tests (`test/adapters/native-mcp-panel-coverage.test.mjs`, `renderer-runtime-coverage.test.mjs`, `v21-features-unit.test.mjs`, `v40-addon-v3-sdk-parity.test.mjs`, `test/core/core-and-adapters-coverage.test.mjs`, `docs/TEST_CASES.md`)**:
-  - Added `NMCP-TC-052`, `NMCP-TC-053`, and `NMCP-TC-054` covering all `hostRefreshed` and `configBridge.refresh` states, expanded `NMCP-TC-025` EN/KO I18N parity checks, and stabilized `NMCP-TC-038` async badge assertion with `waitUntil` (`50/50` 0-skip pass, SonarQube 0 issues A/A/A, 95.8% coverage).
+All notable changes to **Antigravity MCP Manager** are documented in this file.
+This changelog follows [Keep a Changelog 1.1.0](https://keepachangelog.com/en/1.1.0/) and [Semantic Versioning](https://semver.org/).
+For the Korean edition, see [CHANGELOG.ko.md](./CHANGELOG.ko.md).
 
-## 4.3.4 — Quick Panel Reload Fix (`F10`/`F12`), SonarQube 0-Issue Hardening, 95%+ Coverage & Test/Build Isolation (`F11`/`F13`/`F14`)
-- **Quick Panel Reload Bug & False-Success Toast Fix (`src/adapters/antigravity/renderer/mcp-v3-shell.mjs`, `addon-renderer.js`)**:
-  - Fixed `ReferenceError: lastSnapshot is not defined` (`F10`) by referencing `latestSnapshot` and guarded the reload success toast with `!disposed && !latestError && !remoteBridgeDisconnected && latestSnapshot?.ok` plus `.catch(() => {})` (`F12`) so failed reloads (`{ ok: false }` or thrown errors) after a prior successful load never emit a false-positive green success toast.
-  - Added explicit reload regression guards across `NMCP-TC-037`, `NMCP-TC-039`, and `NMCP-TC-047`.
-- **SonarQube 0-Issue & Zero-Exclusion Hardening (`I-0040`, `scripts/build-renderer.mjs`, `scripts/build-userscript.mjs`, `scripts/run-tests.mjs`, `src/adapters/antigravity/renderer/native-mcp-panel.mjs`, `src/core/manager-service.mjs`, `sonar-project.properties`, `addon-manifest.json`)**:
-  - Replaced `vm.Script` with isolated `spawnSync(process.execPath, ['--check', tmpFile])` using `.cjs` temp file (`F14`), replaced regexes flagged for polynomial backtracking (`S8786`), fixed `S2189` DOM child clearing loop (`clearNode`), and replaced locale-dependent sorting with deterministic ASCII comparators.
-  - Moved the auto-generated renderer bundle from `src/adapters/antigravity/addon-renderer.js` to `bundle/addon-renderer.js` (updating `addon-manifest.json` `entry.rendererScript` and build/test path references) and removed all `sonar.exclusions` and `sonar.test.inclusions` directives from `sonar-project.properties` (`I-0040`, scanning 100% of `src`, `scripts`, and `test` including `test/helpers/cdp-browser.mjs` with zero ignore/exclusion directives).
-- **Test Isolation & 95%+ Coverage (`test/adapters/*-coverage.test.mjs`, `test/core/core-and-adapters-coverage.test.mjs`, `test/scripts/scripts-coverage.test.mjs`, `docs/TEST_CASES.md`)**:
-  - Added optional `{ outputPath }` to `buildRendererFile()` (`F11`) and `{ testRoot, env, stdio }` to `runAllTests()` (`F13`) so `NMCP-TC-051` never mutates tracked `bundle/addon-renderer.js` during concurrent `npm test` and executes child test verification cleanly with zero recursive `node:test` warnings.
-  - Added `NMCP-TC-043`–`NMCP-TC-051` achieving 95%+ SonarQube coverage with 0 open issues (A/A/A) and 47/47 0-skip 3-OS GitHub Actions CI pass.
+## [4.4.2] - 2026-11-30
 
-## 4.3.3 — Extenra `v3.3.5` Alignment, Multi-Colon Workspace Plugin ID Fix, Userscript/Test Contract & Audit Cleanup (`I-0036`–`I-0039`)
-- **Extenra `v3.3.5` Minimum Host Requirement & Section Action Regression Guard (`addon-manifest.json`, `package.json`, `plugin.json`, `test/adapters/v40-addon-v3-sdk-parity.test.mjs`)**:
-  - Bumped `version` to `"4.3.3"` and `compatibility.minHostVersion` to `"3.3.5"` to require Extenra `v3.3.5`'s in-place `section-action-registry` reconciliation fix (resolving `I-0036` where the Customizations `MCP Servers` header `MCP Manager` button was detached every 30ms before `mouseup`).
-  - Added an in-place `<button>` DOM node identity stability assertion and surviving-node click launch verification to `NMCP-TC-037`.
-- **Multi-Colon Workspace Plugin ID Parsing Fix (`I-0038`, `src/adapters/antigravity/renderer/host-config-store.mjs`, `test/adapters/native-crud-panel.test.mjs`)**:
-  - Updated `readPluginConfigs()` to extract `pluginDir` via `rawId.lastIndexOf(':')` while preserving the full `pluginId`, fixing multi-colon workspace IDs (`workspace:0:<pluginDir>`) so `pluginName` and `displayPath` render cleanly (`<workspace>/.agents/plugins/<pluginDir>/mcp_config.json`), covered by `NMCP-TC-031`.
-- **Userscript Build & Test Contract Alignment (`I-0037`, `test/adapters/sidecar-http-security.test.mjs`, `docs/TEST_CASES.md`)**:
-  - Updated `NMCP-TC-014` to assert `.gitignore` ignores `dist/` and that any local `dist/` directory contains only modular `userscript/` build output (blocking legacy v1.x files while keeping `npm run build:userscript && npm test` green).
-- **Documentation & Comment Alignment (`I-0039`, `scripts/build-renderer.mjs`, `src/ui/app.js`, `README.md`, `README.ko.md`)**:
-  - Synced stale Extenra version and path headers and documented the retained standalone loopback HTTP server / local UI scope in `README.md` and `README.ko.md`.
+### Security
+- Expanded sensitive-value masking across authentication error messages, status banners, toasts, and URL diagnostics so OAuth and credential parameters are consistently redacted.
+- Hardened OAuth authorization URL handling to strictly validate and normalize URLs across host bridge, core service, and UI boundaries.
+- Tightened server URL, HTTP header, and local Stdio configuration validation to reject non-printable control characters and unusual whitespace.
+- Ensured environment-variable caution notices are consistently displayed in confirmation prompts across all Stdio server creation, plugin cloning, legacy import, and raw JSON save flows. Users on versions prior to `v4.4.2` are advised to upgrade.
 
-## 4.3.2 — Extenra `v3.3.2` / `v3.3.3` Alignment (Unified Host Header Locale Switch, Dynamic `getTitle`/`setTitle`, Zero Duplicate Language Toggles)
-- **Extenra `v3.3.3` Minimum Host Requirement (`addon-manifest.json`, `package.json`, `plugin.json`)**:
-  - Bumped `version` to `"4.3.2"` and `compatibility.minHostVersion` to `"3.3.3"` to require Extenra `v3.3.2` unified header `[ 한국어 | EN ]` locale switch + dynamic title sync and `v3.3.3` security/WebCrypto/ReDoS hardening.
-- **Unified Host Header Locale Switch & Dynamic Title Sync (`src/adapters/antigravity/renderer/mcp-v3-shell.mjs`, `native-mcp-panel.mjs`)**:
-  - Updated `registerSettingsPage()`, `openFullModal()`, and `openQuickPanel()` to pass `showLocaleSwitch: true` and `getTitle: () => dict().title | dict().panelTitle`, and wired imperative `handle.setTitle(...)` updates in `syncAllUi()` so Desktop Settings sidebar tabs, inline/modal headers, and Quick Panel headers stay synchronized on every language switch.
-  - Removed redundant in-plugin language toggles (`showLangSwitch: false` in `NativeMcpPanel` and removed `mcp-lang-select` from Quick Panel) so every MCP Manager surface cleanly delegates global locale switching to Extenra's single host-owned header `[ 한국어 | EN ]` control.
-- **Tests (`test/adapters/v40-addon-v3-sdk-parity.test.mjs`, `settings-menu-and-installer.test.mjs`, `v21-features-unit.test.mjs`, `addon-manifest-and-main-hook.test.mjs`, `test/helpers/cdp-browser.mjs`)**:
-  - Upgraded `@extenra/sdk v3.3.3` parity suites (`NMCP-TC-037`, `NMCP-TC-038`, `NMCP-TC-040`), unit suite (`NMCP-TC-039`), and Chromium CDP E2E tests (`NMCP-TC-021`, `NMCP-TC-026`) to verify Extenra host header `[data-addon-host-lang]` trusted clicks, untrusted click rejection, dynamic `.ag-ui-title` & `getSettingsPages()[0].title` sync, and zero duplicate inner language switchers.
+## [4.4.1] - 2026-11-30
 
-## 4.3.1 — Extenra `v3.3.1` Alignment (`minHostVersion: "3.3.1"`, Tier-2 `segmented`, Central i18n Override Sync & Real DOM Parity)
-- **Extenra `v3.3.1` Minimum Host Requirement (`addon-manifest.json`, `package.json`, `plugin.json`)**:
-  - Bumped `version` to `"4.3.1"` and `compatibility.minHostVersion` to `"3.3.1"` so Desktop `HOST_CFG.profile.uiSectionTargets` serialization and the hardened Antigravity `v2.35.2` nested Customizations DOM matcher are guaranteed at runtime.
-- **Tier-2 `segmented` Primitive Adoption (`src/adapters/antigravity/renderer/mcp-v3-shell.mjs`)**:
-  - Upgraded the Tier-2 Quick Panel language switcher (`id: "mcp-lang-select"`) from `type: "select"` to Extenra `v3.3.x`'s 17th declarative UI primitive `type: "segmented"` (`EN` / `한국어` pill toggle with `role="group"`, `aria-pressed`, and `ev.isTrusted !== false`).
-- **Central Host i18n Synchronization Fix (`src/adapters/antigravity/renderer/host-runtime.mjs`)**:
-  - Fixed `onLocaleChange` so switching Extenra's central host language (`ctx.i18n.onDidChange`) immediately updates `savedLang` and `ctx.storage` even if a stale plugin-local language override was previously saved, keeping the Customizations header button, Quick Panel, Settings Page, and Full Modal in lockstep.
-- **Real Antigravity `v2.35.2` DOM Parity Tests (`test/adapters/v40-addon-v3-sdk-parity.test.mjs`, `test/adapters/addon-manifest-and-main-hook.test.mjs`, `test/helpers/cdp-browser.mjs`)**:
-  - Extended `@extenra/sdk v3.3.1` parity suites (`NMCP-TC-037`, `NMCP-TC-038`, `NMCP-TC-040`) with Extenra's real `ANTIGRAVITY_HOST_PROFILE.uiSectionTargets` / `ANTIGRAVITY_REMOTE_WEB_PROFILE.uiSectionTargets` and simulated Antigravity `v2.35.2` nested `<button><span>MCP 서버</span><span>3</span><svg/></button>` + right-side action cluster + `[data-testid="conversation-view"]` decoy DOM, verifying real DOM mounting, trusted click modal launch, live central i18n override sync, Tier-2 `segmented` control, and clean DOM removal on `disposePlugin()`.
+### Security
+- Strengthened server URL and Stdio argument validation and normalized Smart Paste templates to enforce strict input safety.
+- Hardened the remote userscript build pipeline with pinned release integrity verification (SRI) and strict build-time path and identifier checks.
+- Hardened confirmation dialog error handling to default safely when host confirmation cannot be completed.
+- Hardened standalone loopback server request parsing and session token handling in browser URLs.
+- Expanded blocked hazardous environment variables, applied environment and header checks consistently across all transport types, and enriched Stdio confirmation previews during raw JSON and file imports.
+- Hardened CI workflow permissions and dependency pinning. Users on versions prior to `v4.4.1` are advised to upgrade.
 
-## 4.3.0 — Extenra `v3.3.0` Customizations `MCP Servers` Header Action (`registerSectionAction`) & Global Locale Sync
-- **Tier-1 Zero-DOM Customizations Header Action (`ctx.ui.registerSectionAction`)**:
-  - Declared `permissions.ui.sectionActions: true` and bumped `addon-manifest.json` (`version: "4.3.0"`, `minHostVersion: "3.3.0"`), `package.json`, and `plugin.json`.
-  - Updated `src/adapters/antigravity/renderer/host-runtime.mjs` and `src/adapters/antigravity/renderer/mcp-v3-shell.mjs` to register a host-managed section action on `target: "customizations.mcp-servers.header"` (`id: "mcp-manager"`, localized `MCP 매니저` / `MCP Manager`, live tooltip, `!` badge on disconnected Remote Host Bridge) across both Desktop and Remote Web, opening the Tier-3 Full Editor Modal on click and disposing cleanly on plugin teardown — with zero plugin-side DOM scraping.
-- **Host Global i18n Synchronization (`ctx.i18n.onDidChange`)**:
-  - Subscribed to Extenra `v3.3.0` `ctx.i18n.onDidChange` in `host-runtime.mjs` / `mcp-v3-shell.mjs` so switching the host global language updates the section action label and open UI live whenever no plugin-specific language override is saved.
-- **Tests**:
-  - Extended `@extenra/sdk v3.3.0` parity suites (`NMCP-TC-037`, `NMCP-TC-038`, `NMCP-TC-040`), standalone unit tests (`NMCP-TC-022`, `NMCP-TC-039`), and `test/helpers/cdp-browser.mjs` to verify `host.getSectionActions()`, `host.invokeSectionAction()`, `host.setLocale()` live updates, and `disposePlugin()` cleanup.
+## [4.4.0] - 2026-11-30
 
-## 4.2.0 — Extenra (`v3.2.0` / `v3.2.1`) Specification, Userscript & UI Token Alignment
-- **Extenra Manifest & Userscript Contract Alignment**:
-  - Added canonical `"$schema": "https://github.com/jaeseongs95/extenra/schemas/addon-manifest.v3.schema.json"` to `addon-manifest.json` (`version: "4.2.0"`, preserving `minHostVersion: "3.1.0"` compatibility across Extenra `v3.1.x`–`v3.2.x`).
-  - Updated `scripts/build-userscript.mjs` default `@namespace` and `@require` host library URL to `https://github.com/jaeseongs95/extenra` / `https://github.com/jaeseongs95/extenra/releases/latest/download/antigravity-remote-host.lib.js`, added `normalizeHostLibUrl` with optional `#sha256=<64hex>` SRI pinning (`--host-lib-sha256`, `--host-lib-file`), and aligned `sanitizeRemotePermissions` (`userApprovedHttps` pass-through) with Extenra `v3.2.1` `scripts/build-remote.js`.
-- **Extenra `v3.2.1` Tier-3 Canvas Design Tokens & Scrollbar Polish (`src/adapters/antigravity/renderer/addon-styles.mjs`)**:
-  - Upgraded `buildNativePanelCss()` to adopt Extenra `v3.2.1` `--ag-*` tokens (`--ag-primary`, `--ag-primary-hover`, `--ag-primary-fg`, `--ag-input-bg`, `--ag-surface-hover`, `--ag-border-strong`, `--ag-focus-ring`, `--ag-scrollbar-thumb`, `--ag-scrollbar-thumb-hover`, `--ag-radius`) with backward-compatible fallbacks, thin rounded custom scrollbars for dark/light Shadow DOM containers and textareas, and `@media (prefers-reduced-motion: reduce)` transitions — 100% validated against Extenra `validateSafeCssText`.
-- **`@extenra/sdk` Parity & Documentation**:
-  - Updated `test/adapters/v40-addon-v3-sdk-parity.test.mjs` to discover `@extenra/sdk` via `EXTENRA_SDK_PATH` and sibling `../extenra/packages/sdk/src/index.js` (with legacy `ANTIGRAVITY_ADDONS_SDK_PATH` / `../antigravity-addons` fallback), and added Extenra `v3.2.1` safe CSS token, custom scrollbar, and rounded modal verification.
-  - Updated `test/adapters/addon-manifest-and-main-hook.test.mjs`, `test/adapters/v31-remote-web-and-userscript.test.mjs`, `test/helpers/cdp-browser.mjs`, `package.json`, `plugin.json`, `README.md`, `README.ko.md`, and `docs/TEST_CASES.md` for Extenra `v3.2.1`.
+### Added
+- Added live MCP server authentication and runtime status badges (`Authenticated`, `Auth Required`, `Ready`, `Connecting…`, `Error`, `Disabled by Admin`, `Disabled`, with graceful `Configured` fallback on earlier hosts).
+- Added interactive **Authenticate** and **Sign Out** OAuth workflows in both the full MCP Manager panel and Quick Panel for Extenra `v3.3.12+` (automatic browser redirect polling on Desktop and safe link + code entry on Remote Web / paste mode).
 
-## 4.1.0 — Native Host `v3.1.1` Unified Remote Host Bridge Integration
-- **Transparent Remote Web Host Bridge Integration (`antigravity-addons` `v3.1.0` / `v3.1.1+`)**:
-  - Declared minimal `permissions.events.subscribe: ["host:remote-bridge-changed"]` in `addon-manifest.json` (`version: "4.1.0"`, `minHostVersion: "3.1.0"`), keeping `compatibility.surfaces: ["desktop", "remote-web"]` and `compatibility.hostProfiles: ["antigravity-desktop", "antigravity-remote-web"]` cleanly compatible with `v3.1.1` `remote-dist` packing (`hasConfigBridge: true`, 3 scopes, zero rejections).
-  - Updated `src/adapters/antigravity/renderer/host-runtime.mjs` to expose dynamic `hasRemoteHostBridge()` (`ctx.env.capabilities.hasRemoteHostBridge`), `onRemoteBridgeChange()` (`ctx.events.on('host:remote-bridge-changed', ...)`), and live 3-state config mode resolution (`host-bridge` / `remote-bridge-disconnected` / `remote-draft`).
-  - Updated `src/adapters/antigravity/renderer/host-config-store.mjs` to map `ERR_REMOTE_HOST_NOT_CONNECTED` and `ERR_REMOTE_CONFIG_BRIDGE_OFFLINE` / `ERR_REMOTE_CONFIG_BRIDGE_READ_ONLY` to a dedicated non-crashing disconnected error code.
-  - Updated `src/adapters/antigravity/renderer/mcp-v3-shell.mjs` and `src/adapters/antigravity/renderer/native-mcp-panel.mjs` to auto-refresh MCP server lists, status badges, Tier-2 Quick Panel, and Tier-3 Settings/Modal views whenever `host:remote-bridge-changed` fires, and to show a clean KO/EN guidance notice (*"원격 웹 우측 하단 Addons → Host Bridge 탭에서 데스크톱 호스트를 연결하세요"*) when disconnected — with zero plugin-owned URL/token inputs or standalone remote servers.
-- **Regression Tests**:
-  - Added `NMCP-TC-040` (real `@antigravity-addons/sdk v3.1.1` `createTestHost({ surface: 'remote-web', remoteBridgeConnected: true })` live Desktop `mcp_config.json` CRUD), enhanced `NMCP-TC-038` (`remoteBridgeConnected: false` disconnected notice + zero URL/token inputs), and added standalone `NMCP-TC-041` (`ERR_REMOTE_HOST_NOT_CONNECTED` + live `host:remote-bridge-changed` connect/disconnect auto-reload).
+### Fixed
+- Fixed standalone runtime inspection server name matching so live authentication states map accurately to configured MCP servers.
 
-## 4.0.1 — `antigravity-addons` `v3.0.3` Inline Desktop Settings Alignment, Surface-Scoped Status Item & Locale Default
-- **Surface-Scoped `registerStatusItem()` (`src/adapters/antigravity/renderer/mcp-v3-shell.mjs`)**:
-  - Stopped calling `ctx.ui.registerStatusItem()` on Desktop (`ctx.env.surface === 'desktop'`) so native Antigravity Desktop uses the inline Settings page (`ctx.ui.registerSettingsPage()`) exclusively without rendering an unwanted MCP button even when `host.statusbar` v3 service is registered.
-  - Preserved `ctx.ui.registerStatusItem()` on Remote Web (`ctx.env.surface === 'remote-web'`) as the bottom-right quick entry point above the `Addons` drawer button.
-- **Inline Settings Pane Layout & Locale Alignment**:
-  - Detected host v3.0.3 inline Settings mount (`handle.kind === 'inline-settings'`) in `mcp-v3-shell.mjs` / `native-mcp-panel.mjs` (`data-agy-mcp-inline="true"`) and updated `addon-styles.mjs` to remove nested scrollbars (`height: auto; overflow: visible`) and modal-centered margins (`margin: 0; padding: 0 0 12px; max-width: 860px`) so the panel aligns cleanly flush-left inside `.ag-inline-page--canvas`.
-  - Updated `host-runtime.mjs` (`normalizeLangCode`, `loadSavedLang`, `onStorageChange`) so first-run language defaults strictly to `ctx.i18n.getLocale()` (`ko`/`ko-KR`/`ko_KR` → `ko`, otherwise `en`), while any saved user preference in `ctx.storage` takes precedence and clearing storage reverts cleanly to host locale.
-  - Bumped `addon-manifest.json`, `package.json`, and `plugin.json` to `4.0.1` (`minHostVersion: "3.0.3"`).
-- **Tests**:
-  - Added standalone unit suite `NMCP-TC-039` (`test/adapters/v40-addon-v3-sdk-parity.test.mjs`) verifying Desktop `registerStatusItem` non-call, inline `registerSettingsPage` mount + `onClose` disposal, Remote Web `registerStatusItem` registration, and `ctx.i18n.getLocale()` default vs saved preference precedence, and synced `NMCP-TC-021`, `NMCP-TC-022`, `NMCP-TC-024`, `NMCP-TC-027/033`, `NMCP-TC-036`, and `NMCP-TC-037`.
+## [4.3.5] - 2026-11-30
 
-## 4.0.0 — `AddonManifest.v3` + `AddonContextV3` API-First Architecture (`antigravity-addons` `v3.0.0+`)
-- **BREAKING — Migrated to `AddonManifest.v3` (`schemaVersion: 3`, `apiVersion: 3`, `minHostVersion: "3.0.0"`) & `AddonContextV3`**:
-  - Replaced legacy v2 manifest (`uiSlots`, top-level `settingsBridge`, top-level `configBridge`) with minimal-privilege `permissions` declaring ONLY `ui`, `storage` (`262144` bytes), and `configBridge.scopes` (`antigravity:mcp-config` `rw`, `antigravity:plugin-mcp-configs` `ro`, `antigravity:mcp-config-legacy` `ro`). Strictly omitted `net`, `dom`, `events`, and `services` (`ctx.net === undefined`, `ctx.dom === undefined`).
-  - Removed all 5 obsolete v2 manual DOM/placement/storage modules (`settings-sidebar-mount.mjs`, `customizations-mount.mjs`, `remote-drawer-mount.mjs`, `mount-coordinator.mjs`, `remote-draft-config-store.mjs`) and all `hostProfileId` / `window.localStorage` / manual DOM scraping code (~60 KB removed from assembled `addon-renderer.js`).
-- **Implemented 3-Tier API-First UI (`src/adapters/antigravity/renderer/mcp-v3-shell.mjs`)**:
-  - **Tier 1**: `ui.registerStatusItem` (`MCP` with live server-count badge), `ui.registerSettingsPage` (`mcp-manager`, Desktop + Remote Web unified), `ui.registerCommand` (`open-mcp-manager`, `open-mcp-panel`, `open-mcp-settings`), `ui.showToast`, and `ui.confirm`.
-  - **Tier 2**: `ui.openPanel` declarative 16-primitive quick drawer with `handle.update(nextTree, nextState)` ID-based in-place patching and host-managed mobile bottom-sheet auto-switching at `<= 640px`.
-  - **Tier 3**: `ui.openModal` (`surface-center`) & Settings Page `render(canvasRoot)` mounting `NativeMcpPanel` styled with `ctx.ui.createStyleElementSafe(buildNativePanelCss())` using `--ag-*` semantic theme tokens.
-- **Capability-Driven Config Store & Lifecycle**:
-  - Updated `host-config-store.mjs` to consume `ctx.configBridge.read/write/scopes` gated on `ctx.env.capabilities.hasConfigBridge`.
-  - Added `storage-draft-config-store.mjs` (`ConfigStorePort` over `ctx.storage` with UTF-8 SHA-256 CAS and byte-budget guards) for Remote Web and non-bridge surfaces.
-  - Wired `ctx.lifecycle.signal` (`AbortSignal`) + `ctx.lifecycle.onDispose` and `ctx.storage.onDidChange` / `ctx.theme.onDidChange` across all surfaces.
-  - Updated `scripts/build-userscript.mjs` to emit `AddonManifest.v3` (`schemaVersion: 3`, `apiVersion: 3`, fail-closed `trustLevel: "restricted"`, desktop-only `configBridge` stripped).
-- **Tests & SDK Parity**:
-  - Added `test/adapters/v40-addon-v3-sdk-parity.test.mjs` (`NMCP-TC-037`, `NMCP-TC-038`) running the real `@antigravity-addons/sdk` `createTestHost({ surface: 'desktop' })` and `createTestHost({ surface: 'remote-web' })` parity suite, and updated all adapter unit + Chromium CDP E2E tests for `AddonContextV3`.
+### Added
+- Integrated Extenra `v3.3.11+` immediate post-write host MCP server refresh so adding, editing, toggling, deleting, or restoring servers updates the host MCP Servers list without restarting Antigravity.
+- Added transparent sync status banners, Quick Panel toasts, and an interactive **Retry Host Refresh** action when host synchronization fails.
 
-## 3.0.1 — Surface-Centered Customizations Modal (`antigravity-addons` v2.4.0+/v2.5.1+), Mutation Guards (F1), Workspace Plugin Path (F2) & Host Rename Docs
-- **Fixed Customizations Popup Centering via `antigravity-addons` `v2.4.0+` Per-Surface Bounds API**:
-  - Updated `src/adapters/antigravity/renderer/customizations-mount.mjs` to pass `{ shadow: true, surface: 'customizations-page', onClose }` to `runtime.openModal(...)`, call `modalHandle.reposition('customizations-page')` on re-open, and preserve host-managed surface insets (`left`/`top`/`right`/`bottom`, `margin: auto`) and dynamic resize-clamped `maxWidth`/`maxHeight` whenever `data-addon-host-modal-surface` is active (instead of overwriting with `100vw`/`100vh`), while preserving full viewport-centered backward compatibility on Host `v2.3.0`.
-  - Extended `src/adapters/antigravity/renderer/host-runtime.mjs` to forward optional `getSurfaceBounds`, `getActiveSurface`, and `listSurfaces` safely with `v2.3.0` fallbacks.
-- **Hardened Native Panel Mutations (`F1`) & Workspace Plugin Display Path (`F2`)**:
-  - Wrapped all 7 mutating actions in `src/adapters/antigravity/renderer/native-mcp-panel.mjs` (`submitEditor`, `submitClonePlugin`, `submitImportLegacy`, `submitRawJson`, `handleToggleDisabled`, `handleDelete`, `handleRestoreBackup`) with a unified `runMutation` `try/catch` + in-flight `mutating` serialization guard so thrown bridge errors render cleanly in the error banner with zero unhandled rejections or concurrent double-click races.
-  - Updated `src/adapters/antigravity/renderer/host-config-store.mjs` so `workspace:` plugin entries report `<workspace>/.agents/plugins/<plugin>/mcp_config.json` instead of `~/.gemini/config/plugins/...`.
-- **Docs & Tests**:
-  - Updated `README.md`, `README.ko.md`, `docs/TEST_CASES.md`, and launcher copy for the [`antigravity-addons`](https://github.com/jaeseongs95/antigravity-addons) rename and `v2.5.1` Settings `Addon Manager` tab coexistence.
-  - Added `NMCP-TC-033` (real Chromium CDP E2E verifying `customizations-page` surface centering across wide `1280x800` and narrow `960x680` viewports with a `260px` sidebar) and extended `NMCP-TC-024`, `NMCP-TC-031`, and `NMCP-TC-032` for surface API forwarding, `F1`, and `F2` (31/31 tests).
+### Changed
+- Wired manual **Reload Config** actions to trigger host MCP server refresh when supported while maintaining backward compatibility on Extenra `v3.3.5`–`v3.3.10`.
 
-## 3.0.0 — `AddonManifest.v2` (`trusted`, Host `v2.3.0+` Named-Scope Config Bridge), Native Shadow DOM CRUD, AUX_PANE Removal & SOLID Renderer
-- **BREAKING — Migrated to `AddonManifest.v2` (`antigravity-native-addon-host` `v2.3.0+`) & Removed `AUX_PANE` Sidecar / `app.asar` / `mainHook`**:
-  - Removed `sidecars/` (`AUX_PANE` **플러그인 > MCP Manager** pane), `scripts/install-settings-menu.mjs`, `scripts/electron-hook.cjs`, `@electron/asar` dependency (now **0 runtime npm dependencies**), and legacy `install:settings` / `uninstall:settings` / `status:settings` scripts.
-  - Upgraded `addon-manifest.json` to `AddonManifest.v2` (`schemaVersion: 2`, `trustLevel: "trusted"`, `compatibility: { hostProfile: "antigravity-desktop", minHostVersion: "2.3.0" }`, `capabilities: ["renderer"]`, `configBridge.scopes` declaring `antigravity:mcp-config` (`rw`), `antigravity:plugin-mcp-configs` (`ro`), and `antigravity:mcp-config-legacy` (`ro`), 4 non-exclusive `addon-owned-slot` entries: `settings-nav` `shadow: false`, `pane` / `customizations-btn` / `customizations-overlay` `shadow: true`, `storageNamespace: "antigravity-mcp-manager"`, `ipcChannelPrefix: "mcp-manager:"`, `loadOrder: 60`). Requires `addon-host trust approve antigravity-mcp-manager` (SHA-256 pinning in `~/.gemini/antigravity/trust-policy.json`).
-  - Added full native Shadow DOM MCP Manager CRUD panel (`native-mcp-panel.mjs`) and `HostBridgeConfigStore` (`host-config-store.mjs`) powered directly by `antigravity-native-addon-host` `v2.3.0+` Option A **Named-Scope Config Bridge** inside both **Settings → MCP Manager** and the **Customizations → MCP Manager** centered popup modal, while preserving an EN/KO Config Bridge guide fallback and late `SidecarBridge` URL upgrade path when no bridge is attached.
-- **Fixed `config-bridge.js` Real Contract & Authoritative CAS Compatibility**:
-  - Updated `host-config-store.mjs` to handle `config-bridge.js`'s real payload contract (`status: 'ok'` returns `rawText: null` + parsed `data` + on-disk `sha256`; `status: 'corrupt'` returns `rawText`) across global, plugin, and legacy scopes, and mapped `ERR_CONFIG_BACKUP_SYMLINK_FORBIDDEN` to `WRITE_JAIL_VIOLATION`.
-  - Updated `src/core/manager-service.mjs` (`resolveAuthoritativeSha256`) across all 5 `readGlobalConfig()` paths (`getSnapshot`, `upsertServer`, `toggleServerDisabled`, `deleteServer`, `saveRawJson`) to preserve authoritative on-disk `sha256` digests so CRLF / non-canonical JSON files pass CAS without `ERR_CONFIG_CAS_CONFLICT`.
-- **Refactored (SOLID 0순위)** renderer into cohesive SRP/OCP/LSP/ISP/DIP modules under `src/adapters/antigravity/renderer/` (`host-runtime.mjs`, `host-config-store.mjs`, `native-mcp-panel.mjs`, `addon-styles.mjs`, `settings-sidebar-mount.mjs`, `customizations-mount.mjs`, `mount-coordinator.mjs`) + zero-dependency deterministic assembler (`scripts/build-renderer.mjs` → `src/adapters/antigravity/addon-renderer.js`, zero unsafe DOM sinks).
-- **Added** host UI language auto-detection (Korean vs English) + `storageNamespace` language persistence (`antigravity-mcp-manager:lang`) with automatic 1-time migration from legacy `agy-mcp-manager-lang`.
-- **Stabilized CI & Tests**: Verified all 30 tests (`NMCP-TC-001`–`NMCP-TC-032`) covering `AddonManifest.v2` schema & manifest-to-scope parity, SOLID build parity, Shadow DOM Option B2, `openModal` + `PortalArbiter`, Named-Scope Config Bridge (`rawText: null` on `ok`, CRLF on-disk `sha256` CAS, `corrupt` Raw JSON recovery), no-bridge fallback + late URL upgrade, and `addonHost.dispose()` teardown.
+## [4.3.4] - 2026-11-30
 
-## 2.1.0 — Native Settings Left-Sidebar Menu Integration & Built-In EN/KO Switcher
-- **Added** `src/adapters/antigravity/desktop-server.mjs`: standalone loopback HTTP server reusing 100% of verified `v2.0.0` core (`McpManagerService`), write-jailed FS store, and hardened HTTP security middleware (`127.0.0.1:0` + 256-bit random session token).
-- **Added** `src/adapters/antigravity/settings-menu-injector.js`: zero-unsafe-DOM-sink renderer injector that inserts a native-styled **MCP Manager** item directly below **Browser** (or Korean **브라우저**) in Antigravity 2.0's Settings left sidebar with 0px layout shift, preserves the native top-right `X` close button, syncs host font/theme, and toggles the embedded UI iframe without destroying native React nodes.
-- **Added** built-in **English / Korean (`EN | 한국어`)** language switcher inside the MCP Manager UI with cross-restart persistence via origin/source-validated `postMessage` to the Antigravity host renderer `localStorage`.
-- **Added** `scripts/electron-hook.cjs` & `scripts/install-settings-menu.mjs` (`--install` / `--uninstall` / `--status`) using official `@electron/asar` with an independent marker (`AGY_MCP_MANAGER_SETTINGS_V2`), automatic backup preservation, and zero coupling to `statusbar_autoinject.js`.
-- **Polished** Settings-native UI (`host-settings-mode`): 2-column horizontal server rows, segmented `Servers | Raw JSON` pill, crisp `+ Add Server` CTA, collapsible `Quick Paste JSON / URL`, and cleaner `HTTP` / `Stdio` transport badges.
-- **Added** comprehensive v2.1.0 tests (`NMCP-TC-021`–`NMCP-TC-026`): real Chromium CDP E2E, `@electron/asar` round-trip & edge cases, `desktop-server.mjs` security & CRUD lifecycle, 100% EN/KO `I18N` dictionary parity, and untrusted `postMessage` rejection (26/26 PASS).
+### Fixed
+- Fixed a Quick Panel reload error and prevented false-positive success notifications when a reload fails after a prior successful load.
+- Fixed mid-session Remote Host Bridge disconnect state transitions and initial language preference persistence.
 
-## 2.0.0 — Clean-Slate Native Plugin + UI Sidecar Redesign
-- **Removed** all legacy `app.asar` binary patching, `statusbar_autoinject.js` companion bundling, `app_storage.json` hooks, React/Angular DOM scraping, and browser remote-control bookmarklet code (remote web control split to `antigravity-remote-plugin`).
-- **Added** official Antigravity 2.0 Plugin manifest (`plugin.json`, `assets/logo.svg`) and `AUX_PANE` UI Sidecar (`sidecars/mcp_manager/sidecar.json`, `main.mjs`, `ui/*`).
-- **Added** 100% vendor-independent pure ESM core (`src/core/*`): static validator, secret redactor, declarative smart paste parser, lossless fail-closed JSON/CAS document engine, collision detector, and `McpManagerService`.
-- **Added** write-jailed atomic FS store (`src/adapters/fs-config-store.mjs`) with ancestor symlink/junction defense, private backup directory outside `plugins/` (`~/.gemini/config/.mcp-manager-backups/`), mandatory `expectedSha256` CAS, Antigravity 2.0 dialect/paths/loopback-only read-only LS inspector (`src/adapters/antigravity/*`), and hardened `POST`-only Sidecar HTTP middleware (`Host`/`Origin`/`Sec-Fetch-Site`, constant-time `x-sidecar-token`, 1 MiB body cap, strict CSP).
-- **Added** cross-OS deterministic test suite (`NMCP-TC-001`–`NMCP-TC-020`, `NMCP-TC-015B` real `sidecars/mcp_manager/main.mjs` + `sidecar_sdk` boot, Windows junction defense, live DOM/IME/Clone-secret-preservation) and 3-OS GitHub Actions CI (`ubuntu-latest`, `windows-latest`, `macos-latest`).
-- **Documented** v1.x legacy cleanup/migration and `v2.0.0` → `v1.4.18` rollback procedures in `README.md` and `README.ko.md`.
+### Changed
+- Improved renderer bundling and test runner isolation so verification runs do not mutate tracked build outputs.
+- Hardened static analysis checks and build hygiene across scripts and renderer modules.
+
+## [4.3.3] - 2026-11-30
+
+### Changed
+- Updated minimum host compatibility to Extenra `v3.3.5` for stable Customizations header action rendering.
+- Updated documentation and userscript build checks for repository and standalone loopback server clarity.
+
+### Fixed
+- Fixed workspace plugin identifier parsing for multi-segment workspace plugin entries so plugin names and display paths render accurately.
+
+## [4.3.2] - 2026-11-27
+
+### Changed
+- Aligned with Extenra `v3.3.3+` unified host header language switching and dynamic title synchronization across Settings, Full Modal, and Quick Panel surfaces.
+- Removed redundant in-plugin language toggles in favor of the single host-owned header language control.
+
+## [4.3.1] - 2026-11-26
+
+### Changed
+- Updated minimum host compatibility to Extenra `v3.3.1` and adopted the declarative `segmented` control primitive in the Quick Panel.
+
+### Fixed
+- Fixed central host language synchronization so changing the global host language immediately updates all MCP Manager surfaces.
+
+## [4.3.0] - 2026-11-26
+
+### Added
+- Added a host-managed **MCP Manager** header action in Customizations → MCP Servers via Extenra `v3.3.0+` section actions across Desktop and Remote Web.
+- Added live global host language change synchronization.
+
+## [4.2.0] - 2026-11-26
+
+### Changed
+- Aligned manifest schema, userscript packaging defaults, and Tier-3 UI design tokens and scrollbars with Extenra `v3.2.1`.
+
+## [4.1.0] - 2026-11-26
+
+### Added
+- Integrated Extenra `v3.1.1+` unified Remote Host Bridge connectivity so Remote Web manages Desktop MCP servers live with automatic refresh on bridge connect/disconnect events and clear guidance when disconnected.
+
+## [4.0.1] - 2026-11-26
+
+### Changed
+- Aligned inline Desktop Settings layout and default language detection with host locale on Extenra `v3.0.3+`.
+- Scoped the bottom-right status item exclusively to Remote Web so Desktop uses the inline Settings page cleanly.
+
+## [4.0.0] - 2026-11-26
+
+### Changed
+- **Breaking**: Migrated to `AddonManifest.v3` and `AddonContextV3` 3-Tier API-first architecture with minimal permissions (`ui`, `storage`, and scoped `configBridge`).
+- Added capability-driven browser draft storage fallback for non-bridge environments.
+
+### Removed
+- Removed legacy v2 manual DOM mounting and host-specific placement code.
+
+## [3.0.1] - 2026-11-24
+
+### Fixed
+- Fixed Customizations modal centering across wide and narrow viewports and hardened mutation serialization against concurrent double-click races.
+- Fixed workspace plugin display path formatting.
+
+## [3.0.0] - 2026-11-24
+
+### Changed
+- **Breaking**: Migrated to native Shadow DOM MCP Manager UI backed by the trusted Named-Scope Config Bridge with zero runtime npm dependencies.
+
+### Removed
+- Removed legacy `AUX_PANE` sidecar packaging and `app.asar` hooks.
+
+## [2.1.0] - 2026-11-19
+
+### Added
+- Added standalone loopback HTTP server mode, native Settings sidebar integration, and built-in English / Korean (`EN | 한국어`) switching.
+
+## [2.0.0] - 2026-11-19
+
+### Added
+- Clean-slate plugin architecture with vendor-independent configuration validation, secret masking, smart paste parsing, fail-closed CAS JSON editing, and write-jailed file storage.
+
+### Removed
+- Removed legacy v1.x binary patching and DOM scraping code.
+
+[4.4.2]: https://github.com/jaeseongs95/antigravity-mcp-manager/compare/v4.4.1...v4.4.2
+[4.4.1]: https://github.com/jaeseongs95/antigravity-mcp-manager/compare/v4.4.0...v4.4.1
+[4.4.0]: https://github.com/jaeseongs95/antigravity-mcp-manager/compare/v4.3.5...v4.4.0
+[4.3.5]: https://github.com/jaeseongs95/antigravity-mcp-manager/compare/v4.3.4...v4.3.5
+[4.3.4]: https://github.com/jaeseongs95/antigravity-mcp-manager/compare/v4.3.3...v4.3.4
+[4.3.3]: https://github.com/jaeseongs95/antigravity-mcp-manager/compare/v4.3.2...v4.3.3
+[4.3.2]: https://github.com/jaeseongs95/antigravity-mcp-manager/compare/v4.3.1...v4.3.2
+[4.3.1]: https://github.com/jaeseongs95/antigravity-mcp-manager/compare/v4.3.0...v4.3.1
+[4.3.0]: https://github.com/jaeseongs95/antigravity-mcp-manager/compare/v4.2.0...v4.3.0
+[4.2.0]: https://github.com/jaeseongs95/antigravity-mcp-manager/compare/v4.1.0...v4.2.0
+[4.1.0]: https://github.com/jaeseongs95/antigravity-mcp-manager/compare/v4.0.1...v4.1.0
+[4.0.1]: https://github.com/jaeseongs95/antigravity-mcp-manager/compare/v4.0.0...v4.0.1
+[4.0.0]: https://github.com/jaeseongs95/antigravity-mcp-manager/compare/v3.0.1...v4.0.0
+[3.0.1]: https://github.com/jaeseongs95/antigravity-mcp-manager/compare/v3.0.0...v3.0.1
+[3.0.0]: https://github.com/jaeseongs95/antigravity-mcp-manager/compare/v2.1.0...v3.0.0
+[2.1.0]: https://github.com/jaeseongs95/antigravity-mcp-manager/compare/v2.0.0...v2.1.0
+[2.0.0]: https://github.com/jaeseongs95/antigravity-mcp-manager/releases/tag/v2.0.0
