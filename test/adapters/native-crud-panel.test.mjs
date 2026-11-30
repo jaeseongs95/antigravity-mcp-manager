@@ -421,6 +421,23 @@ test('NMCP-TC-032 (Real Chromium CDP E2E): Desktop AddonContextV3 Settings Page 
     assert.equal(afterEsc.dialogOpen, true);
     assert.equal(afterEsc.editorClosed, true);
 
+    // 6B. Explicit Reload Config button click shows clear tooltip, info banner, and toast feedback
+    const refreshMeta = await evalMain(`(() => {
+      const sr = document.querySelector('dialog[data-addon-host-v3-overlay="modal"]').firstElementChild.shadowRoot;
+      const btn = sr.querySelector('[data-testid="btn-refresh"]');
+      btn.click();
+      return { text: btn.textContent.trim(), title: btn.getAttribute('title') || '' };
+    })()`);
+    assert.equal(refreshMeta.text, '설정 다시 읽기');
+    assert.ok(refreshMeta.title.includes('mcp_config.json'));
+    assert.equal(
+      await waitUntil(() =>
+        evalMain(`Boolean(document.querySelector('dialog[data-addon-host-v3-overlay="modal"]').firstElementChild.shadowRoot.querySelector('.mcp-banner-info')?.textContent?.includes('설정 파일을 다시 불러왔습니다'))`)
+      ),
+      true,
+      'Clicking Reload Config button must show visible reload confirmation banner'
+    );
+
     // 7. Mid-session throw renders error banner without uncaught rejection
     await evalMain(`window.__TEST_THROW_NEXT__ = true;`);
     await evalMain(`document.querySelector('dialog[data-addon-host-v3-overlay="modal"]').firstElementChild.shadowRoot.querySelector('[data-testid="btn-refresh"]').click()`);
