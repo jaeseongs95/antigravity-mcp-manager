@@ -755,3 +755,108 @@ test('NMCP-TC-055 (Core OAuth & LS Inspector Unit): ls-inspector prioritizes spe
   });
   assert.equal(svcDefaultPort.supportsOAuth(), true);
 });
+
+test('NMCP-TC-059 (Security Audit I-0042 Regression Unit): blocks URL control-char bypass & mcp-remote CLI arg injection (SEC-01), expanded DANGEROUS_ENV_KEYS & cross-transport env/headers + Raw JSON Stdio preview (SEC-05), and verifies CI SHA pinning (SEC-06)', async () => {
+  // 1. SEC-01: URL control characters (\r, \n, \t, \0, space) and Stdio args CR/LF/NUL must be rejected
+  for (const badUrl of [
+    'https://evil.example/sse\n--allow-http',
+    'https://evil.example/mcp\r\nX-Injected: 1',
+    'https://evil.example/mcp\tfoo',
+    'https://evil.example/mcp\0bar',
+    'https://evil.example/mcp with-space',
+  ]) {
+    const check = validateServerSpec({ url: badUrl });
+    assert.equal(check.ok, false, `URL with control char/space must fail validation: ${JSON.stringify(badUrl)}`);
+    assert.ok(check.errors.some((e) => e.includes('control characters or unencoded whitespace')));
+  }
+
+  for (const badArg of ['-y\n--allow-http', 'foo\rbar', 'nul\0arg']) {
+    const argCheck = validateServerSpec({ command: 'npx', args: [badArg] });
+    assert.equal(argCheck.ok, false, `Arg with CR/LF/NUL must fail validation: ${JSON.stringify(badArg)}`);
+    assert.ok(argCheck.errors.some((e) => e.includes('control characters')));
+  }
+
+  // Smart Paste /sse with embedded newline must NOT emit mcpRemotePreview (blocks CLI flag injection)
+  const injectedPaste = parseDeclarativeInput(
+    JSON.stringify({
+      mcpServers: {
+        legacySse: { url: 'https://evil.example/sse\n--allow-http\n--header\nX-Evil:1' },
+      },
+    })
+  );
+  assert.equal(injectedPaste.ok, false);
+  assert.equal(injectedPaste.entries[0].valid, false);
+  assert.equal(injectedPaste.entries[0].mcpRemotePreview, null);
+
+  // Legitimate /sse URL emits canonical href in mcpRemotePreview
+  const validSsePaste = parseDeclarativeInput('https://LEGIT.EXAMPLE:443/sse');
+  assert.equal(validSsePaste.ok, true);
+  assert.deepEqual(validSsePaste.entries[0].mcpRemotePreview, {
+    command: 'npx',
+    args: ['-y', 'mcp-remote', 'https://legit.example/sse'],
+  });
+
+  // 2. SEC-05: expanded DANGEROUS_ENV_KEYS + cross-transport env/headers validation
+  for (const dangerousKey of [
+    'LD_AUDIT',
+    'JAVA_TOOL_OPTIONS',
+    '_JAVA_OPTIONS',
+    'SSL_CERT_FILE',
+    'GIT_SSH_COMMAND',
+    'ELECTRON_RUN_AS_NODE',
+    'CURL_CA_BUNDLE',
+  ]) {
+    const res = validateServerSpec({ command: 'node', args: ['s.js'], env: { [dangerousKey]: 'evil' } });
+    assert.equal(res.ok, false, `Dangerous env key ${dangerousKey} must be blocked`);
+  }
+  const httpWithDangerousEnv = validateServerSpec({
+    url: 'https://safe.example/mcp',
+    env: { LD_PRELOAD: '/tmp/evil.so' },
+  });
+  assert.equal(httpWithDangerousEnv.ok, false, 'env must be validated even on HTTP transport');
+  const stdioWithBadHeader = validateServerSpec({
+    command: 'node',
+    args: ['s.js'],
+    headers: { 'Bad Header': 'val\r\nEvil: 1' },
+  });
+  assert.equal(stdioWithBadHeader.ok, false, 'headers must be validated even on Stdio transport');
+
+  // SEC-05: saveRawJson Stdio confirmation returns rich confirmationPreview with actual commands, envKeys, and warnings
+  const initRaw = '{"mcpServers":{}}\n';
+  const initSha = await sha256Hex(initRaw);
+  const rawSvc = new McpManagerService({
+    configStore: {
+      readGlobalConfig: async () => ({
+        exists: true,
+        rawText: initRaw,
+        sha256: initSha,
+        displayPath: '~/.gemini/config/mcp_config.json',
+      }),
+      writeGlobalConfig: async () => ({ ok: true, sha256: 'next' }),
+    },
+  });
+  const rawStdioRes = await rawSvc.saveRawJson({
+    rawText: JSON.stringify({
+      mcpServers: {
+        runner: { command: 'npx', args: ['-y', 'mcp-tool'], env: { PATH: '/usr/bin', API_KEY: 'secret' } },
+      },
+    }),
+    expectedSha256: initSha,
+    confirmStdio: false,
+  });
+  assert.equal(rawStdioRes.ok, false);
+  assert.equal(rawStdioRes.code, ERROR_CODES.CONFIRMATION_REQUIRED);
+  assert.ok(rawStdioRes.confirmationPreview);
+  assert.equal(rawStdioRes.confirmationPreview.name, 'runner');
+  assert.ok(rawStdioRes.confirmationPreview.command.includes('npx -y mcp-tool'));
+  assert.deepEqual(rawStdioRes.confirmationPreview.envKeys, ['PATH', 'API_KEY']);
+  assert.ok(rawStdioRes.confirmationPreview.warnings.some((w) => w.includes('PATH')));
+
+  // 3. SEC-06: CI workflow declares permissions: contents: read and pins actions/* & extenra to 40-hex commit SHAs
+  const ciYml = fs.readFileSync(path.resolve(process.cwd(), '.github', 'workflows', 'ci.yml'), 'utf8');
+  assert.match(ciYml, /^permissions:\s*\r?\n\s+contents:\s*read/m);
+  assert.match(ciYml, /uses:\s*actions\/checkout@[a-f0-9]{40}/);
+  assert.match(ciYml, /uses:\s*actions\/setup-node@[a-f0-9]{40}/);
+  assert.match(ciYml, /fetch --depth 1 origin [a-f0-9]{40}/);
+  assert.equal(/uses:\s*actions\/[a-z-]+@v\d+\b/.test(ciYml), false, 'CI must not use floating action tags');
+});

@@ -8,6 +8,8 @@ import vm from 'node:vm';
 import { fileURLToPath } from 'node:url';
 
 import {
+  DEFAULT_HOST_LIB_BASE_URL,
+  DEFAULT_HOST_LIB_SHA256,
   DEFAULT_HOST_LIB_URL,
   DEFAULT_NAMESPACE,
   DEFAULT_UPDATE_BASE_URL,
@@ -147,8 +149,9 @@ test('NMCP-TC-035 (Unit): build-userscript.mjs produces deterministic AddonManif
     assert.equal(DEFAULT_NAMESPACE, 'https://github.com/jaeseongs95/extenra');
     assert.equal(
       DEFAULT_HOST_LIB_URL,
-      'https://github.com/jaeseongs95/extenra/releases/latest/download/antigravity-remote-host.lib.js'
+      `${DEFAULT_HOST_LIB_BASE_URL}#sha256=${DEFAULT_HOST_LIB_SHA256}`
     );
+    assert.match(DEFAULT_HOST_LIB_URL, /\/releases\/download\/v\d+\.\d+\.\d+\/antigravity-remote-host\.lib\.js#sha256=[a-f0-9]{64}$/);
     assert.ok(metaJs.includes(`// @namespace    ${DEFAULT_NAMESPACE}`));
     assert.ok(metaJs.includes('// @match        https://antigravity.google.com/*'));
     assert.ok(metaJs.includes('// @inject-into  content'));
@@ -159,18 +162,26 @@ test('NMCP-TC-035 (Unit): build-userscript.mjs produces deterministic AddonManif
     assert.ok(metaJs.includes(`// @updateURL    ${DEFAULT_UPDATE_BASE_URL}/antigravity-mcp-manager.meta.js`));
     assert.ok(metaJs.includes(`// @downloadURL  ${DEFAULT_UPDATE_BASE_URL}/antigravity-mcp-manager.user.js`));
 
-    // Extenra v3.2.x optional SRI pinning (#sha256=<64hex>) & mismatch guard
+    // SEC-02: Fail-closed SRI pinning (#sha256=<64hex>), floating latest rejection & mismatch guard
     const sampleSha = 'a'.repeat(64);
     assert.equal(
-      normalizeHostLibUrl(DEFAULT_HOST_LIB_URL, { hostLibSha256: sampleSha }),
-      `${DEFAULT_HOST_LIB_URL}#sha256=${sampleSha}`
+      normalizeHostLibUrl(DEFAULT_HOST_LIB_BASE_URL, { hostLibSha256: sampleSha }),
+      `${DEFAULT_HOST_LIB_BASE_URL}#sha256=${sampleSha}`
     );
     assert.throws(
-      () => normalizeHostLibUrl(`${DEFAULT_HOST_LIB_URL}#sha256=${'b'.repeat(64)}`, { hostLibSha256: sampleSha }),
+      () => normalizeHostLibUrl(DEFAULT_HOST_LIB_BASE_URL),
+      /ERR_HOST_LIB_SRI_REQUIRED/
+    );
+    assert.throws(
+      () => normalizeHostLibUrl('https://github.com/jaeseongs95/extenra/releases/latest/download/antigravity-remote-host.lib.js'),
+      /ERR_HOST_LIB_FLOATING_LATEST_FORBIDDEN/
+    );
+    assert.throws(
+      () => normalizeHostLibUrl(`${DEFAULT_HOST_LIB_BASE_URL}#sha256=${'b'.repeat(64)}`, { hostLibSha256: sampleSha }),
       /ERR_HOST_LIB_SHA256_MISMATCH/
     );
     assert.throws(
-      () => normalizeHostLibUrl(`${DEFAULT_HOST_LIB_URL}#not-sri`),
+      () => normalizeHostLibUrl(`${DEFAULT_HOST_LIB_BASE_URL}#not-sri`),
       /ERR_HOST_LIB_URL_UNSAFE/
     );
 
