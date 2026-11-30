@@ -1932,7 +1932,7 @@
     const v3 = assertAddonContextV3(ctx);
     const pluginId = String(v3.meta.pluginId || 'antigravity-mcp-manager');
     const displayName = String(v3.meta.displayName || 'Antigravity MCP Manager');
-    const version = String(v3.meta.version || '4.3.3');
+    const version = String(v3.meta.version || '4.3.4');
     const trustLevel = String(v3.meta.trustLevel || 'restricted');
     const surface = v3.env.surface === 'remote-web' ? 'remote-web' : 'desktop';
 
@@ -4814,7 +4814,7 @@
           latestSnapshot = snap;
           latestError = '';
         } else {
-          const joinedErr = (snap?.errors || [dict().loadErrorAlert]).join(' ');
+          const joinedErr = (Array.isArray(snap?.errors) && snap.errors.length ? snap.errors.join(' ') : '') || dict().loadErrorAlert;
           if (isRemoteBridgeDisconnectedReason(snap?.code || joinedErr)) {
             remoteBridgeDisconnected = true;
             latestSnapshot = null;
@@ -5001,12 +5001,14 @@
             }
             openFullModal();
           } else if (ev.actionId === 'refresh') {
-            void refreshSnapshot().then(() => {
-              if (!disposed && latestSnapshot?.ok) {
-                const count = Array.isArray(latestSnapshot.globalConfig?.servers) ? latestSnapshot.globalConfig.servers.length : 0;
-                runtime.showToast({ message: dict().reloadedToast(count), variant: 'success' });
-              }
-            });
+            void refreshSnapshot()
+              .then(() => {
+                if (!disposed && !latestError && !remoteBridgeDisconnected && latestSnapshot?.ok) {
+                  const count = Array.isArray(latestSnapshot.globalConfig?.servers) ? latestSnapshot.globalConfig.servers.length : 0;
+                  runtime.showToast({ message: dict().reloadedToast(count), variant: 'success' });
+                }
+              })
+              .catch(() => {});
           } else if (ev.actionId === 'toggle-server') {
             void handleQuickToggle(ev.payload);
           }

@@ -177,7 +177,7 @@ function sanitizeRemotePermissions(rawPerms, finalTrustLevel) {
 
 function checkJsSyntaxWithNode(source) {
   const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'agy-mcp-syntax-'));
-  const tmpFile = path.join(tmpDir, 'antigravity-mcp-manager.user.js');
+  const tmpFile = path.join(tmpDir, 'antigravity-mcp-manager.user.cjs');
   try {
     fs.writeFileSync(tmpFile, source, 'utf8');
     const res = spawnSync(process.execPath, ['--check', tmpFile], {
@@ -346,7 +346,11 @@ ${rendererSource}
   fs.writeFileSync(userscriptPath, userscriptSource, 'utf8');
   fs.writeFileSync(metaPath, metaSource, 'utf8');
 
-  const fileNames = [metaFile, userscriptFile].sort((a, b) => a.localeCompare(b));
+  const fileNames = [metaFile, userscriptFile].sort((a, b) => {
+    if (a < b) return -1;
+    if (a > b) return 1;
+    return 0;
+  });
   const fileHashes = {};
   const rootHasher = crypto.createHash('sha256');
   for (const name of fileNames) {

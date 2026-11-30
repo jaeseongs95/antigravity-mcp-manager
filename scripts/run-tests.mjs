@@ -15,6 +15,12 @@ const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const ROOT_DIR = path.resolve(__dirname, '..');
 const TEST_ROOT = path.join(ROOT_DIR, 'test');
 
+function compareAscii(a, b) {
+  if (a < b) return -1;
+  if (a > b) return 1;
+  return 0;
+}
+
 export function collectTestFiles(dir) {
   if (!fs.existsSync(dir)) return [];
   const entries = fs.readdirSync(dir, { withFileTypes: true });
@@ -27,13 +33,16 @@ export function collectTestFiles(dir) {
       files.push(full);
     }
   }
-  return files.sort((a, b) => a.localeCompare(b));
+  return files.sort(compareAscii);
 }
 
-export function runAllTests(extraArgs = process.argv.slice(2)) {
-  const testFiles = collectTestFiles(TEST_ROOT);
+export function runAllTests(extraArgs = process.argv.slice(2), options = {}) {
+  const testRoot = options.testRoot ? path.resolve(options.testRoot) : TEST_ROOT;
+  const childEnv = options.env || process.env;
+  const stdio = options.stdio || 'inherit';
+  const testFiles = collectTestFiles(testRoot);
   if (testFiles.length === 0) {
-    process.stderr.write(`No *.test.mjs files found under ${TEST_ROOT}\n`);
+    process.stderr.write(`No *.test.mjs files found under ${testRoot}\n`);
     return 1;
   }
 
@@ -42,8 +51,8 @@ export function runAllTests(extraArgs = process.argv.slice(2)) {
 
   const res = spawnSync(process.execPath, nodeArgs, {
     cwd: ROOT_DIR,
-    stdio: 'inherit',
-    env: process.env,
+    stdio,
+    env: childEnv,
   });
 
   if (res.error) {

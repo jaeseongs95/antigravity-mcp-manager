@@ -89,7 +89,7 @@ function makeBaseCtx(overrides = {}) {
 
   const ctx = {
     apiVersion: 3,
-    meta: { pluginId: 'antigravity-mcp-manager', displayName: 'Antigravity MCP Manager', version: '4.3.3', trustLevel: 'trusted' },
+    meta: { pluginId: 'antigravity-mcp-manager', displayName: 'Antigravity MCP Manager', version: '4.3.4', trustLevel: 'trusted' },
     env: {
       surface: 'remote-web',
       layoutMode: 'desktop',
@@ -548,11 +548,39 @@ test('NMCP-TC-047 (MCP v3 Shell Unit): covers quick toggle errors/conflicts/disc
     { ok: false, code: REMOTE_HOST_NOT_CONNECTED_CODE },
     () => Promise.reject(new Error(REMOTE_HOST_NOT_CONNECTED_CODE)),
     () => Promise.reject(new Error('snap crash')),
-    { ok: true, globalConfig: { exists: true, sha256: 's2', servers: [] }, pluginServers: [] },
+    { ok: true, globalConfig: { exists: true, sha256: 's2', servers: [{ name: 'srv1', disabled: false }] }, pluginServers: [] },
   ];
   for (let i = 0; i < 5; i += 1) {
     await shell.refreshSnapshot();
   }
+
+  // Regression guard for F12: Quick Panel refresh action must NOT emit a false-positive success toast
+  // when getSnapshot() returns { ok: false } or throws AFTER a prior successful snapshot
+  statusSpec.onClick({});
+  await flushAsync();
+  toasts.length = 0;
+  snapQueue = [
+    { ok: false, errors: ['Disk read failed'] },
+    { ok: false, errors: [] },
+    () => Promise.reject(new Error('IO crash')),
+    { ok: true, globalConfig: { exists: true, sha256: 's3', servers: [{ name: 'srv1', disabled: false }] }, pluginServers: [] },
+  ];
+  // 1) { ok: false, errors: ['Disk read failed'] } -> 0 success toasts
+  panelOpts.onAction({ actionId: 'refresh' });
+  await flushAsync();
+  assert.equal(toasts.filter((t) => t.variant === 'success').length, 0, 'Failed reload ({ ok: false }) after prior ok snapshot must not emit success toast');
+  // 2) { ok: false, errors: [] } -> 0 success toasts
+  panelOpts.onAction({ actionId: 'refresh' });
+  await flushAsync();
+  assert.equal(toasts.filter((t) => t.variant === 'success').length, 0, 'Failed reload with empty errors array must not emit success toast');
+  // 3) getSnapshot() throws -> 0 success toasts
+  panelOpts.onAction({ actionId: 'refresh' });
+  await flushAsync();
+  assert.equal(toasts.filter((t) => t.variant === 'success').length, 0, 'Rejected reload after prior ok snapshot must not emit success toast');
+  // 4) Subsequent successful reload -> 1 success toast
+  panelOpts.onAction({ actionId: 'refresh' });
+  await flushAsync();
+  assert.equal(toasts.filter((t) => t.variant === 'success').length, 1, 'Recovered reload must emit success toast');
 
   // Trigger storage/theme/locale/remote-bridge events + handle errors during syncAllUi
   throwOnHandleUpdate = true;

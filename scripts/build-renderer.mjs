@@ -154,10 +154,12 @@ export function assembleRendererSource() {
   ].join('\n');
 }
 
-export function buildRendererFile() {
+export function buildRendererFile({ outputPath = RENDERER_OUTPUT_PATH } = {}) {
+  const resolvedPath = path.resolve(outputPath);
   const source = assembleRendererSource();
-  fs.writeFileSync(RENDERER_OUTPUT_PATH, source, 'utf8');
-  return { outputPath: RENDERER_OUTPUT_PATH, bytes: Buffer.byteLength(source, 'utf8') };
+  fs.mkdirSync(path.dirname(resolvedPath), { recursive: true });
+  fs.writeFileSync(resolvedPath, source, 'utf8');
+  return { outputPath: resolvedPath, bytes: Buffer.byteLength(source, 'utf8') };
 }
 
 if (process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {

@@ -1,5 +1,15 @@
 # Changelog
 
+## 4.3.4 — Quick Panel Reload Fix (`F10`/`F12`), SonarQube 0-Issue Hardening, 95%+ Coverage & Test/Build Isolation (`F11`/`F13`/`F14`)
+- **Quick Panel Reload Bug & False-Success Toast Fix (`src/adapters/antigravity/renderer/mcp-v3-shell.mjs`, `addon-renderer.js`)**:
+  - Fixed `ReferenceError: lastSnapshot is not defined` (`F10`) by referencing `latestSnapshot` and guarded the reload success toast with `!disposed && !latestError && !remoteBridgeDisconnected && latestSnapshot?.ok` plus `.catch(() => {})` (`F12`) so failed reloads (`{ ok: false }` or thrown errors) after a prior successful load never emit a false-positive green success toast.
+  - Added explicit reload regression guards across `NMCP-TC-037`, `NMCP-TC-039`, and `NMCP-TC-047`.
+- **SonarQube 0-Issue Hardening (`scripts/build-renderer.mjs`, `scripts/build-userscript.mjs`, `scripts/run-tests.mjs`, `src/adapters/antigravity/renderer/native-mcp-panel.mjs`, `src/core/manager-service.mjs`, `sonar-project.properties`)**:
+  - Replaced `vm.Script` with isolated `spawnSync(process.execPath, ['--check', tmpFile])` using `.cjs` temp file (`F14`), replaced regexes flagged for polynomial backtracking (`S8786`), fixed `S2189` DOM child clearing loop (`clearNode`), and replaced locale-dependent sorting with deterministic ASCII comparators.
+- **Test Isolation & 95%+ Coverage (`test/adapters/*-coverage.test.mjs`, `test/core/core-and-adapters-coverage.test.mjs`, `test/scripts/scripts-coverage.test.mjs`, `docs/TEST_CASES.md`)**:
+  - Added optional `{ outputPath }` to `buildRendererFile()` (`F11`) and `{ testRoot, env, stdio }` to `runAllTests()` (`F13`) so `NMCP-TC-051` never mutates tracked `src/adapters/antigravity/addon-renderer.js` during concurrent `npm test` and executes child test verification cleanly with zero recursive `node:test` warnings.
+  - Added `NMCP-TC-043`–`NMCP-TC-051` achieving 95%+ SonarQube coverage with 0 open issues (A/A/A) and 47/47 0-skip 3-OS GitHub Actions CI pass.
+
 ## 4.3.3 — Extenra `v3.3.5` Alignment, Multi-Colon Workspace Plugin ID Fix, Userscript/Test Contract & Audit Cleanup (`I-0036`–`I-0039`)
 - **Extenra `v3.3.5` Minimum Host Requirement & Section Action Regression Guard (`addon-manifest.json`, `package.json`, `plugin.json`, `test/adapters/v40-addon-v3-sdk-parity.test.mjs`)**:
   - Bumped `version` to `"4.3.3"` and `compatibility.minHostVersion` to `"3.3.5"` to require Extenra `v3.3.5`'s in-place `section-action-registry` reconciliation fix (resolving `I-0036` where the Customizations `MCP Servers` header `MCP Manager` button was detached every 30ms before `mouseup`).

@@ -1,4 +1,4 @@
-# Antigravity MCP Manager (`v4.3.3`)
+# Antigravity MCP Manager (`v4.3.4`)
 
 [English Documentation (README.md)](./README.md)
 
@@ -58,7 +58,7 @@
 3. `https://antigravity.google.com/`에서 우측 하단 `MCP` 버튼·설정 페이지·빠른 실행 명령으로 사용합니다. 데스크톱 실제 `mcp_config.json`을 실시간 편집하려면 **Addons → Host Bridge** 탭에서 한 번만 페어링하세요.
 
 ## v3.x 사용자 전환 안내
-`v4.3.3`는 Extenra `AddonManifest.v3` (`minHostVersion: "3.3.5"`) 전용 릴리즈입니다. 업그레이드 전 Extenra `v3.3.5+`로 호스트를 먼저 업그레이드하고, 플러그인 파일 반영 후 `extenra trust approve antigravity-mcp-manager`를 재실행해 SHA-256 핀을 갱신하세요.
+`v4.3.4`는 Extenra `AddonManifest.v3` (`minHostVersion: "3.3.5"`) 전용 릴리즈입니다. 업그레이드 전 Extenra `v3.3.5+`로 호스트를 먼저 업그레이드하고, 플러그인 파일 반영 후 `extenra trust approve antigravity-mcp-manager`를 재실행해 SHA-256 핀을 갱신하세요.
 
 ## 개발 및 시험 실행
 ```bash

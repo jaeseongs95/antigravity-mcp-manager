@@ -146,16 +146,39 @@ test('NMCP-TC-051 (Scripts Unit): covers build-userscript.mjs validation, SRI fi
     );
     assert.equal(cliCheck.status, 0, cliCheck.stderr);
 
-    // 5. build-renderer.mjs assembleRendererSource & buildRendererFile parity
+    // 5. build-renderer.mjs assembleRendererSource & isolated buildRendererFile parity (F11: never mutate tracked addon-renderer.js)
+    const trackedRendererPath = path.join(ROOT_DIR, 'src', 'adapters', 'antigravity', 'addon-renderer.js');
+    const trackedMtimeBefore = fs.statSync(trackedRendererPath).mtimeMs;
+    const isolatedRendererPath = path.join(tmpDir, 'isolated-out', 'addon-renderer.js');
     const assembled = assembleRendererSource();
-    const built = buildRendererFile();
+    const built = buildRendererFile({ outputPath: isolatedRendererPath });
+    assert.equal(built.outputPath, isolatedRendererPath);
     assert.equal(built.bytes, Buffer.byteLength(assembled, 'utf8'));
+    assert.equal(fs.readFileSync(isolatedRendererPath, 'utf8'), assembled);
+    assert.equal(fs.statSync(trackedRendererPath).mtimeMs, trackedMtimeBefore, 'Tracked addon-renderer.js must not be touched by tests');
 
-    // 6. run-tests.mjs collectTestFiles & runAllTests (bounded zero-match filter avoids recursion)
+    // 6. run-tests.mjs collectTestFiles & runAllTests (F13: isolated temp fixture & stripped NODE_TEST_CONTEXT avoids recursive warning)
     const discovered = collectTestFiles(path.join(ROOT_DIR, 'test'));
     assert.ok(discovered.length >= 8);
     assert.deepEqual(collectTestFiles(path.join(tmpDir, 'does-not-exist')), []);
-    const runStatus = runAllTests(['--test-name-pattern=__NEVER_MATCHES_ANY_TEST_SENTINEL__', '--test-concurrency=2']);
+    const emptyTestDir = path.join(tmpDir, 'empty-tests');
+    fs.mkdirSync(emptyTestDir, { recursive: true });
+    assert.equal(runAllTests([], { testRoot: emptyTestDir, stdio: 'pipe' }), 1);
+
+    const miniTestDir = path.join(tmpDir, 'mini-tests');
+    fs.mkdirSync(miniTestDir, { recursive: true });
+    fs.writeFileSync(
+      path.join(miniTestDir, 'smoke.test.mjs'),
+      "import test from 'node:test';\nimport assert from 'node:assert/strict';\ntest('mini-smoke', () => { assert.equal(1 + 1, 2); });\n",
+      'utf8'
+    );
+    const cleanChildEnv = { ...process.env };
+    delete cleanChildEnv.NODE_TEST_CONTEXT;
+    const runStatus = runAllTests(['--test-concurrency=1'], {
+      testRoot: miniTestDir,
+      env: cleanChildEnv,
+      stdio: 'pipe',
+    });
     assert.equal(runStatus, 0);
   } finally {
     fs.rmSync(tmpDir, { recursive: true, force: true });
