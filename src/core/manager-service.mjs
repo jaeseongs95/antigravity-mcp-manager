@@ -19,7 +19,7 @@ import { ERROR_CODES, isPlainObject } from './model.mjs';
 import { DEFAULT_GENERIC_DIALECT, assertConfigStorePort } from './ports.mjs';
 import { REDACTED_MASK, redactErrorMessage, redactServerSpec } from './secret-redactor.mjs';
 import { sha256Hex } from './sha256.mjs';
-import { validateServerName, validateServerSpec } from './validator.mjs';
+import { normalizeSafeOAuthUrl, validateServerName, validateServerSpec } from './validator.mjs';
 
 function restoreMaskedUrlQuery(existingUrl, incomingUrl) {
   if (typeof existingUrl !== 'string' || typeof incomingUrl !== 'string') return incomingUrl;
@@ -324,6 +324,7 @@ export class McpManagerService {
           command: unmaskedSpec.command,
           args: unmaskedSpec.args || [],
           envKeys: isPlainObject(unmaskedSpec.env) ? Object.keys(unmaskedSpec.env) : [],
+          warnings: specCheck.warnings,
         },
       };
     }
@@ -655,7 +656,7 @@ export class McpManagerService {
     if (!nameCheck.ok) {
       return { ok: false, supported: this.supportsOAuth(), code: ERROR_CODES.VALIDATION_ERROR, errors: nameCheck.errors };
     }
-    return this._runOAuthPortAction(
+    const result = await this._runOAuthPortAction(
       'startOAuthSignIn',
       serverName,
       { serverName, openBrowser, mode },
@@ -663,10 +664,26 @@ export class McpManagerService {
       'Failed to start MCP OAuth sign-in.',
       (res) => ({
         mode: typeof res.mode === 'string' && res.mode.trim() ? res.mode.trim() : null,
-        authUrl: typeof res.authUrl === 'string' && res.authUrl.trim() ? res.authUrl.trim() : null,
+        rawAuthUrl: res.authUrl,
         opened: Boolean(res.opened),
       })
     );
+    if (!result.ok) return result;
+
+    const { rawAuthUrl, ...rest } = result;
+    if (rawAuthUrl === undefined || rawAuthUrl === null || rawAuthUrl === '') {
+      return { ...rest, authUrl: null };
+    }
+    const normalizedAuthUrl = normalizeSafeOAuthUrl(rawAuthUrl);
+    if (!normalizedAuthUrl) {
+      return {
+        ok: false,
+        supported: true,
+        code: 'ERR_OAUTH_INVALID_URL',
+        errors: ['OAuth provider returned an invalid or unsafe authorization URL.'],
+      };
+    }
+    return { ...rest, authUrl: normalizedAuthUrl };
   }
 
   async completeServerOAuth({ serverName, authorizationCode } = {}) {

@@ -11,6 +11,7 @@
  * - Zero manual DOM queries, zero coordinate math, zero `hostProfileId` checks, clean `AbortSignal` / `onDispose`.
  */
 
+import { redactErrorMessage } from '../../../core/secret-redactor.mjs';
 import { buildNativePanelCss } from './addon-styles.mjs';
 import { isRemoteBridgeDisconnectedReason } from './host-config-store.mjs';
 import { createNativeMcpPanel } from './native-mcp-panel.mjs';
@@ -459,7 +460,7 @@ export function createMcpV3Shell({
         latestSnapshot = null;
         latestError = '';
       } else {
-        latestError = err?.message || dict().loadErrorAlert;
+        latestError = redactErrorMessage(err?.message || '') || dict().loadErrorAlert;
       }
     }
     syncStatusItem();
@@ -586,7 +587,7 @@ export function createMcpV3Shell({
         if (isRemoteBridgeDisconnectedReason(err)) {
           markQuickRemoteDisconnected();
         } else {
-          runtime.showToast({ message: err?.message || dict().toggleFailedToast, variant: 'error' });
+          runtime.showToast({ message: redactErrorMessage(err?.message || '') || dict().toggleFailedToast, variant: 'error' });
         }
       }
     }

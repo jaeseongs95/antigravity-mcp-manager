@@ -11,7 +11,7 @@ import {
   isPlainObject,
 } from '../../src/core/model.mjs';
 import { assertConfigStorePort } from '../../src/core/ports.mjs';
-import { redactUrl } from '../../src/core/secret-redactor.mjs';
+import { redactErrorMessage, redactUrl } from '../../src/core/secret-redactor.mjs';
 import {
   applyDeleteFromDocument,
   applyToggleDisabledToDocument,
@@ -24,9 +24,12 @@ import { parseDeclarativeInput } from '../../src/core/input-parser.mjs';
 import {
   extractUrlFromSpec,
   isLegacySseUrl,
+  isSafeOAuthUrl,
+  normalizeSafeOAuthUrl,
   validateServerName,
   validateServerSpec,
 } from '../../src/core/validator.mjs';
+import { createHostBridgeOAuthPort } from '../../src/adapters/antigravity/renderer/host-config-store.mjs';
 import { McpManagerService } from '../../src/core/manager-service.mjs';
 import { sha256Hex } from '../../src/core/sha256.mjs';
 import { createFsConfigStore } from '../../src/adapters/fs-config-store.mjs';
@@ -859,4 +862,201 @@ test('NMCP-TC-059 (Security Audit I-0042 Regression Unit): blocks URL control-ch
   assert.match(ciYml, /uses:\s*actions\/setup-node@[a-f0-9]{40}/);
   assert.match(ciYml, /fetch --depth 1 origin [a-f0-9]{40}/);
   assert.equal(/uses:\s*actions\/[a-z-]+@v\d+\b/.test(ciYml), false, 'CI must not use floating action tags');
+});
+
+test('NMCP-TC-060 (Security Audit I-0042 Wave 6 Regression Unit): redacts OAuth 2.0 secrets (W6-SEC-01), enforces canonical control-free OAuth URLs at adapter & core boundaries (W6-SEC-02), blocks URL C1/Unicode spaces & header C0/C1 controls (W6-SEC-03), and populates upsert/clone/legacy confirmationPreview.warnings (W6-SEC-04)', async () => {
+  // 1. W6-SEC-01: OAuth 2.0 standard parameter redaction in redactErrorMessage & redactUrl (normal + hash + catch fallback)
+  const rawSecrets = ['AT_SECRET_9911', 'RT_SECRET_8822', 'ID_SECRET_7733', 'CS_SECRET_6644', 'CV_SECRET_5555'];
+  const oauthErrMsg =
+    'OAuth exchange failed for https://auth.example.com/cb?access_token=AT_SECRET_9911&refresh_token=RT_SECRET_8822&id_token=ID_SECRET_7733&client_secret=CS_SECRET_6644#access_token=AT_SECRET_9911&code_verifier=CV_SECRET_5555 ' +
+    'body={"error":"invalid_grant","access_token":"AT_SECRET_9911","refresh_token":"RT_SECRET_8822","id_token":"ID_SECRET_7733","client_secret":"CS_SECRET_6644"} ' +
+    'raw access_token=AT_SECRET_9911 client_secret=CS_SECRET_6644 code=ERR_OAUTH_START_FAILED';
+  const redactedErr = redactErrorMessage(oauthErrMsg);
+  for (const s of rawSecrets) {
+    assert.equal(redactedErr.includes(s), false, `redactErrorMessage must not leak ${s}`);
+  }
+  assert.ok(redactedErr.includes('access_token=REDACTED'));
+  assert.ok(redactedErr.includes('refresh_token=REDACTED'));
+  assert.ok(redactedErr.includes('id_token=REDACTED'));
+  assert.ok(redactedErr.includes('client_secret=REDACTED'));
+  assert.ok(redactedErr.includes('"error":"invalid_grant"'), 'Non-secret error reason must remain readable');
+  assert.ok(redactedErr.includes('code=ERR_OAUTH_START_FAILED'), 'Non-secret error code outside URL params must remain readable');
+
+  const validHashUrl = redactUrl('https://auth.example.com/cb?access_token=AT_SECRET_9911&client_secret=CS_SECRET_6644#id_token=ID_SECRET_7733&refresh_token=RT_SECRET_8822');
+  for (const s of rawSecrets) {
+    assert.equal(validHashUrl.includes(s), false, `redactUrl(valid) must not leak ${s}`);
+  }
+  const malformedOAuthUrl = redactUrl('https://u:p@bad url/cb?access_token=AT_SECRET_9911&refresh_token=RT_SECRET_8822&id_token=ID_SECRET_7733&client_secret=CS_SECRET_6644');
+  for (const s of rawSecrets) {
+    assert.equal(malformedOAuthUrl.includes(s), false, `redactUrl(catch fallback) must not leak ${s}`);
+  }
+  assert.equal(malformedOAuthUrl.includes('u:p@'), false);
+
+  // 2. W6-SEC-02: normalizeSafeOAuthUrl / isSafeOAuthUrl + adapter + core boundary enforcement
+  for (const badOAuthUrl of [
+    'https://auth.example.com/oauth\r\nX-Injected: 1',
+    'https://auth.example.com/oauth\t?a=1',
+    'https://auth.example.com/oauth\0',
+    'https://auth.example.com/oauth\u0085',
+    'https://auth.example.com/oauth\u009b',
+    'https://auth.example.com/oauth\u00a0',
+    'https://auth.example.com/oauth\u2028',
+    'https://auth.example.com/oauth\u2029',
+    'https://auth.example.com/oauth\ufeff',
+    ' https://auth.example.com/oauth',
+    'https://auth.example.com/oauth ',
+    'http://evil.example.com/oauth',
+    'https://user:pass@auth.example.com/oauth',
+    'javascript:alert(1)',
+  ]) {
+    assert.equal(normalizeSafeOAuthUrl(badOAuthUrl), null, `normalizeSafeOAuthUrl must reject ${JSON.stringify(badOAuthUrl)}`);
+    assert.equal(isSafeOAuthUrl(badOAuthUrl), false, `isSafeOAuthUrl must reject ${JSON.stringify(badOAuthUrl)}`);
+  }
+  assert.equal(
+    normalizeSafeOAuthUrl('https://Auth.Example.COM:443/oauth?client_id=abc'),
+    'https://auth.example.com/oauth?client_id=abc'
+  );
+  assert.equal(
+    normalizeSafeOAuthUrl('http://127.0.0.1:8080/callback'),
+    'http://127.0.0.1:8080/callback'
+  );
+
+  // Adapter boundary: host-config-store rejects control/Unicode space URLs and returns canonical parsed.href
+  let mockAuthUrl = 'https://auth.example.com/oauth\n--bad';
+  const mockCtx = {
+    env: { capabilities: { hasConfigBridge: true } },
+    configBridge: {
+      scopes: [{ scopeId: 'antigravity:mcp-config', access: 'rw' }],
+      read: async () => ({ status: 'missing' }),
+      write: async () => ({ ok: true }),
+      invokeAction: async () => ({ ok: true, serverName: 'veridger', mode: 'REDIRECT', authUrl: mockAuthUrl, opened: false }),
+    },
+  };
+  const adapterOAuth = createHostBridgeOAuthPort(mockCtx);
+  const adapterRejected = await adapterOAuth.startOAuthSignIn({ serverName: 'veridger' });
+  assert.equal(adapterRejected.ok, false);
+  assert.equal(adapterRejected.code, 'ERR_OAUTH_INVALID_URL');
+
+  mockAuthUrl = 'https://Auth.Example.COM:443/login?scope=read';
+  const adapterCanonical = await adapterOAuth.startOAuthSignIn({ serverName: 'veridger' });
+  assert.equal(adapterCanonical.ok, true);
+  assert.equal(adapterCanonical.authUrl, 'https://auth.example.com/login?scope=read');
+
+  // Core boundary: McpManagerService.startServerOAuth enforces normalizeSafeOAuthUrl even against custom oauthPort
+  const emptyRaw = '{"mcpServers":{}}\n';
+  const emptySha = await sha256Hex(emptyRaw);
+  const pluginRaw = JSON.stringify({
+    mcpServers: {
+      pStdio: { command: 'npx', args: ['-y', 'tool'], env: { PATH: '/opt/bin', SECRET_KEY: 's1' } },
+    },
+  });
+  const legacyRaw = JSON.stringify({
+    mcpServers: {
+      lStdio: { command: 'node', args: ['legacy.js'], env: { PATH: '/usr/local/bin' } },
+    },
+  });
+  let corePortAuthUrl = 'https://auth.example.com/oauth\u00a0';
+  let corePortFailMsg = null;
+  const svc = new McpManagerService({
+    configStore: {
+      readGlobalConfig: async () => ({
+        exists: true,
+        rawText: emptyRaw,
+        sha256: emptySha,
+        displayPath: '~/.gemini/config/mcp_config.json',
+      }),
+      writeGlobalConfig: async () => ({ ok: true, sha256: 'next' }),
+      readPluginConfigs: async () => [
+        { pluginId: 'global:p1', pluginDir: 'p1', rawText: pluginRaw, displayPath: 'p1/mcp_config.json' },
+      ],
+      readLegacyConfig: async () => ({ exists: true, rawText: legacyRaw, displayPath: 'legacy/mcp_config.json' }),
+    },
+    oauthPort: {
+      supportsOAuth: () => true,
+      startOAuthSignIn: async () => {
+        if (corePortFailMsg) {
+          return { ok: false, code: 'ERR_OAUTH_START_FAILED', error: corePortFailMsg };
+        }
+        return { ok: true, serverName: 'veridger', mode: 'REDIRECT', authUrl: corePortAuthUrl, opened: false };
+      },
+      completeOAuthSignIn: async () => ({ ok: true }),
+      disconnectOAuth: async () => ({ ok: true }),
+    },
+  });
+
+  const coreRejected = await svc.startServerOAuth({ serverName: 'veridger' });
+  assert.equal(coreRejected.ok, false);
+  assert.equal(coreRejected.code, 'ERR_OAUTH_INVALID_URL');
+
+  corePortAuthUrl = 'https://OAUTH.EXAMPLE.COM:443/authorize';
+  const coreCanonical = await svc.startServerOAuth({ serverName: 'veridger' });
+  assert.equal(coreCanonical.ok, true);
+  assert.equal(coreCanonical.authUrl, 'https://oauth.example.com/authorize');
+
+  corePortAuthUrl = null;
+  const coreNullUrl = await svc.startServerOAuth({ serverName: 'veridger' });
+  assert.equal(coreNullUrl.ok, true);
+  assert.equal(coreNullUrl.authUrl, null);
+
+  corePortFailMsg = 'token error https://idp.example/cb?access_token=AT_SECRET_9911&client_secret=CS_SECRET_6644';
+  const coreRedactedErr = await svc.startServerOAuth({ serverName: 'veridger' });
+  assert.equal(coreRedactedErr.ok, false);
+  assert.equal(coreRedactedErr.errors.join(' ').includes('AT_SECRET_9911'), false);
+  assert.equal(coreRedactedErr.errors.join(' ').includes('CS_SECRET_6644'), false);
+  corePortFailMsg = null;
+
+  // 3. W6-SEC-03: URL C1 controls/Unicode spaces & HTTP header C0/DEL/C1 controls & Stdio command/args controls
+  for (const badUrl of [
+    'https://example.com/mcp\u0080',
+    'https://example.com/mcp\u0085',
+    'https://example.com/mcp\u009f',
+    'https://example.com/mcp\u00a0',
+    'https://example.com/mcp\u2028',
+    'https://example.com/mcp\u2029',
+    'https://example.com/mcp\ufeff',
+    'https://example.com/mcp\u3000',
+  ]) {
+    const res = validateServerSpec({ url: badUrl });
+    assert.equal(res.ok, false, `URL with forbidden char ${JSON.stringify(badUrl)} must be rejected`);
+  }
+  for (const badHeaderVal of ['val\x1b[31mred', 'val\x07bell', 'val\x7fdel', 'val\u0085nel', 'val\u009bcsi', 'val\ttab']) {
+    const res = validateServerSpec({
+      url: 'https://example.com/mcp',
+      headers: { 'X-Custom': badHeaderVal },
+    });
+    assert.equal(res.ok, false, `Header with control char ${JSON.stringify(badHeaderVal)} must be rejected`);
+  }
+  assert.equal(validateServerSpec({ command: 'node\x1b', args: [] }).ok, false);
+  assert.equal(validateServerSpec({ command: 'node', args: ['a\u2028b'] }).ok, false);
+
+  // 4. W6-SEC-04: upsertServer, clonePluginServer, and importLegacyServer include warnings in confirmationPreview
+  const upsertConfirm = await svc.upsertServer({
+    name: 'uStdio',
+    spec: { command: 'npx', args: ['-y', 'pkg'], env: { PATH: '/custom/bin' } },
+    expectedSha256: emptySha,
+    confirmStdio: false,
+  });
+  assert.equal(upsertConfirm.ok, false);
+  assert.equal(upsertConfirm.code, ERROR_CODES.CONFIRMATION_REQUIRED);
+  assert.ok(upsertConfirm.confirmationPreview.warnings.some((w) => w.includes('PATH')));
+
+  const cloneConfirm = await svc.clonePluginServer({
+    pluginId: 'global:p1',
+    serverName: 'pStdio',
+    targetName: 'pStdio-copy',
+    expectedSha256: emptySha,
+    confirmStdio: false,
+  });
+  assert.equal(cloneConfirm.ok, false);
+  assert.equal(cloneConfirm.code, ERROR_CODES.CONFIRMATION_REQUIRED);
+  assert.ok(cloneConfirm.confirmationPreview.warnings.some((w) => w.includes('PATH')));
+
+  const legacyConfirm = await svc.importLegacyServer({
+    serverName: 'lStdio',
+    expectedSha256: emptySha,
+    confirmStdio: false,
+  });
+  assert.equal(legacyConfirm.ok, false);
+  assert.equal(legacyConfirm.code, ERROR_CODES.CONFIRMATION_REQUIRED);
+  assert.ok(legacyConfirm.confirmationPreview.warnings.some((w) => w.includes('PATH')));
 });
