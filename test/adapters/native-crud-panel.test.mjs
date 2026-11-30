@@ -96,6 +96,7 @@ test('NMCP-TC-031 (Unit): HostBridgeConfigStore + McpManagerService adapt AddonC
             items: Object.freeze([
               Object.freeze({ pluginId: 'sennard', status: 'ok', data: { mcpServers: { sennard: { url: 'https://sennard.example/mcp' } } }, rawText: null, sha256: 'abc', reason: null }),
               Object.freeze({ pluginId: 'workspace:local-demo', status: 'ok', data: { mcpServers: { wsTool: { url: 'https://ws-tool.example/mcp' } } }, rawText: null, sha256: 'ws1', reason: null }),
+              Object.freeze({ pluginId: 'workspace:0:indexed-demo', status: 'ok', data: { mcpServers: { wsIndexedTool: { url: 'https://ws-indexed.example/mcp' } } }, rawText: null, sha256: 'ws2', reason: null }),
               Object.freeze({ pluginId: 'broken-plugin', status: 'corrupt', data: null, rawText: '{bad', sha256: 'def', reason: 'ERR_CONFIG_INVALID_JSON' }),
             ]),
             truncated: false,
@@ -133,9 +134,13 @@ test('NMCP-TC-031 (Unit): HostBridgeConfigStore + McpManagerService adapt AddonC
   assert.equal(initSnap.ok, true);
   assert.equal(initSnap.globalConfig.exists, false);
   assert.equal(initSnap.globalConfig.sha256, null);
-  assert.equal(initSnap.pluginServers.length, 2);
+  assert.equal(initSnap.pluginServers.length, 3);
   assert.equal(initSnap.pluginServers.find((p) => p.pluginId === 'global:sennard')?.displayPath, '~/.gemini/config/plugins/sennard/mcp_config.json');
   assert.equal(initSnap.pluginServers.find((p) => p.pluginId === 'workspace:local-demo')?.displayPath, '<workspace>/.agents/plugins/local-demo/mcp_config.json');
+  const indexedWsPlugin = initSnap.pluginServers.find((p) => p.pluginId === 'workspace:0:indexed-demo');
+  assert.equal(indexedWsPlugin?.pluginDir, 'indexed-demo');
+  assert.equal(indexedWsPlugin?.pluginName, 'indexed-demo');
+  assert.equal(indexedWsPlugin?.displayPath, '<workspace>/.agents/plugins/indexed-demo/mcp_config.json');
   assert.equal(initSnap.legacyImport.exists, true);
   assert.equal(initSnap.legacyImport.servers[0].name, 'oldSrv');
 

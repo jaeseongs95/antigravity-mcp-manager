@@ -1,5 +1,5 @@
 /**
- * Antigravity 2.0 AUX_PANE MCP Manager UI (`sidecars/mcp_manager/ui/app.js`).
+ * Standalone Loopback MCP Manager UI (`src/ui/app.js`).
  *
  * Security & UX Invariants:
  * 1. ZERO unsafe DOM sinks (`innerHTML`, `outerHTML`, `insertAdjacentHTML`, `document.write`).
