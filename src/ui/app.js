@@ -513,7 +513,7 @@
       pendingStdioConfirm = {
         kind: 'upsert',
         payload,
-        preview: data.confirmationPreview || { name: payload.name, command: spec.command, args: spec.args || [] },
+        preview: normalizeStdioConfirmPreview(data, { name: payload.name, command: spec.command, args: spec.args || [] }),
       };
       renderAll();
       return;
@@ -529,6 +529,19 @@
     scrubSensitiveState({ keepRawIfMalformed: true });
     clearBanner();
     await loadSnapshot(activeTab === 'raw');
+  }
+
+  function normalizeStdioConfirmPreview(data, fallback) {
+    const preview = data?.confirmationPreview || fallback;
+    return {
+      ...preview,
+      envKeys: Array.isArray(preview.envKeys) ? preview.envKeys : [],
+      warnings: Array.isArray(preview.warnings)
+        ? preview.warnings
+        : Array.isArray(data?.warnings)
+          ? data.warnings
+          : [],
+    };
   }
 
   async function submitClonePlugin(ps, confirmStdio = false) {
@@ -548,7 +561,11 @@
       pendingStdioConfirm = {
         kind: 'clone',
         payload,
-        preview: data.confirmationPreview || { name: targetName, command: ps.spec?.command || '', args: ps.spec?.args || [] },
+        preview: normalizeStdioConfirmPreview(data, {
+          name: targetName,
+          command: ps.spec?.command || '',
+          args: ps.spec?.args || [],
+        }),
       };
       renderAll();
       return;
@@ -578,7 +595,11 @@
       pendingStdioConfirm = {
         kind: 'legacy',
         payload,
-        preview: data.confirmationPreview || { name: ls.name, command: ls.spec?.command || '', args: ls.spec?.args || [] },
+        preview: normalizeStdioConfirmPreview(data, {
+          name: ls.name,
+          command: ls.spec?.command || '',
+          args: ls.spec?.args || [],
+        }),
       };
       renderAll();
       return;
@@ -608,13 +629,12 @@
       pendingStdioConfirm = {
         kind: 'raw',
         payload,
-        preview: data.confirmationPreview || {
+        preview: normalizeStdioConfirmPreview(data, {
           name: t('rawStdioPreviewName'),
           command: t('rawStdioPreviewCmd'),
           args: [],
           envKeys: [],
-          warnings: data.warnings || [],
-        },
+        }),
       };
       renderAll();
       return;

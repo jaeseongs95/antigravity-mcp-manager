@@ -11,7 +11,9 @@
  */
 
 import { ERROR_CODES } from '../../../core/model.mjs';
-import { isLoopbackHostname } from '../../../core/validator.mjs';
+import { isSafeOAuthUrl, normalizeSafeOAuthUrl } from '../../../core/validator.mjs';
+
+export { isSafeOAuthUrl, normalizeSafeOAuthUrl };
 
 export const HOST_CONFIG_SCOPES = Object.freeze({
   GLOBAL_MCP: 'antigravity:mcp-config',
@@ -25,18 +27,6 @@ export const HOST_MCP_ACTIONS = Object.freeze({
   COMPLETE_OAUTH: 'complete-oauth',
   DISCONNECT_OAUTH: 'disconnect-oauth',
 });
-
-export function isSafeOAuthUrl(rawUrl) {
-  if (typeof rawUrl !== 'string' || !rawUrl.trim()) return false;
-  try {
-    const parsed = new URL(rawUrl.trim());
-    if (parsed.username || parsed.password) return false;
-    if (parsed.protocol === 'https:') return true;
-    return parsed.protocol === 'http:' && isLoopbackHostname(parsed.hostname);
-  } catch {
-    return false;
-  }
-}
 
 export const REMOTE_HOST_NOT_CONNECTED_CODE = 'ERR_REMOTE_HOST_NOT_CONNECTED';
 
@@ -438,15 +428,18 @@ export function createHostBridgeOAuthPort(ctx) {
     const outcome = await invokeOAuthAction(HOST_MCP_ACTIONS.START_OAUTH, payload, 'ERR_OAUTH_START_FAILED');
     if (!outcome.ok) return outcome;
     const { res } = outcome;
-    const rawUrl = typeof res.authUrl === 'string' ? res.authUrl.trim() : '';
-    if (rawUrl && !isSafeOAuthUrl(rawUrl)) {
-      return { ok: false, code: 'ERR_OAUTH_INVALID_URL', error: 'ERR_OAUTH_INVALID_URL' };
+    let normalizedAuthUrl = null;
+    if (res.authUrl !== undefined && res.authUrl !== null && res.authUrl !== '') {
+      normalizedAuthUrl = normalizeSafeOAuthUrl(res.authUrl);
+      if (!normalizedAuthUrl) {
+        return { ok: false, code: 'ERR_OAUTH_INVALID_URL', error: 'ERR_OAUTH_INVALID_URL' };
+      }
     }
     return {
       ok: true,
       serverName: typeof res.serverName === 'string' && res.serverName.trim() ? res.serverName.trim() : payload.serverName,
       mode: typeof res.mode === 'string' && res.mode.trim() ? res.mode.trim() : null,
-      authUrl: rawUrl || null,
+      authUrl: normalizedAuthUrl,
       opened: Boolean(res.opened),
     };
   }
