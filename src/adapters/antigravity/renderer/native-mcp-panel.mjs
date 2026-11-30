@@ -25,7 +25,10 @@ const NATIVE_PANEL_I18N = Object.freeze({
     remoteBridgeDisconnectedNotice:
       'Connect your Desktop host in the bottom-right Addons → Host Bridge tab on Remote Web.',
     remoteDraftBadge: 'Remote Draft (Browser)',
-    refresh: 'Refresh',
+    refresh: 'Reload Config',
+    refreshTitle: 'Reload mcp_config.json and plugin MCP configs from disk (does not restart MCP servers)',
+    reloadedConfigNotice: (count) => `Reloaded mcp_config.json from disk (${count} global server${count === 1 ? '' : 's'}).`,
+    reloadedDraftNotice: (count) => `Reloaded browser draft (${count} server${count === 1 ? '' : 's'}).`,
     addServer: '+ Add Server',
     tabServers: 'Servers',
     tabRaw: 'Raw JSON',
@@ -111,7 +114,10 @@ const NATIVE_PANEL_I18N = Object.freeze({
     remoteBridgeDisconnectedNotice:
       '원격 웹 우측 하단 Addons → Host Bridge 탭에서 데스크톱 호스트를 연결하세요.',
     remoteDraftBadge: '원격 초안 (브라우저 저장)',
-    refresh: '새로고침',
+    refresh: '설정 다시 읽기',
+    refreshTitle: '디스크의 mcp_config.json 및 플러그인 MCP 설정을 다시 불러옵니다 (MCP 서버 재시작 아님)',
+    reloadedConfigNotice: (count) => `설정 파일을 다시 불러왔습니다 (전역 서버 ${count}개).`,
+    reloadedDraftNotice: (count) => `임시 초안을 다시 불러왔습니다 (서버 ${count}개).`,
     addServer: '+ 서버 추가',
     tabServers: '서버 목록',
     tabRaw: '원본 JSON',
@@ -416,7 +422,7 @@ export function createNativeMcpPanel({
     type: 'button',
     className: 'mcp-btn',
     dataset: { testid: 'btn-refresh' },
-    onClick: () => void loadSnapshot(activeTab === 'raw'),
+    onClick: () => void loadSnapshot(activeTab === 'raw', { notifyUser: true }),
   });
   const btnAdd = el('button', {
     type: 'button',
@@ -574,7 +580,7 @@ export function createNativeMcpPanel({
     return spec;
   }
 
-  async function loadSnapshot(includeRawText = activeTab === 'raw') {
+  async function loadSnapshot(includeRawText = activeTab === 'raw', { notifyUser = false } = {}) {
     if (disposed) return;
     const seq = ++snapshotRequestSeq;
     const liveMode =
@@ -621,6 +627,14 @@ export function createNativeMcpPanel({
         try {
           onSnapshotChange(data);
         } catch {}
+      }
+      if (notifyUser) {
+        const count = Array.isArray(data.globalConfig?.servers) ? data.globalConfig.servers.length : 0;
+        const msg = isRemoteDraftMode() ? t('reloadedDraftNotice', count) : t('reloadedConfigNotice', count);
+        bannerState = { kind: 'info', message: msg, actions: [] };
+        if (typeof runtime.showToast === 'function') {
+          runtime.showToast({ message: msg, variant: 'success' });
+        }
       }
       syncStaticLabels();
       renderAll();
@@ -1803,6 +1817,8 @@ export function createNativeMcpPanel({
       btnLangKo.setAttribute('aria-pressed', lang === 'ko' ? 'true' : 'false');
     }
     btnRefresh.textContent = t('refresh');
+    btnRefresh.setAttribute('title', t('refreshTitle'));
+    btnRefresh.setAttribute('aria-label', t('refreshTitle'));
     btnAdd.textContent = t('addServer');
     tabServers.textContent = t('tabServers');
     tabRaw.textContent = t('tabRaw');

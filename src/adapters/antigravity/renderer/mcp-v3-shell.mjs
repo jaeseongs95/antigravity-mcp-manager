@@ -58,7 +58,8 @@ const SHELL_I18N = Object.freeze({
     languageLabel: 'Language',
     openEditorBtn: 'Open Full Editor',
     openSettingsBtn: 'Settings Page',
-    refreshBtn: 'Refresh',
+    refreshBtn: 'Reload Config',
+    reloadedToast: (count) => `Reloaded MCP config (${count} global server${count === 1 ? '' : 's'}).`,
     toggledToast: (name, disabled) =>
       disabled ? `Disabled "${name}".` : `Enabled "${name}".`,
     conflictToast: 'Config changed externally (CAS conflict). Reloaded latest snapshot.',
@@ -94,7 +95,8 @@ const SHELL_I18N = Object.freeze({
     languageLabel: '언어',
     openEditorBtn: '전체 편집기 열기',
     openSettingsBtn: '설정 페이지',
-    refreshBtn: '새로고침',
+    refreshBtn: '설정 다시 읽기',
+    reloadedToast: (count) => `설정을 다시 불러왔습니다 (전역 서버 ${count}개).`,
     toggledToast: (name, disabled) =>
       disabled ? `"${name}" 서버를 비활성화했습니다.` : `"${name}" 서버를 활성화했습니다.`,
     conflictToast: '외부에서 설정이 변경되었습니다(CAS 충돌). 최신 상태를 다시 불러왔습니다.',
@@ -559,7 +561,12 @@ export function createMcpV3Shell({
           }
           openFullModal();
         } else if (ev.actionId === 'refresh') {
-          void refreshSnapshot();
+          void refreshSnapshot().then(() => {
+            if (!disposed && lastSnapshot?.ok) {
+              const count = Array.isArray(lastSnapshot.globalConfig?.servers) ? lastSnapshot.globalConfig.servers.length : 0;
+              runtime.showToast({ message: dict().reloadedToast(count), variant: 'success' });
+            }
+          });
         } else if (ev.actionId === 'toggle-server') {
           void handleQuickToggle(ev.payload);
         }
