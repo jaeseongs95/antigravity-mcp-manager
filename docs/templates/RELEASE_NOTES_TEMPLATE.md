@@ -1,41 +1,53 @@
-# Release Notes — `v<MAJOR.MINOR.PATCH>` (<YYYY-MM-DD>)
+# v<MAJOR.MINOR.PATCH> (<YYYY-MM-DD>)
 
-> **Document Policy / 문서 작성 기준**
-> - This single release note contains both the **English** and **Korean (한국어)** editions inline (never separated by external links).
-> - Maintain a formal, objective technical tone throughout both editions.
+<!--
+Release Notes Authoring Rules:
+1. Publish both English (above `---`) and Korean (below `---`) inline in one release body.
+2. Follow Keep a Changelog 1.1.0 categories (Security / Added / Changed / Fixed / Breaking Changes).
+3. Never disclose vulnerability exploitation details, attack paths, internal file paths/line numbers,
+   internal audit/issue IDs, or static-analysis rule IDs in public release notes.
+-->
+
+<One-to-two sentence user-facing summary of the release and upgrade recommendation when security improvements are included.>
+
+### Security
+- <High-level hardening statement describing what protection was strengthened, without exploit details or internal paths.>
+
+### Added
+- <New user-facing capability.>
+
+### Changed
+- <Behavioral improvement or compatibility update.>
+
+### Fixed
+- <User-observable bug fix.>
+
+### Compatibility & Artifacts
+- **Extenra Host**: `v3.3.5+` (`v3.3.11+` for live host MCP refresh, `v3.3.12+` for interactive OAuth sign-in/sign-out)
+- **Release Assets**: `antigravity-mcp-manager.user.js`, `antigravity-mcp-manager.meta.js`, `antigravity-mcp-manager-v<MAJOR.MINOR.PATCH>.sha256.txt`
+
+**Full Changelog**: https://github.com/jaeseongs95/antigravity-mcp-manager/compare/v<PREV>...v<MAJOR.MINOR.PATCH>
 
 ---
 
-## [English] `v<MAJOR.MINOR.PATCH>` Release Notes
+# v<MAJOR.MINOR.PATCH> (<YYYY-MM-DD>)
 
-### 1. Summary
-<Concise formal summary of the release scope, compatibility updates, and primary objectives.>
+<이번 릴리즈의 핵심 변경 사항과 보안 개선 시 업그레이드 권장 안내를 1~2문장으로 요약합니다.>
 
-### 2. Breaking Changes & Migration Guide
-- None. *(If applicable, specify affected configuration keys, API signatures, and exact migration/rollback commands.)*
+### 보안 강화
+- <취약점 악용 경로나 내부 경로를 노출하지 않고 강화된 보호 범위를 사용자 관점으로 요약합니다.>
 
-### 3. Defect Fixes & Enhancements
-- **`<DEFECT-ID>` (`<Severity>`)**: <Formal description of root cause resolved, affected module (`file:line`), and verified behavior.>
+### 신규 기능
+- <새롭게 추가된 사용자 기능.>
 
-### 4. Verification & CI Evidence
-- **Test Suite**: `npm test` (`<N>/<N>` passed)
-- **Commit SHA**: `<40-char commit SHA>`
-- **CI Workflow**: `<GitHub Actions run URL>`
+### 개선 및 변경
+- <동작 개선 또는 호환성 변경 사항.>
 
----
+### 버그 수정
+- <사용자 관점에서 해결된 버그.>
 
-## [한국어] `v<MAJOR.MINOR.PATCH>` 릴리즈 노트
+### 호환성 및 배포 자산
+- **Extenra 호스트**: `v3.3.5+` (즉시 MCP 목록 갱신은 `v3.3.11+`, 대화형 OAuth 인증/로그아웃은 `v3.3.12+`)
+- **릴리즈 자산**: `antigravity-mcp-manager.user.js`, `antigravity-mcp-manager.meta.js`, `antigravity-mcp-manager-v<MAJOR.MINOR.PATCH>.sha256.txt`
 
-### 1. 개요
-<이번 릴리즈의 적용 범위, 호환성 갱신 사항 및 주요 목적을 공식적인 기술 문서 문체로 요약합니다.>
-
-### 2. 호환성 및 마이그레이션 안내
-- 해당 사항 없음. *(계약·설정 변경이 있는 경우 영향 대상과 이전·복구 절차를 명시합니다.)*
-
-### 3. 주요 결함 수정 및 개선 사항
-- **`<DEFECT-ID>` (`<심각도>`)**: <해결한 근본 원인, 대상 모듈(`파일:줄`) 및 검증된 동작을 공식 표현으로 기술합니다.>
-
-### 4. 검증 및 CI 근거
-- **테스트 결과**: `npm test` (`<N>/<N>` 통과)
-- **커밋 SHA**: `<40자 커밋 SHA>`
-- **CI 실행 이력**: `<GitHub Actions 실행 URL>`
+**전체 변경 이력**: https://github.com/jaeseongs95/antigravity-mcp-manager/compare/v<PREV>...v<MAJOR.MINOR.PATCH>

@@ -1,75 +1,127 @@
-# Antigravity MCP Manager (`v4.3.5`)
+# Antigravity MCP Manager
 
-[한국어 문서 (README.ko.md)](./README.ko.md)
+**English** | [한국어](README.ko.md)
 
-A safe, vendor-independent **MCP Server Manager** built on the [**Extenra**](https://github.com/jaeseongs95/extenra) (`extenra`, formerly `antigravity-addons`) **`v3.3.5+`** API-First framework (`AddonManifest.v3` + `AddonContextV3`, minimal ISP `permissions`, 3-Tier host UI, zero runtime dependencies):
-- **Antigravity Desktop (`ctx.env.surface === 'desktop'`)**:
-  - **Customizations → MCP Servers Header Button**: Zero-DOM `ui.registerSectionAction({ target: 'customizations.mcp-servers.header' })` places an `MCP Manager` / `MCP 매니저` action button directly beside the native header icons (backed by Extenra `v3.3.1+` Desktop `uiSectionTargets` serialization & hardened Antigravity `v2.35.2` nested DOM matcher, auto-reattaching across SPA navigation).
-  - **Inline Desktop Settings Page**: `ui.registerSettingsPage` (no extra Desktop statusbar button) with Extenra `v3.3.2+` unified host header `[ 한국어 | EN ]` switcher (`showLocaleSwitch: true`), dynamic `getTitle` / `handle.setTitle` sidebar & header title sync, and live `~/.gemini/config/mcp_config.json` CRUD via `permissions.configBridge.scopes` + `ctx.configBridge`.
-- **Antigravity Remote Web (`ctx.env.surface === 'remote-web'`)**:
-  - **Customizations Header Action + Bottom-Right Status Item + Unified Remote Host Bridge**: Pair once in `Addons → Host Bridge` (`ag-bridge-v1:...`) to transparently route `ctx.configBridge` to your Desktop `mcp_config.json` with automatic reload on `host:remote-bridge-changed` — zero plugin-owned URL/token inputs or standalone remote servers.
-  - **Offline Remote Draft (`ctx.storage`)**: 1-click public HTTPS modular `@require` Userscript (`antigravity-mcp-manager.user.js`, `@require https://github.com/jaeseongs95/extenra/releases/latest/download/antigravity-remote-host.lib.js`) with browser-local `ctx.storage` draft persistence (`remote-draft:v1`) + **Import JSON / Copy JSON / Download `mcp_config.json`**.
+> Safe, vendor-independent visual manager for global MCP servers on Antigravity Desktop and Remote Web, built on the Extenra `AddonManifest.v3` API-First framework.
 
-> **API-First 3-Tier Architecture · Extenra `v3.3.3` Alignment**: All UI runs strictly through host-managed `AddonContextV3` surfaces (`ui.registerSectionAction`, `ui.registerSettingsPage`, Remote-Web-scoped `ui.registerStatusItem`, `ui.registerCommand`, `ui.showToast`, `ui.openPanel`, `ui.openModal`, `ui.createStyleElementSafe`, `i18n.onDidChange`) with unified Extenra `v3.3.2+` host header `[ 한국어 | EN ]` switching (`showLocaleSwitch: true`, zero duplicate in-plugin language toggles), dynamic `getTitle` / `setTitle` synchronization, and Extenra `v3.2.1+` `--ag-*` design tokens.
+[![CI](https://img.shields.io/github/actions/workflow/status/jaeseongs95/antigravity-mcp-manager/ci.yml?branch=main&style=flat-square)](https://github.com/jaeseongs95/antigravity-mcp-manager/actions/workflows/ci.yml)
+[![Release](https://img.shields.io/github/v/release/jaeseongs95/antigravity-mcp-manager?style=flat-square)](https://github.com/jaeseongs95/antigravity-mcp-manager/releases)
+[![License](https://img.shields.io/github/license/jaeseongs95/antigravity-mcp-manager?style=flat-square)](LICENSE)
+[![Node.js](https://img.shields.io/badge/node-%3E%3D22.0.0-brightgreen?style=flat-square)](package.json)
 
-## 3-Tier UI & Minimal Permissions
-- **Declared `permissions` (Least Privilege)**:
-  - `$schema`: `https://github.com/jaeseongs95/extenra/schemas/addon-manifest.v3.schema.json`
-  - `permissions.ui`: `toasts`, `dialogs`, `overlays`, `commands`, `statusItems`, `sectionActions`, `settingsPages`, `canvas`
-  - `permissions.storage`: `namespace: "antigravity-mcp-manager"`, `maxBytes: 262144`
-  - `permissions.events`: `subscribe: ["host:remote-bridge-changed"]`
-  - `permissions.configBridge.scopes`:
-    - `antigravity:mcp-config` (`rw`, `262144` bytes) — sole canonical write target (`~/.gemini/config/mcp_config.json`)
-    - `antigravity:plugin-mcp-configs` (`ro`, `262144` bytes) — read-only plugin MCP inventory
-    - `antigravity:mcp-config-legacy` (`ro`, `262144` bytes) — read-only 1-time legacy import preview
-  - **Strictly Omitted**: `net`, `dom`, `secrets`, `services`, `uiSlots` (`ctx.net === undefined`, `ctx.dom === undefined` at runtime).
-- **Tier 1 (Zero-DOM Host Surfaces)**:
-  - `ui.registerSectionAction`: Mounts `MCP Manager` / `MCP 매니저` on `customizations.mcp-servers.header` (Customizations → MCP Servers header bar) opening the Full Editor Modal, synced live with `ctx.i18n.onDidChange`.
-  - `ui.registerSettingsPage`: Inline Desktop Settings Page (`id: "mcp-manager"`) and Remote Web Settings Page, with `ctx.i18n.getLocale()` default language (`ko` on Korean locale) and saved `ctx.storage` override.
-  - `ui.registerStatusItem`: Registered on Remote Web (`surface === 'remote-web'`) only, showing live server count or `!` when Host Bridge is disconnected.
-  - `ui.registerCommand`: `open-mcp-manager`, `open-mcp-panel`, `open-mcp-settings`.
-  - `ui.showToast` / `ui.confirm`: Locale-aware compact notifications on toggle, copy, and download.
-- **Tier 2 (Declarative Host Panel + `PlacementSpec`)**:
-  - `ui.openPanel({ showLocaleSwitch: true, getTitle, placement: { zone: 'drawer', side: 'right', width: 420 } })` using Extenra's closed declarative primitives with `handle.update(nextTree, nextState)` ID-based in-place patching, host header `[ 한국어 | EN ]` locale switch, dynamic header title sync, and automatic mobile bottom-sheet transition at `<= 640px`.
-  - Quick enable/disable toggles, live server summary, Host Bridge pairing guidance, and 1-click launch into the Full Editor.
-- **Tier 3 (Host Shadow DOM Canvas)**:
-  - `ui.openModal({ showLocaleSwitch: true, getTitle, placement: { zone: 'surface-center', surface: 'auto', width: 820, maxHeight: 720 } })` & inline Settings Page `render(canvasRoot)` mount `NativeMcpPanel` styled via `ctx.ui.createStyleElementSafe(buildNativePanelCss())` using Extenra `v3.2.1+` `--ag-*` semantic tokens (without duplicating the host header locale switch).
-  - Full Global CRUD, authoritative on-disk SHA-256 CAS (CRLF-safe), masked secret preservation, Stdio confirmation gate, Declarative Smart Paste, Raw JSON CAS conflict recovery, Read-Only Plugin Clone-to-Global, Legacy import, and Remote Web JSON Import/Copy/Download.
+```mermaid
+flowchart LR
+  Desktop["Antigravity Desktop"] --> Host["Extenra AddonContextV3<br/>(3-Tier UI & Config Bridge)"]
+  Remote["Antigravity Remote Web"] --> Host
+  Host --> Core["Vendor-Independent Core<br/>(CAS · Validation · Redaction)"]
+  Core --> GlobalCfg["~/.gemini/config/mcp_config.json<br/>(Single R/W Scope)"]
+  Core --> ReadOnly["Plugin & Legacy Configs<br/>(Read-Only Scopes)"]
+  Core --> Draft["Remote Browser Draft<br/>(ctx.storage Fallback)"]
+```
 
-## Architecture (SOLID & Vendor-Independent)
-- `addon-manifest.json`: Extenra `AddonManifest.v3` (`$schema`, `schemaVersion: 3`, `apiVersion: 3`, `version: "4.3.5"`, `minHostVersion: "3.3.5"`).
-- `src/adapters/antigravity/renderer/*.mjs` → `bundle/addon-renderer.js`:
-  - `host-config-store.mjs`: `ConfigStorePort` over `ctx.configBridge` with non-crashing `ERR_REMOTE_HOST_NOT_CONNECTED` handling.
-  - `storage-draft-config-store.mjs`: `ConfigStorePort` over `ctx.storage` (`hasConfigBridge === false`) with UTF-8 SHA-256 CAS.
-  - `host-runtime.mjs`: `AddonContextV3` capability adapter (`ctx.env.surface`, `ctx.env.layoutMode`, `ctx.env.capabilities.hasConfigBridge`, `ctx.env.capabilities.hasRemoteHostBridge`, `ctx.events`, `ctx.storage`, `ctx.i18n`, `ctx.theme`, `ctx.lifecycle`).
-  - `addon-styles.mjs`: Extenra `v3.2.1+` `--ag-*` tokenized CSS with thin custom scrollbars and `prefers-reduced-motion` support for `ctx.ui.createStyleElementSafe(...)`.
-  - `native-mcp-panel.mjs`: Zero-unsafe-sink full CRUD panel compatible with both Chromium and `@extenra/sdk` `createTestHost`.
-  - `mcp-v3-shell.mjs`: 3-Tier API-First coordinator with `ctx.lifecycle.signal` / `onDispose` cleanup.
-- `scripts/build-renderer.mjs` & `scripts/build-userscript.mjs`: Zero-dependency deterministic builders (supporting Extenra `@namespace`, `@require`, and optional `#sha256=` SRI pinning).
-- `src/core/**`: 100% vendor-independent pure ESM domain logic.
-- **Retained Standalone Loopback HTTP Server & Local UI (`src/adapters/antigravity/desktop-server.mjs`, `src/adapters/sidecar/http-app.mjs`, `src/adapters/fs-config-store.mjs`, `src/adapters/antigravity/ls-inspector.mjs`, `src/ui/*`)**:
-  - Separate from the primary Extenra `AddonManifest.v3` plugin (`addon-renderer.js`), these zero-dependency Node modules provide a hardened local loopback (`127.0.0.1:0`) reference adapter and test harness (`NMCP-TC-011`–`NMCP-TC-020C`, `NMCP-TC-023`) for write-jailed FS persistence, LS inspection, and CSP/CSRF-hardened standalone web UI verification. No `AUX_PANE` `sidecars/` package is shipped.
+## Features
 
-## Install, Register & Trust Approve (Antigravity Desktop via Extenra `v3.3.5+`)
-1. Upgrade [**Extenra**](https://github.com/jaeseongs95/extenra) to **`v3.3.5+`** (`extenra --upgrade`, backward-compatible alias `addon-host --upgrade`).
-2. Close Antigravity Desktop and mirror this repository into `~/.gemini/config/plugins/antigravity-mcp-manager/` (excluding `.git` and `node_modules`).
-3. Validate, register, approve SHA-256 trust pin, and verify:
-   ```bash
-   extenra --validate ~/.gemini/config/plugins/antigravity-mcp-manager/addon-manifest.json
-   extenra --register ~/.gemini/config/plugins/antigravity-mcp-manager/addon-manifest.json
-   extenra trust approve antigravity-mcp-manager
-   extenra --doctor
-   ```
+- **Lossless Global CRUD with Optimistic Concurrency**: Add, edit, toggle, delete, and repair servers in `~/.gemini/config/mcp_config.json` with SHA-256 compare-and-swap (CAS), unknown-key preservation, and automatic backup recovery.
+- **Live Authentication Status & Interactive OAuth**: Inspect per-server runtime and authentication badges (`Authenticated`, `Auth Required`, `Ready`, `Connecting…`, `Error`, `Disabled`) and run **Authenticate** or **Sign Out** flows directly from the full editor or Quick Panel (requires Extenra `v3.3.12+`).
+- **Immediate Host MCP Sync**: Trigger host MCP server list refresh right after saving changes—with transparent sync banners and 1-click retry—so updates apply without restarting Antigravity (requires Extenra `v3.3.11+`).
+- **Declarative Smart Paste & Plugin Clone**: Paste JSON snippets or Streamable HTTP URLs to prefill server specs, inspect read-only plugin MCP inventories, clone plugin entries into global config while preserving secrets, or import legacy configs without mutating the source file.
+- **Desktop & Remote Web Parity**: Mounts natively in Desktop (**Customizations → MCP Servers** header button and inline **Settings** page) and Remote Web (header button, bottom-right status item, Unified Remote Host Bridge, and offline `ctx.storage` drafts with JSON import/copy/download).
+- **Zero Runtime Dependencies**: Pure ESM core and modular Extenra renderer bundle with strict least-privilege permissions and built-in English/Korean UI synced to the host locale switcher.
 
-## Remote Web Install (Extenra `v3.3.5+` Public HTTPS `@require` Userscript)
-1. Install Violentmonkey / Tampermonkey (Desktop) or Userscripts (iOS/iPadOS Safari), or use the Extenra 1-Click Hub.
-2. Install `antigravity-mcp-manager.user.js` from the latest GitHub Release or build locally via `npm run build:userscript`.
-3. Open `https://antigravity.google.com/` and launch MCP Manager from the bottom-right `MCP` statusbar item, Settings Page, or Quick Actions. To edit your live Desktop `mcp_config.json`, pair once in **Addons → Host Bridge**.
+## Prerequisites
 
-## Development & Tests
+- **OS**: Windows, macOS, or Linux
+- **Antigravity Desktop Host**: [Extenra](https://github.com/jaeseongs95/extenra) `v3.3.5+`
+  - `v3.3.5+`: Base Desktop & Remote Web 3-Tier UI and Config Bridge CRUD
+  - `v3.3.11+`: Immediate post-write host MCP server list refresh
+  - `v3.3.12+`: Live authentication badges and interactive OAuth sign-in / sign-out
+- **Antigravity Remote Web**: Violentmonkey / Tampermonkey (Desktop) or Userscripts (iOS/iPadOS Safari), or the Extenra 1-Click Hub
+- **Building from Source / Development**: Node.js `>= 22.0.0`
+
+## Installation
+
+### Antigravity Desktop (via Extenra)
+
+1. Upgrade Extenra to `v3.3.5+` (`v3.3.12+` recommended for OAuth and live refresh):
+
 ```bash
+extenra --upgrade
+```
+
+2. Close Antigravity Desktop and place this repository at `~/.gemini/config/plugins/antigravity-mcp-manager/` (excluding `.git` and `node_modules`).
+3. Validate the manifest, register the addon, approve its SHA-256 trust pin, and verify host health:
+
+```bash
+extenra --validate ~/.gemini/config/plugins/antigravity-mcp-manager/addon-manifest.json
+extenra --register ~/.gemini/config/plugins/antigravity-mcp-manager/addon-manifest.json
+extenra trust approve antigravity-mcp-manager
+extenra --doctor
+```
+
+### Antigravity Remote Web (Userscript)
+
+1. Install a userscript manager (Violentmonkey, Tampermonkey, or Safari Userscripts).
+2. Install `antigravity-mcp-manager.user.js` from the [latest GitHub Release](https://github.com/jaeseongs95/antigravity-mcp-manager/releases/latest), or build it locally with `npm run build:userscript`.
+3. Open `https://antigravity.google.com/` and pair once in **Addons → Host Bridge** to manage your live Desktop `mcp_config.json` (or work offline with browser drafts and export JSON).
+
+For full OS-specific mirror commands and upgrade steps, see the [Installation Guide](docs/guides/installation.md).
+
+## Quickstart
+
+1. Confirm the addon is registered, trusted, and healthy:
+
+```bash
+extenra --doctor
+```
+
+Expected status check: `antigravity-mcp-manager` appears in active and approved addons with `healthy: true` and no unapproved trusted addons.
+
+2. Launch Antigravity Desktop and open MCP Manager from either entry point:
+   - **Customizations → MCP Servers** header button (**MCP Manager**)
+   - **Settings → MCP Manager** inline page
+3. Select **Smart Paste** or **Add Server**, paste an MCP server URL or JSON object, review the preview, and save.
+4. For OAuth-protected servers on Extenra `v3.3.12+`, click **Authenticate** on the server card to complete sign-in.
+
+For a complete step-by-step walkthrough, see the [Getting Started Tutorial](docs/tutorials/getting-started.md).
+
+## Configuration
+
+The plugin reads its least-privilege contract from [`addon-manifest.json`](addon-manifest.json) and requires no manual configuration file of its own. Build-time userscript options (such as custom `--host-lib-url` and `--host-lib-sha256` SRI pinning), permission scopes, UI command IDs, and environment variable guardrails are documented in the [Configuration Reference](docs/reference/configuration.md).
+
+## Security Model
+
+- **Least-Privilege Manifest**: Declares only `ui`, scoped `storage`, `events.subscribe` (`host:remote-bridge-changed`), and explicit `configBridge.scopes`. Host `net`, `dom`, `secrets`, `services`, and `uiSlots` capabilities are omitted.
+- **Canonical Write Boundary**: Only `~/.gemini/config/mcp_config.json` (`antigravity:mcp-config`) is writable; plugin and legacy configuration scopes are strictly read-only.
+- **Secret Protection**: Environment variables, HTTP headers, embedded URL credentials, and OAuth parameters are masked across UI previews, error banners, and diagnostic logs, and preserved losslessly when editing unrelated fields.
+- **Explicit Local Execution Confirmation**: Creating or importing local Stdio servers requires an explicit confirmation prompt displaying the command, arguments, environment variable keys, and caution notices.
+- **Safe Rendering & Verified Distribution**: All UI surfaces construct DOM nodes programmatically without unsafe HTML or code-evaluation sinks, and Remote Web userscript builds enforce pinned release integrity verification (SRI).
+
+For full architectural trust boundaries, see [Architecture & Trust Boundaries](docs/architecture/overview.md).
+
+## Documentation
+
+| Document | Description |
+| --- | --- |
+| [Documentation Index](docs/guide.md) | Complete map of tutorials, guides, references, and architecture docs |
+| [Getting Started](docs/tutorials/getting-started.md) | End-to-end tutorial from installation to your first managed server |
+| [Installation Guide](docs/guides/installation.md) | Desktop, Remote Web, Host Bridge pairing, and upgrade procedures |
+| [OAuth & Live Sync Guide](docs/guides/oauth-and-sync.md) | Interactive OAuth sign-in/sign-out and post-write host refresh |
+| [Operations & Recovery Guide](docs/guides/operations.md) | Backups, CAS conflicts, malformed JSON repair, plugin clone, and troubleshooting |
+| [Configuration Reference](docs/reference/configuration.md) | Manifest permissions, scopes, transport schema, commands, and build flags |
+| [Errors & API Reference](docs/reference/errors-and-api.md) | Core and Host Bridge error codes, scope actions, and standalone HTTP API |
+| [Architecture & Trust Boundaries](docs/architecture/overview.md) | Layered architecture, 3-Tier UI design, and security invariants |
+| [Changelog](CHANGELOG.md) · [Releases](https://github.com/jaeseongs95/antigravity-mcp-manager/releases) | Version history and release artifacts |
+
+## Development
+
+```bash
+git clone https://github.com/jaeseongs95/antigravity-mcp-manager.git
+cd antigravity-mcp-manager
 npm run build:renderer
 npm run check:userscript
 npm test
 ```
-Runs unit, core-purity, `AddonManifest.v3` minimal-permission parity, `@extenra/sdk` `createTestHost({ surface: 'desktop' })` + `createTestHost({ surface: 'remote-web', remoteBridgeConnected: true | false })` parity (`NMCP-TC-037`–`NMCP-TC-041`), FS write-jail/CAS, HTTP security, EN/KO `I18N` parity, and real Headless Chromium/Edge CDP E2E tests (`NMCP-TC-001`–`NMCP-TC-041`) on Node 22+.
+
+## License
+
+Licensed under the MIT License. See [LICENSE](LICENSE).
