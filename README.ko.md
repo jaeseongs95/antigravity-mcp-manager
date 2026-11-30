@@ -1,4 +1,4 @@
-# Antigravity MCP Manager (`v4.3.3`)
+# Antigravity MCP Manager (`v4.3.4`)
 
 [English Documentation (README.md)](./README.md)
 
@@ -37,7 +37,7 @@
   - 전역 CRUD, 디스크 원본 SHA-256 CAS(CRLF 호환), 비밀값 마스킹 보존, Stdio 확인 게이트, 스마트 붙여넣기, Raw JSON 충돌 복구, 플러그인 전역 복제, 레거시 가져오기, 원격 웹 JSON 가져오기/복사/다운로드를 모두 지원합니다.
 
 ## 아키텍처 및 유지 모듈 범위
-- **주 배포 경로 (Extenra `AddonManifest.v3`)**: `addon-manifest.json`, `src/core/**` (9개 순수 ESM 모듈), `src/adapters/antigravity/renderer/*.mjs` → `src/adapters/antigravity/addon-renderer.js`, `scripts/build-renderer.mjs`, `scripts/build-userscript.mjs`.
+- **주 배포 경로 (Extenra `AddonManifest.v3`)**: `addon-manifest.json`, `src/core/**` (9개 순수 ESM 모듈), `src/adapters/antigravity/renderer/*.mjs` → `bundle/addon-renderer.js`, `scripts/build-renderer.mjs`, `scripts/build-userscript.mjs`.
 - **독립 루프백 HTTP 서버 및 로컬 UI 유지 범위 (`src/adapters/antigravity/desktop-server.mjs`, `src/adapters/sidecar/http-app.mjs`, `src/adapters/fs-config-store.mjs`, `src/adapters/antigravity/ls-inspector.mjs`, `src/ui/*`)**:
   - `v3.0.0`에서 `AUX_PANE` `sidecars/` 패키지는 제거되었으며, 위 무의존성 Node 모듈들은 Extenra 주 플러그인과 별개로 로컬 FS 쓰기 감옥·LS 읽기 전용 조회·보안 강화 루프백(`127.0.0.1:0`) HTTP/UI 참조 구현 및 회귀 시험 하네스(`NMCP-TC-011`~`NMCP-TC-020C`, `NMCP-TC-023`) 용도로 유지·검증됩니다.
 
@@ -58,7 +58,7 @@
 3. `https://antigravity.google.com/`에서 우측 하단 `MCP` 버튼·설정 페이지·빠른 실행 명령으로 사용합니다. 데스크톱 실제 `mcp_config.json`을 실시간 편집하려면 **Addons → Host Bridge** 탭에서 한 번만 페어링하세요.
 
 ## v3.x 사용자 전환 안내
-`v4.3.3`는 Extenra `AddonManifest.v3` (`minHostVersion: "3.3.5"`) 전용 릴리즈입니다. 업그레이드 전 Extenra `v3.3.5+`로 호스트를 먼저 업그레이드하고, 플러그인 파일 반영 후 `extenra trust approve antigravity-mcp-manager`를 재실행해 SHA-256 핀을 갱신하세요.
+`v4.3.4`는 Extenra `AddonManifest.v3` (`minHostVersion: "3.3.5"`) 전용 릴리즈입니다. 업그레이드 전 Extenra `v3.3.5+`로 호스트를 먼저 업그레이드하고, 플러그인 파일 반영 후 `extenra trust approve antigravity-mcp-manager`를 재실행해 SHA-256 핀을 갱신하세요.
 
 ## 개발 및 시험 실행
 ```bash

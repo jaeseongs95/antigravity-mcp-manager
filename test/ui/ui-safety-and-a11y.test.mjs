@@ -2,7 +2,6 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import http from 'node:http';
-import net from 'node:net';
 import os from 'node:os';
 import path from 'node:path';
 import { spawn } from 'node:child_process';
@@ -11,57 +10,10 @@ import { fileURLToPath, pathToFileURL } from 'node:url';
 import { McpManagerService } from '../../src/core/manager-service.mjs';
 import { createFsConfigStore } from '../../src/adapters/fs-config-store.mjs';
 import { attachSidecarSecurityMiddleware, registerSidecarRoutes, SECURITY_HEADERS } from '../../src/adapters/sidecar/http-app.mjs';
+import { getFreeTcpPort, requireChromiumOrSkip, waitUntil } from '../helpers/cdp-browser.mjs';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const UI_DIR = path.resolve(__dirname, '../../src/ui');
-
-function findChromiumBinary() {
-  const candidates =
-    process.platform === 'win32'
-      ? [
-          'C:\\Program Files\\Google\\Chrome\\Application\\chrome.exe',
-          'C:\\Program Files (x86)\\Google\\Chrome\\Application\\chrome.exe',
-          'C:\\Program Files (x86)\\Microsoft\\Edge\\Application\\msedge.exe',
-          'C:\\Program Files\\Microsoft\\Edge\\Application\\msedge.exe',
-        ]
-      : process.platform === 'darwin'
-        ? [
-            '/Applications/Google Chrome.app/Contents/MacOS/Google Chrome',
-            '/Applications/Microsoft Edge.app/Contents/MacOS/Microsoft Edge',
-            '/Applications/Chromium.app/Contents/MacOS/Chromium',
-          ]
-        : [
-            '/usr/bin/google-chrome',
-            '/usr/bin/google-chrome-stable',
-            '/usr/bin/chromium',
-            '/usr/bin/chromium-browser',
-            '/usr/bin/microsoft-edge',
-          ];
-  for (const bin of candidates) {
-    if (fs.existsSync(bin)) return bin;
-  }
-  return null;
-}
-
-function getFreeTcpPort() {
-  return new Promise((resolve, reject) => {
-    const s = net.createServer();
-    s.listen(0, '127.0.0.1', () => {
-      const port = s.address().port;
-      s.close(() => resolve(port));
-    });
-    s.on('error', reject);
-  });
-}
-
-async function waitUntil(fn, timeoutMs = 5000, intervalMs = 30) {
-  const end = Date.now() + timeoutMs;
-  while (Date.now() < end) {
-    if (await fn()) return true;
-    await new Promise((r) => setTimeout(r, intervalMs));
-  }
-  return Boolean(await fn());
-}
 
 test('NMCP-TC-017: UI has ZERO unsafe DOM sinks and ZERO external CDN/font links', () => {
   const appJs = fs.readFileSync(path.join(UI_DIR, 'app.js'), 'utf8');
@@ -76,21 +28,30 @@ test('NMCP-TC-017: UI has ZERO unsafe DOM sinks and ZERO external CDN/font links
   assert.equal(html.includes('src="/app.js"'), true);
 });
 
-test('NMCP-TC-018: styles.css binds Antigravity theme tokens, supports narrow 420px pane, and respects prefers-reduced-motion', () => {
+test('NMCP-TC-018: styles.css binds Antigravity theme tokens in declarations, defines narrow 420px layout rules, and disables animations under prefers-reduced-motion', () => {
   const css = fs.readFileSync(path.join(UI_DIR, 'styles.css'), 'utf8');
-  assert.equal(css.includes('var(--background'), true);
-  assert.equal(css.includes('var(--foreground'), true);
-  assert.equal(css.includes('var(--primary'), true);
-  assert.equal(css.includes('@media (max-width: 420px)'), true);
-  assert.equal(css.includes('@media (prefers-reduced-motion: reduce)'), true);
+  assert.equal(/@import\b|url\s*\(\s*['"]?https?:/i.test(css), false, 'styles.css must not load external stylesheets/URLs');
+  assert.equal((css.match(/\{/g) || []).length, (css.match(/\}/g) || []).length, 'styles.css braces must be balanced');
+
+  // Verify Antigravity theme tokens are bound in real CSS property declarations
+  assert.match(css, /:[^{};]*var\(--background\b/);
+  assert.match(css, /:[^{};]*var\(--foreground\b/);
+  assert.match(css, /:[^{};]*var\(--primary\b/);
+  assert.match(css, /:[^{};]*var\(--font-family\b/);
+
+  // Verify @media (max-width: 420px) contains concrete responsive layout rules
+  const narrowMatch = css.match(/@media\s*\(\s*max-width:\s*420px\s*\)\s*\{([\s\S]*?)\n\}/);
+  assert.ok(narrowMatch && narrowMatch[1].includes('{') && narrowMatch[1].includes(':'), '@media (max-width: 420px) must define responsive rules');
+
+  // Verify @media (prefers-reduced-motion: reduce) actually disables/reduces animation or transition
+  const motionMatch = css.match(/@media\s*\(\s*prefers-reduced-motion:\s*reduce\s*\)\s*\{([\s\S]*?)\n\}/);
+  assert.ok(motionMatch, '@media (prefers-reduced-motion: reduce) block must exist');
+  assert.match(motionMatch[1], /(?:animation|transition)[^;]*(?:none|0\.01ms|0ms|0s)/i);
 });
 
 test('NMCP-TC-019 & NMCP-TC-020 / NMCP-TC-020B (Real Headless Chromium/Edge CDP E2E): CSP, postMessage guard, password/scrub, Smart Paste & Editor Korean IME, serverUrl meta, Clone secret preservation, Raw Stdio 428, 409 Conflict & Malformed Recovery', async (t) => {
-  const browserBin = findChromiumBinary();
-  if (!browserBin || typeof WebSocket !== 'function') {
-    t.skip('Headless Chromium/Edge binary or global WebSocket is unavailable on this host');
-    return;
-  }
+  const browserBin = requireChromiumOrSkip(t);
+  if (!browserBin) return;
 
   const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'agy-ui-cdp-'));
   const profileDir = path.join(tmpDir, 'browser-profile');
@@ -326,8 +287,8 @@ test('NMCP-TC-019 & NMCP-TC-020 / NMCP-TC-020B (Real Headless Chromium/Edge CDP 
         origin: 'file://',
         data: { type: 'workspace-change', payload: { workspaceUris: ['file:///evil2'] } },
       }));
+      return new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r)));
     })()`);
-    await new Promise((r) => setTimeout(r, 80));
     assert.equal(await evalJs('window.__snapshotFetchCount'), countBeforeMsg, 'Spoofed top-level / file:// postMessage must be ignored');
 
     // 3. Smart Paste Korean IME (keyCode 229) Ctrl+Enter MUST NOT call /api/preview-paste; non-IME Ctrl+Enter MUST render paste-preview-entry (R5 F3)
@@ -338,8 +299,8 @@ test('NMCP-TC-019 & NMCP-TC-020 / NMCP-TC-020B (Real Headless Chromium/Edge CDP 
       const imeEvt = new KeyboardEvent('keydown', { key: 'Enter', ctrlKey: true, bubbles: true, cancelable: true });
       Object.defineProperty(imeEvt, 'keyCode', { value: 229 });
       ta.dispatchEvent(imeEvt);
+      return new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r)));
     })()`);
-    await new Promise((r) => setTimeout(r, 80));
     assert.equal(await evalJs('window.__previewPasteFetchCount'), 0, 'Korean IME keyCode 229 Ctrl+Enter must not call /api/preview-paste');
     assert.equal(await evalJs(`Boolean(document.querySelector('[data-testid="paste-preview-entry"]'))`), false);
 
@@ -445,20 +406,40 @@ test('NMCP-TC-019 & NMCP-TC-020 / NMCP-TC-020B (Real Headless Chromium/Edge CDP 
       'UI must finish post-save loadSnapshot before external disk mutation'
     );
 
-    // 7. External disk change triggers 409 Conflict banner in real Chromium
-    fs.writeFileSync(configPath, JSON.stringify({ mcpServers: { ext: { url: 'https://ext.example/mcp' } } }) + '\n', 'utf8');
+    // 7. External disk change triggers 409 Conflict banner in real Chromium AND preserves external disk state
+    const externalDiskJson = JSON.stringify({ mcpServers: { ext: { url: 'https://ext.example/mcp' } } }) + '\n';
+    fs.writeFileSync(configPath, externalDiskJson, 'utf8');
     await evalJs(`document.querySelector('[data-testid="btn-save-raw"]').click()`);
     assert.equal(await waitForSelector('[data-testid="status-banner"]'), true, 'Expected 409 Conflict status banner');
+    const conflictBanner = await evalJs(`({
+      text: document.querySelector('[data-testid="status-banner"]')?.textContent || '',
+      hasReloadBtn: Array.from(document.querySelectorAll('[data-testid="status-banner"] button')).some((b) => /reload latest/i.test(b.textContent || '')),
+    })`);
+    assert.match(conflictBanner.text, /conflict|changed on disk/i, `409 Conflict banner must explain conflict, got: ${conflictBanner.text}`);
+    assert.equal(conflictBanner.hasReloadBtn, true, '409 Conflict banner must render Reload Latest action');
+    assert.equal(
+      fs.readFileSync(configPath, 'utf8'),
+      externalDiskJson,
+      '409 Conflict must preserve external on-disk mcp_config.json without overwriting'
+    );
 
-    // 8. Malformed JSON on disk renders recovery banner + CAS backup restore works
+    // 8. Malformed JSON on disk renders recovery banner + CAS backup restore restores prior valid backup content
     fs.writeFileSync(configPath, '{ broken-json', 'utf8');
     await evalJs(`document.querySelector('#btn-refresh').click()`);
     assert.equal(await waitForSelector('[data-testid="malformed-json-banner"]'), true);
+    const malformedBannerText = await evalJs(`document.querySelector('[data-testid="malformed-json-banner"]')?.textContent || ''`);
+    assert.match(malformedBannerText, /broken|malformed|cannot be parsed/i);
     await evalJs(`document.querySelector('[data-testid="btn-restore-backup"]').click()`);
     assert.equal(
       await waitUntil(() => evalJs(`!document.querySelector('[data-testid="malformed-json-banner"]')`)),
       true,
       'Restoring backup should clear malformed-json-banner'
+    );
+    const restoredOnDisk = JSON.parse(fs.readFileSync(configPath, 'utf8'));
+    assert.equal(
+      restoredOnDisk.mcpServers?.['cmdSrv-copy']?.args?.[0],
+      'workspace-cmd.js',
+      'Backup restore must recover the last-good valid backup content on disk'
     );
     assert.equal(exceptions.length, 0, `Unexpected browser exceptions: ${exceptions.join('; ')}`);
     assert.equal(await evalJs('window.__cspViolations.length'), 0);
@@ -492,11 +473,8 @@ test('NMCP-TC-019 & NMCP-TC-020 / NMCP-TC-020B (Real Headless Chromium/Edge CDP 
 });
 
 test('NMCP-TC-020C (Real Cross-Origin Iframe CDP E2E): Embedded cross-site iframe loads cleanly without getWorkspaceUris hang and rejects untrusted parent postMessage', async (t) => {
-  const browserBin = findChromiumBinary();
-  if (!browserBin || typeof WebSocket !== 'function') {
-    t.skip('Headless Chromium/Edge binary or global WebSocket is unavailable on this host');
-    return;
-  }
+  const browserBin = requireChromiumOrSkip(t);
+  if (!browserBin) return;
 
   const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'agy-ui-iframe-cdp-'));
   const profileDir = path.join(tmpDir, 'browser-profile');
@@ -738,7 +716,7 @@ test('NMCP-TC-020C (Real Cross-Origin Iframe CDP E2E): Embedded cross-site ifram
       expression: `document.getElementById('aux-pane').contentWindow.postMessage({ type: 'workspace-change', payload: { workspaceUris: ['file:///evil'] } }, '*')`,
       returnByValue: true,
     });
-    await new Promise((r) => setTimeout(r, 150));
+    await evalIframe(`new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(() => setTimeout(r, 30))))`);
     const countAfter = await evalIframe(
       `performance.getEntriesByType('resource').filter((e) => e.name.includes('/api/snapshot')).length`
     );

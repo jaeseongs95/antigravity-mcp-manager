@@ -4,7 +4,7 @@
  *
  * Assembles the modular SOLID renderer sources (`src/adapters/antigravity/renderer/*.mjs`)
  * into the single browser-executable `AddonManifest.v3` entry script
- * (`src/adapters/antigravity/addon-renderer.js`) executed by Extenra (`extenra`, v3.3.5+)
+ * (`bundle/addon-renderer.js`) executed by Extenra (`extenra`, v3.3.5+)
  * (Desktop & Remote Web) inside `(function(addonHost){ ... })(__addonHandle)`.
  */
 
@@ -16,7 +16,7 @@ const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const ROOT_DIR = path.resolve(__dirname, '..');
 const CORE_SRC_DIR = path.join(ROOT_DIR, 'src', 'core');
 const RENDERER_SRC_DIR = path.join(ROOT_DIR, 'src', 'adapters', 'antigravity', 'renderer');
-export const RENDERER_OUTPUT_PATH = path.join(ROOT_DIR, 'src', 'adapters', 'antigravity', 'addon-renderer.js');
+export const RENDERER_OUTPUT_PATH = path.join(ROOT_DIR, 'bundle', 'addon-renderer.js');
 
 export const CORE_MODULE_ORDER = Object.freeze([
   'model.mjs',
@@ -39,11 +39,74 @@ export const MODULE_ORDER = Object.freeze([
   'mcp-v3-shell.mjs',
 ]);
 
+const EXPORT_DECL_PREFIXES = Object.freeze([
+  'export const ',
+  'export let ',
+  'export var ',
+  'export async function ',
+  'export function ',
+  'export class ',
+]);
+
+function stripExportDeclKeyword(line) {
+  const trimmed = line.trimStart();
+  const indent = line.slice(0, line.length - trimmed.length);
+  for (const prefix of EXPORT_DECL_PREFIXES) {
+    if (trimmed.startsWith(prefix)) {
+      return `${indent}${trimmed.slice('export '.length)}`;
+    }
+  }
+  return line;
+}
+
+function isImportEndLine(trimmedLine) {
+  const fromIdx = trimmedLine.lastIndexOf('from ');
+  if (fromIdx === -1) return false;
+  const rest = trimmedLine.slice(fromIdx + 5).trim();
+  const quote = rest[0];
+  if (quote !== "'" && quote !== '"') return false;
+  const closeIdx = rest.indexOf(quote, 1);
+  if (closeIdx === -1) return false;
+  const tail = rest.slice(closeIdx + 1).trim();
+  return tail === '' || tail === ';';
+}
+
 function stripModuleSyntax(sourceText) {
-  const normalized = sourceText.replace(/\r\n/g, '\n');
-  const withoutImports = normalized.replace(/^\s*import\s+[\s\S]*?\s+from\s+['"][^'"]+['"];?\s*\n?/gm, '');
-  const withoutReExports = withoutImports.replace(/^\s*export\s*\{[^}]*\};?\s*\n?/gm, '');
-  return withoutReExports.replace(/^\s*export\s+(?=(?:const|let|var|async\s+function|function|class)\b)/gm, '').trim();
+  const lines = sourceText.replace(/\r\n/g, '\n').split('\n');
+  const out = [];
+  let inImport = false;
+  let inReExport = false;
+
+  for (const line of lines) {
+    const trimmed = line.trimStart();
+    if (inImport) {
+      if (isImportEndLine(trimmed)) {
+        inImport = false;
+      }
+      continue;
+    }
+    if (inReExport) {
+      if (trimmed.includes('}')) {
+        inReExport = false;
+      }
+      continue;
+    }
+    if (trimmed.startsWith('import ')) {
+      if (!isImportEndLine(trimmed)) {
+        inImport = true;
+      }
+      continue;
+    }
+    if (trimmed.startsWith('export {') || trimmed.startsWith('export{')) {
+      if (!trimmed.includes('}')) {
+        inReExport = true;
+      }
+      continue;
+    }
+    out.push(stripExportDeclKeyword(line));
+  }
+
+  return out.join('\n').trim();
 }
 
 export function assembleRendererSource() {
@@ -63,7 +126,7 @@ export function assembleRendererSource() {
 
   return [
     '/**',
-    ' * AUTO-GENERATED AddonManifest.v3 Renderer Entry (`src/adapters/antigravity/addon-renderer.js`).',
+    ' * AUTO-GENERATED AddonManifest.v3 Renderer Entry (`bundle/addon-renderer.js`).',
     ' * Source of truth: `src/adapters/antigravity/renderer/*.mjs` (run `npm run build:renderer`).',
     ' *',
     ' * Executed by Extenra (`extenra`, v3.3.5+, Desktop & Remote Web) as',
@@ -91,10 +154,12 @@ export function assembleRendererSource() {
   ].join('\n');
 }
 
-export function buildRendererFile() {
+export function buildRendererFile({ outputPath = RENDERER_OUTPUT_PATH } = {}) {
+  const resolvedPath = path.resolve(outputPath);
   const source = assembleRendererSource();
-  fs.writeFileSync(RENDERER_OUTPUT_PATH, source, 'utf8');
-  return { outputPath: RENDERER_OUTPUT_PATH, bytes: Buffer.byteLength(source, 'utf8') };
+  fs.mkdirSync(path.dirname(resolvedPath), { recursive: true });
+  fs.writeFileSync(resolvedPath, source, 'utf8');
+  return { outputPath: resolvedPath, bytes: Buffer.byteLength(source, 'utf8') };
 }
 
 if (process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {

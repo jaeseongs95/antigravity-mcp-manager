@@ -1,0 +1,478 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import fs from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
+import { pathToFileURL } from 'node:url';
+
+import {
+  ERROR_CODES,
+  createSafeRecord,
+  isPlainObject,
+} from '../../src/core/model.mjs';
+import { assertConfigStorePort } from '../../src/core/ports.mjs';
+import { redactUrl } from '../../src/core/secret-redactor.mjs';
+import {
+  applyDeleteFromDocument,
+  applyToggleDisabledToDocument,
+  applyUpsertToDocument,
+  mergeServerSpecLossless,
+  parseConfigDocument,
+} from '../../src/core/document-engine.mjs';
+import { buildNativePanelCss } from '../../src/adapters/antigravity/renderer/addon-styles.mjs';
+import { parseDeclarativeInput } from '../../src/core/input-parser.mjs';
+import {
+  extractUrlFromSpec,
+  isLegacySseUrl,
+  validateServerName,
+  validateServerSpec,
+} from '../../src/core/validator.mjs';
+import { McpManagerService } from '../../src/core/manager-service.mjs';
+import { createFsConfigStore } from '../../src/adapters/fs-config-store.mjs';
+import { statusForErrorCode } from '../../src/adapters/sidecar/http-app.mjs';
+import { createAntigravityLsInspector } from '../../src/adapters/antigravity/ls-inspector.mjs';
+import { resolveAntigravityPaths } from '../../src/adapters/antigravity/paths.mjs';
+
+test('NMCP-TC-048 (Core Unit): covers document-engine, input-parser, validator, model, ports, and secret-redactor remaining branches', async () => {
+  // model & ports & redactor
+  const safeRec = createSafeRecord();
+  assert.equal(Object.getPrototypeOf(safeRec), null);
+  assert.equal(isPlainObject(safeRec), true);
+  assert.throws(() => assertConfigStorePort(null), TypeError);
+  assert.equal(redactUrl('not-a-valid-url?token=secret123&x=1'), 'not-a-valid-url?token=REDACTED&x=1');
+  assert.equal(redactUrl(''), '');
+
+  // document-engine edge cases
+  const emptyDoc = await parseConfigDocument('   ', true);
+  assert.equal(emptyDoc.ok, false);
+  assert.equal(emptyDoc.code, ERROR_CODES.MALFORMED_JSON);
+
+  const arrayDoc = await parseConfigDocument('[]', true);
+  assert.equal(arrayDoc.ok, false);
+  assert.equal(arrayDoc.code, ERROR_CODES.MALFORMED_JSON);
+
+  const protoDoc = await parseConfigDocument('{"mcpServers":{"__proto__":{"url":"https://a.example/mcp"}}}', true);
+  assert.equal(protoDoc.ok, false);
+  assert.equal(protoDoc.code, ERROR_CODES.VALIDATION_ERROR);
+
+  const badRootDoc = await parseConfigDocument('{"mcpServers":"not-an-object"}', true);
+  assert.equal(badRootDoc.ok, false);
+  assert.equal(badRootDoc.code, ERROR_CODES.MALFORMED_JSON);
+
+  const okDoc = await parseConfigDocument('{"mcpServers":{"a":{"url":"https://a.example/mcp"}}}', true);
+  assert.equal(applyToggleDisabledToDocument(okDoc, 'missing', true), null);
+  assert.equal(applyDeleteFromDocument(okDoc, 'missing'), null);
+
+  // document-engine CRLF preservation, transport switching (HTTP <-> Stdio), and in-place rename
+  const crlfRaw = '{\r\n  "customTop": true,\r\n  "mcpServers": {\r\n    "first": {\r\n      "url": "https://first.example/mcp",\r\n      "headers": { "X-Key": "val" },\r\n      "customMeta": 42\r\n    },\r\n    "second": {\r\n      "command": "node",\r\n      "args": ["srv.js"],\r\n      "env": { "A": "1" },\r\n      "extraFlag": "keep"\r\n    }\r\n  }\r\n}\r\n';
+  const crlfDoc = await parseConfigDocument(crlfRaw, true);
+  assert.equal(crlfDoc.ok, true);
+  assert.equal(crlfDoc.eol, '\r\n');
+
+  // HTTP -> Stdio switch strips url/headers while preserving unknown customMeta & CRLF
+  const switchedToStdio = applyUpsertToDocument(crlfDoc, {
+    name: 'first',
+    originalName: 'first',
+    spec: { command: 'npx', args: ['-y', 'demo'], env: { TOKEN: 'x' } },
+  });
+  assert.equal(switchedToStdio.includes('\r\n'), true);
+  assert.equal(/(?<!\r)\n/.test(switchedToStdio), false, 'CRLF document must emit zero bare LF');
+  const parsedSwitched = JSON.parse(switchedToStdio);
+  assert.equal(parsedSwitched.customTop, true);
+  assert.equal(parsedSwitched.mcpServers.first.url, undefined);
+  assert.equal(parsedSwitched.mcpServers.first.headers, undefined);
+  assert.equal(parsedSwitched.mcpServers.first.command, 'npx');
+  assert.equal(parsedSwitched.mcpServers.first.customMeta, 42);
+
+  // Stdio -> HTTP switch strips command/args/env while preserving extraFlag & rename keeps key order
+  const renamedToHttp = applyUpsertToDocument(crlfDoc, {
+    name: 'second-renamed',
+    originalName: 'second',
+    spec: { url: 'https://second.example/mcp' },
+  });
+  assert.equal(/(?<!\r)\n/.test(renamedToHttp), false, 'Renamed CRLF document must emit zero bare LF');
+  const parsedRenamed = JSON.parse(renamedToHttp);
+  assert.deepEqual(Object.keys(parsedRenamed.mcpServers), ['first', 'second-renamed']);
+  assert.equal(parsedRenamed.mcpServers.second, undefined);
+  assert.equal(parsedRenamed.mcpServers['second-renamed'].command, undefined);
+  assert.equal(parsedRenamed.mcpServers['second-renamed'].args, undefined);
+  assert.equal(parsedRenamed.mcpServers['second-renamed'].env, undefined);
+  assert.equal(parsedRenamed.mcpServers['second-renamed'].url, 'https://second.example/mcp');
+  assert.equal(parsedRenamed.mcpServers['second-renamed'].extraFlag, 'keep');
+
+  const mergedToggle = mergeServerSpecLossless(
+    { url: 'https://a.example/mcp', disabled: true, disabledTools: ['t1'], customKeep: 'ok' },
+    { url: 'https://a.example/mcp', disabled: false, disabledTools: [] }
+  );
+  assert.equal(mergedToggle.disabled, undefined);
+  assert.equal(mergedToggle.disabledTools, undefined);
+  assert.equal(mergedToggle.customKeep, 'ok');
+
+  // addon-styles.mjs Extenra validateSafeCssText compliance & token contract
+  const panelCss = buildNativePanelCss();
+  assert.equal(/@import\b/i.test(panelCss), false, 'buildNativePanelCss must not contain @import');
+  assert.equal(/:has\s*\(/i.test(panelCss), false, 'buildNativePanelCss must not use :has()');
+  assert.equal(/url\s*\(|data:/i.test(panelCss), false, 'buildNativePanelCss must not contain url() or data: URIs');
+  assert.equal(/&\s*[.{:#[]/.test(panelCss), false, 'buildNativePanelCss must not use CSS nesting');
+  assert.equal((panelCss.match(/\{/g) || []).length, (panelCss.match(/\}/g) || []).length, 'CSS braces must be balanced');
+  assert.equal(panelCss.includes('--ag-primary'), true);
+  assert.equal(panelCss.includes('--ag-input-bg'), true);
+  assert.equal(panelCss.includes('--ag-scrollbar-thumb'), true);
+  assert.equal(panelCss.includes('[data-agy-mcp-inline="true"]'), true);
+  assert.equal(panelCss.includes('@media (prefers-reduced-motion: reduce)'), true);
+
+  // input-parser edge cases
+  assert.equal(parseDeclarativeInput('').ok, false);
+  assert.equal(parseDeclarativeInput('   ').ok, false);
+  assert.equal(parseDeclarativeInput('{bad json').sourceKind, 'invalid_json');
+  assert.equal(parseDeclarativeInput('["not-obj"]').sourceKind, 'invalid_json');
+  assert.equal(parseDeclarativeInput('{"mcpServers":{"__proto__":{"url":"https://a.example"}}}').ok, false);
+  assert.equal(parseDeclarativeInput('{"mcpServers":{}}').ok, false);
+  const singleUrlSpec = parseDeclarativeInput('{"url":"https://api.example.com/mcp"}');
+  assert.equal(singleUrlSpec.ok, true);
+  assert.equal(singleUrlSpec.sourceKind, 'json_spec');
+  const singleSseSpec = parseDeclarativeInput('{"serverUrl":"https://sse.example.com/sse"}');
+  assert.equal(singleSseSpec.sourceKind, 'json_spec');
+  assert.equal(singleSseSpec.entries[0].legacySseDetected, true);
+  const singleCmdSpec = parseDeclarativeInput('{"command":"node","args":["a.js"]}');
+  assert.equal(singleCmdSpec.ok, true);
+  assert.equal(singleCmdSpec.entries[0].name, 'custom-mcp');
+  const namedMap = parseDeclarativeInput('{"mySrv":{"url":"https://my.example.com/mcp"}}');
+  assert.equal(namedMap.ok, true);
+  assert.equal(namedMap.sourceKind, 'json_named');
+  const unknownShape = parseDeclarativeInput('{"foo":123}');
+  assert.equal(unknownShape.ok, false);
+  assert.equal(unknownShape.sourceKind, 'unknown_json');
+  // invalid url inside spec exercises deriveNameFromUrl catch
+  const badUrlSpec = parseDeclarativeInput('{"url":"not-a-url"}');
+  assert.equal(badUrlSpec.ok, false);
+
+  // validator edge cases
+  assert.equal(isLegacySseUrl('not a url'), false);
+  assert.equal(validateServerName('').ok, false);
+  assert.equal(validateServerName(123).ok, false);
+  assert.equal(extractUrlFromSpec(null).url, null);
+  assert.equal(extractUrlFromSpec({ url: 'https://a.example', serverUrl: 'https://b.example' }).conflict, true);
+  assert.equal(validateServerSpec(null).ok, false);
+  assert.equal(validateServerSpec(JSON.parse('{"__proto__":{"x":1},"url":"https://a.example/mcp"}')).ok, false);
+  assert.equal(validateServerSpec({ url: 'https://a.example', serverUrl: 'https://b.example' }).ok, false);
+  assert.equal(validateServerSpec({}).ok, false);
+  assert.equal(validateServerSpec({ url: '   ' }).ok, false);
+  assert.equal(validateServerSpec({ url: '://bad' }).ok, false);
+  assert.equal(validateServerSpec({ url: 'ftp://files.example/mcp' }).ok, false);
+  assert.equal(validateServerSpec({ url: 'https://a.example/mcp', disabled: 'yes' }).ok, false);
+});
+
+test('NMCP-TC-049 (Manager Service Unit): covers error branches across upsert, toggle, delete, clone, importLegacy, saveRawJson, restoreBackup, and getSnapshot', async () => {
+  let globalState = { exists: true, rawText: '{"mcpServers":{"s1":{"url":"https://a.example/mcp"}}}\n', sha256: null, displayPath: '/cfg' };
+  let writeResult = { ok: true, sha256: 'new-sha' };
+  let pluginReads = [{ pluginId: 'global:p1', pluginScope: 'global', pluginDir: 'p1', pluginName: 'P1', rawText: '{"mcpServers":{"ps1":{"url":"https://p.example/mcp"}}}', displayPath: '/p1' }];
+  let legacyState = { exists: false, rawText: '', displayPath: '/legacy' };
+  let restoreResult = { ok: false, code: ERROR_CODES.NOT_FOUND, error: 'no backup' };
+  let hasRestoreFn = true;
+
+  const store = {
+    readGlobalConfig: async () => ({ ...globalState }),
+    writeGlobalConfig: async () => writeResult,
+    readPluginConfigs: async () => pluginReads,
+    readLegacyConfig: async () => ({ ...legacyState }),
+    get restoreLastBackup() {
+      return hasRestoreFn ? async () => restoreResult : undefined;
+    },
+  };
+
+  const svc = new McpManagerService({
+    configStore: store,
+    runtimeInspector: {
+      inspectRuntime: async () => {
+        throw new Error('ls offline');
+      },
+    },
+  });
+
+  // getSnapshot catches runtimeInspector rejection + handles malformed & valid paths
+  const snap1 = await svc.getSnapshot({ includeRawText: true });
+  assert.equal(snap1.ok, true);
+  assert.equal(snap1.runtimeAvailable, false);
+  const sha = snap1.globalConfig.sha256;
+
+  // upsertServer validation & write failure
+  assert.equal((await svc.upsertServer({ name: 'bad name!', spec: { url: 'https://a.example/mcp' }, expectedSha256: sha })).code, ERROR_CODES.VALIDATION_ERROR);
+  assert.equal((await svc.upsertServer({ name: 'good', spec: {}, expectedSha256: sha })).code, ERROR_CODES.VALIDATION_ERROR);
+  writeResult = { ok: false, code: ERROR_CODES.LOCK_BUSY, error: 'busy' };
+  assert.equal((await svc.upsertServer({ name: 'good', spec: { url: 'https://b.example/mcp' }, expectedSha256: sha })).code, ERROR_CODES.LOCK_BUSY);
+  writeResult = { ok: true, sha256: 'next' };
+
+  // toggleServerDisabled edge cases
+  assert.equal((await svc.toggleServerDisabled({ name: 's1', disabled: true, expectedSha256: undefined })).code, ERROR_CODES.VALIDATION_ERROR);
+  assert.equal((await svc.toggleServerDisabled({ name: 's1', disabled: true, expectedSha256: 'wrong-sha' })).code, ERROR_CODES.CONFLICT);
+  assert.equal((await svc.toggleServerDisabled({ name: 'missing', disabled: true, expectedSha256: sha })).code, ERROR_CODES.NOT_FOUND);
+  writeResult = { ok: false, code: ERROR_CODES.IO_ERROR, error: 'write fail' };
+  assert.equal((await svc.toggleServerDisabled({ name: 's1', disabled: true, expectedSha256: sha })).code, ERROR_CODES.IO_ERROR);
+  writeResult = { ok: true, sha256: 'next' };
+
+  // Non-disabled dialect guard
+  const noToggleSvc = new McpManagerService({
+    configStore: store,
+    dialect: { serversRootKey: 'mcpServers', primaryUrlKey: 'url', fallbackUrlKey: 'serverUrl', supportsNativeDisabled: false, supportsDisabledTools: true },
+  });
+  assert.equal((await noToggleSvc.toggleServerDisabled({ name: 's1', disabled: true, expectedSha256: sha })).code, ERROR_CODES.VALIDATION_ERROR);
+
+  // deleteServer edge cases
+  assert.equal((await svc.deleteServer({ name: 's1', expectedSha256: undefined })).code, ERROR_CODES.VALIDATION_ERROR);
+  assert.equal((await svc.deleteServer({ name: 's1', expectedSha256: 'wrong' })).code, ERROR_CODES.CONFLICT);
+  assert.equal((await svc.deleteServer({ name: 'missing', expectedSha256: sha })).code, ERROR_CODES.NOT_FOUND);
+  writeResult = { ok: false, code: ERROR_CODES.IO_ERROR, error: 'del fail' };
+  assert.equal((await svc.deleteServer({ name: 's1', expectedSha256: sha })).code, ERROR_CODES.IO_ERROR);
+  writeResult = { ok: true, sha256: 'next' };
+
+  // clonePluginServer not found (plugin & server)
+  assert.equal((await svc.clonePluginServer({ pluginId: 'global:nope', serverName: 'ps1', expectedSha256: sha })).code, ERROR_CODES.NOT_FOUND);
+  assert.equal((await svc.clonePluginServer({ pluginId: 'global:p1', serverName: 'nope', expectedSha256: sha })).code, ERROR_CODES.NOT_FOUND);
+
+  // importLegacyServer missing file & missing server
+  assert.equal((await svc.importLegacyServer({ serverName: 'old', expectedSha256: sha })).code, ERROR_CODES.NOT_FOUND);
+  legacyState = { exists: true, rawText: '{"mcpServers":{"other":{"url":"https://o.example/mcp"}}}', displayPath: '/legacy' };
+  assert.equal((await svc.importLegacyServer({ serverName: 'old', expectedSha256: sha })).code, ERROR_CODES.NOT_FOUND);
+
+  // saveRawJson edge cases: missing sha, malformed, validation/duplicate errors, write failure
+  assert.equal((await svc.saveRawJson({ rawText: '{}', expectedSha256: undefined })).code, ERROR_CODES.VALIDATION_ERROR);
+  assert.equal((await svc.saveRawJson({ rawText: '{bad', expectedSha256: sha })).code, ERROR_CODES.MALFORMED_JSON);
+  assert.equal(
+    (await svc.saveRawJson({ rawText: '{"mcpServers":{"A":{"url":"https://a.example/mcp"},"a":{"url":"https://b.example/mcp"}}}', expectedSha256: sha })).code,
+    ERROR_CODES.VALIDATION_ERROR
+  );
+  writeResult = { ok: false, code: ERROR_CODES.IO_ERROR, error: 'raw write fail' };
+  assert.equal((await svc.saveRawJson({ rawText: '{"mcpServers":{}}', expectedSha256: sha })).code, ERROR_CODES.IO_ERROR);
+
+  // Malformed current config blocks toggle & delete
+  globalState = { exists: true, rawText: '{broken', sha256: null, displayPath: '/cfg' };
+  assert.equal((await svc.toggleServerDisabled({ name: 's1', disabled: true, expectedSha256: 'x' })).code, ERROR_CODES.MALFORMED_JSON);
+  assert.equal((await svc.deleteServer({ name: 's1', expectedSha256: 'x' })).code, ERROR_CODES.MALFORMED_JSON);
+
+  // restoreBackup edge cases: missing sha, failure result, unsupported store
+  assert.equal((await svc.restoreBackup({})).code, ERROR_CODES.VALIDATION_ERROR);
+  assert.equal((await svc.restoreBackup({ expectedSha256: 'x' })).code, ERROR_CODES.NOT_FOUND);
+  hasRestoreFn = false;
+  assert.equal((await svc.restoreBackup({ expectedSha256: 'x' })).code, ERROR_CODES.IO_ERROR);
+});
+
+test('NMCP-TC-050 (Adapters Unit): covers fs-config-store, http-app status codes, ls-inspector, and antigravity paths edge cases', async () => {
+  // http-app statusForErrorCode full switch
+  assert.equal(statusForErrorCode(ERROR_CODES.CONFLICT), 409);
+  assert.equal(statusForErrorCode(ERROR_CODES.NOT_FOUND), 404);
+  assert.equal(statusForErrorCode(ERROR_CODES.LOCK_BUSY), 423);
+  assert.equal(statusForErrorCode(ERROR_CODES.WRITE_JAIL_VIOLATION), 403);
+  assert.equal(statusForErrorCode(ERROR_CODES.CONFIRMATION_REQUIRED), 428);
+  assert.equal(statusForErrorCode(ERROR_CODES.IO_ERROR), 500);
+  assert.equal(statusForErrorCode(ERROR_CODES.VALIDATION_ERROR), 400);
+  assert.equal(statusForErrorCode(ERROR_CODES.MALFORMED_JSON), 400);
+  assert.equal(statusForErrorCode(ERROR_CODES.COLLISION), 400);
+  assert.equal(statusForErrorCode('UNKNOWN'), 500);
+
+  // paths.mjs workspaceUris (valid file:// URI, non-file URI, malformed file:// URI)
+  const tmpRoot = fs.mkdtempSync(path.join(os.tmpdir(), 'agy-mcp-adapt-cov-'));
+  try {
+    const wsDir = path.join(tmpRoot, 'ws');
+    fs.mkdirSync(wsDir, { recursive: true });
+    const resolved = resolveAntigravityPaths({
+      homeDir: tmpRoot,
+      workspaceUris: [pathToFileURL(wsDir).href, 'https://ignored.example', 'file://%ZZinvalid'],
+    });
+    assert.equal(resolved.pluginRoots.length, 2);
+
+    // ls-inspector edge cases: missing creds, malformed address, non-ok response, fetch throw, valid states/plugins
+    const noCreds = createAntigravityLsInspector({ lsAddress: '', csrfToken: '' });
+    assert.equal((await noCreds.inspectRuntime()).available, false);
+
+    const badAddr = createAntigravityLsInspector({ lsAddress: 'http://[bad', csrfToken: 'tok', fetchImpl: async () => ({ ok: true }) });
+    assert.equal((await badAddr.inspectRuntime()).available, false);
+
+    const errHttp = createAntigravityLsInspector({
+      lsAddress: '127.0.0.1:12345',
+      csrfToken: 'tok',
+      fetchImpl: async () => ({ ok: false }),
+    });
+    assert.equal((await errHttp.inspectRuntime()).available, false);
+
+    const okLs = createAntigravityLsInspector({
+      lsAddress: '127.0.0.1:12345',
+      csrfToken: 'tok',
+      fetchImpl: async (url) => ({
+        ok: true,
+        json: async () =>
+          url.includes('GetMcpServerStates')
+            ? {
+                states: [
+                  { name: 'srvA', status: 'MCP_SERVER_STATUS_READY', tools: [{ name: 't1' }, {}], toolErrors: [{ error: 'Bearer secret-xyz' }], hasAuthToken: true },
+                  { spec: {} },
+                ],
+              }
+            : {
+                plugins: [
+                  { name: 'PlugA', path: '/a/b/plug-a', disabled: false, isGlobal: true, mcpServers: [{ name: 'p1' }, {}] },
+                  { path: '', disabled: true, isGlobal: false },
+                ],
+              },
+      }),
+    });
+    const rt = await okLs.inspectRuntime([pathToFileURL(wsDir).href]);
+    assert.equal(rt.available, true);
+    assert.equal(rt.servers.srvA.toolCount, 2);
+    assert.equal(rt.servers.srvA.error.includes('REDACTED'), true);
+    assert.equal(rt.plugins.length, 2);
+
+    // fs-config-store edge cases: plugin.json displayName/name/corrupt, legacy read, restoreLastBackup errors (missing sha, no backupDir, no backup file, corrupt backup, lock busy)
+    const cfgDir = path.join(tmpRoot, 'cfg');
+    const pluginsDir = path.join(cfgDir, 'plugins');
+    const p1Dir = path.join(pluginsDir, 'p1');
+    const p2Dir = path.join(pluginsDir, 'p2');
+    const p3Dir = path.join(pluginsDir, 'p3');
+    const bkpDir = path.join(cfgDir, '.backups');
+    fs.mkdirSync(p1Dir, { recursive: true });
+    fs.mkdirSync(p2Dir, { recursive: true });
+    fs.mkdirSync(p3Dir, { recursive: true });
+    fs.mkdirSync(bkpDir, { recursive: true });
+
+    fs.writeFileSync(path.join(p1Dir, 'mcp_config.json'), '{"mcpServers":{}}', 'utf8');
+    fs.writeFileSync(path.join(p1Dir, 'plugin.json'), '{"displayName":"Nice Plugin"}', 'utf8');
+    fs.writeFileSync(path.join(p2Dir, 'mcp_config.json'), '{"mcpServers":{}}', 'utf8');
+    fs.writeFileSync(path.join(p2Dir, 'plugin.json'), '{"name":"slug-plugin"}', 'utf8');
+    fs.writeFileSync(path.join(p3Dir, 'mcp_config.json'), '{"mcpServers":{}}', 'utf8');
+    fs.writeFileSync(path.join(p3Dir, 'plugin.json'), '{bad json', 'utf8');
+
+    const legacyPath = path.join(tmpRoot, 'legacy_mcp.json');
+    fs.writeFileSync(legacyPath, '{"mcpServers":{"leg":{"url":"https://l.example/mcp"}}}', 'utf8');
+
+    const globalPath = path.join(cfgDir, 'mcp_config.json');
+    const store = createFsConfigStore({
+      globalConfigPath: globalPath,
+      pluginRoots: [pluginsDir],
+      legacyConfigPath: legacyPath,
+      backupDir: bkpDir,
+    });
+
+    const plugs = await store.readPluginConfigs({ workspaceUris: [pathToFileURL(wsDir).href, 'file://%ZZbad'] });
+    assert.equal(plugs.length, 3);
+    assert.equal(plugs.find((p) => p.pluginDir === 'p1').pluginName, 'Nice Plugin');
+    assert.equal(plugs.find((p) => p.pluginDir === 'p2').pluginName, 'slug-plugin');
+    assert.equal(plugs.find((p) => p.pluginDir === 'p3').pluginName, 'p3');
+
+    const leg = await store.readLegacyConfig();
+    assert.equal(leg.exists, true);
+
+    // restoreLastBackup error paths
+    assert.equal((await store.restoreLastBackup({})).code, ERROR_CODES.VALIDATION_ERROR);
+    assert.equal((await store.restoreLastBackup({ expectedSha256: null })).code, ERROR_CODES.NOT_FOUND);
+
+    // Corrupt backup file
+    fs.writeFileSync(path.join(bkpDir, 'mcp_config.last-good.json'), '{corrupt', 'utf8');
+    assert.equal((await store.restoreLastBackup({ expectedSha256: null })).code, ERROR_CODES.MALFORMED_JSON);
+
+    // Valid backup + fresh lock held -> LOCK_BUSY
+    fs.writeFileSync(path.join(bkpDir, 'mcp_config.last-good.json'), '{"mcpServers":{}}\n', 'utf8');
+    const lockPath = `${globalPath}.lock`;
+    fs.writeFileSync(lockPath, JSON.stringify({ pid: process.pid, token: 'held', createdAt: Date.now() }), 'utf8');
+    assert.equal((await store.restoreLastBackup({ expectedSha256: null })).code, ERROR_CODES.LOCK_BUSY);
+    assert.equal((await store.writeGlobalConfig({ rawText: '{"mcpServers":{}}\n', expectedSha256: null })).code, ERROR_CODES.LOCK_BUSY);
+    fs.rmSync(lockPath, { force: true });
+
+    // Store without backupDir -> NOT_FOUND
+    const noBkpStore = createFsConfigStore({ globalConfigPath: globalPath, backupDir: null });
+    assert.equal((await noBkpStore.restoreLastBackup({ expectedSha256: null })).code, ERROR_CODES.NOT_FOUND);
+
+    // Additional fs-config-store edge paths: CAS conflict, malformed overwrite (no backup), duplicate pluginRoots + empty plugin dir, legacy dir, target dir, lock dir
+    const emptyPlugDir = path.join(pluginsDir, 'empty-plugin');
+    fs.mkdirSync(emptyPlugDir, { recursive: true });
+    const dupStore = createFsConfigStore({
+      globalConfigPath: globalPath,
+      pluginRoots: [pluginsDir, pluginsDir],
+      legacyConfigPath: emptyPlugDir,
+      backupDir: bkpDir,
+    });
+    assert.equal((await dupStore.readPluginConfigs()).length, 3);
+    assert.equal((await dupStore.readLegacyConfig()).exists, false);
+
+    // Write valid file twice so mcp_config.last-good.json holds last valid JSON, then verify CAS conflict & malformed overwrite preserves backup
+    const backupFilePath = path.join(bkpDir, 'mcp_config.last-good.json');
+    const goodInitial = '{"mcpServers":{"goodInitial":{"url":"https://good-init.example/mcp"}}}\n';
+    const goodSecond = '{"mcpServers":{"goodSecond":{"url":"https://good-second.example/mcp"}}}\n';
+    const w1 = await store.writeGlobalConfig({ rawText: goodInitial, expectedSha256: null });
+    assert.equal(w1.ok, true);
+    const w2 = await store.writeGlobalConfig({ rawText: goodSecond, expectedSha256: w1.sha256 });
+    assert.equal(w2.ok, true);
+    assert.equal(fs.readFileSync(backupFilePath, 'utf8'), goodInitial, 'Valid overwrite must save prior valid JSON to mcp_config.last-good.json');
+
+    const wConflict = await store.writeGlobalConfig({ rawText: '{"mcpServers":{}}\n', expectedSha256: 'stale-sha' });
+    assert.equal(wConflict.ok, false);
+    assert.equal(wConflict.code, ERROR_CODES.CONFLICT);
+    assert.equal(fs.readFileSync(globalPath, 'utf8'), goodSecond, 'CAS conflict must leave on-disk config untouched');
+
+    fs.writeFileSync(globalPath, '{broken json', 'utf8');
+    const brokenRead = await store.readGlobalConfig();
+    const repairedText = '{"mcpServers":{"repaired":{"url":"https://repaired.example/mcp"}}}\n';
+    const wFix = await store.writeGlobalConfig({ rawText: repairedText, expectedSha256: brokenRead.sha256 });
+    assert.equal(wFix.ok, true);
+    assert.equal(fs.readFileSync(globalPath, 'utf8'), repairedText);
+    assert.equal(
+      fs.readFileSync(backupFilePath, 'utf8'),
+      goodInitial,
+      'Overwriting a malformed file must NOT clobber mcp_config.last-good.json with corrupt JSON'
+    );
+
+    // Lock ownership token preservation: active lock held by another owner must NOT be unlinked on LOCK_BUSY
+    const foreignLockPayload = JSON.stringify({ pid: 999999, token: 'foreign-owner-token', createdAt: Date.now() });
+    fs.writeFileSync(lockPath, foreignLockPayload, 'utf8');
+    const busyRes = await store.writeGlobalConfig({ rawText: repairedText, expectedSha256: wFix.sha256 });
+    assert.equal(busyRes.ok, false);
+    assert.equal(busyRes.code, ERROR_CODES.LOCK_BUSY);
+    assert.equal(fs.existsSync(lockPath), true, 'Foreign active lock must remain on disk');
+    assert.equal(fs.readFileSync(lockPath, 'utf8'), foreignLockPayload, 'Foreign lock ownership token must not be altered or deleted');
+    fs.rmSync(lockPath, { force: true });
+
+    // Symlink/junction at .lock path must be rejected with WRITE_JAIL_VIOLATION without modifying target
+    const symLockCaseDir = path.join(tmpRoot, 'symlink-lock-case');
+    const symLockTargetDir = path.join(tmpRoot, 'symlink-lock-target');
+    fs.mkdirSync(symLockCaseDir, { recursive: true });
+    fs.mkdirSync(symLockTargetDir, { recursive: true });
+    const symLockTargetFile = path.join(symLockTargetDir, 'sentinel.txt');
+    fs.writeFileSync(symLockTargetFile, 'untouched', 'utf8');
+    const symLockConfigPath = path.join(symLockCaseDir, 'mcp_config.json');
+    const symLockPath = `${symLockConfigPath}.lock`;
+    fs.symlinkSync(
+      process.platform === 'win32' ? symLockTargetDir : symLockTargetFile,
+      symLockPath,
+      process.platform === 'win32' ? 'junction' : 'file'
+    );
+    const symLockStore = createFsConfigStore({ globalConfigPath: symLockConfigPath, backupDir: bkpDir });
+    const symWriteRes = await symLockStore.writeGlobalConfig({ rawText: '{"mcpServers":{}}\n', expectedSha256: null });
+    assert.equal(symWriteRes.ok, false);
+    assert.equal(symWriteRes.code, ERROR_CODES.WRITE_JAIL_VIOLATION);
+    const symRestoreRes = await symLockStore.restoreLastBackup({ expectedSha256: null });
+    assert.equal(symRestoreRes.ok, false);
+    assert.equal(symRestoreRes.code, ERROR_CODES.WRITE_JAIL_VIOLATION);
+    assert.equal(fs.readFileSync(symLockTargetFile, 'utf8'), 'untouched', 'Symlinked .lock target must never be modified or deleted');
+    fs.rmSync(symLockPath, { force: true });
+
+    // Directory at mcp_config.json triggers WRITE_JAIL_VIOLATION in read/write/restore
+    const dirTarget = path.join(tmpRoot, 'dir-case', 'mcp_config.json');
+    fs.mkdirSync(dirTarget, { recursive: true });
+    const dirStore = createFsConfigStore({ globalConfigPath: dirTarget, backupDir: bkpDir });
+    await assert.rejects(() => dirStore.readGlobalConfig(), /not a regular file/);
+    assert.equal((await dirStore.writeGlobalConfig({ rawText: '{}', expectedSha256: null })).code, ERROR_CODES.WRITE_JAIL_VIOLATION);
+    assert.equal((await dirStore.restoreLastBackup({ expectedSha256: null })).code, ERROR_CODES.WRITE_JAIL_VIOLATION);
+
+    // Directory at lockPath causes acquireLock error handling in write & restore (EISDIR/EEXIST -> LOCK_BUSY or IO_ERROR)
+    const badLockDirTarget = path.join(tmpRoot, 'lock-dir-case', 'mcp_config.json');
+    fs.mkdirSync(`${badLockDirTarget}.lock`, { recursive: true });
+    const lockDirStore = createFsConfigStore({ globalConfigPath: badLockDirTarget, backupDir: bkpDir });
+    const lwRes = await lockDirStore.writeGlobalConfig({ rawText: '{}', expectedSha256: null });
+    assert.equal(lwRes.ok, false);
+    assert.ok([ERROR_CODES.LOCK_BUSY, ERROR_CODES.IO_ERROR].includes(lwRes.code), `Unexpected lock dir write code: ${lwRes.code}`);
+    const lrRes = await lockDirStore.restoreLastBackup({ expectedSha256: null });
+    assert.equal(lrRes.ok, false);
+    assert.ok([ERROR_CODES.LOCK_BUSY, ERROR_CODES.IO_ERROR].includes(lrRes.code), `Unexpected lock dir restore code: ${lrRes.code}`);
+  } finally {
+    fs.rmSync(tmpRoot, { recursive: true, force: true });
+  }
+});

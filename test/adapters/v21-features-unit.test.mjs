@@ -7,19 +7,22 @@ import path from 'node:path';
 import vm from 'node:vm';
 import { fileURLToPath } from 'node:url';
 
+import { RENDERER_OUTPUT_PATH } from '../../scripts/build-renderer.mjs';
 import { startDesktopMcpServer } from '../../src/adapters/antigravity/desktop-server.mjs';
-import { V3_IDS } from '../../src/adapters/antigravity/renderer/mcp-v3-shell.mjs';
+import { NATIVE_PANEL_I18N } from '../../src/adapters/antigravity/renderer/native-mcp-panel.mjs';
+import { SHELL_I18N, V3_IDS } from '../../src/adapters/antigravity/renderer/mcp-v3-shell.mjs';
 import {
-  buildAddonContextV3HarnessScript,
-  findChromiumBinary,
+  buildExtenraKernelBootScript,
   launchCdpSession,
+  requireChromiumOrSkip,
+  requireExtenraKernelOrSkip,
   waitUntil,
 } from '../helpers/cdp-browser.mjs';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const ROOT_DIR = path.resolve(__dirname, '../..');
 const APP_JS_PATH = path.join(ROOT_DIR, 'src', 'ui', 'app.js');
-const RENDERER_PATH = path.join(ROOT_DIR, 'src', 'adapters', 'antigravity', 'addon-renderer.js');
+const RENDERER_PATH = RENDERER_OUTPUT_PATH;
 const MANIFEST_PATH = path.join(ROOT_DIR, 'addon-manifest.json');
 
 function httpRequest({ port, method = 'GET', reqPath = '/', headers = {}, body = null }) {
@@ -189,7 +192,87 @@ test('NMCP-TC-023 (Unit): desktop-server.mjs enforces security guards, error cod
   }
 });
 
-test('NMCP-TC-025 (Unit): UI I18N dictionary has 100% EN/KO key parity, matching value types, and valid formatter outputs', () => {
+function assertI18nDictionaryParity(dict, label, { minKeys, formatterArgMap = {} }) {
+  const enKeys = Object.keys(dict.en).sort();
+  const koKeys = Object.keys(dict.ko).sort();
+  assert.deepEqual(koKeys, enKeys, `${label}: ko and en must have identical key sets`);
+  assert.ok(enKeys.length >= minKeys, `${label}: expected >=${minKeys} keys, got ${enKeys.length}`);
+
+  for (const key of enKeys) {
+    const enVal = dict.en[key];
+    const koVal = dict.ko[key];
+    assert.equal(typeof koVal, typeof enVal, `${label}: type mismatch for key "${key}"`);
+    if (typeof enVal === 'string') {
+      assert.ok(enVal.trim().length > 0, `${label}: empty EN string for "${key}"`);
+      assert.ok(koVal.trim().length > 0, `${label}: empty KO string for "${key}"`);
+    } else if (typeof enVal === 'function') {
+      const sampleInvocations = formatterArgMap[key] || [['sample', true]];
+      for (const args of sampleInvocations) {
+        const enOut = enVal(...args);
+        const koOut = koVal(...args);
+        assert.equal(typeof enOut, 'string', `${label}: EN formatter "${key}" must return string`);
+        assert.equal(typeof koOut, 'string', `${label}: KO formatter "${key}" must return string`);
+        assert.ok(enOut.trim().length > 0, `${label}: EN formatter "${key}" returned empty string`);
+        assert.ok(koOut.trim().length > 0, `${label}: KO formatter "${key}" returned empty string`);
+        assert.equal(/\b(?:undefined|NaN)\b/.test(enOut), false, `${label}: EN formatter "${key}" leaked undefined/NaN: ${enOut}`);
+        assert.equal(/\b(?:undefined|NaN)\b/.test(koOut), false, `${label}: KO formatter "${key}" leaked undefined/NaN: ${koOut}`);
+      }
+    } else {
+      assert.fail(`${label}: unexpected value type "${typeof enVal}" for key "${key}"`);
+    }
+  }
+}
+
+test('NMCP-TC-025 (Unit): Shipped v3 I18N dictionaries (NATIVE_PANEL_I18N + SHELL_I18N) and standalone app.js I18N have 100% EN/KO key parity, matching value types, and valid formatter outputs', () => {
+  // 1. Shipped v3 NativeMcpPanel dictionary (80+ keys)
+  assertI18nDictionaryParity(NATIVE_PANEL_I18N, 'NATIVE_PANEL_I18N', {
+    minKeys: 80,
+    formatterArgMap: {
+      reloadedConfigNotice: [[0], [1], [3]],
+      reloadedDraftNotice: [[0], [1], [2]],
+      confirmStdioTitle: [['local-tool'], ['']],
+      brokenJsonTitle: [[' (line 3, col 7)'], ['']],
+      addKvItem: [['HTTP Header'], ['Environment Variable']],
+      editServerTitle: [['demoSrv']],
+      legacyDetected: [[1], [4]],
+      importNamed: [['oldSrv']],
+      globalServersTitle: [[0], [5]],
+      pluginServersTitle: [[0], [2]],
+      toolsSuffix: [[0], [7]],
+      pluginBadge: [['PlugOne', false], ['PlugTwo', true]],
+      collidesWithGlobal: [['ledger']],
+    },
+  });
+  assert.equal(NATIVE_PANEL_I18N.en.reloadedConfigNotice(1).includes('1 global server)'), true);
+  assert.equal(NATIVE_PANEL_I18N.en.reloadedConfigNotice(2).includes('2 global servers)'), true);
+  assert.equal(NATIVE_PANEL_I18N.ko.reloadedConfigNotice(2).includes('2개'), true);
+  assert.equal(NATIVE_PANEL_I18N.ko.pluginBadge('PlugTwo', true).includes('비활성화됨'), true);
+
+  // 2. Shipped v3 McpV3Shell dictionary (27 keys)
+  assertI18nDictionaryParity(SHELL_I18N, 'SHELL_I18N', {
+    minKeys: 25,
+    formatterArgMap: {
+      statusTooltip: [
+        ['host-bridge', 2],
+        ['remote-bridge-disconnected', 0],
+        ['remote-draft', 1],
+      ],
+      summaryLine: [[3, 2, 1], [0, 0, 0]],
+      reloadedToast: [[0], [1], [4]],
+      toggledToast: [['ledger', true], ['ledger', false]],
+    },
+  });
+  assert.equal(SHELL_I18N.en.statusTooltip('remote-bridge-disconnected', 0).includes('Disconnected'), true);
+  assert.equal(SHELL_I18N.ko.statusTooltip('remote-bridge-disconnected', 0).includes('미연결'), true);
+  assert.equal(SHELL_I18N.ko.toggledToast('ledger', true).includes('비활성화'), true);
+  assert.equal(SHELL_I18N.ko.toggledToast('ledger', false).includes('활성화'), true);
+
+  // 3. Verify assembled bundle/addon-renderer.js actually ships both v3 dictionaries
+  const bundleSrc = fs.readFileSync(RENDERER_PATH, 'utf8');
+  assert.equal(bundleSrc.includes('const NATIVE_PANEL_I18N = Object.freeze('), true);
+  assert.equal(bundleSrc.includes('const SHELL_I18N = Object.freeze('), true);
+
+  // 4. Standalone src/ui/app.js dictionary parity
   const src = fs.readFileSync(APP_JS_PATH, 'utf8');
   const startIdx = src.indexOf('const I18N = {');
   assert.ok(startIdx > 0, 'I18N dictionary must exist in app.js');
@@ -199,47 +282,41 @@ test('NMCP-TC-025 (Unit): UI I18N dictionary has 100% EN/KO key parity, matching
 
   const dictCode = `${src.slice(startIdx, endIdx)}\nI18N;`;
   const I18N = vm.runInNewContext(dictCode, Object.create(null));
-
-  const enKeys = Object.keys(I18N.en).sort();
-  const koKeys = Object.keys(I18N.ko).sort();
-  assert.deepEqual(koKeys, enKeys, 'I18N.ko and I18N.en must have identical key sets');
-  assert.ok(enKeys.length >= 60, `Expected comprehensive i18n dictionary (>=60 keys, got ${enKeys.length})`);
-
-  for (const key of enKeys) {
-    const enVal = I18N.en[key];
-    const koVal = I18N.ko[key];
-    assert.equal(typeof koVal, typeof enVal, `Type mismatch for i18n key "${key}"`);
-    if (typeof enVal === 'string') {
-      assert.ok(enVal.trim().length > 0, `Empty EN string for "${key}"`);
-      assert.ok(koVal.trim().length > 0, `Empty KO string for "${key}"`);
-    } else if (typeof enVal === 'function') {
-      const enOut = enVal('sample', true);
-      const koOut = koVal('sample', true);
-      assert.equal(typeof enOut, 'string', `EN formatter "${key}" must return string`);
-      assert.equal(typeof koOut, 'string', `KO formatter "${key}" must return string`);
-      assert.ok(enOut.trim().length > 0, `EN formatter "${key}" returned empty string`);
-      assert.ok(koOut.trim().length > 0, `KO formatter "${key}" returned empty string`);
-    }
-  }
+  assertI18nDictionaryParity(I18N, 'src/ui/app.js I18N', { minKeys: 60 });
 });
 
-test('NMCP-TC-026 (Real Chromium CDP): AddonContextV3 switches EN/KO live via ctx.storage without page reload and renders Korean interactive UI panels cleanly', async (t) => {
-  const browserBin = findChromiumBinary();
-  if (!browserBin || typeof WebSocket !== 'function') {
-    t.skip('Headless Chromium/Edge binary or global WebSocket is unavailable on this host');
-    return;
-  }
+test('NMCP-TC-026 (Real Chromium + Real Extenra Kernel CDP): AddonContextV3 switches EN/KO live via real Extenra host header, persists to ctx.storage without page reload, and renders Korean interactive UI panels cleanly', async (t) => {
+  const kernelBundlePath = requireExtenraKernelOrSkip(t, ROOT_DIR);
+  if (!kernelBundlePath) return;
+  const browserBin = requireChromiumOrSkip(t);
+  if (!browserBin) return;
 
+  const kernelBundleSrc = fs.readFileSync(kernelBundlePath, 'utf8');
   const rendererSrc = fs.readFileSync(RENDERER_PATH, 'utf8');
   const manifest = JSON.parse(fs.readFileSync(MANIFEST_PATH, 'utf8'));
-  const hostHarness = buildAddonContextV3HarnessScript(manifest, { surface: 'desktop', locale: 'en-US' });
+  const kernelBootScript = buildExtenraKernelBootScript(manifest, {
+    surface: 'desktop',
+    locale: 'en-US',
+    hasConfigBridge: true,
+  });
   const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'agy-v21-cdp-'));
   const profileDir = path.join(tmpDir, 'profile');
   fs.mkdirSync(profileDir, { recursive: true });
 
-  const parentServer = http.createServer((_req, res) => {
+  const parentServer = http.createServer((req, res) => {
+    if (req.url === '/kernel-bundle.cjs') {
+      res.writeHead(200, { 'Content-Type': 'application/javascript; charset=utf-8' });
+      res.end(kernelBundleSrc);
+      return;
+    }
+    if (req.url === '/addon-renderer.js') {
+      res.writeHead(200, { 'Content-Type': 'application/javascript; charset=utf-8' });
+      res.end(`(function(addonHost){ ${rendererSrc} })(window.__EXTENRA_TEST__.ctx);`);
+      return;
+    }
     res.writeHead(200, { 'Content-Type': 'text/html; charset=utf-8' });
     res.end(`<!doctype html><html><body style="margin:0;height:100vh;background:#111;color:#eee;font-family:sans-serif;">
+      <script src="/kernel-bundle.cjs"></script>
       <script>
         window.__TEST_V3_CONFIG_BRIDGE__ = {
           async read(scopeId) {
@@ -251,8 +328,8 @@ test('NMCP-TC-026 (Real Chromium CDP): AddonContextV3 switches EN/KO live via ct
           async write() { return { ok: true, currentSha256: 'sha-alpha-2' }; }
         };
       </script>
-      <script>${hostHarness}</script>
-      <script>(function(addonHost){ ${rendererSrc} })(window.__TEST_ADDON_CTX_V3__);</script>
+      <script>${kernelBootScript}</script>
+      <script src="/addon-renderer.js"></script>
     </body></html>`);
   });
   await new Promise((r) => parentServer.listen(0, '127.0.0.1', r));
@@ -261,13 +338,13 @@ test('NMCP-TC-026 (Real Chromium CDP): AddonContextV3 switches EN/KO live via ct
   const session = await launchCdpSession({ browserBin, profileDir });
   try {
     const { cdp, evalMain, exceptions } = session;
-    await cdp('Page.navigate', { url: `http://localhost:${parentPort}/` });
+    await cdp('Page.navigate', { url: `http://127.0.0.1:${parentPort}/` });
     assert.equal(
-      await waitUntil(() => evalMain(`Boolean(window.__TEST_V3_DIAG__ && window.__TEST_V3_DIAG__.getSettingsPages().length > 0)`), 8000, 30),
+      await waitUntil(() => evalMain(`Boolean(window.__EXTENRA_TEST__ && window.__EXTENRA_TEST__.kernel.listSettingsPages().length > 0)`), 8000, 30),
       true
     );
 
-    await evalMain(`window.__TEST_V3_DIAG__.openSettingsPage(${JSON.stringify(V3_IDS.SETTINGS_PAGE)})`);
+    await evalMain(`window.__EXTENRA_TEST__.kernel.openSettingsPage(window.__EXTENRA_TEST__.pluginId, ${JSON.stringify(V3_IDS.SETTINGS_PAGE)}, window.__EXTENRA_TEST__.hostToken)`);
     assert.equal(
       await waitUntil(() =>
         evalMain(`Boolean(document.querySelector('dialog[data-addon-host-v3-overlay="modal"]')?.firstElementChild?.shadowRoot?.querySelector('[data-testid="global-server-alphaSrv"]'))`)
@@ -275,7 +352,7 @@ test('NMCP-TC-026 (Real Chromium CDP): AddonContextV3 switches EN/KO live via ct
       true
     );
 
-    // 1. Switch EN -> KO live via Extenra v3.3.2+ host header locale switcher with zero reload
+    // 1. Switch EN -> KO live via real Extenra v3.3.5 host header locale switcher with zero reload & assert ctx.storage persistence
     await evalMain(`window.__NO_RELOAD_SENTINEL__ = 42`);
     const koBtnPos = await evalMain(`(() => {
       const sr = document.querySelector('dialog[data-addon-host-v3-overlay="modal"]').firstElementChild.shadowRoot;
@@ -286,8 +363,13 @@ test('NMCP-TC-026 (Real Chromium CDP): AddonContextV3 switches EN/KO live via ct
     await cdp('Input.dispatchMouseEvent', { type: 'mousePressed', x: koBtnPos.x, y: koBtnPos.y, button: 'left', clickCount: 1 });
     await cdp('Input.dispatchMouseEvent', { type: 'mouseReleased', x: koBtnPos.x, y: koBtnPos.y, button: 'left', clickCount: 1 });
     assert.equal(
-      await waitUntil(() => evalMain(`window.__TEST_V3_DIAG__.getLocale() === 'ko'`)),
+      await waitUntil(() => evalMain(`window.__EXTENRA_TEST__.kernel.getHostLocale() === 'ko'`)),
       true
+    );
+    assert.equal(
+      await waitUntil(() => evalMain(`window.__EXTENRA_TEST__.ctx.storage.get('lang').then((v) => v === 'ko')`)),
+      true,
+      'Live EN->KO switch must persist "ko" in ctx.storage'
     );
     assert.equal(await evalMain(`window.__NO_RELOAD_SENTINEL__`), 42);
 
@@ -326,6 +408,7 @@ test('NMCP-TC-026 (Real Chromium CDP): AddonContextV3 switches EN/KO live via ct
     );
     const rawKo = await evalMain(`document.querySelector('dialog[data-addon-host-v3-overlay="modal"]').firstElementChild.shadowRoot.querySelector('[data-testid="btn-save-raw"]')?.textContent?.trim()`);
     assert.equal(rawKo, '검증 후 원본 JSON 저장');
+    assert.equal(await evalMain(`window.__EXTENRA_TEST__.kernel.getErrors().length`), 0);
     assert.equal(exceptions.length, 0);
   } finally {
     await session.close();

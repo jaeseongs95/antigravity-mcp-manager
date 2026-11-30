@@ -29,8 +29,8 @@ import { McpManagerService } from '../../src/core/manager-service.mjs';
 import { ERROR_CODES } from '../../src/core/model.mjs';
 import {
   buildAddonContextV3HarnessScript,
-  findChromiumBinary,
   launchCdpSession,
+  requireChromiumOrSkip,
   waitUntil,
 } from '../helpers/cdp-browser.mjs';
 
@@ -209,11 +209,8 @@ test('NMCP-TC-035 (Unit): build-userscript.mjs produces deterministic AddonManif
 });
 
 test('NMCP-TC-036 (Real Chromium CDP E2E): Remote Web AddonContextV3 opens unified Settings Page in remote-draft mode, persists CRUD via ctx.storage, supports Copy/Download JSON & Stdio-gated File Import, and cleans up on dispose()', async (t) => {
-  const browserBin = findChromiumBinary();
-  if (!browserBin || typeof WebSocket !== 'function') {
-    t.skip('Headless Chromium/Edge binary or global WebSocket is unavailable on this host');
-    return;
-  }
+  const browserBin = requireChromiumOrSkip(t);
+  if (!browserBin) return;
 
   const manifest = JSON.parse(fs.readFileSync(MANIFEST_PATH, 'utf8'));
   const rendererSrc = fs.readFileSync(RENDERER_OUTPUT_PATH, 'utf8');

@@ -18,8 +18,8 @@ import { ERROR_CODES } from '../../src/core/model.mjs';
 import { sha256Hex } from '../../src/core/sha256.mjs';
 import {
   buildAddonContextV3HarnessScript,
-  findChromiumBinary,
   launchCdpSession,
+  requireChromiumOrSkip,
   waitUntil,
 } from '../helpers/cdp-browser.mjs';
 
@@ -207,11 +207,8 @@ test('NMCP-TC-031 (Unit): HostBridgeConfigStore + McpManagerService adapt AddonC
 });
 
 test('NMCP-TC-032 (Real Chromium CDP E2E): Desktop AddonContextV3 Settings Page & Full Modal run full CRUD (CRLF CAS, masked secret preservation, Stdio confirm gate, toggle, delete, plugin clone, Raw JSON CAS conflict recovery, Smart Paste, Esc editor close) via ctx.configBridge', async (t) => {
-  const browserBin = findChromiumBinary();
-  if (!browserBin || typeof WebSocket !== 'function') {
-    t.skip('Headless Chromium/Edge binary or global WebSocket is unavailable on this host');
-    return;
-  }
+  const browserBin = requireChromiumOrSkip(t);
+  if (!browserBin) return;
 
   const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'agy-mcp-v3-crud-'));
   const profileDir = path.join(tmpDir, 'profile');
