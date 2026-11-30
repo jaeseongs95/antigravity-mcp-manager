@@ -3,9 +3,13 @@ import assert from 'node:assert/strict';
 
 import {
   HOST_CONFIG_SCOPES,
+  HOST_MCP_ACTIONS,
   REMOTE_HOST_NOT_CONNECTED_CODE,
   createHostBridgeConfigStore,
+  createHostBridgeOAuthPort,
+  createHostBridgeRuntimeInspector,
   isRemoteBridgeDisconnectedReason,
+  isSafeOAuthUrl,
   resolveHostConfigBridge,
 } from '../../src/adapters/antigravity/renderer/host-config-store.mjs';
 import {
@@ -1051,6 +1055,273 @@ test('NMCP-TC-053 (Host Bridge & Quick Panel Host Refresh Unit): host-config-sto
   assert.equal(refreshHostCalls, 3);
   assert.equal(toasts.at(-1).variant, 'warning');
   assert.ok(toasts.at(-1).message.includes('host MCP refresh did not complete'));
+
+  shell.dispose();
+});
+
+test('NMCP-TC-056 (Host Bridge Scope Actions & Quick Panel OAuth Unit): isSafeOAuthUrl, RuntimeInspector, OAuthPort, host-runtime wiring, and Quick Panel OAuth actions', async () => {
+  // 1. isSafeOAuthUrl strict allowlist
+  assert.equal(isSafeOAuthUrl('https://auth.example.com/authorize?state=1'), true);
+  assert.equal(isSafeOAuthUrl('http://127.0.0.1:8765/callback'), true);
+  assert.equal(isSafeOAuthUrl('http://localhost:3000/cb'), true);
+  assert.equal(isSafeOAuthUrl('http://[::1]:8080/cb'), true);
+  assert.equal(isSafeOAuthUrl('http://example.com/oauth'), false);
+  assert.equal(isSafeOAuthUrl('javascript:alert(1)'), false);
+  assert.equal(isSafeOAuthUrl('https://user:pass@auth.example.com/cb'), false);
+  assert.equal(isSafeOAuthUrl('not-a-url'), false);
+  assert.equal(isSafeOAuthUrl(''), false);
+
+  // 2. Older Extenra (without invokeAction) returns null adapters
+  const legacyCtx = {
+    env: { capabilities: { hasConfigBridge: true } },
+    configBridge: {
+      scopes: [{ scopeId: HOST_CONFIG_SCOPES.GLOBAL_MCP, access: 'rw' }],
+      read: async () => ({ ok: true, status: 'ok', rawText: '{"mcpServers":{}}\n', sha256: 's0' }),
+      write: async () => ({ ok: true, currentSha256: 's1' }),
+    },
+  };
+  assert.equal(createHostBridgeRuntimeInspector(legacyCtx), null);
+  assert.equal(createHostBridgeOAuthPort(legacyCtx), null);
+
+  // 3. Extenra v3.3.12+ invokeAction adapter paths
+  const calls = [];
+  let actionHandler = async () => ({ ok: true });
+  const v3312Ctx = {
+    apiVersion: 3,
+    meta: { pluginId: 'antigravity-mcp-manager', displayName: 'MCP', version: '4.4.0' },
+    env: { surface: 'desktop', layoutMode: 'desktop', capabilities: { hasConfigBridge: true } },
+    i18n: { getLocale: () => 'ko' },
+    theme: { getMode: () => 'dark', onDidChange: () => () => {} },
+    storage: { get: async () => null, set: async () => {}, onDidChange: () => () => {} },
+    lifecycle: { onDispose: () => {} },
+    ui: {
+      openPanel: () => {},
+      openModal: () => {},
+      registerSettingsPage: () => {},
+      registerStatusItem: () => {},
+      registerCommand: () => {},
+      showToast: () => {},
+      confirm: async () => true,
+    },
+    configBridge: {
+      scopes: [{ scopeId: HOST_CONFIG_SCOPES.GLOBAL_MCP, access: 'rw' }],
+      read: async () => ({
+        ok: true,
+        status: 'ok',
+        rawText: '{"mcpServers":{"test_server_mcp":{"url":"https://t.example/mcp"}}}\n',
+        sha256: 's1',
+      }),
+      write: async () => ({ ok: true, currentSha256: 's2' }),
+      invokeAction: async (scopeId, actionId, payload) => {
+        calls.push({ scopeId, actionId, payload });
+        return actionHandler(scopeId, actionId, payload);
+      },
+    },
+  };
+
+  // RuntimeInspector: ok, non-ok, throw
+  const inspector = createHostBridgeRuntimeInspector(v3312Ctx);
+  assert.ok(inspector);
+  actionHandler = async () => ({
+    ok: true,
+    isLoading: false,
+    servers: {
+      test_server_mcp: { status: 'MCP_SERVER_STATUS_ERROR', toolCount: 0, hasAuthToken: false, needsAuth: true, error: 'Unauthorized' },
+      ignored: null,
+    },
+  });
+  const rtOk = await inspector.inspectRuntime();
+  assert.equal(rtOk.available, true);
+  assert.equal(rtOk.servers.test_server_mcp.needsAuth, true);
+  assert.equal(calls.at(-1).actionId, HOST_MCP_ACTIONS.GET_STATES);
+
+  actionHandler = async () => ({ ok: false, reason: 'ERR_LS_UNAVAILABLE' });
+  assert.equal((await inspector.inspectRuntime()).available, false);
+  actionHandler = async () => {
+    throw new Error('ipc closed');
+  };
+  assert.equal((await inspector.inspectRuntime()).available, false);
+
+  // OAuthPort: start (ok, unsafe url, invalid res, error reason, remote disconnect, throw), complete, disconnect
+  const oauthPort = createHostBridgeOAuthPort(v3312Ctx);
+  assert.equal(oauthPort.supportsOAuth(), true);
+
+  actionHandler = async () => ({
+    ok: true,
+    serverName: 'test_server_mcp',
+    mode: 'PLUGIN_AUTH_SIGN_IN_MODE_REDIRECT',
+    authUrl: 'https://auth.example.com/oauth',
+    opened: true,
+  });
+  const startRes = await oauthPort.startOAuthSignIn({
+    serverName: 'test_server_mcp',
+    openBrowser: true,
+    mode: 'PLUGIN_AUTH_SIGN_IN_MODE_REDIRECT',
+  });
+  assert.equal(startRes.ok, true);
+  assert.equal(startRes.opened, true);
+  assert.equal(calls.at(-1).actionId, HOST_MCP_ACTIONS.START_OAUTH);
+
+  actionHandler = async () => ({ ok: true, authUrl: 'javascript:alert(1)', opened: false });
+  assert.equal((await oauthPort.startOAuthSignIn({ serverName: 'test_server_mcp' })).code, 'ERR_OAUTH_INVALID_URL');
+
+  actionHandler = async () => null;
+  assert.equal((await oauthPort.startOAuthSignIn({ serverName: 'test_server_mcp' })).code, ERROR_CODES.IO_ERROR);
+
+  actionHandler = async () => ({ ok: false, reason: 'ERR_REMOTE_HOST_NOT_CONNECTED' });
+  assert.equal((await oauthPort.startOAuthSignIn({ serverName: 'test_server_mcp' })).code, REMOTE_HOST_NOT_CONNECTED_CODE);
+
+  actionHandler = async () => {
+    throw Object.assign(new Error('bridge lost'), { code: 'ERR_REMOTE_HOST_NOT_CONNECTED' });
+  };
+  assert.equal((await oauthPort.startOAuthSignIn({ serverName: 'test_server_mcp' })).code, REMOTE_HOST_NOT_CONNECTED_CODE);
+
+  actionHandler = async () => ({ ok: true, serverName: 'test_server_mcp', hostRefreshed: true, hostRefreshReason: null });
+  const compRes = await oauthPort.completeOAuthSignIn({ serverName: 'test_server_mcp', authorizationCode: 'code-1' });
+  assert.equal(compRes.ok, true);
+  assert.equal(compRes.hostRefreshed, true);
+  assert.equal(calls.at(-1).actionId, HOST_MCP_ACTIONS.COMPLETE_OAUTH);
+
+  actionHandler = async () => ({ ok: false, reason: 'ERR_OAUTH_COMPLETE_FAILED' });
+  assert.equal((await oauthPort.completeOAuthSignIn({ serverName: 'test_server_mcp', authorizationCode: 'x' })).ok, false);
+
+  actionHandler = async () => ({ ok: true, serverName: 'prod_server_mcp', hostRefreshed: false, hostRefreshReason: 'ERR_TIMEOUT' });
+  const discRes = await oauthPort.disconnectOAuth({ serverName: 'prod_server_mcp', account: 'acct-1' });
+  assert.equal(discRes.ok, true);
+  assert.equal(discRes.hostRefreshed, false);
+  assert.equal(discRes.hostRefreshReason, 'ERR_TIMEOUT');
+  assert.equal(calls.at(-1).payload.account, 'acct-1');
+
+  actionHandler = async () => ({ ok: false, reason: 'ERR_OAUTH_DISCONNECT_FAILED' });
+  assert.equal((await oauthPort.disconnectOAuth({ serverName: 'prod_server_mcp' })).ok, false);
+
+  // 4. host-runtime.createConfigService wires runtimeInspector + oauthPort seamlessly
+  actionHandler = async () => ({
+    ok: true,
+    isLoading: false,
+    servers: {
+      test_server_mcp: { status: 'MCP_SERVER_STATUS_ERROR', toolCount: 0, hasAuthToken: false, needsAuth: true, error: 'Unauthorized' },
+    },
+  });
+  const hr = createHostRuntime({ ctx: v3312Ctx, doc: null });
+  const wiredService = hr.createConfigService();
+  assert.equal(wiredService.supportsOAuth(), true);
+  const wiredSnap = await wiredService.getSnapshot();
+  assert.equal(wiredSnap.globalConfig.servers[0].runtime.needsAuth, true);
+
+  // 5. Quick Panel schema & start-oauth action handling
+  const quickSchema = buildQuickPanelSchema({
+    snapshot: {
+      globalConfig: {
+        malformed: false,
+        servers: [
+          { name: 'test_server_mcp', transport: 'streamable_http', disabled: false, runtime: { hasAuthToken: false, needsAuth: true, status: 'MCP_SERVER_STATUS_ERROR' } },
+          { name: 'prod_server_mcp', transport: 'streamable_http', disabled: false, runtime: { hasAuthToken: true, needsAuth: false, status: 'MCP_SERVER_STATUS_READY' } },
+        ],
+      },
+      pluginServers: [],
+    },
+    mode: 'host-bridge',
+    surface: 'desktop',
+    lang: 'ko',
+    supportsOAuth: true,
+  });
+  const listNode = quickSchema.tree.children.find((n) => n.id === 'mcp-summary-section').children.find((n) => n.id === 'mcp-server-list');
+  assert.equal(listNode.items[0].actionId, 'start-oauth');
+  assert.equal(listNode.items[0].actionLabel, '인증하기');
+  assert.ok(listNode.items[0].label.includes('인증 필요'));
+  assert.equal(listNode.items[1].actionId, 'toggle-server');
+  assert.ok(listNode.items[1].label.includes('인증됨'));
+
+  // Quick Panel start-oauth: opened=true, opened=false (opens modal), failure, disconnect code, disconnect throw, generic throw
+  const toasts = [];
+  let modalOpened = 0;
+  let panelOpts = null;
+  const oauthQueue = [
+    { ok: true, opened: true, mode: 'PLUGIN_AUTH_SIGN_IN_MODE_REDIRECT' },
+    { ok: true, opened: false, mode: 'PLUGIN_AUTH_SIGN_IN_MODE_PASTE' },
+    { ok: false, code: 'ERR_OAUTH_START_FAILED', errors: ['fail'] },
+    { ok: false, code: 'ERR_REMOTE_HOST_NOT_CONNECTED', errors: ['offline'] },
+    () => Promise.reject(new Error('ERR_REMOTE_HOST_NOT_CONNECTED')),
+    () => Promise.reject(new Error('unexpected')),
+  ];
+  const shellSvc = {
+    getSnapshot: async () => ({
+      ok: true,
+      globalConfig: {
+        sha256: 's1',
+        malformed: false,
+        servers: [{ name: 'test_server_mcp', transport: 'streamable_http', disabled: false, runtime: { hasAuthToken: false, needsAuth: true } }],
+      },
+      pluginServers: [],
+    }),
+    supportsOAuth: () => true,
+    startServerOAuth: async () => {
+      const next = oauthQueue.shift();
+      return typeof next === 'function' ? next() : next;
+    },
+  };
+  const shellRuntime = {
+    getSurface: () => 'remote-web',
+    readSavedLang: () => 'en',
+    resolveEffectiveLang: () => 'en',
+    writeSavedLang: () => {},
+    getConfigStoreMode: () => 'host-bridge',
+    hasRemoteHostBridge: () => true,
+    createConfigService: () => shellSvc,
+    onStorageChange: () => () => {},
+    onThemeChange: () => () => {},
+    onLocaleChange: () => () => {},
+    onDispose: () => {},
+    createStyleElementSafe: () => ({ tagName: 'STYLE' }),
+    showToast: (t) => toasts.push(t),
+    registerStatusItem: () => ({ update: () => {}, dispose: () => {} }),
+    registerSectionAction: () => ({ update: () => {}, dispose: () => {} }),
+    registerSettingsPage: () => ({ update: () => {}, open: () => {}, dispose: () => {} }),
+    registerCommand: () => ({ dispose: () => {} }),
+    openModal: () => {
+      modalOpened += 1;
+      return { bodyEl: null, setTitle: () => {}, close: () => {} };
+    },
+    openPanel: (opts) => {
+      panelOpts = opts;
+      return { update: () => {}, setTitle: () => {}, close: () => {} };
+    },
+  };
+  const shell = createMcpV3Shell({ runtime: shellRuntime });
+  await shell.refreshSnapshot();
+  shell.openQuickPanel();
+  await flushAsync();
+
+  panelOpts.onAction({ actionId: 'start-oauth', payload: { name: 'test_server_mcp' } });
+  await flushAsync();
+  assert.ok(toasts.at(-1).message.includes('Opened browser'));
+
+  panelOpts.onAction({ actionId: 'start-oauth', payload: { name: 'test_server_mcp' } });
+  await flushAsync();
+  assert.equal(modalOpened, 1);
+  assert.ok(toasts.at(-1).message.includes('Full Editor'));
+
+  panelOpts.onAction({ actionId: 'start-oauth', payload: { name: 'test_server_mcp' } });
+  await flushAsync();
+  assert.equal(toasts.at(-1).variant, 'error');
+
+  panelOpts.onAction({ actionId: 'start-oauth', payload: { name: 'test_server_mcp' } });
+  await flushAsync();
+  assert.equal(toasts.at(-1).variant, 'warning');
+
+  // Reopen after disconnect and test thrown disconnect & generic error
+  shell.openQuickPanel();
+  await flushAsync();
+  panelOpts.onAction({ actionId: 'start-oauth', payload: { name: 'test_server_mcp' } });
+  await flushAsync();
+  assert.equal(toasts.at(-1).variant, 'warning');
+
+  shell.openQuickPanel();
+  await flushAsync();
+  panelOpts.onAction({ actionId: 'start-oauth', payload: { name: 'test_server_mcp' } });
+  await flushAsync();
+  assert.equal(toasts.at(-1).variant, 'error');
 
   shell.dispose();
 });

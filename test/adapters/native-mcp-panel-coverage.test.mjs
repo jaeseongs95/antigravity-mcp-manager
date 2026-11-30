@@ -1,7 +1,11 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 
-import { createNativeMcpPanel } from '../../src/adapters/antigravity/renderer/native-mcp-panel.mjs';
+import {
+  NATIVE_PANEL_I18N,
+  createNativeMcpPanel,
+  resolveRuntimeStatusPresentation,
+} from '../../src/adapters/antigravity/renderer/native-mcp-panel.mjs';
 
 function flushAsync(ticks = 6) {
   let p = Promise.resolve();
@@ -1064,6 +1068,288 @@ test('NMCP-TC-052 (Native Panel Host Refresh Sync & Retry Unit): surfaces hostRe
   byTestId(panel.element, 'btn-toggle-srv1').click();
   await flushAsync();
   assert.equal(byTestId(panel.element, 'btn-retry-host-refresh'), null);
+
+  panel.dispose();
+  assert.equal(panel.element.children.length, 0);
+});
+
+test('NMCP-TC-057 (Native Panel Auth Status & OAuth Flows Unit): renders live auth badges, Authenticate/Sign Out buttons, REDIRECT auto-polling, PASTE code completion, Remote open link, and clean disposal', async () => {
+  const enT = (key, ...args) => {
+    const entry = NATIVE_PANEL_I18N.en[key];
+    return typeof entry === 'function' ? entry(...args) : entry;
+  };
+
+  // 1. resolveRuntimeStatusPresentation covers all runtime states
+  assert.equal(resolveRuntimeStatusPresentation({ disabled: true }, enT).statusText, 'Disabled');
+  assert.equal(resolveRuntimeStatusPresentation({ disabled: false, runtime: null }, enT).statusText, 'Configured');
+  const needsAuthView = resolveRuntimeStatusPresentation(
+    { disabled: false, runtime: { status: 'MCP_SERVER_STATUS_ERROR', hasAuthToken: false, needsAuth: true, error: 'Unauthorized' } },
+    enT
+  );
+  assert.equal(needsAuthView.authBadgeText, 'Auth Required');
+  assert.equal(needsAuthView.statusText, null);
+  assert.equal(needsAuthView.needsAuth, true);
+
+  const authReadyView = resolveRuntimeStatusPresentation(
+    { disabled: false, runtime: { status: 'MCP_SERVER_STATUS_READY', toolCount: 27, hasAuthToken: true, needsAuth: false, error: null } },
+    enT
+  );
+  assert.equal(authReadyView.authBadgeText, 'Authenticated');
+  assert.equal(authReadyView.statusText, 'Ready · 27 tools');
+  assert.equal(authReadyView.isAuthenticated, true);
+
+  assert.equal(
+    resolveRuntimeStatusPresentation({ disabled: false, runtime: { status: 'MCP_SERVER_STATUS_PENDING' } }, enT).statusText,
+    'Connecting…'
+  );
+  assert.equal(
+    resolveRuntimeStatusPresentation({ disabled: false, runtime: { status: 'MCP_SERVER_STATUS_DISABLED_BY_ADMIN' } }, enT).statusText,
+    'Disabled by Admin'
+  );
+  assert.equal(
+    resolveRuntimeStatusPresentation({ disabled: false, runtime: { status: 'MCP_SERVER_STATUS_ERROR', error: 'timeout' } }, enT).statusText,
+    'Error'
+  );
+  assert.equal(
+    resolveRuntimeStatusPresentation({ disabled: false, runtime: { status: 'CUSTOM_ST', toolCount: 1, error: 'warn' } }, enT).statusClass,
+    'mcp-badge-err'
+  );
+
+  // 2. Interactive NativeMcpPanel OAuth flows
+  const doc = createFakeDoc();
+  const toasts = [];
+  let confirmAnswer = true;
+  let surfaceMode = 'desktop';
+  let testServerAuthed = false;
+  let startQueue = [];
+  let completeQueue = [];
+  let disconnectQueue = [];
+  const startCalls = [];
+  const completeCalls = [];
+  const disconnectCalls = [];
+
+  const runtime = {
+    readSavedLang: () => 'en',
+    resolveEffectiveLang: () => 'en',
+    writeSavedLang: () => {},
+    getSurface: () => surfaceMode,
+    hasRemoteHostBridge: () => true,
+    getConfigStoreMode: () => 'host-bridge',
+    showToast: (toast) => toasts.push(toast),
+    confirm: async () => confirmAnswer,
+  };
+
+  const service = {
+    getSnapshot: async () => ({
+      ok: true,
+      globalConfig: {
+        exists: true,
+        sha256: 'sha-auth',
+        displayPath: '~/.gemini/config/mcp_config.json',
+        rawText: '{"mcpServers":{}}\n',
+        malformed: false,
+        servers: [
+          {
+            name: 'test_server_mcp',
+            transport: 'streamable_http',
+            disabled: false,
+            spec: { url: 'https://ssh-test-mcp.jaeseong.dev/mcp' },
+            runtime: testServerAuthed
+              ? { status: 'MCP_SERVER_STATUS_READY', toolCount: 27, hasAuthToken: true, needsAuth: false, error: null }
+              : { status: 'MCP_SERVER_STATUS_ERROR', toolCount: 0, hasAuthToken: false, needsAuth: true, error: 'Unauthorized' },
+          },
+          {
+            name: 'prod_server_mcp',
+            transport: 'streamable_http',
+            disabled: false,
+            spec: { url: 'https://ssh-mcp-portal.jaeseong.dev/mcp' },
+            runtime: { status: 'MCP_SERVER_STATUS_READY', toolCount: 27, hasAuthToken: true, needsAuth: false, error: null },
+          },
+        ],
+      },
+      pluginServers: [],
+      collisions: { pluginCollisions: [] },
+      legacyImport: { exists: false, servers: [] },
+    }),
+    supportsOAuth: () => true,
+    startServerOAuth: async (req) => {
+      startCalls.push(req);
+      const next = startQueue.shift();
+      return typeof next === 'function' ? next(req) : next;
+    },
+    completeServerOAuth: async (req) => {
+      completeCalls.push(req);
+      const next = completeQueue.shift();
+      return typeof next === 'function' ? next(req) : next;
+    },
+    disconnectServerOAuth: async (req) => {
+      disconnectCalls.push(req);
+      const next = disconnectQueue.shift();
+      return typeof next === 'function' ? next(req) : next;
+    },
+  };
+
+  const panel = createNativeMcpPanel({
+    runtime,
+    service,
+    doc,
+    win: {},
+    oauthPollIntervalMs: 15,
+    oauthPollMaxAttempts: 3,
+  });
+  await flushAsync();
+
+  // Initial badges & buttons
+  assert.equal(byTestId(panel.element, 'auth-badge-test_server_mcp').textContent, 'Auth Required');
+  assert.equal(byTestId(panel.element, 'btn-auth-test_server_mcp').textContent, 'Authenticate');
+  assert.equal(byTestId(panel.element, 'btn-logout-test_server_mcp'), null);
+  assert.equal(byTestId(panel.element, 'auth-badge-prod_server_mcp').textContent, 'Authenticated');
+  assert.equal(byTestId(panel.element, 'status-badge-prod_server_mcp').textContent, 'Ready · 27 tools');
+  assert.equal(byTestId(panel.element, 'btn-logout-prod_server_mcp').textContent, 'Sign Out');
+
+  // Flow A: Desktop REDIRECT -> auto-poll detects completion!
+  startQueue.push({
+    ok: true,
+    serverName: 'test_server_mcp',
+    mode: 'PLUGIN_AUTH_SIGN_IN_MODE_REDIRECT',
+    authUrl: 'https://auth.example.com/start',
+    opened: true,
+  });
+  byTestId(panel.element, 'btn-auth-test_server_mcp').click();
+  await flushAsync();
+  assert.equal(startCalls.at(-1).openBrowser, true);
+  assert.ok(byTestId(panel.element, 'status-banner').textContent.includes('Opened browser'));
+  assert.ok(byTestId(panel.element, 'btn-check-oauth-status'));
+  assert.ok(byTestId(panel.element, 'btn-cancel-oauth-banner'));
+
+  // Flip server to authenticated while poll runs
+  testServerAuthed = true;
+  await new Promise((r) => setTimeout(r, 45));
+  await flushAsync();
+  assert.equal(byTestId(panel.element, 'auth-badge-test_server_mcp').textContent, 'Authenticated');
+  assert.ok(byTestId(panel.element, 'status-banner').textContent.includes('Authenticated "test_server_mcp" successfully'));
+  assert.equal(toasts.at(-1).variant, 'success');
+
+  // Flow B: Sign Out cancel then confirm (error, disconnect, success)
+  confirmAnswer = false;
+  byTestId(panel.element, 'btn-logout-prod_server_mcp').click();
+  await flushAsync();
+  assert.equal(disconnectCalls.length, 0);
+
+  confirmAnswer = true;
+  disconnectQueue.push({ ok: false, code: 'ERR_OAUTH_DISCONNECT_FAILED', errors: ['denied'] });
+  byTestId(panel.element, 'btn-logout-prod_server_mcp').click();
+  await flushAsync();
+  assert.ok(byTestId(panel.element, 'status-banner').className.includes('mcp-banner-error'));
+
+  disconnectQueue.push(() => Promise.reject(new Error('socket err')));
+  byTestId(panel.element, 'btn-logout-prod_server_mcp').click();
+  await flushAsync();
+  assert.ok(byTestId(panel.element, 'status-banner').textContent.includes('socket err'));
+
+  disconnectQueue.push({ ok: true, serverName: 'prod_server_mcp', hostRefreshed: true });
+  byTestId(panel.element, 'btn-logout-prod_server_mcp').click();
+  await flushAsync();
+  assert.ok(byTestId(panel.element, 'status-banner').textContent.includes('Signed out of "prod_server_mcp"'));
+
+  // Reset test_server_mcp to unauthenticated for PASTE & Remote Web flows
+  testServerAuthed = false;
+  await panel.refresh();
+  await flushAsync();
+
+  // Flow C: PASTE mode -> inline oauth-flow-panel with safe link & password input + empty code guard + failure + success
+  startQueue.push({
+    ok: true,
+    serverName: 'test_server_mcp',
+    mode: 'PLUGIN_AUTH_SIGN_IN_MODE_PASTE',
+    authUrl: 'https://auth.example.com/paste',
+    opened: false,
+  });
+  byTestId(panel.element, 'btn-auth-test_server_mcp').click();
+  await flushAsync();
+  const flowPanel = byTestId(panel.element, 'oauth-flow-panel');
+  assert.ok(flowPanel);
+  const authLink = byTestId(panel.element, 'link-oauth-url');
+  assert.equal(authLink.getAttribute('href'), 'https://auth.example.com/paste');
+  assert.equal(authLink.getAttribute('rel'), 'noopener noreferrer');
+
+  // Empty code warns
+  byTestId(panel.element, 'btn-complete-oauth').click();
+  await flushAsync();
+  assert.ok(byTestId(panel.element, 'status-banner').textContent.includes('authorization code'));
+
+  // Enter code -> failure then success
+  const codeInput = byTestId(panel.element, 'input-oauth-code');
+  codeInput.value = 'auth-code-999';
+  codeInput.dispatch('input', { target: codeInput });
+  completeQueue.push({ ok: false, code: 'ERR_OAUTH_COMPLETE_FAILED', errors: ['invalid_grant'] });
+  byTestId(panel.element, 'btn-complete-oauth').click();
+  await flushAsync();
+  assert.ok(byTestId(panel.element, 'status-banner').textContent.includes('invalid_grant'));
+
+  completeQueue.push(() => Promise.reject(new Error('network fail')));
+  byTestId(panel.element, 'btn-complete-oauth').click();
+  await flushAsync();
+  assert.ok(byTestId(panel.element, 'status-banner').textContent.includes('network fail'));
+
+  testServerAuthed = true;
+  completeQueue.push({ ok: true, serverName: 'test_server_mcp', hostRefreshed: true });
+  byTestId(panel.element, 'btn-complete-oauth').click();
+  await flushAsync();
+  assert.equal(completeCalls.at(-1).authorizationCode, 'auth-code-999');
+  assert.equal(byTestId(panel.element, 'oauth-flow-panel'), null, 'OAuth flow panel must close and scrub on completion');
+  assert.equal(byTestId(panel.element, 'auth-badge-test_server_mcp').textContent, 'Authenticated');
+
+  // Flow D: Remote Web opened=false REDIRECT + Esc cancel + poll timeout + error/disconnect paths
+  testServerAuthed = false;
+  surfaceMode = 'remote-web';
+  await panel.refresh();
+  await flushAsync();
+
+  startQueue.push({
+    ok: true,
+    serverName: 'test_server_mcp',
+    mode: 'PLUGIN_AUTH_SIGN_IN_MODE_REDIRECT',
+    authUrl: 'https://auth.example.com/remote',
+    opened: false,
+  });
+  byTestId(panel.element, 'btn-auth-test_server_mcp').click();
+  await flushAsync();
+  assert.equal(startCalls.at(-1).openBrowser, false);
+  assert.ok(byTestId(panel.element, 'oauth-flow-panel'));
+  assert.ok(byTestId(panel.element, 'btn-check-oauth-status'));
+  // Wait for poll timeout (maxAttempts=3 * 15ms)
+  await new Promise((r) => setTimeout(r, 95));
+  await flushAsync();
+  assert.ok(byTestId(panel.element, 'status-banner').textContent.includes('Still waiting'));
+
+  // Escape closes OAuth card cleanly
+  let escPrevented = false;
+  byTestId(panel.element, 'oauth-flow-panel').dispatch('keydown', {
+    key: 'Escape',
+    preventDefault: () => {
+      escPrevented = true;
+    },
+    stopPropagation: () => {},
+  });
+  assert.equal(escPrevented, true);
+  assert.equal(byTestId(panel.element, 'oauth-flow-panel'), null);
+
+  // Start error + throw + remote disconnect
+  startQueue.push({ ok: false, code: 'ERR_OAUTH_START_FAILED', errors: ['denied'] });
+  byTestId(panel.element, 'btn-auth-test_server_mcp').click();
+  await flushAsync();
+  assert.ok(byTestId(panel.element, 'status-banner').className.includes('mcp-banner-error'));
+
+  startQueue.push(() => Promise.reject(new Error('ipc error')));
+  byTestId(panel.element, 'btn-auth-test_server_mcp').click();
+  await flushAsync();
+  assert.ok(byTestId(panel.element, 'status-banner').textContent.includes('ipc error'));
+
+  startQueue.push({ ok: false, code: 'ERR_REMOTE_HOST_NOT_CONNECTED', errors: ['offline'] });
+  byTestId(panel.element, 'btn-auth-test_server_mcp').click();
+  await flushAsync();
+  assert.ok(byTestId(panel.element, 'remote-bridge-disconnected-notice'));
 
   panel.dispose();
   assert.equal(panel.element.children.length, 0);

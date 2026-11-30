@@ -55,6 +55,12 @@ export const SHELL_I18N = Object.freeze({
     noServersItem: 'No global MCP servers configured yet.',
     enableAction: 'Enable',
     disableAction: 'Disable',
+    authRequiredLabel: 'Auth Required',
+    authenticatedLabel: 'Authenticated',
+    authenticateAction: 'Authenticate',
+    oauthBrowserOpenedToast: (name) => `Opened browser for "${name}" OAuth sign-in.`,
+    oauthNeedsManualToast: (name) => `Complete "${name}" OAuth sign-in in the Full Editor.`,
+    oauthStartFailedToast: (name) => `Failed to start OAuth sign-in for "${name}".`,
     languageLabel: 'Language',
     openEditorBtn: 'Open Full Editor',
     openSettingsBtn: 'Settings Page',
@@ -104,6 +110,12 @@ export const SHELL_I18N = Object.freeze({
     noServersItem: '등록된 전역 MCP 서버가 없습니다.',
     enableAction: '활성화',
     disableAction: '비활성화',
+    authRequiredLabel: '인증 필요',
+    authenticatedLabel: '인증됨',
+    authenticateAction: '인증하기',
+    oauthBrowserOpenedToast: (name) => `"${name}" OAuth 인증 페이지를 브라우저에서 열었습니다.`,
+    oauthNeedsManualToast: (name) => `전체 편집기에서 "${name}" OAuth 인증을 완료해 주세요.`,
+    oauthStartFailedToast: (name) => `"${name}" OAuth 인증을 시작하지 못했습니다.`,
     languageLabel: '언어',
     openEditorBtn: '전체 편집기 열기',
     openSettingsBtn: '설정 페이지',
@@ -135,6 +147,7 @@ export function buildQuickPanelSchema({
   lang,
   errorMessage = '',
   remoteBridgeConnected = false,
+  supportsOAuth = false,
 }) {
   const dict = SHELL_I18N[lang === 'ko' ? 'ko' : 'en'];
   const globalServers = snapshot?.globalConfig?.servers || [];
@@ -154,13 +167,35 @@ export function buildQuickPanelSchema({
 
   const serverItems =
     globalServers.length > 0
-      ? globalServers.map((s) => ({
-          id: `srv-${s.name}`,
-          label: `${s.name} · ${s.disabled ? dict.disableAction : s.transport === 'stdio' ? 'Stdio' : 'HTTP'}`,
-          actionId: 'toggle-server',
-          actionLabel: s.disabled ? dict.enableAction : dict.disableAction,
-          payload: { name: s.name, disabled: !s.disabled },
-        }))
+      ? globalServers.map((s) => {
+          const needsAuth = !s.disabled && !s.runtime?.hasAuthToken && Boolean(s.runtime?.needsAuth);
+          const isAuthenticated = !s.disabled && Boolean(s.runtime?.hasAuthToken);
+          const statusSuffix = s.disabled
+            ? dict.disableAction
+            : needsAuth
+              ? dict.authRequiredLabel
+              : isAuthenticated
+                ? dict.authenticatedLabel
+                : s.transport === 'stdio'
+                  ? 'Stdio'
+                  : 'HTTP';
+          if (needsAuth && supportsOAuth) {
+            return {
+              id: `srv-${s.name}`,
+              label: `${s.name} · ${statusSuffix}`,
+              actionId: 'start-oauth',
+              actionLabel: dict.authenticateAction,
+              payload: { name: s.name },
+            };
+          }
+          return {
+            id: `srv-${s.name}`,
+            label: `${s.name} · ${statusSuffix}`,
+            actionId: 'toggle-server',
+            actionLabel: s.disabled ? dict.enableAction : dict.disableAction,
+            payload: { name: s.name, disabled: !s.disabled },
+          };
+        })
       : [{ id: 'empty-global', label: dict.noServersItem }];
 
   const tree = {
@@ -339,6 +374,15 @@ export function createMcpV3Shell({
     }
   }
 
+  function supportsOAuth() {
+    return (
+      getMode() === 'host-bridge' &&
+      typeof service.supportsOAuth === 'function' &&
+      service.supportsOAuth() &&
+      typeof service.startServerOAuth === 'function'
+    );
+  }
+
   function syncQuickPanel() {
     if (!quickPanelHandle || disposed) return;
     const { tree, state } = buildQuickPanelSchema({
@@ -348,6 +392,7 @@ export function createMcpV3Shell({
       lang: getLang(),
       errorMessage: latestError,
       remoteBridgeConnected: isRemoteBridgeConnected(),
+      supportsOAuth: supportsOAuth(),
     });
     try {
       quickPanelHandle.update(tree, state);
@@ -460,6 +505,52 @@ export function createMcpV3Shell({
     runtime.showToast({ message: dict().reloadedHostRefreshFailedToast(count), variant: 'warning' });
   }
 
+  function markQuickRemoteDisconnected() {
+    remoteBridgeDisconnected = true;
+    latestSnapshot = null;
+    latestError = '';
+    runtime.showToast({ message: dict().remoteBridgeDisconnectedNotice, variant: 'warning' });
+    syncAllUi();
+  }
+
+  async function handleQuickStartOAuth(payload) {
+    if (!payload || !payload.name || disposed || !supportsOAuth()) return;
+    const name = String(payload.name);
+    try {
+      const res = await service.startServerOAuth({
+        serverName: name,
+        openBrowser: surface !== 'remote-web',
+      });
+      if (disposed) return;
+      if (isRemoteBridgeDisconnectedReason(res?.code || (res?.errors || []).join(' '))) {
+        markQuickRemoteDisconnected();
+        return;
+      }
+      if (!res?.ok) {
+        runtime.showToast({ message: dict().oauthStartFailedToast(name), variant: 'error' });
+        return;
+      }
+      if (res.opened && res.mode !== 'PLUGIN_AUTH_SIGN_IN_MODE_PASTE') {
+        runtime.showToast({ message: dict().oauthBrowserOpenedToast(name), variant: 'info' });
+        return;
+      }
+      runtime.showToast({ message: dict().oauthNeedsManualToast(name), variant: 'info' });
+      if (quickPanelHandle) {
+        try {
+          quickPanelHandle.close();
+        } catch {}
+      }
+      openFullModal();
+    } catch (err) {
+      if (disposed) return;
+      if (isRemoteBridgeDisconnectedReason(err)) {
+        markQuickRemoteDisconnected();
+      } else {
+        runtime.showToast({ message: dict().oauthStartFailedToast(name), variant: 'error' });
+      }
+    }
+  }
+
   async function handleQuickToggle(payload) {
     if (!payload || !payload.name || disposed) return;
     if (!latestSnapshot) {
@@ -479,11 +570,7 @@ export function createMcpV3Shell({
         return;
       }
       if (isRemoteBridgeDisconnectedReason(res.code || (res.errors || []).join(' '))) {
-        remoteBridgeDisconnected = true;
-        latestSnapshot = null;
-        latestError = '';
-        runtime.showToast({ message: dict().remoteBridgeDisconnectedNotice, variant: 'warning' });
-        syncAllUi();
+        markQuickRemoteDisconnected();
         return;
       }
       if (!res.ok) {
@@ -497,11 +584,7 @@ export function createMcpV3Shell({
     } catch (err) {
       if (!disposed) {
         if (isRemoteBridgeDisconnectedReason(err)) {
-          remoteBridgeDisconnected = true;
-          latestSnapshot = null;
-          latestError = '';
-          runtime.showToast({ message: dict().remoteBridgeDisconnectedNotice, variant: 'warning' });
-          syncAllUi();
+          markQuickRemoteDisconnected();
         } else {
           runtime.showToast({ message: err?.message || dict().toggleFailedToast, variant: 'error' });
         }
@@ -591,6 +674,7 @@ export function createMcpV3Shell({
       lang: getLang(),
       errorMessage: latestError,
       remoteBridgeConnected: isRemoteBridgeConnected(),
+      supportsOAuth: supportsOAuth(),
     });
 
     const placement = {
@@ -626,6 +710,8 @@ export function createMcpV3Shell({
           void handleQuickRefresh().catch(() => {});
         } else if (ev.actionId === 'toggle-server') {
           void handleQuickToggle(ev.payload);
+        } else if (ev.actionId === 'start-oauth') {
+          void handleQuickStartOAuth(ev.payload);
         }
       },
       onClose: () => {

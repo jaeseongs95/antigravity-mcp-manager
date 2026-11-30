@@ -10,7 +10,7 @@
  *   `HostBridgeConfigStore`), remaining completely decoupled from Electron IPC or filesystem.
  */
 
-import { isRemoteBridgeDisconnectedReason } from './host-config-store.mjs';
+import { isRemoteBridgeDisconnectedReason, isSafeOAuthUrl } from './host-config-store.mjs';
 
 export const NATIVE_PANEL_ATTR = 'data-agy-mcp-native-panel';
 
@@ -105,7 +105,38 @@ export const NATIVE_PANEL_I18N = Object.freeze({
     noGlobalServers: 'No global MCP servers configured yet.',
     statusDisabled: 'Disabled',
     statusReady: 'Ready',
+    statusPending: 'Connecting…',
+    statusError: 'Error',
+    statusDisabledByAdmin: 'Disabled by Admin',
     statusConfigured: 'Configured',
+    authAuthenticated: 'Authenticated',
+    authRequired: 'Auth Required',
+    authenticate: 'Authenticate',
+    authenticating: 'Authenticating…',
+    signOut: 'Sign Out',
+    oauthFlowTitle: (name) => `OAuth Sign-In: ${name || ''}`,
+    oauthOpenPage: 'Open Sign-In Page',
+    oauthPasteHint: 'Open the sign-in page, copy the authorization code, and paste it below to complete authentication.',
+    oauthRemoteOpenHint: 'Open the sign-in page in a new tab to complete login, then click Check Status.',
+    oauthCodeLabel: 'Authorization Code',
+    oauthCodePlaceholder: 'Paste authorization code',
+    oauthCompleteBtn: 'Complete Sign-In',
+    oauthCheckStatusBtn: 'Check Status',
+    oauthBrowserOpenedNotice: (name) =>
+      `Opened browser for "${name}" OAuth sign-in. Complete login in your browser; status updates automatically.`,
+    oauthCompletedNotice: (name) => `Authenticated "${name}" successfully.`,
+    oauthPollTimeoutNotice: (name) =>
+      `Still waiting for "${name}" OAuth sign-in. After completing login in your browser, click Reload Config.`,
+    oauthStartFailed: (name, reason) =>
+      `Failed to start OAuth sign-in for "${name}"${reason ? ` (${reason})` : ''}.`,
+    oauthCompleteFailed: (name, reason) =>
+      `Failed to complete OAuth sign-in for "${name}"${reason ? ` (${reason})` : ''}.`,
+    oauthCodeRequired: 'Please enter the authorization code.',
+    oauthDisconnectConfirmTitle: (name) => `Sign Out: ${name || ''}`,
+    oauthDisconnectConfirmMessage: (name) => `Disconnect the saved OAuth session for "${name}"?`,
+    oauthDisconnectedNotice: (name) => `Signed out of "${name}".`,
+    oauthDisconnectFailed: (name, reason) =>
+      `Failed to sign out of "${name}"${reason ? ` (${reason})` : ''}.`,
     toolsSuffix: (count) => ` · ${count} tools`,
     transportUnknown: 'unknown',
     enable: 'Enable',
@@ -207,7 +238,38 @@ export const NATIVE_PANEL_I18N = Object.freeze({
     noGlobalServers: '등록된 전역 MCP 서버가 없습니다.',
     statusDisabled: '비활성화됨',
     statusReady: '준비됨',
+    statusPending: '연결 중',
+    statusError: '오류',
+    statusDisabledByAdmin: '관리자 비활성화',
     statusConfigured: '설정됨',
+    authAuthenticated: '인증됨',
+    authRequired: '인증 필요',
+    authenticate: '인증하기',
+    authenticating: '인증 중…',
+    signOut: '로그아웃',
+    oauthFlowTitle: (name) => `OAuth 인증: ${name || ''}`,
+    oauthOpenPage: '인증 페이지 열기',
+    oauthPasteHint: '인증 페이지를 열어 로그인한 뒤 발급된 인증 코드를 아래에 붙여넣고 인증을 완료하세요.',
+    oauthRemoteOpenHint: '새 탭에서 인증 페이지를 열어 로그인을 완료한 뒤 상태 확인을 누르세요.',
+    oauthCodeLabel: '인증 코드',
+    oauthCodePlaceholder: '인증 코드를 붙여넣으세요',
+    oauthCompleteBtn: '인증 완료',
+    oauthCheckStatusBtn: '상태 확인',
+    oauthBrowserOpenedNotice: (name) =>
+      `"${name}" MCP 인증 페이지를 브라우저에서 열었습니다. 브라우저에서 로그인을 완료하면 상태가 자동으로 갱신됩니다.`,
+    oauthCompletedNotice: (name) => `"${name}" MCP 인증이 완료되었습니다.`,
+    oauthPollTimeoutNotice: (name) =>
+      `"${name}" 인증 완료를 기다리고 있습니다. 브라우저에서 로그인을 마친 뒤 설정 다시 읽기를 눌러주세요.`,
+    oauthStartFailed: (name, reason) =>
+      `"${name}" OAuth 인증을 시작하지 못했습니다${reason ? ` (${reason})` : ''}.`,
+    oauthCompleteFailed: (name, reason) =>
+      `"${name}" OAuth 인증 완료 처리에 실패했습니다${reason ? ` (${reason})` : ''}.`,
+    oauthCodeRequired: '인증 코드를 입력해 주세요.',
+    oauthDisconnectConfirmTitle: (name) => `로그아웃: ${name || ''}`,
+    oauthDisconnectConfirmMessage: (name) => `"${name}" MCP 서버의 저장된 OAuth 인증을 해제할까요?`,
+    oauthDisconnectedNotice: (name) => `"${name}" MCP 인증을 해제했습니다.`,
+    oauthDisconnectFailed: (name, reason) =>
+      `"${name}" 로그아웃에 실패했습니다${reason ? ` (${reason})` : ''}.`,
     toolsSuffix: (count) => ` · 도구 ${count}개`,
     transportUnknown: '알 수 없음',
     enable: '활성화',
@@ -221,6 +283,75 @@ export const NATIVE_PANEL_I18N = Object.freeze({
   }),
 });
 
+export function resolveRuntimeStatusPresentation(server, t) {
+  if (server?.disabled) {
+    return {
+      statusText: t('statusDisabled'),
+      statusClass: 'mcp-badge-muted',
+      authBadgeText: null,
+      authBadgeClass: '',
+      needsAuth: false,
+      isAuthenticated: false,
+      errorText: null,
+    };
+  }
+  const rt = server?.runtime;
+  if (!rt || typeof rt !== 'object') {
+    return {
+      statusText: t('statusConfigured'),
+      statusClass: 'mcp-badge-muted',
+      authBadgeText: null,
+      authBadgeClass: '',
+      needsAuth: false,
+      isAuthenticated: false,
+      errorText: null,
+    };
+  }
+  const isAuthenticated = Boolean(rt.hasAuthToken);
+  const needsAuth = !isAuthenticated && Boolean(rt.needsAuth);
+  const errorText = typeof rt.error === 'string' && rt.error.trim() ? rt.error.trim() : null;
+
+  let statusText = null;
+  let statusClass = 'mcp-badge-muted';
+  if (rt.status === 'MCP_SERVER_STATUS_READY') {
+    statusText = `${t('statusReady')}${rt.toolCount ? t('toolsSuffix', rt.toolCount) : ''}`;
+    statusClass = 'mcp-badge-ok';
+  } else if (rt.status === 'MCP_SERVER_STATUS_PENDING') {
+    statusText = t('statusPending');
+  } else if (rt.status === 'MCP_SERVER_STATUS_DISABLED_BY_ADMIN') {
+    statusText = t('statusDisabledByAdmin');
+    statusClass = 'mcp-badge-warn';
+  } else if (rt.status === 'MCP_SERVER_STATUS_ERROR') {
+    if (!needsAuth) {
+      statusText = t('statusError');
+      statusClass = 'mcp-badge-err';
+    }
+  } else {
+    statusText = `${rt.status || t('statusConfigured')}${rt.toolCount ? t('toolsSuffix', rt.toolCount) : ''}`;
+    statusClass = errorText ? 'mcp-badge-err' : 'mcp-badge-muted';
+  }
+
+  let authBadgeText = null;
+  let authBadgeClass = '';
+  if (needsAuth) {
+    authBadgeText = t('authRequired');
+    authBadgeClass = 'mcp-badge-warn';
+  } else if (isAuthenticated) {
+    authBadgeText = t('authAuthenticated');
+    authBadgeClass = 'mcp-badge-ok';
+  }
+
+  return {
+    statusText,
+    statusClass,
+    authBadgeText,
+    authBadgeClass,
+    needsAuth,
+    isAuthenticated,
+    errorText,
+  };
+}
+
 export function createNativeMcpPanel({
   runtime,
   service,
@@ -232,6 +363,8 @@ export function createNativeMcpPanel({
   onSnapshotChange = () => {},
   doc = document,
   win: winOverride = null,
+  oauthPollIntervalMs = 2000,
+  oauthPollMaxAttempts = 30,
 }) {
   if (!service) {
     throw new Error('ERR_MISSING_MCP_MANAGER_SERVICE');
@@ -282,6 +415,11 @@ export function createNativeMcpPanel({
   let snapshotRequestSeq = 0;
   let busy = false;
   let mutating = false;
+  let authBusyServer = null;
+  let oauthFlowState = null;
+  let oauthPollTimer = null;
+  let oauthPollServer = null;
+  let oauthPollAttempts = 0;
 
   function getLang() {
     const resolved =
@@ -504,18 +642,341 @@ export function createNativeMcpPanel({
   shell.appendChild(mainRegion);
   root.appendChild(shell);
 
+  function stopOAuthPoll() {
+    if (oauthPollTimer !== null) {
+      clearTimeout(oauthPollTimer);
+      oauthPollTimer = null;
+    }
+    oauthPollServer = null;
+    oauthPollAttempts = 0;
+  }
+
+  function scrubOAuthFlowState() {
+    if (oauthFlowState) {
+      oauthFlowState.codeDraft = '';
+      oauthFlowState = null;
+    }
+  }
+
   function scrubSensitiveState({ keepRawIfMalformed = false } = {}) {
     if (editorState) {
       editorState.envRows = [];
       editorState.headerRows = [];
       editorState = null;
     }
+    scrubOAuthFlowState();
     pendingStdioConfirm = null;
     pasteInputDraft = '';
     if (!keepRawIfMalformed || !snapshot?.globalConfig?.malformed) {
       rawDraft = '';
       rawDraftDirty = false;
     }
+  }
+
+  function canUseOAuth() {
+    return (
+      !isRemoteDraftMode() &&
+      typeof service.supportsOAuth === 'function' &&
+      service.supportsOAuth() &&
+      typeof service.startServerOAuth === 'function'
+    );
+  }
+
+  function isServerAuthResolved(snap, serverName) {
+    const entry = (snap?.globalConfig?.servers || []).find((srv) => srv.name === serverName);
+    if (!entry?.runtime) return false;
+    if (entry.runtime.hasAuthToken) return true;
+    return entry.runtime.status === 'MCP_SERVER_STATUS_READY' && !entry.runtime.needsAuth;
+  }
+
+  function startOAuthPoll(serverName) {
+    stopOAuthPoll();
+    if (disposed || oauthPollMaxAttempts <= 0) return;
+    oauthPollServer = serverName;
+    oauthPollAttempts = 0;
+
+    const scheduleNext = () => {
+      if (disposed || oauthPollServer !== serverName) return;
+      oauthPollTimer = setTimeout(async () => {
+        oauthPollTimer = null;
+        if (disposed || oauthPollServer !== serverName) return;
+        oauthPollAttempts += 1;
+        if (!mutating) {
+          await loadSnapshot(false);
+        }
+        if (disposed || oauthPollServer !== serverName) return;
+        if (isServerAuthResolved(snapshot, serverName)) {
+          stopOAuthPoll();
+          scrubOAuthFlowState();
+          const msg = t('oauthCompletedNotice', serverName);
+          setBanner('info', msg);
+          runtime.showToast?.({ message: msg, variant: 'success' });
+          renderAll();
+          return;
+        }
+        if (oauthPollAttempts >= oauthPollMaxAttempts) {
+          stopOAuthPoll();
+          setBanner('info', t('oauthPollTimeoutNotice', serverName));
+          return;
+        }
+        scheduleNext();
+      }, Math.max(10, Number(oauthPollIntervalMs) || 2000));
+    };
+
+    scheduleNext();
+  }
+
+  function markRemoteBridgeDisconnected() {
+    stopOAuthPoll();
+    scrubOAuthFlowState();
+    remoteBridgeDisconnected = true;
+    snapshot = null;
+    bannerState = null;
+    syncStaticLabels();
+    renderAll();
+  }
+
+  function formatOAuthFailureReason(res) {
+    return (res?.errors || []).join(' ').trim() || res?.code || '';
+  }
+
+  async function runOAuthRequest(serverName, failureKey, { toastOnFailure = false } = {}, task) {
+    authBusyServer = serverName;
+    renderAll();
+    try {
+      const res = await task();
+      if (disposed) return null;
+      if (isRemoteBridgeDisconnectedReason(res?.code || (res?.errors || []).join(' '))) {
+        markRemoteBridgeDisconnected();
+        return null;
+      }
+      if (!res?.ok) {
+        const msg = t(failureKey, serverName, formatOAuthFailureReason(res));
+        setBanner('error', msg);
+        if (toastOnFailure) runtime.showToast?.({ message: msg, variant: 'warning' });
+        return null;
+      }
+      return res;
+    } catch (err) {
+      if (disposed) return null;
+      if (isRemoteBridgeDisconnectedReason(err)) {
+        markRemoteBridgeDisconnected();
+        return null;
+      }
+      setBanner('error', t(failureKey, serverName, err?.code || err?.message || ''));
+      return null;
+    } finally {
+      if (!disposed) {
+        authBusyServer = null;
+        renderAll();
+      }
+    }
+  }
+
+  async function handleStartOAuth(server) {
+    if (!server?.name || disposed || authBusyServer || !canUseOAuth()) return;
+    const serverName = server.name;
+    stopOAuthPoll();
+    scrubOAuthFlowState();
+    const isRemoteSurface = typeof runtime.getSurface === 'function' && runtime.getSurface() === 'remote-web';
+    const res = await runOAuthRequest(serverName, 'oauthStartFailed', { toastOnFailure: true }, () =>
+      service.startServerOAuth({ serverName, openBrowser: !isRemoteSurface })
+    );
+    if (!res || disposed) return;
+
+    const safeUrl = isSafeOAuthUrl(res.authUrl) ? res.authUrl : null;
+    const isPasteMode = res.mode === 'PLUGIN_AUTH_SIGN_IN_MODE_PASTE';
+    if (res.opened && !isPasteMode) {
+      const msg = t('oauthBrowserOpenedNotice', serverName);
+      setBanner('info', msg, [
+        {
+          label: t('oauthCheckStatusBtn'),
+          testid: 'btn-check-oauth-status',
+          onClick: () => void handleCheckOAuthStatus(serverName),
+        },
+        {
+          label: t('cancel'),
+          testid: 'btn-cancel-oauth-banner',
+          onClick: () => {
+            stopOAuthPoll();
+            clearBanner();
+          },
+        },
+      ]);
+      runtime.showToast?.({ message: msg, variant: 'info' });
+      startOAuthPoll(serverName);
+      return;
+    }
+    oauthFlowState = {
+      serverName,
+      mode: res.mode || 'PLUGIN_AUTH_SIGN_IN_MODE_REDIRECT',
+      authUrl: safeUrl,
+      opened: Boolean(res.opened),
+      codeDraft: '',
+    };
+    clearBanner();
+    if (!isPasteMode) {
+      startOAuthPoll(serverName);
+    }
+    renderAll();
+  }
+
+  async function handleCheckOAuthStatus(serverName) {
+    if (disposed) return;
+    await loadSnapshot(false);
+    if (disposed) return;
+    if (isServerAuthResolved(snapshot, serverName)) {
+      stopOAuthPoll();
+      scrubOAuthFlowState();
+      const msg = t('oauthCompletedNotice', serverName);
+      setBanner('info', msg);
+      runtime.showToast?.({ message: msg, variant: 'success' });
+      renderAll();
+    }
+  }
+
+  async function handleCompleteOAuth() {
+    if (!oauthFlowState || disposed || authBusyServer || typeof service.completeServerOAuth !== 'function') return;
+    const serverName = oauthFlowState.serverName;
+    const code = String(oauthFlowState.codeDraft || '').trim();
+    if (!code) {
+      setBanner('warn', t('oauthCodeRequired'));
+      return;
+    }
+    const res = await runOAuthRequest(serverName, 'oauthCompleteFailed', {}, () =>
+      service.completeServerOAuth({ serverName, authorizationCode: code })
+    );
+    if (!res || disposed) return;
+    stopOAuthPoll();
+    scrubOAuthFlowState();
+    const msg = t('oauthCompletedNotice', serverName);
+    setBanner('info', msg);
+    runtime.showToast?.({ message: msg, variant: 'success' });
+    await loadSnapshot(false);
+  }
+
+  async function handleDisconnectOAuth(server) {
+    if (!server?.name || disposed || authBusyServer || typeof service.disconnectServerOAuth !== 'function') return;
+    const serverName = server.name;
+    const confirmed = await runtime.confirm({
+      title: t('oauthDisconnectConfirmTitle', serverName),
+      message: t('oauthDisconnectConfirmMessage', serverName),
+      confirmLabel: t('signOut'),
+      cancelLabel: t('cancel'),
+    });
+    if (!confirmed || disposed) return;
+    stopOAuthPoll();
+    scrubOAuthFlowState();
+    const res = await runOAuthRequest(serverName, 'oauthDisconnectFailed', {}, () =>
+      service.disconnectServerOAuth({ serverName })
+    );
+    if (!res || disposed) return;
+    const msg = t('oauthDisconnectedNotice', serverName);
+    setBanner('info', msg);
+    runtime.showToast?.({ message: msg, variant: 'success' });
+    await loadSnapshot(false);
+  }
+
+  function renderOAuthFlowCard() {
+    if (!oauthFlowState) return null;
+    const flow = oauthFlowState;
+    const isPasteMode = flow.mode === 'PLUGIN_AUTH_SIGN_IN_MODE_PASTE';
+    const isBusy = authBusyServer === flow.serverName;
+    return el(
+      'section',
+      {
+        className: 'mcp-card',
+        dataset: { testid: 'oauth-flow-panel' },
+        onKeydown: (e) => {
+          if (isImeComposing(e)) return;
+          if (e.key === 'Escape') {
+            e.preventDefault();
+            e.stopPropagation();
+            stopOAuthPoll();
+            scrubOAuthFlowState();
+            renderAll();
+          }
+        },
+      },
+      el('strong', null, t('oauthFlowTitle', flow.serverName)),
+      el('div', { className: 'mcp-subtitle' }, isPasteMode ? t('oauthPasteHint') : t('oauthRemoteOpenHint')),
+      flow.authUrl
+        ? el(
+            'div',
+            { className: 'mcp-row-actions' },
+            el(
+              'a',
+              {
+                href: flow.authUrl,
+                target: '_blank',
+                rel: 'noopener noreferrer',
+                className: 'mcp-btn mcp-btn-primary mcp-btn-sm mcp-btn-link',
+                dataset: { testid: 'link-oauth-url' },
+              },
+              t('oauthOpenPage')
+            )
+          )
+        : null,
+      isPasteMode
+        ? el(
+            'div',
+            { className: 'mcp-field' },
+            el('label', null, t('oauthCodeLabel')),
+            el('input', {
+              type: 'password',
+              className: 'mcp-input',
+              autocomplete: 'off',
+              placeholder: t('oauthCodePlaceholder'),
+              value: flow.codeDraft,
+              dataset: { testid: 'input-oauth-code', secretInput: 'true' },
+              onInput: (e) => {
+                flow.codeDraft = e.target.value;
+              },
+            })
+          )
+        : null,
+      el(
+        'div',
+        { className: 'mcp-row-actions' },
+        isPasteMode
+          ? el(
+              'button',
+              {
+                type: 'button',
+                className: 'mcp-btn mcp-btn-primary mcp-btn-sm',
+                disabled: isBusy,
+                dataset: { testid: 'btn-complete-oauth' },
+                onClick: () => void handleCompleteOAuth(),
+              },
+              t('oauthCompleteBtn')
+            )
+          : el(
+              'button',
+              {
+                type: 'button',
+                className: 'mcp-btn mcp-btn-sm',
+                disabled: isBusy,
+                dataset: { testid: 'btn-check-oauth-status' },
+                onClick: () => void handleCheckOAuthStatus(flow.serverName),
+              },
+              t('oauthCheckStatusBtn')
+            ),
+        el(
+          'button',
+          {
+            type: 'button',
+            className: 'mcp-btn mcp-btn-sm',
+            dataset: { testid: 'btn-cancel-oauth' },
+            onClick: () => {
+              stopOAuthPoll();
+              scrubOAuthFlowState();
+              renderAll();
+            },
+          },
+          t('cancel')
+        )
+      )
+    );
   }
 
   function setBanner(kind, message, actions = []) {
@@ -717,7 +1178,18 @@ export function createNativeMcpPanel({
     const hr = await service.refreshHostMcpServers();
     if (disposed || seq !== snapshotRequestSeq) return false;
     if (hr?.ok && hr?.hostRefreshed === true) {
-      const msg = t('reloadedAndHostRefreshedNotice', count);
+      const fresh = await service.getSnapshot({ includeRawText: activeTab === 'raw' }).catch(() => null);
+      if (disposed || seq !== snapshotRequestSeq) return false;
+      if (fresh?.ok) {
+        snapshot = fresh;
+        if (typeof onSnapshotChange === 'function') {
+          try {
+            onSnapshotChange(fresh);
+          } catch {}
+        }
+      }
+      const freshCount = Array.isArray(snapshot?.globalConfig?.servers) ? snapshot.globalConfig.servers.length : count;
+      const msg = t('reloadedAndHostRefreshedNotice', freshCount);
       bannerState = { kind: 'info', message: msg, actions: [] };
       runtime.showToast?.({ message: msg, variant: 'success' });
       return true;
@@ -1758,24 +2230,19 @@ export function createNativeMcpPanel({
       }
     }
 
+    if (oauthFlowState) {
+      nodes.push(renderOAuthFlowCard());
+    }
+
     const formatTransport = (tr) =>
       tr === 'streamable_http' ? 'HTTP' : tr === 'stdio' ? 'Stdio' : tr || t('transportUnknown');
+    const oauthSupported = canUseOAuth();
     const globalServers = snapshot?.globalConfig?.servers || [];
     nodes.push(el('h2', { className: 'mcp-section-title' }, t('globalServersTitle', globalServers.length)));
     const globalList = el('div', { className: 'mcp-server-list' });
     for (const s of globalServers) {
-      const rtStatus = s.disabled
-        ? t('statusDisabled')
-        : s.runtime?.status === 'MCP_SERVER_STATUS_READY'
-          ? t('statusReady')
-          : s.runtime?.status || t('statusConfigured');
-      const badgeClass = s.disabled
-        ? 'mcp-badge-muted'
-        : s.runtime?.error
-          ? 'mcp-badge-err'
-          : s.runtime?.status === 'MCP_SERVER_STATUS_READY'
-            ? 'mcp-badge-ok'
-            : 'mcp-badge-muted';
+      const stView = resolveRuntimeStatusPresentation(s, t);
+      const isAuthBusy = authBusyServer === s.name;
       globalList.appendChild(
         el(
           'div',
@@ -1793,20 +2260,67 @@ export function createNativeMcpPanel({
               el(
                 'div',
                 { className: 'mcp-server-badges' },
-                el(
-                  'span',
-                  { className: `mcp-badge ${badgeClass}` },
-                  `${rtStatus}${s.runtime?.toolCount ? t('toolsSuffix', s.runtime.toolCount) : ''}`
-                ),
+                stView.authBadgeText
+                  ? el(
+                      'span',
+                      {
+                        className: `mcp-badge ${stView.authBadgeClass}`,
+                        dataset: { testid: `auth-badge-${s.name}` },
+                      },
+                      stView.authBadgeText
+                    )
+                  : null,
+                stView.statusText
+                  ? el(
+                      'span',
+                      {
+                        className: `mcp-badge ${stView.statusClass}`,
+                        dataset: { testid: `status-badge-${s.name}` },
+                      },
+                      stView.statusText
+                    )
+                  : null,
                 el('span', { className: 'mcp-badge mcp-badge-muted' }, formatTransport(s.transport))
               )
             ),
             el('div', { className: 'mcp-server-meta' }, s.spec?.url || s.spec?.serverUrl || s.spec?.command || ''),
-            s.runtime?.error ? el('div', { className: 'mcp-badge mcp-badge-err' }, s.runtime.error) : null
+            stView.errorText
+              ? el(
+                  'div',
+                  { className: 'mcp-server-error', dataset: { testid: `server-error-${s.name}` } },
+                  stView.errorText
+                )
+              : null
           ),
           el(
             'div',
             { className: 'mcp-row-actions mcp-server-row-actions' },
+            oauthSupported && stView.needsAuth
+              ? el(
+                  'button',
+                  {
+                    type: 'button',
+                    className: 'mcp-btn mcp-btn-primary mcp-btn-sm',
+                    disabled: Boolean(authBusyServer),
+                    dataset: { testid: `btn-auth-${s.name}` },
+                    onClick: () => void handleStartOAuth(s),
+                  },
+                  isAuthBusy ? t('authenticating') : t('authenticate')
+                )
+              : null,
+            oauthSupported && stView.isAuthenticated && typeof service.disconnectServerOAuth === 'function'
+              ? el(
+                  'button',
+                  {
+                    type: 'button',
+                    className: 'mcp-btn mcp-btn-sm',
+                    disabled: Boolean(authBusyServer),
+                    dataset: { testid: `btn-logout-${s.name}` },
+                    onClick: () => void handleDisconnectOAuth(s),
+                  },
+                  t('signOut')
+                )
+              : null,
             el(
               'button',
               {
@@ -1994,6 +2508,7 @@ export function createNativeMcpPanel({
   function dispose() {
     if (disposed) return;
     disposed = true;
+    stopOAuthPoll();
     scrubSensitiveState({ keepRawIfMalformed: false });
     clearNode(root);
   }

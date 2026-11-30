@@ -563,3 +563,195 @@ test('NMCP-TC-054 (Core Service Host Refresh Contract Unit): McpManagerService f
   assert.equal(unsupHr.supported, false);
   assert.equal(unsupHr.hostRefreshReason, 'ERR_HOST_REFRESH_UNSUPPORTED');
 });
+
+test('NMCP-TC-055 (Core OAuth & LS Inspector Unit): ls-inspector prioritizes spec.serverName + computes needsAuth without leaking authUrl, and McpManagerService validates/delegates/redacts OAuth actions', async () => {
+  // 1. ls-inspector spec.serverName priority & needsAuth inference
+  const ls = createAntigravityLsInspector({
+    lsAddress: '127.0.0.1:41234',
+    csrfToken: 'csrf-tok-123',
+    fetchImpl: async (url) => {
+      if (url.endsWith('/GetMcpServerStates')) {
+        return {
+          ok: true,
+          json: async () => ({
+            states: [
+              {
+                spec: { serverName: 'prod_server_mcp' },
+                serverInfo: { name: 'cloudflare-mcp-portal' },
+                status: 'MCP_SERVER_STATUS_READY',
+                tools: [{ name: 't1' }, { name: 't2' }],
+                hasAuthToken: true,
+                authUrl: '',
+              },
+              {
+                spec: { serverName: 'test_server_mcp' },
+                serverInfo: { name: 'cloudflare-mcp-portal' },
+                status: 'MCP_SERVER_STATUS_ERROR',
+                tools: [],
+                hasAuthToken: false,
+                authUrl: 'https://auth.example.com/authorize?client_id=abc',
+                error: 'calling "initialize": sending "initialize": Unauthorized',
+              },
+              {
+                spec: { serverName: 'err_only_auth' },
+                status: 'MCP_SERVER_STATUS_ERROR',
+                tools: [],
+                hasAuthToken: false,
+                error: 'HTTP 401 Unauthorized',
+              },
+              {
+                spec: { serverName: 'err_non_auth' },
+                status: 'MCP_SERVER_STATUS_ERROR',
+                tools: [],
+                hasAuthToken: false,
+                error: 'connection refused',
+              },
+            ],
+          }),
+        };
+      }
+      return { ok: true, json: async () => ({ plugins: [] }) };
+    },
+  });
+  const rt = await ls.inspectRuntime();
+  assert.equal(rt.available, true);
+  assert.equal(rt.servers.prod_server_mcp.hasAuthToken, true);
+  assert.equal(rt.servers.prod_server_mcp.needsAuth, false);
+  assert.equal(rt.servers.prod_server_mcp.toolCount, 2);
+  assert.equal('cloudflare-mcp-portal' in rt.servers, false);
+  assert.equal(rt.servers.test_server_mcp.hasAuthToken, false);
+  assert.equal(rt.servers.test_server_mcp.needsAuth, true);
+  assert.equal('authUrl' in rt.servers.test_server_mcp, false, 'authUrl must not leak into inspectRuntime DTO');
+  assert.equal(rt.servers.err_only_auth.needsAuth, true);
+  assert.equal(rt.servers.err_non_auth.needsAuth, false);
+
+  // 2. McpManagerService OAuth delegation, validation, redaction, and unsupported fallback
+  const storedRaw = JSON.stringify({ mcpServers: { test_server_mcp: { url: 'https://t.example/mcp' } } }, null, 2) + '\n';
+  const store = {
+    readGlobalConfig: async () => ({
+      exists: true,
+      rawText: storedRaw,
+      sha256: await sha256Hex(storedRaw),
+      displayPath: '~/.gemini/config/mcp_config.json',
+    }),
+    writeGlobalConfig: async () => ({ ok: true }),
+  };
+
+  let oauthSupported = true;
+  let startImpl = async ({ serverName }) => ({
+    ok: true,
+    serverName,
+    mode: 'PLUGIN_AUTH_SIGN_IN_MODE_REDIRECT',
+    authUrl: 'https://auth.example.com/start',
+    opened: true,
+  });
+  let completeImpl = async ({ serverName }) => ({
+    ok: true,
+    serverName,
+    hostRefreshed: true,
+    hostRefreshReason: null,
+  });
+  let disconnectImpl = async ({ serverName }) => ({
+    ok: true,
+    serverName,
+    hostRefreshed: true,
+    hostRefreshReason: null,
+  });
+
+  const svc = new McpManagerService({
+    configStore: store,
+    runtimeInspector: {
+      inspectRuntime: async () => ({
+        available: true,
+        isLoading: true,
+        servers: {
+          test_server_mcp: {
+            status: 'MCP_SERVER_STATUS_ERROR',
+            toolCount: -5,
+            hasAuthToken: false,
+            needsAuth: true,
+            error: 'Unauthorized Bearer ghp_secretToken1234567890',
+          },
+        },
+        plugins: [],
+      }),
+    },
+    oauthPort: {
+      supportsOAuth: () => oauthSupported,
+      startOAuthSignIn: (req) => startImpl(req),
+      completeOAuthSignIn: (req) => completeImpl(req),
+      disconnectOAuth: (req) => disconnectImpl(req),
+    },
+  });
+
+  assert.equal(svc.supportsOAuth(), true);
+  const snap = await svc.getSnapshot();
+  assert.equal(snap.runtimeLoading, true);
+  assert.equal(snap.capabilities.supportsOAuth, true);
+  assert.equal(snap.globalConfig.servers[0].runtime.toolCount, 0);
+  assert.equal(snap.globalConfig.servers[0].runtime.needsAuth, true);
+  assert.equal(snap.globalConfig.servers[0].runtime.error.includes('ghp_secretToken1234567890'), false);
+
+  // Validation guards
+  assert.equal((await svc.startServerOAuth({ serverName: 'bad name!' })).code, ERROR_CODES.VALIDATION_ERROR);
+  assert.equal((await svc.completeServerOAuth({ serverName: 'bad name!', authorizationCode: 'abc' })).code, ERROR_CODES.VALIDATION_ERROR);
+  assert.equal((await svc.completeServerOAuth({ serverName: 'test_server_mcp', authorizationCode: '   ' })).code, ERROR_CODES.VALIDATION_ERROR);
+  assert.equal((await svc.disconnectServerOAuth({ serverName: '' })).code, ERROR_CODES.VALIDATION_ERROR);
+
+  // Happy paths
+  const started = await svc.startServerOAuth({ serverName: 'test_server_mcp', openBrowser: true });
+  assert.equal(started.ok, true);
+  assert.equal(started.opened, true);
+  assert.equal(started.authUrl, 'https://auth.example.com/start');
+
+  const completed = await svc.completeServerOAuth({ serverName: 'test_server_mcp', authorizationCode: '  code-xyz  ' });
+  assert.equal(completed.ok, true);
+  assert.equal(completed.hostRefreshed, true);
+
+  const disconnected = await svc.disconnectServerOAuth({ serverName: 'test_server_mcp' });
+  assert.equal(disconnected.ok, true);
+  assert.equal(disconnected.hostRefreshed, true);
+
+  // Failure + throw + secret redaction
+  startImpl = async () => ({ ok: false, code: 'ERR_OAUTH_INVALID_URL', error: 'bad url Bearer ghp_secret1234567890' });
+  const startFail = await svc.startServerOAuth({ serverName: 'test_server_mcp' });
+  assert.equal(startFail.ok, false);
+  assert.equal(startFail.code, 'ERR_OAUTH_INVALID_URL');
+  assert.equal(startFail.errors[0].includes('ghp_secret1234567890'), false);
+
+  startImpl = async () => {
+    throw Object.assign(new Error('boom Bearer ghp_secret1234567890'), { code: 'ERR_TIMEOUT' });
+  };
+  const startThrow = await svc.startServerOAuth({ serverName: 'test_server_mcp' });
+  assert.equal(startThrow.ok, false);
+  assert.equal(startThrow.code, 'ERR_TIMEOUT');
+  assert.equal(startThrow.errors[0].includes('ghp_secret1234567890'), false);
+
+  completeImpl = async () => ({ ok: false, reason: 'ERR_OAUTH_COMPLETE_FAILED' });
+  assert.equal((await svc.completeServerOAuth({ serverName: 'test_server_mcp', authorizationCode: 'secret-auth-code' })).code, 'ERR_OAUTH_COMPLETE_FAILED');
+  completeImpl = async () => {
+    throw new Error('network down');
+  };
+  assert.equal((await svc.completeServerOAuth({ serverName: 'test_server_mcp', authorizationCode: 'secret-auth-code' })).code, 'ERR_OAUTH_COMPLETE_FAILED');
+
+  disconnectImpl = async () => ({ ok: false, reason: 'ERR_OAUTH_DISCONNECT_FAILED' });
+  assert.equal((await svc.disconnectServerOAuth({ serverName: 'test_server_mcp' })).code, 'ERR_OAUTH_DISCONNECT_FAILED');
+  disconnectImpl = async () => {
+    throw new Error('reset');
+  };
+  assert.equal((await svc.disconnectServerOAuth({ serverName: 'test_server_mcp' })).code, 'ERR_OAUTH_DISCONNECT_FAILED');
+
+  // Unsupported fallback
+  oauthSupported = false;
+  assert.equal(svc.supportsOAuth(), false);
+  assert.equal((await svc.startServerOAuth({ serverName: 'test_server_mcp' })).code, 'ERR_OAUTH_UNSUPPORTED');
+  assert.equal((await svc.completeServerOAuth({ serverName: 'test_server_mcp', authorizationCode: 'abc' })).code, 'ERR_OAUTH_UNSUPPORTED');
+  assert.equal((await svc.disconnectServerOAuth({ serverName: 'test_server_mcp' })).code, 'ERR_OAUTH_UNSUPPORTED');
+
+  // Default supportsOAuth when oauthPort omits supportsOAuth method
+  const svcDefaultPort = new McpManagerService({
+    configStore: store,
+    oauthPort: { startOAuthSignIn: async () => ({ ok: true }) },
+  });
+  assert.equal(svcDefaultPort.supportsOAuth(), true);
+});

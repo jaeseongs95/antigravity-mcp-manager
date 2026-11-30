@@ -10,6 +10,7 @@ import { redactErrorMessage } from '../../core/secret-redactor.mjs';
 import { isLoopbackHostname } from '../../core/validator.mjs';
 
 const LS_SERVICE_PREFIX = '/exa.language_server_pb.LanguageServerService';
+const AUTH_ERROR_RE = /\b(?:unauthorized|unauthenticated|auth(?:entication|orization)?\s+required|oauth)\b/i;
 
 function isSafeLoopbackAddress(lsAddress) {
   if (typeof lsAddress !== 'string' || !lsAddress.trim()) return false;
@@ -70,7 +71,7 @@ export function createAntigravityLsInspector({
 
     const servers = Object.create(null);
     for (const st of Array.isArray(statesRes?.states) ? statesRes.states : []) {
-      const name = st?.spec?.name || st?.serverId || st?.name || st?.serverInfo?.name;
+      const name = st?.spec?.serverName || st?.spec?.name || st?.serverId || st?.name || st?.serverInfo?.name;
       if (!name || typeof name !== 'string') continue;
       const tools = Array.isArray(st.tools) ? st.tools : [];
       const toolNames = tools
@@ -82,13 +83,17 @@ export function createAntigravityLsInspector({
           : Array.isArray(st.toolErrors) && st.toolErrors.length > 0
             ? String(st.toolErrors[0]?.error || st.toolErrors[0] || '')
             : null;
+      const hasAuthToken = Boolean(st.hasAuthToken);
+      const hasAuthUrl = typeof st.authUrl === 'string' && Boolean(st.authUrl.trim());
+      const needsAuth = hasAuthUrl || (!hasAuthToken && Boolean(rawErr && AUTH_ERROR_RE.test(rawErr)));
 
       servers[name] = {
         status: String(st.status || 'UNKNOWN'),
         toolCount: tools.length,
         toolNames,
         error: rawErr ? redactErrorMessage(rawErr) : null,
-        hasAuthToken: Boolean(st.hasAuthToken),
+        hasAuthToken,
+        needsAuth,
       };
     }
 
