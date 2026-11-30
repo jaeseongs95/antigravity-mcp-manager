@@ -16,6 +16,8 @@ const SERVER_NAME_RE = /^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$/;
 const HEADER_NAME_RE = /^[!#$%&'*+\-.^_`|~0-9A-Za-z]+$/;
 const ENV_KEY_RE = /^[A-Za-z_][A-Za-z0-9_]{0,127}$/;
 const SENSITIVE_HEADER_RE = /^(authorization|proxy-authorization|x-api-key|api-key|x-auth-token|cookie)$/i;
+const RAW_URL_CONTROL_OR_SPACE_RE = /[\x00-\x20\x7f]/;
+const ARG_CONTROL_RE = /[\r\n\0]/;
 
 export function isLoopbackHostname(hostname) {
   const clean = String(hostname || '').trim().toLowerCase().replace(/^\[|\]$/g, '');
@@ -60,6 +62,56 @@ export function extractUrlFromSpec(spec) {
   if (hasUrl) return { url: spec.url, key: 'url' };
   if (hasServerUrl) return { url: spec.serverUrl, key: 'serverUrl' };
   return { url: null, key: null };
+}
+
+function validateEnvMap(env, errors, warnings) {
+  if (!isPlainObject(env)) {
+    errors.push('"env" must be an object mapping string keys to string values.');
+    return;
+  }
+  for (const [k, v] of Object.entries(env)) {
+    if (FORBIDDEN_OBJECT_KEYS.has(k)) {
+      errors.push(`Forbidden env key "${k}".`);
+      continue;
+    }
+    if (!ENV_KEY_RE.test(k)) {
+      errors.push(`Invalid env key "${k}".`);
+    }
+    if (typeof v !== 'string') {
+      errors.push(`Env value for "${k}" must be a string.`);
+    }
+    const upper = k.toUpperCase();
+    if (DANGEROUS_ENV_KEYS.has(upper)) {
+      errors.push(`Dangerous environment variable "${k}" is blocked for security.`);
+    } else if (CAUTION_ENV_KEYS.has(upper)) {
+      warnings.push(`Overriding "${k}" alters executable resolution; verify before saving.`);
+    }
+  }
+}
+
+function validateHeadersMap(headers, errors) {
+  if (!isPlainObject(headers)) {
+    errors.push('"headers" must be an object mapping header names to string values.');
+    return;
+  }
+  const seenLower = new Set();
+  for (const [hk, hv] of Object.entries(headers)) {
+    if (FORBIDDEN_OBJECT_KEYS.has(hk)) {
+      errors.push(`Forbidden header key "${hk}".`);
+      continue;
+    }
+    if (!HEADER_NAME_RE.test(hk)) {
+      errors.push(`Invalid HTTP header name "${hk}".`);
+    }
+    const lower = hk.toLowerCase();
+    if (seenLower.has(lower)) {
+      errors.push(`Duplicate HTTP header "${hk}" (case-insensitive).`);
+    }
+    seenLower.add(lower);
+    if (typeof hv !== 'string' || /[\r\n\0]/.test(hv)) {
+      errors.push(`Header "${hk}" value must be a single-line string.`);
+    }
+  }
 }
 
 export function validateServerSpec(spec) {
@@ -114,33 +166,8 @@ export function validateServerSpec(spec) {
         for (let i = 0; i < spec.args.length; i += 1) {
           if (typeof spec.args[i] !== 'string') {
             errors.push(`"args[${i}]" must be a string.`);
-          } else if (/\0/.test(spec.args[i])) {
-            errors.push(`"args[${i}]" must not contain NUL bytes.`);
-          }
-        }
-      }
-    }
-
-    if (spec.env !== undefined) {
-      if (!isPlainObject(spec.env)) {
-        errors.push('"env" must be an object mapping string keys to string values.');
-      } else {
-        for (const [k, v] of Object.entries(spec.env)) {
-          if (FORBIDDEN_OBJECT_KEYS.has(k)) {
-            errors.push(`Forbidden env key "${k}".`);
-            continue;
-          }
-          if (!ENV_KEY_RE.test(k)) {
-            errors.push(`Invalid env key "${k}".`);
-          }
-          if (typeof v !== 'string') {
-            errors.push(`Env value for "${k}" must be a string.`);
-          }
-          const upper = k.toUpperCase();
-          if (DANGEROUS_ENV_KEYS.has(upper)) {
-            errors.push(`Dangerous environment variable "${k}" is blocked for security.`);
-          } else if (CAUTION_ENV_KEYS.has(upper)) {
-            warnings.push(`Overriding "${k}" alters executable resolution; verify before saving.`);
+          } else if (ARG_CONTROL_RE.test(spec.args[i])) {
+            errors.push(`"args[${i}]" must not contain control characters (CR, LF, or NUL).`);
           }
         }
       }
@@ -150,10 +177,12 @@ export function validateServerSpec(spec) {
   if (hasUrl) {
     if (typeof urlInfo.url !== 'string' || !urlInfo.url.trim()) {
       errors.push(`"${urlInfo.key}" must be a non-empty string.`);
+    } else if (RAW_URL_CONTROL_OR_SPACE_RE.test(urlInfo.url)) {
+      errors.push(`"${urlInfo.key}" must not contain control characters or unencoded whitespace.`);
     } else {
       let parsed = null;
       try {
-        parsed = new URL(urlInfo.url.trim());
+        parsed = new URL(urlInfo.url);
       } catch {
         errors.push(`"${urlInfo.key}" must be a valid absolute http(s) URL.`);
       }
@@ -185,31 +214,14 @@ export function validateServerSpec(spec) {
         }
       }
     }
+  }
 
-    if (spec.headers !== undefined) {
-      if (!isPlainObject(spec.headers)) {
-        errors.push('"headers" must be an object mapping header names to string values.');
-      } else {
-        const seenLower = new Set();
-        for (const [hk, hv] of Object.entries(spec.headers)) {
-          if (FORBIDDEN_OBJECT_KEYS.has(hk)) {
-            errors.push(`Forbidden header key "${hk}".`);
-            continue;
-          }
-          if (!HEADER_NAME_RE.test(hk)) {
-            errors.push(`Invalid HTTP header name "${hk}".`);
-          }
-          const lower = hk.toLowerCase();
-          if (seenLower.has(lower)) {
-            errors.push(`Duplicate HTTP header "${hk}" (case-insensitive).`);
-          }
-          seenLower.add(lower);
-          if (typeof hv !== 'string' || /[\r\n\0]/.test(hv)) {
-            errors.push(`Header "${hk}" value must be a single-line string.`);
-          }
-        }
-      }
-    }
+  if (spec.env !== undefined) {
+    validateEnvMap(spec.env, errors, warnings);
+  }
+
+  if (spec.headers !== undefined) {
+    validateHeadersMap(spec.headers, errors);
   }
 
   if (spec.disabled !== undefined && typeof spec.disabled !== 'boolean') {

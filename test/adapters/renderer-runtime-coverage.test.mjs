@@ -338,7 +338,7 @@ test('NMCP-TC-046 (Host Runtime & Storage Draft Unit): covers assertAddonContext
   const styleEl = rt.createStyleElementSafe('.x{}');
   assert.equal(styleEl.tagName, 'STYLE');
   assert.equal(rt.showToast({ message: 'x' }).id, '');
-  assert.equal(await rt.confirm({ title: 'x' }), true);
+  assert.equal(await rt.confirm({ title: 'x' }), false);
   assert.equal(typeof rt.addManagedListener(null, 'click', () => {}), 'function');
   assert.equal(rt.runSafe(() => 42), 42);
 

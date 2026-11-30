@@ -9,6 +9,7 @@ import { spawnSync } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
 
 import {
+  DEFAULT_HOST_LIB_BASE_URL,
   DEFAULT_HOST_LIB_URL,
   buildUserscriptArtifacts,
   normalizeHostLibUrl,
@@ -42,12 +43,50 @@ test('NMCP-TC-051 (Scripts Unit): covers build-userscript.mjs validation, SRI fi
     fs.writeFileSync(fakeLib, 'console.log("host");\n', 'utf8');
     const libSha = crypto.createHash('sha256').update(fs.readFileSync(fakeLib)).digest('hex');
     assert.equal(
-      normalizeHostLibUrl(DEFAULT_HOST_LIB_URL, { hostLibFile: fakeLib }),
-      `${DEFAULT_HOST_LIB_URL}#sha256=${libSha}`
+      normalizeHostLibUrl(DEFAULT_HOST_LIB_BASE_URL, { hostLibFile: fakeLib }),
+      `${DEFAULT_HOST_LIB_BASE_URL}#sha256=${libSha}`
     );
     assert.throws(
-      () => normalizeHostLibUrl(DEFAULT_HOST_LIB_URL, { hostLibFile: fakeLib, hostLibSha256: '0'.repeat(64) }),
+      () => normalizeHostLibUrl(DEFAULT_HOST_LIB_BASE_URL, { hostLibFile: fakeLib, hostLibSha256: '0'.repeat(64) }),
       /ERR_HOST_LIB_SHA256_MISMATCH/
+    );
+    assert.throws(
+      () => normalizeHostLibUrl(DEFAULT_HOST_LIB_URL, { hostLibFile: fakeLib }),
+      /ERR_HOST_LIB_SHA256_MISMATCH/
+    );
+    assert.throws(
+      () => normalizeHostLibUrl(DEFAULT_HOST_LIB_BASE_URL),
+      /ERR_HOST_LIB_SRI_REQUIRED/
+    );
+    assert.equal(
+      normalizeHostLibUrl(DEFAULT_HOST_LIB_BASE_URL, { allowUnpinned: true }),
+      DEFAULT_HOST_LIB_BASE_URL
+    );
+
+    // SEC-02: invalid pluginId, missing renderer, and symlink escape confinement
+    const badIdDir = path.join(tmpDir, 'bad-id-plugin');
+    fs.mkdirSync(badIdDir, { recursive: true });
+    fs.writeFileSync(path.join(badIdDir, 'r.js'), 'const x = 1;\n', 'utf8');
+    const badIdManifest = path.join(badIdDir, 'addon-manifest.json');
+    fs.writeFileSync(
+      badIdManifest,
+      JSON.stringify({ schemaVersion: 3, pluginId: '../evil', entry: { rendererScript: 'r.js' } }),
+      'utf8'
+    );
+    assert.throws(
+      () => buildUserscriptArtifacts({ manifestPath: badIdManifest, pluginDir: badIdDir, outDir: tmpDir }),
+      /ERR_INVALID_PLUGIN_ID/
+    );
+
+    const missingRendererManifest = path.join(badIdDir, 'missing-renderer.json');
+    fs.writeFileSync(
+      missingRendererManifest,
+      JSON.stringify({ schemaVersion: 3, pluginId: 'valid-id', entry: { rendererScript: 'missing.js' } }),
+      'utf8'
+    );
+    assert.throws(
+      () => buildUserscriptArtifacts({ manifestPath: missingRendererManifest, pluginDir: badIdDir, outDir: tmpDir }),
+      /ERR_RENDERER_NOT_FOUND/
     );
 
     // 2. verifyUserscriptSafety: syntax error & forbidden sink detection
@@ -166,7 +205,7 @@ test('NMCP-TC-051 (Scripts Unit): covers build-userscript.mjs validation, SRI fi
         '--out-dir',
         cliOut,
         '--host-lib-url',
-        DEFAULT_HOST_LIB_URL,
+        DEFAULT_HOST_LIB_BASE_URL,
         '--host-lib-sha256',
         libSha,
         '--host-lib-file',

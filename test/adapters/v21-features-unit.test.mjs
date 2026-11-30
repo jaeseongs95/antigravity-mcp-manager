@@ -63,7 +63,11 @@ test('NMCP-TC-023 (Unit): desktop-server.mjs enforces security guards, error cod
     // 1. Loopback & 256-bit random hex token contract
     assert.ok(Number.isInteger(srv.port) && srv.port > 0);
     assert.match(srv.token, /^[0-9a-f]{64}$/);
-    assert.equal(srv.url, `http://127.0.0.1:${srv.port}/?token=${srv.token}`);
+    assert.equal(srv.url, `http://127.0.0.1:${srv.port}/#token=${srv.token}`);
+
+    // SEC-04: malformed request URL must return 400 Bad Request without crashing server
+    const malformedRes = await httpRequest({ port: srv.port, method: 'GET', reqPath: 'http://[' });
+    assert.equal(malformedRes.status, 400);
 
     // 2. Static assets & minimal preload.js
     const indexRes = await httpRequest({ port: srv.port, method: 'GET', reqPath: '/' });

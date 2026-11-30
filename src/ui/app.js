@@ -16,7 +16,20 @@
   'use strict';
 
   const urlParams = new URLSearchParams(window.location.search);
-  const token = urlParams.get('token') || '';
+  const hashParams = new URLSearchParams(String(window.location.hash || '').replace(/^#/, ''));
+  const token = hashParams.get('token') || urlParams.get('token') || '';
+  if ((hashParams.has('token') || urlParams.has('token')) && window.history && typeof window.history.replaceState === 'function') {
+    try {
+      const cleanUrl = new URL(window.location.href);
+      cleanUrl.searchParams.delete('token');
+      if (hashParams.has('token')) {
+        hashParams.delete('token');
+        const nextHash = hashParams.toString();
+        cleanUrl.hash = nextHash ? `#${nextHash}` : '';
+      }
+      window.history.replaceState(null, '', cleanUrl.pathname + cleanUrl.search + cleanUrl.hash);
+    } catch {}
+  }
   const isSettingsMode = urlParams.get('hostMode') === 'settings';
   (() => {
     const hostFont = urlParams.get('hostFont');
@@ -423,7 +436,9 @@
         transport: isStdio ? 'stdio' : 'streamable_http',
         url: spec.url || spec.serverUrl || '',
         command: spec.command || '',
-        argsText: Array.isArray(spec.args) ? spec.args.join('\n') : '',
+        argsText: Array.isArray(spec.args)
+          ? spec.args.map((a) => String(a).replace(/[\r\n\0]+/g, '')).join('\n')
+          : '',
         envRows: Object.entries(spec.env || {}).map(([k, v]) => ({ key: k, value: v })),
         headerRows: Object.entries(spec.headers || {}).map(([k, v]) => ({ key: k, value: v })),
         disabled: Boolean(serverEntry.disabled),
@@ -593,7 +608,13 @@
       pendingStdioConfirm = {
         kind: 'raw',
         payload,
-        preview: { name: t('rawStdioPreviewName'), command: t('rawStdioPreviewCmd'), args: [] },
+        preview: data.confirmationPreview || {
+          name: t('rawStdioPreviewName'),
+          command: t('rawStdioPreviewCmd'),
+          args: [],
+          envKeys: [],
+          warnings: data.warnings || [],
+        },
       };
       renderAll();
       return;
@@ -670,11 +691,15 @@
   function renderStdioConfirmPanel() {
     if (!pendingStdioConfirm) return null;
     const p = pendingStdioConfirm.preview || {};
+    const envKeys = Array.isArray(p.envKeys) ? p.envKeys.filter(Boolean) : [];
+    const warnings = Array.isArray(p.warnings) ? p.warnings.filter(Boolean) : [];
     return el(
       'div',
       { className: 'banner banner-warn', dataset: { testid: 'stdio-confirm-panel' } },
       el('strong', null, t('confirmStdioTitle', p.name)),
       el('div', { className: 'server-meta' }, `${p.command || ''} ${(p.args || []).join(' ')}`.trim()),
+      envKeys.length > 0 ? el('div', { className: 'server-meta' }, `env: ${envKeys.join(', ')}`) : null,
+      warnings.length > 0 ? el('div', { className: 'badge badge-warn' }, warnings.join(' ')) : null,
       el(
         'div',
         { className: 'banner-actions' },

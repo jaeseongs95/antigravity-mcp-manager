@@ -85,7 +85,14 @@ export async function startDesktopMcpServer({
   );
 
   const server = http.createServer((req, res) => {
-    const pathname = new URL(req.url || '/', 'http://127.0.0.1').pathname;
+    let pathname;
+    try {
+      pathname = new URL(req.url || '/', 'http://127.0.0.1').pathname;
+    } catch {
+      res.writeHead(400, { 'Content-Type': 'application/json; charset=utf-8', ...SECURITY_HEADERS });
+      res.end(JSON.stringify({ ok: false, error: 'Bad Request' }));
+      return;
+    }
 
     if (req.method === 'GET' && pages.has(pathname)) {
       Promise.resolve(pages.get(pathname)())
@@ -147,7 +154,7 @@ export async function startDesktopMcpServer({
   });
 
   const boundPort = server.address().port;
-  const url = `http://127.0.0.1:${boundPort}/?token=${encodeURIComponent(token)}`;
+  const url = `http://127.0.0.1:${boundPort}/#token=${encodeURIComponent(token)}`;
 
   return {
     server,
