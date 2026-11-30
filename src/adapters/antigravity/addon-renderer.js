@@ -19,11 +19,13 @@
    * Domain constants, error codes, and transport types (`src/core/model.mjs`).
    * 100% vendor-independent and runtime-agnostic (zero Node/DOM/host imports).
    */
+
   const TRANSPORT_KINDS = Object.freeze({
     STDIO: 'stdio',
     STREAMABLE_HTTP: 'streamable_http',
     LEGACY_SSE: 'legacy_sse',
   });
+
   const ERROR_CODES = Object.freeze({
     MALFORMED_JSON: 'MALFORMED_JSON',
     CONFLICT: 'CONFLICT',
@@ -35,6 +37,7 @@
     LOCK_BUSY: 'LOCK_BUSY',
     IO_ERROR: 'IO_ERROR',
   });
+
   const FORBIDDEN_OBJECT_KEYS = Object.freeze(
     new Set(['__proto__', 'constructor', 'prototype'])
   );
@@ -64,12 +67,15 @@
       'PROMPT_COMMAND',
     ])
   );
+
   const CAUTION_ENV_KEYS = Object.freeze(new Set(['PATH']));
+
   function isPlainObject(value) {
     if (!value || typeof value !== 'object' || Array.isArray(value)) return false;
     const proto = Object.getPrototypeOf(value);
     return proto === Object.prototype || proto === null;
   }
+
   function createSafeRecord() {
     return Object.create(null);
   }
@@ -83,6 +89,7 @@
    */
 
   const UTF8_ENCODER = new TextEncoder();
+
   async function sha256Hex(input) {
     const bytes = UTF8_ENCODER.encode(String(input ?? ''));
     const digest = await globalThis.crypto.subtle.digest('SHA-256', bytes);
@@ -140,6 +147,7 @@
    * @typedef {Object} RuntimeInspectorPort
    * @property {(workspaceUris?: string[]) => Promise<{ available: boolean, servers: Record<string, { status: string, toolCount: number, toolNames: string[], error: string|null, hasAuthToken: boolean }>, plugins: Array<{ name: string, dir: string, disabled: boolean, isGlobal: boolean, mcpServerNames: string[] }> }>} inspectRuntime
    */
+
   const DEFAULT_GENERIC_DIALECT = Object.freeze({
     serversRootKey: 'mcpServers',
     primaryUrlKey: 'url',
@@ -147,6 +155,7 @@
     supportsNativeDisabled: true,
     supportsDisabledTools: true,
   });
+
   function assertConfigStorePort(store) {
     if (!store || typeof store.readGlobalConfig !== 'function' || typeof store.writeGlobalConfig !== 'function') {
       throw new TypeError('ConfigStorePort requires readGlobalConfig() and writeGlobalConfig()');
@@ -158,7 +167,10 @@
    * Secret Redaction & Masking (`src/core/secret-redactor.mjs`).
    * Ensures env values, header values, and URL credentials never leak in redacted DTOs or logs.
    */
+
+
   const REDACTED_MASK = '••••••••';
+
   function redactUrl(rawUrl) {
     if (typeof rawUrl !== 'string' || !rawUrl.trim()) return '';
     try {
@@ -177,6 +189,7 @@
       return rawUrl.replace(/([?&](?:token|api_?key|secret|auth|password|code)=)[^&\s]+/gi, '$1REDACTED');
     }
   }
+
   function maskSecretMap(mapObj) {
     if (!isPlainObject(mapObj)) return {};
     const masked = {};
@@ -185,6 +198,7 @@
     }
     return masked;
   }
+
   function redactServerSpec(spec) {
     if (!isPlainObject(spec)) return {};
     const out = {};
@@ -201,6 +215,7 @@
     }
     return out;
   }
+
   function redactErrorMessage(message) {
     return String(message || '')
       .replace(/(Bearer\s+)[A-Za-z0-9._~+/=-]+/gi, '$1REDACTED')
@@ -214,6 +229,7 @@
    * Server Name Collision Detector (`src/core/collision-detector.mjs`).
    * Detects exact & case-insensitive duplicates inside global scope and across plugin scopes.
    */
+
   function detectCollisions(globalServerNames = [], pluginServers = []) {
     const globalCaseDuplicates = [];
     const seenGlobal = new Map();
@@ -249,6 +265,7 @@
       pluginCollisions,
     };
   }
+
   function findCaseInsensitiveConflict(existingNames, candidateName, ignoreName = null) {
     const targetLower = String(candidateName || '').toLowerCase();
     const ignoreLower = ignoreName ? String(ignoreName).toLowerCase() : null;
@@ -268,14 +285,18 @@
    * Enforces Stdio & Streamable HTTP invariants, blocks prototype pollution,
    * rejects dangerous env overrides, and blocks plaintext HTTP credentials on non-loopback hosts.
    */
+
+
   const SERVER_NAME_RE = /^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$/;
   const HEADER_NAME_RE = /^[!#$%&'*+\-.^_`|~0-9A-Za-z]+$/;
   const ENV_KEY_RE = /^[A-Za-z_][A-Za-z0-9_]{0,127}$/;
   const SENSITIVE_HEADER_RE = /^(authorization|proxy-authorization|x-api-key|api-key|x-auth-token|cookie)$/i;
+
   function isLoopbackHostname(hostname) {
     const clean = String(hostname || '').trim().toLowerCase().replace(/^\[|\]$/g, '');
     return clean === 'localhost' || clean === '127.0.0.1' || clean === '::1';
   }
+
   function isLegacySseUrl(rawUrl) {
     try {
       const parsed = new URL(rawUrl);
@@ -284,6 +305,7 @@
       return false;
     }
   }
+
   function validateServerName(name) {
     const errors = [];
     if (typeof name !== 'string' || !name.trim()) {
@@ -302,6 +324,7 @@
     }
     return { ok: errors.length === 0, errors };
   }
+
   function extractUrlFromSpec(spec) {
     if (!isPlainObject(spec)) return { url: null, key: null };
     const hasUrl = Object.prototype.hasOwnProperty.call(spec, 'url') && spec.url !== undefined;
@@ -313,6 +336,7 @@
     if (hasServerUrl) return { url: spec.serverUrl, key: 'serverUrl' };
     return { url: null, key: null };
   }
+
   function validateServerSpec(spec) {
     const errors = [];
     const warnings = [];
@@ -492,6 +516,8 @@
    * 3. Rejects prototype-pollution keys (`__proto__`, `constructor`, `prototype`).
    * 4. Detects line endings (`\r\n` vs `\n`) and preserves them on serialization.
    */
+
+
   function detectEol(text) {
     return String(text || '').includes('\r\n') ? '\r\n' : '\n';
   }
@@ -656,6 +682,7 @@
       parseError: null,
     };
   }
+
   function serializeConfigDocument(doc, eol = '\n') {
     const json = `${JSON.stringify(doc, null, 2)}\n`;
     return eol === '\r\n' ? json.replace(/\n/g, '\r\n') : json;
@@ -703,6 +730,7 @@
 
     return base;
   }
+
   function applyUpsertToDocument(parsedDoc, { name, originalName = null, spec }, serversRootKey = 'mcpServers') {
     const nextDoc = { ...parsedDoc.doc };
     const prevServers = isPlainObject(parsedDoc.doc[serversRootKey]) ? parsedDoc.doc[serversRootKey] : {};
@@ -732,6 +760,7 @@
     nextDoc[serversRootKey] = nextServers;
     return serializeConfigDocument(nextDoc, parsedDoc.eol);
   }
+
   function applyToggleDisabledToDocument(parsedDoc, name, disabled, serversRootKey = 'mcpServers') {
     const prevServers = isPlainObject(parsedDoc.doc[serversRootKey]) ? parsedDoc.doc[serversRootKey] : {};
     if (!Object.prototype.hasOwnProperty.call(prevServers, name)) {
@@ -746,6 +775,7 @@
     nextDoc[serversRootKey] = nextServers;
     return serializeConfigDocument(nextDoc, parsedDoc.eol);
   }
+
   function applyDeleteFromDocument(parsedDoc, name, serversRootKey = 'mcpServers') {
     const prevServers = isPlainObject(parsedDoc.doc[serversRootKey]) ? parsedDoc.doc[serversRootKey] : {};
     if (!Object.prototype.hasOwnProperty.call(prevServers, name)) {
@@ -769,6 +799,8 @@
    * in v1 per security invariants. Normalizes `serverUrl` -> `url` and surfaces an editable
    * `mcp-remote` preview when a legacy `/sse` endpoint is detected.
    */
+
+
   function deriveNameFromUrl(rawUrl) {
     try {
       const u = new URL(rawUrl);
@@ -813,6 +845,7 @@
       warnings: [...specCheck.warnings],
     };
   }
+
   function parseDeclarativeInput(rawInput) {
     const text = String(rawInput ?? '').trim();
     if (!text) {
@@ -942,6 +975,8 @@
    * Enforces fail-closed JSON handling, SHA-256 CAS, lossless updates, secret masking/preservation,
    * Stdio confirmation gates, read-only plugin visibility, and 1-time legacy import preview.
    */
+
+
   function restoreMaskedUrlQuery(existingUrl, incomingUrl) {
     if (typeof existingUrl !== 'string' || typeof incomingUrl !== 'string') return incomingUrl;
     try {
@@ -994,6 +1029,7 @@
     }
     return fallbackSha256 ?? null;
   }
+
   class McpManagerService {
     constructor({ configStore, dialect = DEFAULT_GENERIC_DIALECT, runtimeInspector = null }) {
       assertConfigStorePort(configStore);
@@ -1018,7 +1054,13 @@
         ? await this.configStore.readPluginConfigs({ workspaceUris }).catch(() => [])
         : [];
 
-      const normalizePathForMatch = (p) => String(p || '').replace(/\\/g, '/').replace(/\/+$/, '').toLowerCase();
+      const normalizePathForMatch = (p) => {
+        let out = String(p || '').replaceAll('\\', '/');
+        while (out.endsWith('/')) {
+          out = out.slice(0, -1);
+        }
+        return out.toLowerCase();
+      };
       const runtimePluginsList = Array.isArray(runtime.plugins) ? runtime.plugins : [];
       const runtimePluginsById = new Map();
       const runtimeGlobalPluginsByDir = new Map();
@@ -1434,11 +1476,14 @@
    * - DIP: `McpManagerService` and `native-mcp-panel.mjs` depend solely on `ConfigStorePort`,
    *   never directly on Electron IPC or host-specific bridge methods.
    */
+
+
   const HOST_CONFIG_SCOPES = Object.freeze({
     GLOBAL_MCP: 'antigravity:mcp-config',
     PLUGIN_MCP: 'antigravity:plugin-mcp-configs',
     LEGACY_MCP: 'antigravity:mcp-config-legacy',
   });
+
   const REMOTE_HOST_NOT_CONNECTED_CODE = 'ERR_REMOTE_HOST_NOT_CONNECTED';
 
   const REMOTE_BRIDGE_DISCONNECTED_REASONS = Object.freeze([
@@ -1447,6 +1492,7 @@
     'ERR_REMOTE_CONFIG_BRIDGE_READ_ONLY',
     'ERR_REMOTE_TRANSPORT_UNAVAILABLE',
   ]);
+
   function isRemoteBridgeDisconnectedReason(reasonOrError) {
     if (!reasonOrError) return false;
     const code = typeof reasonOrError === 'object' ? String(reasonOrError.code || '') : '';
@@ -1517,6 +1563,7 @@
     }
     return code;
   }
+
   function resolveHostConfigBridge(ctx) {
     if (!ctx || typeof ctx !== 'object') return null;
     if (ctx.env?.capabilities?.hasConfigBridge !== true) return null;
@@ -1530,6 +1577,7 @@
     }
     return bridge;
   }
+
   function createHostBridgeConfigStore(ctx) {
     const bridge = resolveHostConfigBridge(ctx);
     if (!bridge) {
@@ -1698,6 +1746,8 @@
    * - LSP / DIP: Drop-in substitute for `HostBridgeConfigStore` consumed by `McpManagerService`
    *   and `native-mcp-panel.mjs` with zero direct `window.localStorage` or `settingsBridge` calls.
    */
+
+
   const STORAGE_DRAFT_SCHEMA_VERSION = 1;
   const STORAGE_DRAFT_MAX_BYTES = 240000;
   const STORAGE_DRAFT_KEY = 'remote-draft:v1';
@@ -1719,6 +1769,7 @@
     }
     return null;
   }
+
   function createStorageDraftConfigStore(storage, { key = STORAGE_DRAFT_KEY } = {}) {
     if (!storage || typeof storage.get !== 'function' || typeof storage.set !== 'function') {
       throw new TypeError('Storage draft config store requires ctx.storage.get() and ctx.storage.set()');
@@ -1837,14 +1888,18 @@
    * - DIP: `mcp-v3-shell.mjs` and `native-mcp-panel.mjs` depend on this capability port rather
    *   than host internals.
    */
+
+
   const LANG_STORAGE_KEY = 'lang';
   const REMOTE_BRIDGE_CHANGED_EVENT = 'host:remote-bridge-changed';
+
   function normalizeLangCode(raw) {
     const val = String(raw || '').trim().toLowerCase();
     if (val === 'ko' || val.startsWith('ko-') || val.startsWith('ko_')) return 'ko';
     if (val === 'en' || val.startsWith('en-') || val.startsWith('en_')) return 'en';
     return '';
   }
+
   function assertAddonContextV3(ctx) {
     if (!ctx || typeof ctx !== 'object') {
       throw new Error('ERR_MISSING_ADDON_CONTEXT_V3');
@@ -1872,6 +1927,7 @@
     }
     return ctx;
   }
+
   function createHostRuntime({ ctx, doc = typeof document !== 'undefined' ? document : null }) {
     const v3 = assertAddonContextV3(ctx);
     const pluginId = String(v3.meta.pluginId || 'antigravity-mcp-manager');
@@ -2081,6 +2137,8 @@
    * - DIP: Consumes `McpManagerService` via `runtime.createConfigService()` (backed by
    *   `HostBridgeConfigStore`), remaining completely decoupled from Electron IPC or filesystem.
    */
+
+
   const NATIVE_PANEL_ATTR = 'data-agy-mcp-native-panel';
 
   const NATIVE_PANEL_I18N = Object.freeze({
@@ -2263,6 +2321,7 @@
       validateAndSaveRaw: '검증 후 원본 JSON 저장',
     }),
   });
+
   function createNativeMcpPanel({
     runtime,
     service,
@@ -2345,8 +2404,11 @@
     }
 
     function clearNode(node) {
-      while (node && node.firstChild) {
-        node.removeChild(node.firstChild);
+      if (!node) return;
+      let child = node.firstChild;
+      while (child) {
+        node.removeChild(child);
+        child = node.firstChild;
       }
     }
 
@@ -3945,6 +4007,7 @@
    * - 100% compliant with Extenra `validateSafeCssText` (zero `@import`, zero CSS nesting,
    *   zero `:has(`, zero unsafe URLs or `data:` URIs).
    */
+
   function buildNativePanelCss() {
     return [
       '[data-agy-mcp-native-panel="true"] {',
@@ -4392,6 +4455,8 @@
    *     styled with `ctx.ui.createStyleElementSafe(buildNativePanelCss())`
    * - Zero manual DOM queries, zero coordinate math, zero `hostProfileId` checks, clean `AbortSignal` / `onDispose`.
    */
+
+
   const V3_IDS = Object.freeze({
     STATUS_ITEM: 'mcp-manager',
     SECTION_ACTION: 'mcp-manager',
@@ -4478,6 +4543,7 @@
       toggleFailedToast: 'MCP 서버 상태 변경에 실패했습니다.',
     }),
   });
+
   function buildQuickPanelSchema({
     snapshot,
     mode,
@@ -4613,6 +4679,7 @@
 
     return { tree, state };
   }
+
   function createMcpV3Shell({
     runtime,
     doc = typeof document !== 'undefined' ? document : null,

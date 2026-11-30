@@ -15,15 +15,15 @@
  *   `@namespace https://github.com/jaeseongs95/extenra`,
  *   `@require https://github.com/jaeseongs95/extenra/releases/latest/download/antigravity-remote-host.lib.js`
  *   with optional `#sha256=<64hex>` SRI pinning, `@inject-into content`, `GM_*` grants).
- * - `--check` verifies syntax (`vm.Script`), zero unsafe DOM/eval sinks, renderer bundle parity,
+ * - `--check` verifies syntax (`node --check`), zero unsafe DOM/eval sinks, renderer bundle parity,
  *   and byte-exact determinism across two independent temp builds.
  */
 
+import { spawnSync } from 'node:child_process';
 import crypto from 'node:crypto';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
-import vm from 'node:vm';
 import { fileURLToPath } from 'node:url';
 import { assembleRendererSource } from './build-renderer.mjs';
 
@@ -81,7 +81,11 @@ function normalizeHttpsUrl(rawUrl, errPrefix) {
   if (parsed.username || parsed.password || parsed.search || parsed.hash) {
     throw new Error(`${errPrefix}_UNSAFE:${rawUrl}`);
   }
-  return parsed.href.replace(/\/+$/, '');
+  let href = parsed.href;
+  while (href.endsWith('/')) {
+    href = href.slice(0, -1);
+  }
+  return href;
 }
 
 export function normalizeHostLibUrl(rawUrl, { hostLibSha256 = null, hostLibFile = null } = {}) {
@@ -131,7 +135,8 @@ export function normalizeHostLibUrl(rawUrl, { hostLibSha256 = null, hostLibFile 
     throw new Error(`ERR_HOST_LIB_SHA256_MISMATCH:${urlSha}:${computedSha}`);
   }
   const finalSha = computedSha || urlSha;
-  const baseHref = parsed.href.replace(/#.*$/, '');
+  const hashIdx = parsed.href.indexOf('#');
+  const baseHref = hashIdx === -1 ? parsed.href : parsed.href.slice(0, hashIdx);
   return finalSha ? `${baseHref}#sha256=${finalSha}` : baseHref;
 }
 
@@ -170,17 +175,40 @@ function sanitizeRemotePermissions(rawPerms, finalTrustLevel) {
   return out;
 }
 
+function checkJsSyntaxWithNode(source) {
+  const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'agy-mcp-syntax-'));
+  const tmpFile = path.join(tmpDir, 'antigravity-mcp-manager.user.js');
+  try {
+    fs.writeFileSync(tmpFile, source, 'utf8');
+    const res = spawnSync(process.execPath, ['--check', tmpFile], {
+      encoding: 'utf8',
+      windowsHide: true,
+    });
+    if (res.error) {
+      return `SYNTAX_ERROR:${res.error.message || String(res.error)}`;
+    }
+    if (res.status !== 0) {
+      const detail = String(res.stderr || res.stdout || `exit ${res.status}`).trim();
+      return `SYNTAX_ERROR:${detail}`;
+    }
+    return null;
+  } finally {
+    fs.rmSync(tmpDir, { recursive: true, force: true });
+  }
+}
+
 export function verifyUserscriptSafety(code) {
   const violations = [];
   const source = toLf(code);
-  try {
-    new vm.Script(source, { filename: 'antigravity-mcp-manager.user.js' });
-  } catch (err) {
-    violations.push(`SYNTAX_ERROR:${err?.message || String(err)}`);
+  const syntaxErr = checkJsSyntaxWithNode(source);
+  if (syntaxErr) {
+    violations.push(syntaxErr);
   }
   const codeWithoutComments = source
     .replace(/\/\*[\s\S]*?\*\//g, '')
-    .replace(/^\s*\/\/.*$/gm, '');
+    .split('\n')
+    .filter((line) => !line.trimStart().startsWith('//'))
+    .join('\n');
   for (const rx of FORBIDDEN_SINK_PATTERNS) {
     if (rx.test(codeWithoutComments)) {
       violations.push(`FORBIDDEN_SINK:${rx}`);
@@ -318,7 +346,7 @@ ${rendererSource}
   fs.writeFileSync(userscriptPath, userscriptSource, 'utf8');
   fs.writeFileSync(metaPath, metaSource, 'utf8');
 
-  const fileNames = [metaFile, userscriptFile].sort();
+  const fileNames = [metaFile, userscriptFile].sort((a, b) => a.localeCompare(b));
   const fileHashes = {};
   const rootHasher = crypto.createHash('sha256');
   for (const name of fileNames) {

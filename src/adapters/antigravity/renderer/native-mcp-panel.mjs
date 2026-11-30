@@ -277,8 +277,11 @@ export function createNativeMcpPanel({
   }
 
   function clearNode(node) {
-    while (node && node.firstChild) {
-      node.removeChild(node.firstChild);
+    if (!node) return;
+    let child = node.firstChild;
+    while (child) {
+      node.removeChild(child);
+      child = node.firstChild;
     }
   }
 

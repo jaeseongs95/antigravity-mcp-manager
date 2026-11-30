@@ -27,7 +27,7 @@ export function collectTestFiles(dir) {
       files.push(full);
     }
   }
-  return files.sort();
+  return files.sort((a, b) => a.localeCompare(b));
 }
 
 export function runAllTests(extraArgs = process.argv.slice(2)) {
