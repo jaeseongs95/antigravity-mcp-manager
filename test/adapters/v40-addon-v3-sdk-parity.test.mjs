@@ -302,6 +302,20 @@ test('NMCP-TC-037 (@extenra/sdk v3.3.5 Desktop Parity): real createTestHost({ su
   assert.equal(panelHandle.getState().lang, 'ko');
   assert.equal(findOverlayTitleText(panelShadow), 'MCP 매니저 · 빠른 요약');
   assert.equal(host.getSectionActions()[0].label, 'MCP 매니저');
+
+  // Regression guard for F10: clicking Quick Panel 'Reload Config' (mcp-btn-refresh) must reload cleanly
+  // without ReferenceError and emit a success toast with the live server count
+  const quickRefreshBtn = panelHandle.getElementById('mcp-btn-refresh');
+  assert.ok(quickRefreshBtn, 'Quick Panel must expose mcp-btn-refresh button');
+  quickRefreshBtn.click({ isTrusted: true });
+  await flushMicrotasks(50);
+  assert.equal(host.kernel.getErrors().length, 0, 'Quick Panel refresh must record 0 kernel errors');
+  const toastRoot = host.doc.body.querySelector('[data-addon-host-toast-root="1"]');
+  const toastText = toastRoot?.shadowRoot?.textContent || toastRoot?.textContent || '';
+  assert.ok(
+    toastText.includes('설정을 다시 불러왔습니다 (전역 서버 1개).'),
+    `Quick Panel refresh must emit localized reload success toast, got: ${toastText}`
+  );
   const desktopPlacement = panelHandle.getPlacement();
   assert.equal(desktopPlacement.zone, 'drawer');
 
@@ -665,6 +679,7 @@ function createStandaloneMockContext({ surface = 'desktop', locale = 'ko-KR', in
   const openPanelCalls = [];
   const openModalCalls = [];
   const commandCalls = [];
+  const toastCalls = [];
   const abortController = new AbortController();
   const disposers = [];
 
@@ -699,7 +714,10 @@ function createStandaloneMockContext({ surface = 'desktop', locale = 'ko-KR', in
       onDidChange: () => () => {},
     },
     ui: {
-      showToast: () => ({ id: 'toast', dismiss() {} }),
+      showToast: (opts) => {
+        toastCalls.push(opts);
+        return { id: 'toast', dismiss() {} };
+      },
       confirm: async () => true,
       prompt: async () => null,
       registerCommand: (id, spec) => {
@@ -779,7 +797,7 @@ function createStandaloneMockContext({ surface = 'desktop', locale = 'ko-KR', in
     };
   }
 
-  return { ctx, statusItemCalls, sectionActionCalls, settingsPageCalls, openPanelCalls, openModalCalls, commandCalls, kv, disposers };
+  return { ctx, statusItemCalls, sectionActionCalls, settingsPageCalls, openPanelCalls, openModalCalls, commandCalls, toastCalls, kv, disposers };
 }
 
 test('NMCP-TC-039 (Unit): Host v3.0.3 & Extenra v3.3.5 contract — Desktop omits registerStatusItem, both surfaces register Customizations MCP header section action + inline Settings Page with showLocaleSwitch/getTitle & onClose cleanup, Remote Web registers registerStatusItem, and initial language follows ctx.i18n.getLocale() with saved preference override', async () => {
@@ -855,6 +873,12 @@ test('NMCP-TC-039 (Unit): Host v3.0.3 & Extenra v3.3.5 contract — Desktop omit
 
   remote.statusItemCalls[0].onClick({});
   assert.equal(remote.openPanelCalls.length, 1, 'Clicking Remote Web status item must open Tier-2 Quick Panel');
+  // Regression guard for F10: Quick Panel onAction({ actionId: 'refresh' }) reloads cleanly and calls showToast
+  remote.openPanelCalls[0].onAction({ actionId: 'refresh' });
+  await flushMicrotasks(40);
+  assert.equal(remote.toastCalls.length, 1, 'Quick Panel refresh action must emit a reload success toast');
+  assert.equal(remote.toastCalls[0].variant, 'success');
+  assert.equal(remote.toastCalls[0].message, 'Reloaded MCP config (0 global servers).');
   remoteShell.dispose();
 });
 

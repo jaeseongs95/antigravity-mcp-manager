@@ -4935,8 +4935,8 @@
             openFullModal();
           } else if (ev.actionId === 'refresh') {
             void refreshSnapshot().then(() => {
-              if (!disposed && lastSnapshot?.ok) {
-                const count = Array.isArray(lastSnapshot.globalConfig?.servers) ? lastSnapshot.globalConfig.servers.length : 0;
+              if (!disposed && latestSnapshot?.ok) {
+                const count = Array.isArray(latestSnapshot.globalConfig?.servers) ? latestSnapshot.globalConfig.servers.length : 0;
                 runtime.showToast({ message: dict().reloadedToast(count), variant: 'success' });
               }
             });
