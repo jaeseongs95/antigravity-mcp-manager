@@ -175,10 +175,16 @@ export function createHostBridgeConfigStore(ctx) {
           actualSha256: typeof res.currentSha256 === 'string' ? res.currentSha256 : null,
         };
       }
+      const hostRefreshed = typeof res.hostRefreshed === 'boolean' ? res.hostRefreshed : undefined;
+      const hostRefreshReason =
+        typeof res.hostRefreshReason === 'string' && res.hostRefreshReason.trim()
+          ? res.hostRefreshReason.trim()
+          : null;
       return {
         ok: true,
         sha256: typeof res.currentSha256 === 'string' ? res.currentSha256 : null,
         backupFileName: typeof res.backupFileName === 'string' ? res.backupFileName : null,
+        ...(hostRefreshed === undefined ? {} : { hostRefreshed, hostRefreshReason }),
       };
     } catch (err) {
       const rawReason = String(err?.code || err?.message || '').trim();
@@ -261,10 +267,70 @@ export function createHostBridgeConfigStore(ctx) {
     }
   }
 
+  function supportsHostRefresh() {
+    return typeof bridge.refresh === 'function';
+  }
+
+  async function refreshGlobalConfig() {
+    if (typeof bridge.refresh !== 'function') {
+      return {
+        ok: false,
+        supported: false,
+        hostRefreshed: false,
+        hostRefreshReason: 'ERR_HOST_REFRESH_UNSUPPORTED',
+        code: 'ERR_HOST_REFRESH_UNSUPPORTED',
+        error: 'Host Config Bridge refresh is not supported by this host version.',
+      };
+    }
+    try {
+      const res = await bridge.refresh(HOST_CONFIG_SCOPES.GLOBAL_MCP);
+      if (!res || typeof res !== 'object') {
+        return {
+          ok: false,
+          supported: true,
+          hostRefreshed: false,
+          hostRefreshReason: 'ERR_HOST_REFRESH_REQUEST_FAILED',
+          code: ERROR_CODES.IO_ERROR,
+          error: 'Host Config Bridge returned an invalid refresh response.',
+        };
+      }
+      const rawReason = String(res.hostRefreshReason || res.reason || '').trim() || null;
+      const refreshed = Boolean(res.ok && res.hostRefreshed === true);
+      if (!refreshed) {
+        return {
+          ok: false,
+          supported: rawReason !== 'ERR_HOST_REFRESH_UNSUPPORTED',
+          hostRefreshed: false,
+          hostRefreshReason: rawReason || 'ERR_HOST_REFRESH_REQUEST_FAILED',
+          code: mapHostBridgeReasonToErrorCode(rawReason || 'ERR_HOST_REFRESH_REQUEST_FAILED'),
+          error: rawReason || 'Host MCP server refresh failed.',
+        };
+      }
+      return {
+        ok: true,
+        supported: true,
+        hostRefreshed: true,
+        hostRefreshReason: null,
+      };
+    } catch (err) {
+      const rawReason = String(err?.code || err?.message || '').trim() || 'ERR_HOST_REFRESH_REQUEST_FAILED';
+      return {
+        ok: false,
+        supported: true,
+        hostRefreshed: false,
+        hostRefreshReason: rawReason,
+        code: mapHostBridgeReasonToErrorCode(rawReason),
+        error: rawReason,
+      };
+    }
+  }
+
   return Object.freeze({
     readGlobalConfig,
     writeGlobalConfig,
     readPluginConfigs,
     readLegacyConfig,
+    supportsHostRefresh,
+    refreshGlobalConfig,
   });
 }

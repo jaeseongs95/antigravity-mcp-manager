@@ -1030,6 +1030,18 @@
     return fallbackSha256 ?? null;
   }
 
+  function extractHostRefreshMeta(res) {
+    if (typeof res?.hostRefreshed !== 'boolean') return {};
+    const reason =
+      typeof res.hostRefreshReason === 'string' && res.hostRefreshReason.trim()
+        ? redactErrorMessage(res.hostRefreshReason.trim())
+        : null;
+    return {
+      hostRefreshed: res.hostRefreshed,
+      hostRefreshReason: reason,
+    };
+  }
+
   class McpManagerService {
     constructor({ configStore, dialect = DEFAULT_GENERIC_DIALECT, runtimeInspector = null }) {
       assertConfigStorePort(configStore);
@@ -1270,7 +1282,7 @@
         };
       }
 
-      return { ok: true, sha256: writeRes.sha256, warnings: specCheck.warnings };
+      return { ok: true, sha256: writeRes.sha256, warnings: specCheck.warnings, ...extractHostRefreshMeta(writeRes) };
     }
 
     async toggleServerDisabled({ name, disabled, expectedSha256 }) {
@@ -1306,7 +1318,7 @@
           actualSha256: writeRes.actualSha256 ?? null,
         };
       }
-      return { ok: true, sha256: writeRes.sha256 };
+      return { ok: true, sha256: writeRes.sha256, ...extractHostRefreshMeta(writeRes) };
     }
 
     async deleteServer({ name, expectedSha256 }) {
@@ -1339,7 +1351,7 @@
           actualSha256: writeRes.actualSha256 ?? null,
         };
       }
-      return { ok: true, sha256: writeRes.sha256 };
+      return { ok: true, sha256: writeRes.sha256, ...extractHostRefreshMeta(writeRes) };
     }
 
     async clonePluginServer({ pluginId = null, pluginDir = null, serverName, targetName = null, workspaceUris = [], expectedSha256, confirmStdio = false }) {
@@ -1446,7 +1458,7 @@
           actualSha256: writeRes.actualSha256 ?? null,
         };
       }
-      return { ok: true, sha256: writeRes.sha256 };
+      return { ok: true, sha256: writeRes.sha256, ...extractHostRefreshMeta(writeRes) };
     }
 
     async restoreBackup({ expectedSha256 } = {}) {
@@ -1460,7 +1472,62 @@
       if (!res.ok) {
         return { ok: false, code: res.code || ERROR_CODES.IO_ERROR, errors: [res.error || 'No backup available to restore.'], actualSha256: res.actualSha256 ?? null };
       }
-      return { ok: true, sha256: res.sha256 };
+      return { ok: true, sha256: res.sha256, ...extractHostRefreshMeta(res) };
+    }
+
+    supportsHostRefresh() {
+      if (typeof this.configStore?.refreshGlobalConfig !== 'function') return false;
+      if (typeof this.configStore.supportsHostRefresh === 'function') {
+        return Boolean(this.configStore.supportsHostRefresh());
+      }
+      return true;
+    }
+
+    async refreshHostMcpServers() {
+      if (!this.supportsHostRefresh()) {
+        return {
+          ok: false,
+          supported: false,
+          hostRefreshed: false,
+          hostRefreshReason: 'ERR_HOST_REFRESH_UNSUPPORTED',
+          code: 'ERR_HOST_REFRESH_UNSUPPORTED',
+          errors: ['Host MCP server refresh is not supported by this config store.'],
+        };
+      }
+      try {
+        const res = await this.configStore.refreshGlobalConfig();
+        const reason =
+          typeof res?.hostRefreshReason === 'string' && res.hostRefreshReason.trim()
+            ? redactErrorMessage(res.hostRefreshReason.trim())
+            : null;
+        if (res?.ok && res?.hostRefreshed === true) {
+          return {
+            ok: true,
+            supported: true,
+            hostRefreshed: true,
+            hostRefreshReason: null,
+          };
+        }
+        const errMsg = redactErrorMessage(res?.error || reason || 'Host MCP server refresh failed.');
+        return {
+          ok: false,
+          supported: res?.supported !== false,
+          hostRefreshed: false,
+          hostRefreshReason: reason || 'ERR_HOST_REFRESH_REQUEST_FAILED',
+          code: res?.code || reason || ERROR_CODES.IO_ERROR,
+          errors: [errMsg],
+        };
+      } catch (err) {
+        const errMsg = redactErrorMessage(err?.message || 'Host MCP server refresh failed.');
+        return {
+          ok: false,
+          supported: true,
+          hostRefreshed: false,
+          hostRefreshReason: err?.code || 'ERR_HOST_REFRESH_REQUEST_FAILED',
+          code: err?.code || ERROR_CODES.IO_ERROR,
+          errors: [errMsg],
+        };
+      }
     }
   }
 
@@ -1641,10 +1708,16 @@
             actualSha256: typeof res.currentSha256 === 'string' ? res.currentSha256 : null,
           };
         }
+        const hostRefreshed = typeof res.hostRefreshed === 'boolean' ? res.hostRefreshed : undefined;
+        const hostRefreshReason =
+          typeof res.hostRefreshReason === 'string' && res.hostRefreshReason.trim()
+            ? res.hostRefreshReason.trim()
+            : null;
         return {
           ok: true,
           sha256: typeof res.currentSha256 === 'string' ? res.currentSha256 : null,
           backupFileName: typeof res.backupFileName === 'string' ? res.backupFileName : null,
+          ...(hostRefreshed === undefined ? {} : { hostRefreshed, hostRefreshReason }),
         };
       } catch (err) {
         const rawReason = String(err?.code || err?.message || '').trim();
@@ -1727,11 +1800,71 @@
       }
     }
 
+    function supportsHostRefresh() {
+      return typeof bridge.refresh === 'function';
+    }
+
+    async function refreshGlobalConfig() {
+      if (typeof bridge.refresh !== 'function') {
+        return {
+          ok: false,
+          supported: false,
+          hostRefreshed: false,
+          hostRefreshReason: 'ERR_HOST_REFRESH_UNSUPPORTED',
+          code: 'ERR_HOST_REFRESH_UNSUPPORTED',
+          error: 'Host Config Bridge refresh is not supported by this host version.',
+        };
+      }
+      try {
+        const res = await bridge.refresh(HOST_CONFIG_SCOPES.GLOBAL_MCP);
+        if (!res || typeof res !== 'object') {
+          return {
+            ok: false,
+            supported: true,
+            hostRefreshed: false,
+            hostRefreshReason: 'ERR_HOST_REFRESH_REQUEST_FAILED',
+            code: ERROR_CODES.IO_ERROR,
+            error: 'Host Config Bridge returned an invalid refresh response.',
+          };
+        }
+        const rawReason = String(res.hostRefreshReason || res.reason || '').trim() || null;
+        const refreshed = Boolean(res.ok && res.hostRefreshed === true);
+        if (!refreshed) {
+          return {
+            ok: false,
+            supported: rawReason !== 'ERR_HOST_REFRESH_UNSUPPORTED',
+            hostRefreshed: false,
+            hostRefreshReason: rawReason || 'ERR_HOST_REFRESH_REQUEST_FAILED',
+            code: mapHostBridgeReasonToErrorCode(rawReason || 'ERR_HOST_REFRESH_REQUEST_FAILED'),
+            error: rawReason || 'Host MCP server refresh failed.',
+          };
+        }
+        return {
+          ok: true,
+          supported: true,
+          hostRefreshed: true,
+          hostRefreshReason: null,
+        };
+      } catch (err) {
+        const rawReason = String(err?.code || err?.message || '').trim() || 'ERR_HOST_REFRESH_REQUEST_FAILED';
+        return {
+          ok: false,
+          supported: true,
+          hostRefreshed: false,
+          hostRefreshReason: rawReason,
+          code: mapHostBridgeReasonToErrorCode(rawReason),
+          error: rawReason,
+        };
+      }
+    }
+
     return Object.freeze({
       readGlobalConfig,
       writeGlobalConfig,
       readPluginConfigs,
       readLegacyConfig,
+      supportsHostRefresh,
+      refreshGlobalConfig,
     });
   }
 
@@ -2153,9 +2286,22 @@
         'Connect your Desktop host in the bottom-right Addons → Host Bridge tab on Remote Web.',
       remoteDraftBadge: 'Remote Draft (Browser)',
       refresh: 'Reload Config',
-      refreshTitle: 'Reload mcp_config.json and plugin MCP configs from disk (does not restart MCP servers)',
+      refreshTitle: 'Reload mcp_config.json and plugin MCP configs from disk, and refresh host MCP servers when supported',
       reloadedConfigNotice: (count) => `Reloaded mcp_config.json from disk (${count} global server${count === 1 ? '' : 's'}).`,
+      reloadedAndHostRefreshedNotice: (count) =>
+        `Reloaded mcp_config.json (${count} global server${count === 1 ? '' : 's'}) and refreshed Antigravity MCP servers.`,
+      reloadedHostRefreshFailedNotice: (count, reason) =>
+        `Reloaded mcp_config.json (${count} global server${count === 1 ? '' : 's'}), but host MCP refresh failed${reason ? ` (${reason})` : ''}.`,
       reloadedDraftNotice: (count) => `Reloaded browser draft (${count} server${count === 1 ? '' : 's'}).`,
+      savedAndHostRefreshedNotice: 'Saved mcp_config.json and refreshed Antigravity MCP servers.',
+      savedPendingHostRefreshNotice:
+        'Saved mcp_config.json. Automatic host refresh requires Extenra v3.3.11+ (start a new turn or restart Antigravity if the native MCP Servers list does not update immediately).',
+      savedHostRefreshFailedNotice: (reason) =>
+        `Saved mcp_config.json, but host MCP refresh failed${reason ? ` (${reason})` : ''}. Retry host refresh or start a new turn to update the native MCP Servers list.`,
+      retryHostRefresh: 'Retry Host Refresh',
+      hostRefreshSucceededNotice: 'Refreshed Antigravity MCP servers.',
+      hostRefreshFailedNotice: (reason) =>
+        `Host MCP refresh failed${reason ? ` (${reason})` : ''}. Start a new turn or restart Antigravity to sync.`,
       addServer: '+ Add Server',
       tabServers: 'Servers',
       tabRaw: 'Raw JSON',
@@ -2242,9 +2388,22 @@
         '원격 웹 우측 하단 Addons → Host Bridge 탭에서 데스크톱 호스트를 연결하세요.',
       remoteDraftBadge: '원격 초안 (브라우저 저장)',
       refresh: '설정 다시 읽기',
-      refreshTitle: '디스크의 mcp_config.json 및 플러그인 MCP 설정을 다시 불러옵니다 (MCP 서버 재시작 아님)',
+      refreshTitle: '디스크의 mcp_config.json·플러그인 MCP 설정을 다시 읽고, 호스트 지원 시 Antigravity MCP 서버 목록도 갱신합니다',
       reloadedConfigNotice: (count) => `설정 파일을 다시 불러왔습니다 (전역 서버 ${count}개).`,
+      reloadedAndHostRefreshedNotice: (count) =>
+        `설정을 다시 불러오고 Antigravity MCP 서버 목록을 갱신했습니다 (전역 서버 ${count}개).`,
+      reloadedHostRefreshFailedNotice: (count, reason) =>
+        `설정은 다시 불러왔으나(전역 서버 ${count}개) 호스트 MCP 목록 갱신에 실패했습니다${reason ? ` (${reason})` : ''}.`,
       reloadedDraftNotice: (count) => `임시 초안을 다시 불러왔습니다 (서버 ${count}개).`,
+      savedAndHostRefreshedNotice: 'mcp_config.json을 저장하고 Antigravity MCP 서버 목록을 갱신했습니다.',
+      savedPendingHostRefreshNotice:
+        'mcp_config.json에 저장했습니다. 즉시 자동 갱신은 Extenra v3.3.11+가 필요하며, 기본 MCP 서버 목록에 바로 보이지 않으면 새 대화를 시작하거나 Antigravity를 재시작하세요.',
+      savedHostRefreshFailedNotice: (reason) =>
+        `mcp_config.json에 저장했으나 호스트 MCP 목록 갱신에 실패했습니다${reason ? ` (${reason})` : ''}. 호스트 갱신 재시도 또는 새 대화 시작 후 확인해 주세요.`,
+      retryHostRefresh: '호스트 갱신 재시도',
+      hostRefreshSucceededNotice: 'Antigravity MCP 서버 목록을 갱신했습니다.',
+      hostRefreshFailedNotice: (reason) =>
+        `호스트 MCP 목록 갱신에 실패했습니다${reason ? ` (${reason})` : ''}. 새 대화를 시작하거나 Antigravity를 재시작하세요.`,
       addServer: '+ 서버 추가',
       tabServers: '서버 목록',
       tabRaw: '원본 JSON',
@@ -2629,6 +2788,98 @@
       renderBanners();
     }
 
+    function canRetryHostRefresh() {
+      return (
+        !isRemoteDraftMode() &&
+        typeof service.supportsHostRefresh === 'function' &&
+        service.supportsHostRefresh() &&
+        typeof service.refreshHostMcpServers === 'function'
+      );
+    }
+
+    function buildRetryHostRefreshActions() {
+      if (!canRetryHostRefresh()) return [];
+      return [
+        {
+          label: t('retryHostRefresh'),
+          testid: 'btn-retry-host-refresh',
+          onClick: () => void handleRetryHostRefresh(),
+        },
+      ];
+    }
+
+    function applyPostMutationSyncFeedback(data, { successNoticeKey = null } = {}) {
+      if (successNoticeKey) {
+        setBanner('info', t(successNoticeKey));
+        return;
+      }
+      if (isRemoteDraftMode()) {
+        clearBanner();
+        return;
+      }
+      if (data?.hostRefreshed === true) {
+        const msg = t('savedAndHostRefreshedNotice');
+        setBanner('info', msg);
+        if (typeof runtime.showToast === 'function') {
+          runtime.showToast({ message: msg, variant: 'success' });
+        }
+        return;
+      }
+      if (data?.hostRefreshed === false) {
+        const msg = t('savedHostRefreshFailedNotice', data.hostRefreshReason || '');
+        setBanner('warn', msg, buildRetryHostRefreshActions());
+        if (typeof runtime.showToast === 'function') {
+          runtime.showToast({ message: msg, variant: 'warning' });
+        }
+        return;
+      }
+      setBanner('info', t('savedPendingHostRefreshNotice'));
+    }
+
+    async function handleRetryHostRefresh() {
+      if (mutating || disposed || !canRetryHostRefresh()) return;
+      mutating = true;
+      try {
+        const res = await service.refreshHostMcpServers();
+        if (disposed) return;
+        if (isRemoteBridgeDisconnectedReason(res?.code || res?.hostRefreshReason || (res?.errors || []).join(' '))) {
+          remoteBridgeDisconnected = true;
+          snapshot = null;
+          bannerState = null;
+          syncStaticLabels();
+          renderAll();
+          return;
+        }
+        if (res?.ok && res?.hostRefreshed === true) {
+          const msg = t('hostRefreshSucceededNotice');
+          setBanner('info', msg);
+          if (typeof runtime.showToast === 'function') {
+            runtime.showToast({ message: msg, variant: 'success' });
+          }
+          return;
+        }
+        const msg = t('hostRefreshFailedNotice', res?.hostRefreshReason || '');
+        setBanner('warn', msg, buildRetryHostRefreshActions());
+        if (typeof runtime.showToast === 'function') {
+          runtime.showToast({ message: msg, variant: 'warning' });
+        }
+      } catch (err) {
+        if (disposed) return;
+        if (isRemoteBridgeDisconnectedReason(err)) {
+          remoteBridgeDisconnected = true;
+          snapshot = null;
+          bannerState = null;
+          syncStaticLabels();
+          renderAll();
+        } else {
+          const msg = t('hostRefreshFailedNotice', err?.code || err?.message || '');
+          setBanner('warn', msg, buildRetryHostRefreshActions());
+        }
+      } finally {
+        mutating = false;
+      }
+    }
+
     function handleConflictBanner() {
       pendingStdioConfirm = null;
       bannerState = {
@@ -2710,6 +2961,39 @@
       return spec;
     }
 
+    async function applyReloadNotifyBanner(count, seq) {
+      if (isRemoteDraftMode()) {
+        const msg = t('reloadedDraftNotice', count);
+        bannerState = { kind: 'info', message: msg, actions: [] };
+        runtime.showToast?.({ message: msg, variant: 'success' });
+        return true;
+      }
+      if (!canRetryHostRefresh()) {
+        const msg = t('reloadedConfigNotice', count);
+        bannerState = { kind: 'info', message: msg, actions: [] };
+        runtime.showToast?.({ message: msg, variant: 'success' });
+        return true;
+      }
+      const hr = await service.refreshHostMcpServers();
+      if (disposed || seq !== snapshotRequestSeq) return false;
+      if (hr?.ok && hr?.hostRefreshed === true) {
+        const msg = t('reloadedAndHostRefreshedNotice', count);
+        bannerState = { kind: 'info', message: msg, actions: [] };
+        runtime.showToast?.({ message: msg, variant: 'success' });
+        return true;
+      }
+      if (hr?.supported === false) {
+        const msg = t('reloadedConfigNotice', count);
+        bannerState = { kind: 'info', message: msg, actions: [] };
+        runtime.showToast?.({ message: msg, variant: 'success' });
+        return true;
+      }
+      const msg = t('reloadedHostRefreshFailedNotice', count, hr?.hostRefreshReason || '');
+      bannerState = { kind: 'warn', message: msg, actions: buildRetryHostRefreshActions() };
+      runtime.showToast?.({ message: msg, variant: 'warning' });
+      return true;
+    }
+
     async function loadSnapshot(includeRawText = activeTab === 'raw', { notifyUser = false } = {}) {
       if (disposed) return;
       const seq = ++snapshotRequestSeq;
@@ -2760,11 +3044,8 @@
         }
         if (notifyUser) {
           const count = Array.isArray(data.globalConfig?.servers) ? data.globalConfig.servers.length : 0;
-          const msg = isRemoteDraftMode() ? t('reloadedDraftNotice', count) : t('reloadedConfigNotice', count);
-          bannerState = { kind: 'info', message: msg, actions: [] };
-          if (typeof runtime.showToast === 'function') {
-            runtime.showToast({ message: msg, variant: 'success' });
-          }
+          const stillCurrent = await applyReloadNotifyBanner(count, seq);
+          if (!stillCurrent) return;
         }
         syncStaticLabels();
         renderAll();
@@ -2840,7 +3121,7 @@
           return false;
         }
         scrubSensitiveState({ keepRawIfMalformed: true });
-        clearBanner();
+        applyPostMutationSyncFeedback(data);
         return activeTab === 'raw' ? 'raw' : 'list';
       });
     }
@@ -2877,7 +3158,7 @@
           return false;
         }
         pendingStdioConfirm = null;
-        clearBanner();
+        applyPostMutationSyncFeedback(data);
         return 'list';
       });
     }
@@ -2910,7 +3191,7 @@
           return false;
         }
         pendingStdioConfirm = null;
-        clearBanner();
+        applyPostMutationSyncFeedback(data);
         return 'list';
       });
     }
@@ -2945,11 +3226,7 @@
           return false;
         }
         pendingStdioConfirm = null;
-        if (successNoticeKey) {
-          setBanner('info', t(successNoticeKey));
-        } else {
-          clearBanner();
-        }
+        applyPostMutationSyncFeedback(data, { successNoticeKey });
         return activeTab === 'raw' ? 'raw' : 'list';
       });
     }
@@ -3152,7 +3429,7 @@
           setBanner('error', (data.errors || [t('toggleFailed')]).join(' '));
           return false;
         }
-        clearBanner();
+        applyPostMutationSyncFeedback(data);
         return 'list';
       });
     }
@@ -3173,7 +3450,7 @@
           setBanner('error', (data.errors || [t('deleteFailed')]).join(' '));
           return false;
         }
-        clearBanner();
+        applyPostMutationSyncFeedback(data);
         return 'list';
       });
     }
@@ -3193,7 +3470,7 @@
           setBanner('error', (data.errors || [t('restoreFailed')]).join(' '));
           return false;
         }
-        clearBanner();
+        applyPostMutationSyncFeedback(data);
         return 'raw';
       });
     }
@@ -4500,8 +4777,20 @@
       openSettingsBtn: 'Settings Page',
       refreshBtn: 'Reload Config',
       reloadedToast: (count) => `Reloaded MCP config (${count} global server${count === 1 ? '' : 's'}).`,
+      reloadedAndHostRefreshedToast: (count) =>
+        `Reloaded MCP config (${count} global server${count === 1 ? '' : 's'}) and refreshed Antigravity MCP servers.`,
+      reloadedHostRefreshFailedToast: (count) =>
+        `Reloaded MCP config (${count} global server${count === 1 ? '' : 's'}), but host MCP refresh did not complete.`,
       toggledToast: (name, disabled) =>
         disabled ? `Disabled "${name}".` : `Enabled "${name}".`,
+      toggledPendingHostRefreshToast: (name, disabled) =>
+        disabled
+          ? `Disabled "${name}" in mcp_config.json (native list syncs on next turn/restart without Extenra v3.3.11+).`
+          : `Enabled "${name}" in mcp_config.json (native list syncs on next turn/restart without Extenra v3.3.11+).`,
+      toggledHostRefreshFailedToast: (name, disabled) =>
+        disabled
+          ? `Disabled "${name}" in mcp_config.json, but host MCP refresh did not complete.`
+          : `Enabled "${name}" in mcp_config.json, but host MCP refresh did not complete.`,
       conflictToast: 'Config changed externally (CAS conflict). Reloaded latest snapshot.',
       toggleFailedToast: 'Failed to toggle MCP server.',
     }),
@@ -4537,8 +4826,20 @@
       openSettingsBtn: '설정 페이지',
       refreshBtn: '설정 다시 읽기',
       reloadedToast: (count) => `설정을 다시 불러왔습니다 (전역 서버 ${count}개).`,
+      reloadedAndHostRefreshedToast: (count) =>
+        `설정을 다시 불러오고 Antigravity MCP 서버 목록을 갱신했습니다 (전역 서버 ${count}개).`,
+      reloadedHostRefreshFailedToast: (count) =>
+        `설정은 다시 불러왔으나(전역 서버 ${count}개) 호스트 MCP 목록 갱신이 완료되지 않았습니다.`,
       toggledToast: (name, disabled) =>
         disabled ? `"${name}" 서버를 비활성화했습니다.` : `"${name}" 서버를 활성화했습니다.`,
+      toggledPendingHostRefreshToast: (name, disabled) =>
+        disabled
+          ? `"${name}" 서버를 비활성화했습니다 (Extenra v3.3.11+ 미적용 시 다음 대화/재시작 후 기본 목록 반영).`
+          : `"${name}" 서버를 활성화했습니다 (Extenra v3.3.11+ 미적용 시 다음 대화/재시작 후 기본 목록 반영).`,
+      toggledHostRefreshFailedToast: (name, disabled) =>
+        disabled
+          ? `"${name}" 서버를 비활성화했으나 호스트 MCP 자동 갱신이 완료되지 않았습니다.`
+          : `"${name}" 서버를 활성화했으나 호스트 MCP 자동 갱신이 완료되지 않았습니다.`,
       conflictToast: '외부에서 설정이 변경되었습니다(CAS 충돌). 최신 상태를 다시 불러왔습니다.',
       toggleFailedToast: 'MCP 서버 상태 변경에 실패했습니다.',
     }),
@@ -4838,6 +5139,44 @@
       return latestSnapshot;
     }
 
+    function emitQuickToggleToast(name, disabled, res) {
+      if (getMode() !== 'host-bridge' || res?.hostRefreshed === true) {
+        runtime.showToast({ message: dict().toggledToast(name, disabled), variant: 'success' });
+        return;
+      }
+      if (res?.hostRefreshed === false) {
+        runtime.showToast({ message: dict().toggledHostRefreshFailedToast(name, disabled), variant: 'warning' });
+        return;
+      }
+      runtime.showToast({ message: dict().toggledPendingHostRefreshToast(name, disabled), variant: 'info' });
+    }
+
+    async function handleQuickRefresh() {
+      await refreshSnapshot();
+      if (disposed || latestError || remoteBridgeDisconnected || !latestSnapshot?.ok) return;
+      const count = Array.isArray(latestSnapshot.globalConfig?.servers) ? latestSnapshot.globalConfig.servers.length : 0;
+      const canRefreshHost =
+        getMode() === 'host-bridge' &&
+        typeof service.supportsHostRefresh === 'function' &&
+        service.supportsHostRefresh() &&
+        typeof service.refreshHostMcpServers === 'function';
+      if (!canRefreshHost) {
+        runtime.showToast({ message: dict().reloadedToast(count), variant: 'success' });
+        return;
+      }
+      const hr = await service.refreshHostMcpServers();
+      if (disposed) return;
+      if (hr?.ok && hr?.hostRefreshed === true) {
+        runtime.showToast({ message: dict().reloadedAndHostRefreshedToast(count), variant: 'success' });
+        return;
+      }
+      if (hr?.supported === false) {
+        runtime.showToast({ message: dict().reloadedToast(count), variant: 'success' });
+        return;
+      }
+      runtime.showToast({ message: dict().reloadedHostRefreshFailedToast(count), variant: 'warning' });
+    }
+
     async function handleQuickToggle(payload) {
       if (!payload || !payload.name || disposed) return;
       if (!latestSnapshot) {
@@ -4868,7 +5207,7 @@
           runtime.showToast({ message: (res.errors || [dict().toggleFailedToast]).join(' '), variant: 'error' });
           return;
         }
-        runtime.showToast({ message: dict().toggledToast(payload.name, Boolean(payload.disabled)), variant: 'success' });
+        emitQuickToggleToast(payload.name, Boolean(payload.disabled), res);
         await refreshSnapshot();
         if (fullModalPanel) void fullModalPanel.refresh();
         if (settingsCanvasPanel) void settingsCanvasPanel.refresh();
@@ -5001,14 +5340,7 @@
             }
             openFullModal();
           } else if (ev.actionId === 'refresh') {
-            void refreshSnapshot()
-              .then(() => {
-                if (!disposed && !latestError && !remoteBridgeDisconnected && latestSnapshot?.ok) {
-                  const count = Array.isArray(latestSnapshot.globalConfig?.servers) ? latestSnapshot.globalConfig.servers.length : 0;
-                  runtime.showToast({ message: dict().reloadedToast(count), variant: 'success' });
-                }
-              })
-              .catch(() => {});
+            void handleQuickRefresh().catch(() => {});
           } else if (ev.actionId === 'toggle-server') {
             void handleQuickToggle(ev.payload);
           }

@@ -876,3 +876,181 @@ test('NMCP-TC-047 (MCP v3 Shell Unit): covers quick toggle errors/conflicts/disc
   assert.equal(sectionHandle.disposeCount, 1);
   assert.equal(settingsHandle.disposeCount, 1);
 });
+
+test('NMCP-TC-053 (Host Bridge & Quick Panel Host Refresh Unit): host-config-store forwards write hostRefreshed/hostRefreshReason and refreshGlobalConfig, and Quick Panel emits accurate refresh/toggle toast variants', async () => {
+  // 1. HostBridgeConfigStore writeGlobalConfig + refreshGlobalConfig across all Extenra v3.3.11+ & legacy host shapes
+  let writeResponse = { ok: true, currentSha256: 'sha-new', backupFileName: 'b1.bak', hostRefreshed: true, hostRefreshReason: null };
+  let refreshResponse = { ok: true, scopeId: HOST_CONFIG_SCOPES.GLOBAL_MCP, hostRefreshed: true, hostRefreshReason: null, reason: null };
+  const refreshScopeCalls = [];
+  const bridge = {
+    scopes: [
+      { scopeId: HOST_CONFIG_SCOPES.GLOBAL_MCP, access: 'rw' },
+      { scopeId: HOST_CONFIG_SCOPES.PLUGIN_MCP, access: 'ro' },
+    ],
+    read: async () => ({ ok: true, status: 'ok', rawText: '{"mcpServers":{}}\n', sha256: 'sha-1' }),
+    write: async () => writeResponse,
+    refresh: async (scopeId) => {
+      refreshScopeCalls.push(scopeId);
+      if (typeof refreshResponse === 'function') return refreshResponse();
+      return refreshResponse;
+    },
+  };
+  const store = createHostBridgeConfigStore({ env: { capabilities: { hasConfigBridge: true } }, configBridge: bridge });
+  assert.equal(store.supportsHostRefresh(), true);
+
+  const wOk = await store.writeGlobalConfig({ rawText: '{"mcpServers":{}}\n', expectedSha256: 'sha-1' });
+  assert.equal(wOk.ok, true);
+  assert.equal(wOk.hostRefreshed, true);
+  assert.equal(wOk.hostRefreshReason, null);
+
+  writeResponse = { ok: true, currentSha256: 'sha-2', hostRefreshed: false, hostRefreshReason: 'ERR_HOST_REFRESH_TIMEOUT' };
+  const wFailRefresh = await store.writeGlobalConfig({ rawText: '{"mcpServers":{}}\n', expectedSha256: 'sha-new' });
+  assert.equal(wFailRefresh.ok, true);
+  assert.equal(wFailRefresh.hostRefreshed, false);
+  assert.equal(wFailRefresh.hostRefreshReason, 'ERR_HOST_REFRESH_TIMEOUT');
+
+  writeResponse = { ok: true, currentSha256: 'sha-3' };
+  const wLegacy = await store.writeGlobalConfig({ rawText: '{"mcpServers":{}}\n', expectedSha256: 'sha-2' });
+  assert.equal(wLegacy.ok, true);
+  assert.equal('hostRefreshed' in wLegacy, false);
+
+  const rOk = await store.refreshGlobalConfig();
+  assert.deepEqual(refreshScopeCalls, [HOST_CONFIG_SCOPES.GLOBAL_MCP]);
+  assert.equal(rOk.ok, true);
+  assert.equal(rOk.hostRefreshed, true);
+  assert.equal(rOk.hostRefreshReason, null);
+
+  refreshResponse = { ok: false, hostRefreshed: false, hostRefreshReason: 'ERR_HOST_REFRESH_LS_UNAVAILABLE' };
+  const rFail = await store.refreshGlobalConfig();
+  assert.equal(rFail.ok, false);
+  assert.equal(rFail.supported, true);
+  assert.equal(rFail.hostRefreshed, false);
+  assert.equal(rFail.hostRefreshReason, 'ERR_HOST_REFRESH_LS_UNAVAILABLE');
+
+  refreshResponse = { ok: false, hostRefreshed: false, hostRefreshReason: 'ERR_HOST_REFRESH_UNSUPPORTED' };
+  const rUnsupScope = await store.refreshGlobalConfig();
+  assert.equal(rUnsupScope.ok, false);
+  assert.equal(rUnsupScope.supported, false);
+
+  refreshResponse = null;
+  const rInvalid = await store.refreshGlobalConfig();
+  assert.equal(rInvalid.ok, false);
+  assert.equal(rInvalid.hostRefreshReason, 'ERR_HOST_REFRESH_REQUEST_FAILED');
+
+  refreshResponse = () => Promise.reject(new Error('ERR_REMOTE_HOST_NOT_CONNECTED'));
+  const rThrow = await store.refreshGlobalConfig();
+  assert.equal(rThrow.ok, false);
+  assert.equal(rThrow.code, 'ERR_REMOTE_HOST_NOT_CONNECTED');
+
+  // Legacy bridge without bridge.refresh
+  const legacyStore = createHostBridgeConfigStore({
+    env: { capabilities: { hasConfigBridge: true } },
+    configBridge: {
+      scopes: [{ scopeId: HOST_CONFIG_SCOPES.GLOBAL_MCP, access: 'rw' }],
+      read: bridge.read,
+      write: bridge.write,
+    },
+  });
+  assert.equal(legacyStore.supportsHostRefresh(), false);
+  const rNoApi = await legacyStore.refreshGlobalConfig();
+  assert.equal(rNoApi.ok, false);
+  assert.equal(rNoApi.supported, false);
+  assert.equal(rNoApi.hostRefreshReason, 'ERR_HOST_REFRESH_UNSUPPORTED');
+
+  // 2. Quick Panel host-bridge refresh & toggle toast variants (hostRefreshed true / false / undefined)
+  const toasts = [];
+  let panelOpts = null;
+  let mode = 'host-bridge';
+  let refreshHostCalls = 0;
+  const toggleQueue = [
+    { ok: true, hostRefreshed: true, hostRefreshReason: null },
+    { ok: true, hostRefreshed: false, hostRefreshReason: 'ERR_HOST_REFRESH_TIMEOUT' },
+    { ok: true },
+  ];
+  const refreshHostQueue = [
+    { ok: true, supported: true, hostRefreshed: true, hostRefreshReason: null },
+    { ok: false, supported: false, hostRefreshed: false, hostRefreshReason: 'ERR_HOST_REFRESH_UNSUPPORTED' },
+    { ok: false, supported: true, hostRefreshed: false, hostRefreshReason: 'ERR_HOST_REFRESH_HTTP_500' },
+  ];
+
+  const runtime = {
+    getSurface: () => 'remote-web',
+    readSavedLang: () => 'en',
+    resolveEffectiveLang: () => 'en',
+    writeSavedLang: () => {},
+    getConfigStoreMode: () => mode,
+    hasRemoteHostBridge: () => true,
+    createConfigService: () => service,
+    onStorageChange: () => () => {},
+    onThemeChange: () => () => {},
+    onLocaleChange: () => () => {},
+    onEvent: () => () => {},
+    onDispose: () => {},
+    createStyleElementSafe: () => ({ tagName: 'STYLE' }),
+    showToast: (t) => toasts.push(t),
+    registerStatusItem: () => ({ update: () => {}, dispose: () => {} }),
+    registerSectionAction: () => ({ update: () => {}, dispose: () => {} }),
+    registerSettingsPage: () => ({ update: () => {}, open: () => {}, dispose: () => {} }),
+    registerCommand: () => ({ dispose: () => {} }),
+    openModal: () => ({ bodyEl: null, setTitle: () => {}, close: () => {} }),
+    openPanel: (opts) => {
+      panelOpts = opts;
+      return { update: () => {}, setTitle: () => {}, close: () => {} };
+    },
+  };
+  const service = {
+    getSnapshot: async () => ({
+      ok: true,
+      globalConfig: { sha256: 's1', malformed: false, servers: [{ name: 'veridger', disabled: false }] },
+      pluginServers: [],
+    }),
+    toggleServerDisabled: async () => toggleQueue.shift() || { ok: true },
+    supportsHostRefresh: () => true,
+    refreshHostMcpServers: async () => {
+      refreshHostCalls += 1;
+      return refreshHostQueue.shift();
+    },
+  };
+
+  const shell = createMcpV3Shell({ runtime, service });
+  await shell.refreshSnapshot();
+  shell.openQuickPanel();
+  await flushAsync();
+
+  // Quick toggles: hostRefreshed=true (success), false (warning), undefined (info)
+  panelOpts.onAction({ actionId: 'toggle-server', payload: { name: 'veridger', disabled: true } });
+  await flushAsync();
+  assert.equal(toasts.at(-1).variant, 'success');
+  assert.equal(toasts.at(-1).message, 'Disabled "veridger".');
+
+  panelOpts.onAction({ actionId: 'toggle-server', payload: { name: 'veridger', disabled: false } });
+  await flushAsync();
+  assert.equal(toasts.at(-1).variant, 'warning');
+  assert.ok(toasts.at(-1).message.includes('host MCP refresh did not complete'));
+
+  panelOpts.onAction({ actionId: 'toggle-server', payload: { name: 'veridger', disabled: true } });
+  await flushAsync();
+  assert.equal(toasts.at(-1).variant, 'info');
+  assert.ok(toasts.at(-1).message.includes('Extenra v3.3.11+'));
+
+  // Quick Panel refresh: hostRefreshed=true (success), supported=false (standard reload success), hostRefreshed=false (warning)
+  panelOpts.onAction({ actionId: 'refresh' });
+  await flushAsync();
+  assert.equal(refreshHostCalls, 1);
+  assert.equal(toasts.at(-1).variant, 'success');
+  assert.ok(toasts.at(-1).message.includes('refreshed Antigravity MCP servers'));
+
+  panelOpts.onAction({ actionId: 'refresh' });
+  await flushAsync();
+  assert.equal(refreshHostCalls, 2);
+  assert.equal(toasts.at(-1).variant, 'success');
+  assert.ok(toasts.at(-1).message.includes('Reloaded MCP config (1 global server).'));
+
+  panelOpts.onAction({ actionId: 'refresh' });
+  await flushAsync();
+  assert.equal(refreshHostCalls, 3);
+  assert.equal(toasts.at(-1).variant, 'warning');
+  assert.ok(toasts.at(-1).message.includes('host MCP refresh did not complete'));
+
+  shell.dispose();
+});
