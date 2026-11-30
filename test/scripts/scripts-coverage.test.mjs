@@ -1,0 +1,163 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import crypto from 'node:crypto';
+import fs from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
+import { spawnSync } from 'node:child_process';
+import { fileURLToPath } from 'node:url';
+
+import {
+  DEFAULT_HOST_LIB_URL,
+  buildUserscriptArtifacts,
+  normalizeHostLibUrl,
+  verifyUserscriptSafety,
+} from '../../scripts/build-userscript.mjs';
+import {
+  assembleRendererSource,
+  buildRendererFile,
+} from '../../scripts/build-renderer.mjs';
+import { collectTestFiles, runAllTests } from '../../scripts/run-tests.mjs';
+
+const __dirname = path.dirname(fileURLToPath(import.meta.url));
+const ROOT_DIR = path.resolve(__dirname, '../..');
+
+test('NMCP-TC-051 (Scripts Unit): covers build-userscript.mjs validation, SRI file hashing, syntax & sink guards, CLI modes, build-renderer.mjs, and run-tests.mjs', () => {
+  const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'agy-mcp-scripts-cov-'));
+  try {
+    // 1. normalizeHostLibUrl error branches & hostLibFile hashing
+    assert.throws(() => normalizeHostLibUrl('not-a-url'), /ERR_INVALID_HOST_LIB_URL/);
+    assert.throws(() => normalizeHostLibUrl('http://example.com/lib.js'), /ERR_HOST_LIB_URL_MUST_BE_HTTPS/);
+    assert.throws(() => normalizeHostLibUrl('https://user:pass@example.com/lib.js'), /ERR_HOST_LIB_URL_UNSAFE/);
+    assert.throws(() => normalizeHostLibUrl('https://example.com/lib.js?a=1'), /ERR_HOST_LIB_URL_UNSAFE/);
+    assert.throws(() => normalizeHostLibUrl(DEFAULT_HOST_LIB_URL, { hostLibSha256: 'short' }), /ERR_INVALID_HOST_LIB_SHA256/);
+    assert.throws(
+      () => normalizeHostLibUrl(DEFAULT_HOST_LIB_URL, { hostLibFile: path.join(tmpDir, 'missing.js') }),
+      /ERR_HOST_LIB_FILE_NOT_FOUND/
+    );
+
+    const fakeLib = path.join(tmpDir, 'host.lib.js');
+    fs.writeFileSync(fakeLib, 'console.log("host");\n', 'utf8');
+    const libSha = crypto.createHash('sha256').update(fs.readFileSync(fakeLib)).digest('hex');
+    assert.equal(
+      normalizeHostLibUrl(DEFAULT_HOST_LIB_URL, { hostLibFile: fakeLib }),
+      `${DEFAULT_HOST_LIB_URL}#sha256=${libSha}`
+    );
+    assert.throws(
+      () => normalizeHostLibUrl(DEFAULT_HOST_LIB_URL, { hostLibFile: fakeLib, hostLibSha256: '0'.repeat(64) }),
+      /ERR_HOST_LIB_SHA256_MISMATCH/
+    );
+
+    // 2. verifyUserscriptSafety: syntax error & forbidden sink detection
+    const badSyntax = verifyUserscriptSafety('function broken( {');
+    assert.equal(badSyntax.ok, false);
+    assert.ok(badSyntax.violations.some((v) => v.startsWith('SYNTAX_ERROR:')));
+
+    const badSink = verifyUserscriptSafety('const x = el.innerHTML; eval("1");');
+    assert.equal(badSink.ok, false);
+    assert.ok(badSink.violations.some((v) => v.startsWith('FORBIDDEN_SINK:')));
+
+    // 3. buildUserscriptArtifacts error branches & optional permissions sanitization
+    const badSchemaPath = path.join(tmpDir, 'bad-schema.json');
+    fs.writeFileSync(badSchemaPath, JSON.stringify({ schemaVersion: 2 }), 'utf8');
+    assert.throws(() => buildUserscriptArtifacts({ manifestPath: badSchemaPath, outDir: tmpDir }), /ERR_UNSUPPORTED_SCHEMA_VERSION/);
+
+    const noRendererPath = path.join(tmpDir, 'no-renderer.json');
+    fs.writeFileSync(noRendererPath, JSON.stringify({ schemaVersion: 3, entry: {} }), 'utf8');
+    assert.throws(() => buildUserscriptArtifacts({ manifestPath: noRendererPath, outDir: tmpDir }), /ERR_MISSING_RENDERER_SCRIPT/);
+
+    const escapePath = path.join(tmpDir, 'escape.json');
+    fs.writeFileSync(escapePath, JSON.stringify({ schemaVersion: 3, entry: { rendererScript: '../outside.js' } }), 'utf8');
+    assert.throws(() => buildUserscriptArtifacts({ manifestPath: escapePath, pluginDir: tmpDir, outDir: tmpDir }), /ERR_RENDERER_OUTSIDE_PLUGIN_DIR/);
+
+    assert.throws(
+      () => buildUserscriptArtifacts({ outDir: tmpDir, updateBaseUrl: 'http://insecure.example' }),
+      /ERR_INVALID_UPDATE_BASE_URL_MUST_BE_HTTPS/
+    );
+    assert.throws(
+      () => buildUserscriptArtifacts({ outDir: tmpDir, updateBaseUrl: 'https://example.com/a?x=1' }),
+      /ERR_INVALID_UPDATE_BASE_URL_UNSAFE/
+    );
+    assert.throws(
+      () => buildUserscriptArtifacts({ outDir: tmpDir, updateBaseUrl: 'not-a-url' }),
+      /ERR_INVALID_UPDATE_BASE_URL/
+    );
+
+    // Manifest with net/dom/events/services permissions -> exercises sanitizeRemotePermissions full paths
+    const richPluginDir = path.join(tmpDir, 'rich-plugin');
+    fs.mkdirSync(richPluginDir, { recursive: true });
+    fs.writeFileSync(path.join(richPluginDir, 'r.js'), 'const ok = 1;\n', 'utf8');
+    const richManifest = path.join(richPluginDir, 'addon-manifest.json');
+    fs.writeFileSync(
+      richManifest,
+      JSON.stringify({
+        schemaVersion: 3,
+        pluginId: 'rich-test',
+        displayName: 'Rich Test',
+        version: '1.0.0',
+        capabilities: ['renderer', 'configBridge'],
+        entry: { rendererScript: 'r.js' },
+        permissions: {
+          ui: { modals: true },
+          storage: { maxBytes: 1024 },
+          events: { listen: ['a'] },
+          services: { provide: [] },
+          net: { httpsHosts: ['api.example'], localLoopback: ['127.0.0.1'], userApprovedHttps: true },
+          dom: { anchors: ['body'], documentTransform: true },
+        },
+      }),
+      'utf8'
+    );
+    const richOut = path.join(tmpDir, 'rich-out');
+    const richRes = buildUserscriptArtifacts({
+      manifestPath: richManifest,
+      pluginDir: richPluginDir,
+      outDir: richOut,
+      updateBaseUrl: 'https://example.com/releases///',
+    });
+    assert.equal(richRes.ok, true);
+
+    // 4. build-userscript.mjs CLI (--check and direct build into tmp outDir)
+    const cliOut = path.join(tmpDir, 'cli-out');
+    const cliBuild = spawnSync(
+      process.execPath,
+      [
+        path.join(ROOT_DIR, 'scripts', 'build-userscript.mjs'),
+        '--out-dir',
+        cliOut,
+        '--host-lib-url',
+        DEFAULT_HOST_LIB_URL,
+        '--host-lib-sha256',
+        libSha,
+        '--host-lib-file',
+        fakeLib,
+        '--update-base-url',
+        'https://github.com/jaeseongs95/antigravity-mcp-manager/releases/latest/download',
+      ],
+      { encoding: 'utf8', cwd: ROOT_DIR }
+    );
+    assert.equal(cliBuild.status, 0, cliBuild.stderr);
+    assert.ok(fs.existsSync(path.join(cliOut, 'antigravity-mcp-manager.user.js')));
+
+    const cliCheck = spawnSync(
+      process.execPath,
+      [path.join(ROOT_DIR, 'scripts', 'build-userscript.mjs'), '--check'],
+      { encoding: 'utf8', cwd: ROOT_DIR }
+    );
+    assert.equal(cliCheck.status, 0, cliCheck.stderr);
+
+    // 5. build-renderer.mjs assembleRendererSource & buildRendererFile parity
+    const assembled = assembleRendererSource();
+    const built = buildRendererFile();
+    assert.equal(built.bytes, Buffer.byteLength(assembled, 'utf8'));
+
+    // 6. run-tests.mjs collectTestFiles & runAllTests (bounded zero-match filter avoids recursion)
+    const discovered = collectTestFiles(path.join(ROOT_DIR, 'test'));
+    assert.ok(discovered.length >= 8);
+    assert.deepEqual(collectTestFiles(path.join(tmpDir, 'does-not-exist')), []);
+    const runStatus = runAllTests(['--test-name-pattern=__NEVER_MATCHES_ANY_TEST_SENTINEL__', '--test-concurrency=2']);
+    assert.equal(runStatus, 0);
+  } finally {
+    fs.rmSync(tmpDir, { recursive: true, force: true });
+  }
+});
