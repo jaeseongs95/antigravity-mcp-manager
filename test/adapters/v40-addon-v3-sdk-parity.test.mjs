@@ -574,7 +574,7 @@ test('NMCP-TC-040 (@extenra/sdk v3.3.5 Remote Web Connected): real createTestHos
   urlInput.value = 'https://remote-paired.example/mcp';
   urlInput.dispatchEvent({ type: 'input', target: urlInput });
   panelRoot.querySelector('[data-testid="btn-save-server"]').click();
-  await flushMicrotasks(80);
+  await waitUntil(() => host.getStatusItems()[0]?.badge === '2', 3000, 25);
 
   const afterRead = await ctx.configBridge.read('antigravity:mcp-config');
   assert.equal(afterRead.data.mcpServers['remote-paired-srv'].url, 'https://remote-paired.example/mcp');
