@@ -1,4 +1,4 @@
-# Antigravity MCP Manager (`v4.3.3`)
+# Antigravity MCP Manager (`v4.3.4`)
 
 [한국어 문서 (README.ko.md)](./README.ko.md)
 
@@ -37,8 +37,8 @@ A safe, vendor-independent **MCP Server Manager** built on the [**Extenra**](htt
   - Full Global CRUD, authoritative on-disk SHA-256 CAS (CRLF-safe), masked secret preservation, Stdio confirmation gate, Declarative Smart Paste, Raw JSON CAS conflict recovery, Read-Only Plugin Clone-to-Global, Legacy import, and Remote Web JSON Import/Copy/Download.
 
 ## Architecture (SOLID & Vendor-Independent)
-- `addon-manifest.json`: Extenra `AddonManifest.v3` (`$schema`, `schemaVersion: 3`, `apiVersion: 3`, `version: "4.3.3"`, `minHostVersion: "3.3.5"`).
-- `src/adapters/antigravity/renderer/*.mjs` → `src/adapters/antigravity/addon-renderer.js`:
+- `addon-manifest.json`: Extenra `AddonManifest.v3` (`$schema`, `schemaVersion: 3`, `apiVersion: 3`, `version: "4.3.4"`, `minHostVersion: "3.3.5"`).
+- `src/adapters/antigravity/renderer/*.mjs` → `bundle/addon-renderer.js`:
   - `host-config-store.mjs`: `ConfigStorePort` over `ctx.configBridge` with non-crashing `ERR_REMOTE_HOST_NOT_CONNECTED` handling.
   - `storage-draft-config-store.mjs`: `ConfigStorePort` over `ctx.storage` (`hasConfigBridge === false`) with UTF-8 SHA-256 CAS.
   - `host-runtime.mjs`: `AddonContextV3` capability adapter (`ctx.env.surface`, `ctx.env.layoutMode`, `ctx.env.capabilities.hasConfigBridge`, `ctx.env.capabilities.hasRemoteHostBridge`, `ctx.events`, `ctx.storage`, `ctx.i18n`, `ctx.theme`, `ctx.lifecycle`).

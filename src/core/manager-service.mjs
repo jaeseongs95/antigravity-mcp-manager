@@ -98,7 +98,13 @@ export class McpManagerService {
       ? await this.configStore.readPluginConfigs({ workspaceUris }).catch(() => [])
       : [];
 
-    const normalizePathForMatch = (p) => String(p || '').replace(/\\/g, '/').replace(/\/+$/, '').toLowerCase();
+    const normalizePathForMatch = (p) => {
+      let out = String(p || '').replaceAll('\\', '/');
+      while (out.endsWith('/')) {
+        out = out.slice(0, -1);
+      }
+      return out.toLowerCase();
+    };
     const runtimePluginsList = Array.isArray(runtime.plugins) ? runtime.plugins : [];
     const runtimePluginsById = new Map();
     const runtimeGlobalPluginsByDir = new Map();

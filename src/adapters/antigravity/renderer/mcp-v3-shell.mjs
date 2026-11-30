@@ -27,7 +27,7 @@ export const V3_IDS = Object.freeze({
   CMD_OPEN_SETTINGS: 'open-mcp-settings',
 });
 
-const SHELL_I18N = Object.freeze({
+export const SHELL_I18N = Object.freeze({
   en: Object.freeze({
     title: 'MCP Manager',
     panelTitle: 'MCP Manager · Quick Overview',
@@ -268,7 +268,7 @@ export function createMcpV3Shell({
   }
 
   function getMode() {
-    if (remoteBridgeDisconnected && surface === 'remote-web' && !isRemoteBridgeConnected()) {
+    if (remoteBridgeDisconnected && surface === 'remote-web') {
       return 'remote-bridge-disconnected';
     }
     return runtime.getConfigStoreMode();
@@ -374,7 +374,7 @@ export function createMcpV3Shell({
         latestSnapshot = snap;
         latestError = '';
       } else {
-        const joinedErr = (snap?.errors || [dict().loadErrorAlert]).join(' ');
+        const joinedErr = (Array.isArray(snap?.errors) && snap.errors.length ? snap.errors.join(' ') : '') || dict().loadErrorAlert;
         if (isRemoteBridgeDisconnectedReason(snap?.code || joinedErr)) {
           remoteBridgeDisconnected = true;
           latestSnapshot = null;
@@ -561,12 +561,14 @@ export function createMcpV3Shell({
           }
           openFullModal();
         } else if (ev.actionId === 'refresh') {
-          void refreshSnapshot().then(() => {
-            if (!disposed && lastSnapshot?.ok) {
-              const count = Array.isArray(lastSnapshot.globalConfig?.servers) ? lastSnapshot.globalConfig.servers.length : 0;
-              runtime.showToast({ message: dict().reloadedToast(count), variant: 'success' });
-            }
-          });
+          void refreshSnapshot()
+            .then(() => {
+              if (!disposed && !latestError && !remoteBridgeDisconnected && latestSnapshot?.ok) {
+                const count = Array.isArray(latestSnapshot.globalConfig?.servers) ? latestSnapshot.globalConfig.servers.length : 0;
+                runtime.showToast({ message: dict().reloadedToast(count), variant: 'success' });
+              }
+            })
+            .catch(() => {});
         } else if (ev.actionId === 'toggle-server') {
           void handleQuickToggle(ev.payload);
         }

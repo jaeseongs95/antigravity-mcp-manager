@@ -33,7 +33,7 @@ test('NMCP-TC-022 (Contract & SOLID Parity): addon-manifest.json satisfies Addon
   assert.equal(manifest.schemaVersion, 3);
   assert.equal(manifest.apiVersion, 3);
   assert.equal(manifest.pluginId, 'antigravity-mcp-manager');
-  assert.equal(manifest.version, '4.3.3');
+  assert.equal(manifest.version, '4.3.4');
   assert.equal(manifest.version, pkg.version);
   assert.equal(pluginJson.version, pkg.version);
   assert.equal(manifest.trustLevel, 'trusted');
@@ -43,7 +43,7 @@ test('NMCP-TC-022 (Contract & SOLID Parity): addon-manifest.json satisfies Addon
     minHostVersion: '3.3.5',
   });
   assert.deepEqual(manifest.capabilities, ['renderer']);
-  assert.equal(manifest.entry.rendererScript, 'src/adapters/antigravity/addon-renderer.js');
+  assert.equal(manifest.entry.rendererScript, 'bundle/addon-renderer.js');
   assert.equal(manifest.entry.mainHookScript, undefined);
   assert.equal(fs.existsSync(path.join(ROOT_DIR, manifest.entry.rendererScript)), true);
 
@@ -97,7 +97,7 @@ test('NMCP-TC-022 (Contract & SOLID Parity): addon-manifest.json satisfies Addon
   assert.equal(
     actualAssembled,
     expectedAssembled,
-    'src/adapters/antigravity/addon-renderer.js is out of sync with renderer/*.mjs (run npm run build:renderer)'
+    'bundle/addon-renderer.js is out of sync with renderer/*.mjs (run npm run build:renderer)'
   );
 
   const forbiddenPatterns = [
@@ -241,6 +241,30 @@ test('NMCP-TC-024 (Unit): host-runtime enforces AddonContextV3 contract, branche
   assert.equal(rtCentralSync.resolveEffectiveLang(), 'ko', 'Central host locale switch must immediately override stale savedLang');
   assert.equal(kv.get(LANG_STORAGE_KEY), 'ko', 'Central host locale switch must sync stored preference');
   unsubLocale();
+
+  // 2d. Central Extenra host locale switch persists to ctx.storage EVEN when savedLang was initially empty ('')
+  kv.clear();
+  const emptyLocaleCbs = new Set();
+  const rtEmptySync = createHostRuntime({
+    ctx: makeCtx({
+      i18n: {
+        getLocale: () => 'en-US',
+        t: (k) => k,
+        onDidChange: (fn) => {
+          emptyLocaleCbs.add(fn);
+          return () => emptyLocaleCbs.delete(fn);
+        },
+      },
+    }),
+    doc: null,
+  });
+  assert.equal(await rtEmptySync.loadSavedLang(), 'en');
+  assert.equal(rtEmptySync.readSavedLang(), '');
+  const unsubEmptyLocale = rtEmptySync.onLocaleChange(() => {});
+  for (const fn of emptyLocaleCbs) fn('ko-KR');
+  assert.equal(rtEmptySync.readSavedLang(), 'ko', 'Central locale switch from empty savedLang must update savedLang');
+  assert.equal(kv.get(LANG_STORAGE_KEY), 'ko', 'Central locale switch from empty savedLang must persist to ctx.storage');
+  unsubEmptyLocale();
 
   // 3. Desktop with hasConfigBridge: true + rw antigravity:mcp-config -> host-bridge mode
   const rtBridge = createHostRuntime({

@@ -125,15 +125,34 @@ test('NMCP-TC-014: Official plugin.json, .gitignore, src/ui assets, and zero leg
   }
 });
 
-test('NMCP-TC-015 & NMCP-TC-016: Sidecar security middleware enforces Host/Origin/Sec-Fetch-Site/body-limit/timingSafeEqual, exact HTTP status codes, and zero child_process', async () => {
+function collectRuntimeSourceFiles(dir, out = []) {
+  for (const entry of fs.readdirSync(dir, { withFileTypes: true })) {
+    const full = path.join(dir, entry.name);
+    if (entry.isDirectory()) collectRuntimeSourceFiles(full, out);
+    else if (/\.(?:mjs|js|cjs)$/i.test(entry.name)) out.push(full);
+  }
+  return out;
+}
+
+function assertAllSecurityHeaders(headers, label = 'response') {
+  assert.equal(headers['content-security-policy'], STRICT_SIDECAR_CSP, `${label}: strict CSP required`);
+  assert.equal(headers['x-content-type-options'], 'nosniff', `${label}: X-Content-Type-Options: nosniff required`);
+  assert.equal(headers['cache-control'], 'no-store', `${label}: Cache-Control: no-store required`);
+  assert.equal(headers['referrer-policy'], 'no-referrer', `${label}: Referrer-Policy: no-referrer required`);
+}
+
+test('NMCP-TC-015 & NMCP-TC-016: Sidecar security middleware enforces Host/Origin/Sec-Fetch-Site/body-limit/timingSafeEqual, exact HTTP status codes, all security headers, and zero child_process across all runtime code', async () => {
   assert.equal(statusForErrorCode(ERROR_CODES.IO_ERROR), 500);
   assert.equal(statusForErrorCode(ERROR_CODES.CONFIRMATION_REQUIRED), 428);
   assert.equal(statusForErrorCode(ERROR_CODES.CONFLICT), 409);
 
-  for (const f of [
-    path.join(ROOT_DIR, 'src/adapters/sidecar/http-app.mjs'),
-    path.join(ROOT_DIR, 'src/adapters/antigravity/desktop-server.mjs'),
-  ]) {
+  // Scan ALL runtime source files under src/** plus shipped bundle/addon-renderer.js for child_process
+  const runtimeFiles = [
+    ...collectRuntimeSourceFiles(path.join(ROOT_DIR, 'src')),
+    path.join(ROOT_DIR, 'bundle', 'addon-renderer.js'),
+  ];
+  assert.ok(runtimeFiles.length >= 20, `Expected full src/** + bundle runtime scan, got ${runtimeFiles.length} files`);
+  for (const f of runtimeFiles) {
     const src = fs.readFileSync(f, 'utf8');
     const codeOnly = src.replace(/\/\*[\s\S]*?\*\//g, '').replace(/\/\/[^\n]*/g, '');
     assert.equal(/child_process|spawnSync|execFile|execSync/.test(codeOnly), false, `Forbidden process execution in ${f}`);
@@ -323,13 +342,16 @@ test('NMCP-TC-015 & NMCP-TC-016: Sidecar security middleware enforces Host/Origi
     });
     assert.equal(getApi.status, 405);
 
-    // 6. Authenticated POST succeeds with strict CSP and masked secret
+    // 6. Authenticated POST succeeds with all 4 strict security headers and masked secret
     const okRes = await sendRawHttpRequest({
       port,
       headers: { Host: `127.0.0.1:${port}`, 'x-sidecar-token': token, 'Content-Type': 'application/json' },
     });
     assert.equal(okRes.status, 200);
-    assert.equal(okRes.headers['content-security-policy'], STRICT_SIDECAR_CSP);
+    assertAllSecurityHeaders(okRes.headers, 'POST /api/snapshot');
+    assertAllSecurityHeaders(crossSiteGet.headers, 'GET /');
+    assertAllSecurityHeaders(unauth.headers, '401 Unauthorized');
+    assertAllSecurityHeaders(badHost.headers, '403 Bad Host');
     assert.equal(okRes.body.includes('ultra-secret-value'), false);
 
     // 7. Stdio upsert without confirmStdio returns 428 Precondition Required
@@ -383,8 +405,7 @@ test('NMCP-TC-015B (Real Entrypoint): startDesktopMcpServer boots and serves src
         body: '',
       });
       assert.equal(assetRes.status, 200, `Expected 200 for cross-site iframe GET ${assetPath}`);
-      assert.equal(assetRes.headers['content-security-policy'], STRICT_SIDECAR_CSP);
-      assert.equal(assetRes.headers['x-content-type-options'], 'nosniff');
+      assertAllSecurityHeaders(assetRes.headers, `desktop GET ${assetPath}`);
     }
     const preloadRes = await sendRawHttpRequest({
       port,
@@ -394,6 +415,7 @@ test('NMCP-TC-015B (Real Entrypoint): startDesktopMcpServer boots and serves src
       body: '',
     });
     assert.equal(preloadRes.status, 200, 'Expected 200 for cross-site iframe GET /preload.js from desktop server');
+    assertAllSecurityHeaders(preloadRes.headers, 'desktop GET /preload.js');
 
     // GET /api/snapshot MUST be rejected with 405
     const getApiRes = await sendRawHttpRequest({
