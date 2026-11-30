@@ -29,7 +29,12 @@ import {
   validateServerName,
   validateServerSpec,
 } from '../../src/core/validator.mjs';
-import { createHostBridgeOAuthPort } from '../../src/adapters/antigravity/renderer/host-config-store.mjs';
+import { startDesktopMcpServer } from '../../src/adapters/antigravity/desktop-server.mjs';
+import {
+  createHostBridgeConfigStore,
+  createHostBridgeOAuthPort,
+  createHostBridgeRuntimeInspector,
+} from '../../src/adapters/antigravity/renderer/host-config-store.mjs';
 import { McpManagerService } from '../../src/core/manager-service.mjs';
 import { sha256Hex } from '../../src/core/sha256.mjs';
 import { createFsConfigStore } from '../../src/adapters/fs-config-store.mjs';
@@ -1059,4 +1064,200 @@ test('NMCP-TC-060 (Security Audit I-0042 Wave 6 Regression Unit): redacts OAuth 
   assert.equal(legacyConfirm.ok, false);
   assert.equal(legacyConfirm.code, ERROR_CODES.CONFIRMATION_REQUIRED);
   assert.ok(legacyConfirm.confirmationPreview.warnings.some((w) => w.includes('PATH')));
+});
+
+test('NMCP-TC-062 (Wave 7 Security Audit I-0042/I-0044/I-0045 Regression Unit): redacts HTTP headers/JSON/escaped quotes/quoted bindings/user-only URLs/raw JWTs/percent-encoded nested URLs, sanitizes OAuth & restoreBackup/refresh error codes, blocks invisible & Bidi Unicode controls, and caps unauthenticated chunked-GET body size', async () => {
+  // 1. F-I0042-01: Comprehensive secret-redactor coverage
+  const jwt = 'eyJhbGciOiJIUzI1NiJ9.eyJzdWIiOiJ1c2VyMTIzIn0.SflKxwRJSMeKKF2QT4fwpMeJf36POk6yJV_adQssw5c';
+  const leakedSecrets = [
+    'HDR_TOK_111',
+    'HDR_APIKEY_222',
+    'HDR_COOKIE_333',
+    'HDR_SETCOOKIE_444',
+    'JSON_AUTH_555',
+    'JSON_COOKIE_666',
+    'JSON_SESS_777',
+    'JSON_CODE_888',
+    'ESC_HEAD_999',
+    'ESC_TAIL_000',
+    'Q_BIND_111',
+    'Q_SINGLE_222',
+    'USERONLY_PAT_333',
+    'ENC_HASH_444',
+    'NESTED_AT_555',
+    'NESTED_USER_666',
+    'SflKxwRJSMeKKF2QT4fwpMeJf36POk6yJV_adQssw5c',
+  ];
+  const complexMsg = [
+    'Authorization: Token HDR_TOK_111',
+    'X-API-Key: HDR_APIKEY_222',
+    'Cookie: sid=HDR_COOKIE_333; other=abc',
+    'Set-Cookie: sid=HDR_SETCOOKIE_444; Path=/; HttpOnly',
+    '{"authorization":"JSON_AUTH_555","cookie":"JSON_COOKIE_666","session":"JSON_SESS_777","code":"JSON_CODE_888","access_token":"ESC_HEAD_999\\"ESC_TAIL_000","next":"https://app.example/cb?access_token=NESTED_AT_555"}',
+    'access_token="Q_BIND_111" client_secret=\'Q_SINGLE_222\' code=ERR_OAUTH_START_FAILED',
+    'https://USERONLY_PAT_333@git.example.com/repo.git',
+    `raw jwt ${jwt}`,
+    'https://idp.example/cb%23access_token%3DENC_HASH_444',
+    'https://idp.example/login?next=https%3A%2F%2FNESTED_USER_666%40app.example%2Fcb%3Faccess_token%3DNESTED_AT_555',
+  ].join('\n');
+
+  const redactedMsg = redactErrorMessage(complexMsg);
+  for (const s of leakedSecrets) {
+    assert.equal(redactedMsg.includes(s), false, `redactErrorMessage must not leak ${s}`);
+  }
+  assert.ok(redactedMsg.includes('code=ERR_OAUTH_START_FAILED'), 'Safe ERR_* code constant must remain readable');
+
+  // redactUrl: user-only credentials, percent-encoded hash, nested URL in non-sensitive query param
+  const u1 = redactUrl('https://USERONLY_PAT_333@git.example.com/repo');
+  assert.equal(u1.includes('USERONLY_PAT_333'), false);
+  const u2 = redactUrl('https://idp.example/cb%23access_token%3DENC_HASH_444');
+  assert.equal(u2.includes('ENC_HASH_444'), false);
+  const u3 = redactUrl('https://idp.example/login?next=https%3A%2F%2Fapp.example%2Fcb%3Faccess_token%3DNESTED_AT_555');
+  assert.equal(u3.includes('NESTED_AT_555'), false);
+  const u4 = redactUrl('https://bad url/cb%23access_token%3DENC_HASH_444');
+  assert.equal(u4.includes('ENC_HASH_444'), false);
+
+  // 2. F-I0042-02 / I-0044: OAuth code field, restoreBackup, refreshHostMcpServers, and inspectRuntime redaction
+  const secretErr = 'OAuth error https://idp.example/cb?access_token=SECRET_OAUTH_CODE_LEAK';
+  const bridgeCtx = {
+    env: { capabilities: { hasConfigBridge: true } },
+    configBridge: {
+      scopes: [{ scopeId: 'antigravity:mcp-config', access: 'rw' }],
+      read: async () => ({ status: 'missing' }),
+      write: async () => ({ ok: true }),
+      refresh: async () => ({ ok: false, hostRefreshed: false, reason: secretErr }),
+      invokeAction: async (_scope, action) => {
+        if (action === 'get-states') {
+          return {
+            ok: true,
+            servers: { s1: { status: 'ERROR', error: secretErr, toolCount: 0, hasAuthToken: false, needsAuth: true } },
+          };
+        }
+        return { ok: false, reason: secretErr };
+      },
+    },
+  };
+  const oauthPort = createHostBridgeOAuthPort(bridgeCtx);
+  const hostStore = createHostBridgeConfigStore(bridgeCtx);
+  const rtInspector = createHostBridgeRuntimeInspector(bridgeCtx);
+
+  const rtOut = await rtInspector.inspectRuntime();
+  assert.equal(rtOut.servers.s1.error.includes('SECRET_OAUTH_CODE_LEAK'), false);
+
+  const rawOAuthFail = await oauthPort.startOAuthSignIn({ serverName: 's1' });
+  assert.equal(rawOAuthFail.ok, false);
+  assert.equal(rawOAuthFail.code, 'ERR_OAUTH_START_FAILED');
+  assert.equal(rawOAuthFail.error.includes('SECRET_OAUTH_CODE_LEAK'), false);
+
+  const svcWithLeaks = new McpManagerService({
+    configStore: {
+      readGlobalConfig: async () => ({ exists: true, rawText: '{"mcpServers":{}}\n', sha256: 'abc', displayPath: 'p' }),
+      writeGlobalConfig: async () => ({ ok: false, code: secretErr, error: secretErr }),
+      restoreLastBackup: async () => ({ ok: false, code: secretErr, error: secretErr }),
+      supportsHostRefresh: () => true,
+      refreshGlobalConfig: () => hostStore.refreshGlobalConfig(),
+    },
+    oauthPort: {
+      supportsOAuth: () => true,
+      startOAuthSignIn: async () => ({ ok: false, code: secretErr, error: secretErr }),
+      completeOAuthSignIn: async () => ({ ok: true }),
+      disconnectOAuth: async () => ({ ok: true }),
+    },
+  });
+
+  const svcOAuthRes = await svcWithLeaks.startServerOAuth({ serverName: 's1' });
+  assert.equal(svcOAuthRes.ok, false);
+  assert.equal(svcOAuthRes.code, 'ERR_OAUTH_START_FAILED');
+  assert.equal(JSON.stringify(svcOAuthRes).includes('SECRET_OAUTH_CODE_LEAK'), false);
+
+  const svcRestoreRes = await svcWithLeaks.restoreBackup({ expectedSha256: 'abc' });
+  assert.equal(svcRestoreRes.ok, false);
+  assert.equal(svcRestoreRes.code, ERROR_CODES.IO_ERROR);
+  assert.equal(JSON.stringify(svcRestoreRes).includes('SECRET_OAUTH_CODE_LEAK'), false);
+
+  const svcRefreshRes = await svcWithLeaks.refreshHostMcpServers();
+  assert.equal(svcRefreshRes.ok, false);
+  assert.equal(svcRefreshRes.code, 'ERR_HOST_REFRESH_REQUEST_FAILED');
+  assert.equal(JSON.stringify(svcRefreshRes).includes('SECRET_OAUTH_CODE_LEAK'), false);
+
+  // 3. F-I0042-03: Zero-width/invisible & Bidi control character rejection in URLs, OAuth URLs, headers, commands, args
+  for (const ch of ['\u200b', '\u200c', '\u200d', '\u2060', '\u180e', '\u00ad', '\u202e', '\u2066', '\u200f', '\u061c']) {
+    assert.equal(validateServerSpec({ url: `https://example.com/${ch}mcp` }).ok, false, `URL must reject ${JSON.stringify(ch)}`);
+    assert.equal(normalizeSafeOAuthUrl(`https://auth.example.com/${ch}login`), null, `OAuth URL must reject ${JSON.stringify(ch)}`);
+    assert.equal(
+      validateServerSpec({ url: 'https://example.com/mcp', headers: { 'X-Test': `abc${ch}def` } }).ok,
+      false,
+      `Header must reject ${JSON.stringify(ch)}`
+    );
+  }
+  assert.equal(validateServerSpec({ command: 'node\u202e', args: [] }).ok, false);
+  assert.equal(validateServerSpec({ command: 'node', args: ['--flag\u202e'] }).ok, false);
+
+  // 4. F-I0042-04 / I-0045: Unauthenticated chunked-GET streaming >1 MiB rejected with 413 cleanly without OOM
+  const tmpHome = fs.mkdtempSync(path.join(os.tmpdir(), 'agy-mcp-chunked-get-'));
+  const srv = await startDesktopMcpServer({ homeDir: tmpHome, token: 'test-token-chunked-get', port: 0 });
+  try {
+    const http = await import('node:http');
+    const port = srv.port;
+    const statusCode = await new Promise((resolve, reject) => {
+      let settled = false;
+      const done = (val, isErr = false) => {
+        if (settled) return;
+        settled = true;
+        if (isErr) reject(val);
+        else resolve(val);
+      };
+      const req = http.request(
+        {
+          host: '127.0.0.1',
+          port,
+          path: '/app.js',
+          method: 'GET',
+          headers: { 'Transfer-Encoding': 'chunked', Connection: 'close' },
+        },
+        (res) => {
+          res.resume();
+          done(res.statusCode);
+        }
+      );
+      req.on('error', (err) => {
+        if (!settled) done(err, true);
+      });
+      const chunk = Buffer.alloc(64 * 1024, 'A');
+      for (let i = 0; i < 17; i += 1) {
+        req.write(chunk);
+      }
+      req.end();
+    });
+    assert.equal(statusCode, 413, `Oversized unauthenticated chunked GET must return 413, got: ${statusCode}`);
+
+    // Small chunked GET /preload.js still responds 200 without attempting JSON.parse
+    const smallStatus = await new Promise((resolve, reject) => {
+      const req = http.request(
+        {
+          host: '127.0.0.1',
+          port,
+          path: '/preload.js',
+          method: 'GET',
+          headers: { 'Transfer-Encoding': 'chunked', Connection: 'close' },
+        },
+        (res) => {
+          res.resume();
+          resolve(res.statusCode);
+        }
+      );
+      req.on('error', reject);
+      req.write('not-json-body');
+      req.end();
+    });
+    assert.equal(smallStatus, 200);
+
+    // Verify normal GET /app.js still works cleanly right after
+    const okRes = await fetch(`http://127.0.0.1:${port}/app.js`, { headers: { connection: 'close' } });
+    assert.equal(okRes.status, 200);
+    await okRes.text();
+  } finally {
+    await srv.close();
+    fs.rmSync(tmpHome, { recursive: true, force: true });
+  }
 });

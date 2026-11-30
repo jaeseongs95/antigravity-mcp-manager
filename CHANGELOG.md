@@ -4,6 +4,17 @@ All notable changes to **Antigravity MCP Manager** are documented in this file.
 This changelog follows [Keep a Changelog 1.1.0](https://keepachangelog.com/en/1.1.0/) and [Semantic Versioning](https://semver.org/).
 For the Korean edition, see [CHANGELOG.ko.md](./CHANGELOG.ko.md).
 
+## [4.4.3] - 2026-12-01
+
+### Security
+- Expanded sensitive-value redaction across error messages, URLs, HTTP header snippets, JSON payloads, quoted bindings, raw bearer/JWT tokens, and nested or percent-encoded URLs.
+- Normalized host bridge, OAuth, backup restore, and host refresh error codes so free-form failure details are always redacted before reaching the UI.
+- Tightened server URL, OAuth URL, HTTP header, and local Stdio validation to reject invisible formatting and bidirectional (Bidi) Unicode control characters.
+- Enforced strict streaming request-body size limits and disabled body buffering on read-only static routes in the standalone loopback reference server. Users on versions prior to `v4.4.3` are advised to upgrade.
+
+### Documentation
+- Rewrote `README.md` and `README.ko.md` and added a bilingual Diátaxis documentation suite under `docs/`.
+
 ## [4.4.2] - 2026-11-30
 
 ### Security

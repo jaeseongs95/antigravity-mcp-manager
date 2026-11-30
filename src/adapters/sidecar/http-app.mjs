@@ -142,15 +142,18 @@ export function attachSidecarSecurityMiddleware(server, { token = '', maxBodyByt
       return;
     }
 
-    if (isReadMethod) {
+    const hasChunkedOrBodyHeader =
+      Boolean(req.headers['transfer-encoding']) || (Number.isFinite(declaredLen) && declaredLen > 0);
+
+    if (isReadMethod && !hasChunkedOrBodyHeader) {
       for (const listener of existingListeners) {
         listener.call(server, req, res);
       }
       return;
     }
 
-    // Buffer non-GET body (including Transfer-Encoding: chunked) BEFORE invoking downstream
-    // listeners so an oversized body responds 413 cleanly with ZERO ERR_HTTP_HEADERS_SENT race.
+    // Buffer request body (including Transfer-Encoding: chunked on GET/HEAD or POST) BEFORE
+    // invoking downstream listeners so oversized payloads respond 413 cleanly with zero OOM risk.
     const chunks = [];
     let receivedBytes = 0;
     let oversized = false;
@@ -168,7 +171,9 @@ export function attachSidecarSecurityMiddleware(server, { token = '', maxBodyByt
         req.resume();
         return;
       }
-      chunks.push(bufChunk);
+      if (!isReadMethod) {
+        chunks.push(bufChunk);
+      }
     });
     req.on('end', () => {
       if (oversized || res.headersSent) return;
