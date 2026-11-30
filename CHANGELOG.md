@@ -1,5 +1,16 @@
 # Changelog
 
+## 4.3.3 — Extenra `v3.3.5` Alignment, Multi-Colon Workspace Plugin ID Fix, Userscript/Test Contract & Audit Cleanup (`I-0036`–`I-0039`)
+- **Extenra `v3.3.5` Minimum Host Requirement & Section Action Regression Guard (`addon-manifest.json`, `package.json`, `plugin.json`, `test/adapters/v40-addon-v3-sdk-parity.test.mjs`)**:
+  - Bumped `version` to `"4.3.3"` and `compatibility.minHostVersion` to `"3.3.5"` to require Extenra `v3.3.5`'s in-place `section-action-registry` reconciliation fix (resolving `I-0036` where the Customizations `MCP Servers` header `MCP Manager` button was detached every 30ms before `mouseup`).
+  - Added an in-place `<button>` DOM node identity stability assertion and surviving-node click launch verification to `NMCP-TC-037`.
+- **Multi-Colon Workspace Plugin ID Parsing Fix (`I-0038`, `src/adapters/antigravity/renderer/host-config-store.mjs`, `test/adapters/native-crud-panel.test.mjs`)**:
+  - Updated `readPluginConfigs()` to extract `pluginDir` via `rawId.lastIndexOf(':')` while preserving the full `pluginId`, fixing multi-colon workspace IDs (`workspace:0:<pluginDir>`) so `pluginName` and `displayPath` render cleanly (`<workspace>/.agents/plugins/<pluginDir>/mcp_config.json`), covered by `NMCP-TC-031`.
+- **Userscript Build & Test Contract Alignment (`I-0037`, `test/adapters/sidecar-http-security.test.mjs`, `docs/TEST_CASES.md`)**:
+  - Updated `NMCP-TC-014` to assert `.gitignore` ignores `dist/` and that any local `dist/` directory contains only modular `userscript/` build output (blocking legacy v1.x files while keeping `npm run build:userscript && npm test` green).
+- **Documentation & Comment Alignment (`I-0039`, `scripts/build-renderer.mjs`, `src/ui/app.js`, `README.md`, `README.ko.md`)**:
+  - Synced stale Extenra version and path headers and documented the retained standalone loopback HTTP server / local UI scope in `README.md` and `README.ko.md`.
+
 ## 4.3.2 — Extenra `v3.3.2` / `v3.3.3` Alignment (Unified Host Header Locale Switch, Dynamic `getTitle`/`setTitle`, Zero Duplicate Language Toggles)
 - **Extenra `v3.3.3` Minimum Host Requirement (`addon-manifest.json`, `package.json`, `plugin.json`)**:
   - Bumped `version` to `"4.3.2"` and `compatibility.minHostVersion` to `"3.3.3"` to require Extenra `v3.3.2` unified header `[ 한국어 | EN ]` locale switch + dynamic title sync and `v3.3.3` security/WebCrypto/ReDoS hardening.

@@ -1,8 +1,8 @@
-# Antigravity MCP Manager (`v4.3.2`)
+# Antigravity MCP Manager (`v4.3.3`)
 
 [한국어 문서 (README.ko.md)](./README.ko.md)
 
-A safe, vendor-independent **MCP Server Manager** built on the [**Extenra**](https://github.com/jaeseongs95/extenra) (`extenra`, formerly `antigravity-addons`) **`v3.3.3+`** API-First framework (`AddonManifest.v3` + `AddonContextV3`, minimal ISP `permissions`, 3-Tier host UI, zero runtime dependencies):
+A safe, vendor-independent **MCP Server Manager** built on the [**Extenra**](https://github.com/jaeseongs95/extenra) (`extenra`, formerly `antigravity-addons`) **`v3.3.5+`** API-First framework (`AddonManifest.v3` + `AddonContextV3`, minimal ISP `permissions`, 3-Tier host UI, zero runtime dependencies):
 - **Antigravity Desktop (`ctx.env.surface === 'desktop'`)**:
   - **Customizations → MCP Servers Header Button**: Zero-DOM `ui.registerSectionAction({ target: 'customizations.mcp-servers.header' })` places an `MCP Manager` / `MCP 매니저` action button directly beside the native header icons (backed by Extenra `v3.3.1+` Desktop `uiSectionTargets` serialization & hardened Antigravity `v2.35.2` nested DOM matcher, auto-reattaching across SPA navigation).
   - **Inline Desktop Settings Page**: `ui.registerSettingsPage` (no extra Desktop statusbar button) with Extenra `v3.3.2+` unified host header `[ 한국어 | EN ]` switcher (`showLocaleSwitch: true`), dynamic `getTitle` / `handle.setTitle` sidebar & header title sync, and live `~/.gemini/config/mcp_config.json` CRUD via `permissions.configBridge.scopes` + `ctx.configBridge`.
@@ -37,7 +37,7 @@ A safe, vendor-independent **MCP Server Manager** built on the [**Extenra**](htt
   - Full Global CRUD, authoritative on-disk SHA-256 CAS (CRLF-safe), masked secret preservation, Stdio confirmation gate, Declarative Smart Paste, Raw JSON CAS conflict recovery, Read-Only Plugin Clone-to-Global, Legacy import, and Remote Web JSON Import/Copy/Download.
 
 ## Architecture (SOLID & Vendor-Independent)
-- `addon-manifest.json`: Extenra `AddonManifest.v3` (`$schema`, `schemaVersion: 3`, `apiVersion: 3`, `version: "4.3.2"`, `minHostVersion: "3.3.3"`).
+- `addon-manifest.json`: Extenra `AddonManifest.v3` (`$schema`, `schemaVersion: 3`, `apiVersion: 3`, `version: "4.3.3"`, `minHostVersion: "3.3.5"`).
 - `src/adapters/antigravity/renderer/*.mjs` → `src/adapters/antigravity/addon-renderer.js`:
   - `host-config-store.mjs`: `ConfigStorePort` over `ctx.configBridge` with non-crashing `ERR_REMOTE_HOST_NOT_CONNECTED` handling.
   - `storage-draft-config-store.mjs`: `ConfigStorePort` over `ctx.storage` (`hasConfigBridge === false`) with UTF-8 SHA-256 CAS.
@@ -50,8 +50,8 @@ A safe, vendor-independent **MCP Server Manager** built on the [**Extenra**](htt
 - **Retained Standalone Loopback HTTP Server & Local UI (`src/adapters/antigravity/desktop-server.mjs`, `src/adapters/sidecar/http-app.mjs`, `src/adapters/fs-config-store.mjs`, `src/adapters/antigravity/ls-inspector.mjs`, `src/ui/*`)**:
   - Separate from the primary Extenra `AddonManifest.v3` plugin (`addon-renderer.js`), these zero-dependency Node modules provide a hardened local loopback (`127.0.0.1:0`) reference adapter and test harness (`NMCP-TC-011`–`NMCP-TC-020C`, `NMCP-TC-023`) for write-jailed FS persistence, LS inspection, and CSP/CSRF-hardened standalone web UI verification. No `AUX_PANE` `sidecars/` package is shipped.
 
-## Install, Register & Trust Approve (Antigravity Desktop via Extenra `v3.3.3+`)
-1. Upgrade [**Extenra**](https://github.com/jaeseongs95/extenra) to **`v3.3.3+`** (`extenra --upgrade`, backward-compatible alias `addon-host --upgrade`).
+## Install, Register & Trust Approve (Antigravity Desktop via Extenra `v3.3.5+`)
+1. Upgrade [**Extenra**](https://github.com/jaeseongs95/extenra) to **`v3.3.5+`** (`extenra --upgrade`, backward-compatible alias `addon-host --upgrade`).
 2. Close Antigravity Desktop and mirror this repository into `~/.gemini/config/plugins/antigravity-mcp-manager/` (excluding `.git` and `node_modules`).
 3. Validate, register, approve SHA-256 trust pin, and verify:
    ```bash
@@ -61,7 +61,7 @@ A safe, vendor-independent **MCP Server Manager** built on the [**Extenra**](htt
    extenra --doctor
    ```
 
-## Remote Web Install (Extenra `v3.3.3+` Public HTTPS `@require` Userscript)
+## Remote Web Install (Extenra `v3.3.5+` Public HTTPS `@require` Userscript)
 1. Install Violentmonkey / Tampermonkey (Desktop) or Userscripts (iOS/iPadOS Safari), or use the Extenra 1-Click Hub.
 2. Install `antigravity-mcp-manager.user.js` from the latest GitHub Release or build locally via `npm run build:userscript`.
 3. Open `https://antigravity.google.com/` and launch MCP Manager from the bottom-right `MCP` statusbar item, Settings Page, or Quick Actions. To edit your live Desktop `mcp_config.json`, pair once in **Addons → Host Bridge**.
