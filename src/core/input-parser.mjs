@@ -30,15 +30,27 @@ function normalizeParsedSpec(rawSpec) {
   return spec;
 }
 
+function resolveCanonicalHttpHref(rawUrl) {
+  if (typeof rawUrl !== 'string' || /[\x00-\x20\x7f]/.test(rawUrl)) return null;
+  try {
+    const parsed = new URL(rawUrl);
+    if (parsed.protocol !== 'https:' && parsed.protocol !== 'http:') return null;
+    return parsed.href;
+  } catch {
+    return null;
+  }
+}
+
 function buildEntryPreview(name, rawSpec) {
   const normalized = normalizeParsedSpec(rawSpec);
   const nameCheck = validateServerName(name);
   const specCheck = validateServerSpec(normalized);
   const legacySseDetected = specCheck.transport === TRANSPORT_KINDS.LEGACY_SSE;
-  const mcpRemotePreview = legacySseDetected
+  const canonicalSseHref = legacySseDetected && specCheck.ok ? resolveCanonicalHttpHref(normalized.url) : null;
+  const mcpRemotePreview = canonicalSseHref
     ? {
         command: 'npx',
-        args: ['-y', 'mcp-remote', String(normalized.url || '').trim()],
+        args: ['-y', 'mcp-remote', canonicalSseHref],
       }
     : null;
 

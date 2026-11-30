@@ -469,7 +469,8 @@ export class McpManagerService {
     }
 
     const errors = [];
-    let hasStdio = false;
+    const allWarnings = [];
+    const stdioServers = [];
     const seenLower = new Set();
     for (const [sName, sSpec] of Object.entries(parsedNext.servers)) {
       const nc = validateServerName(sName);
@@ -479,7 +480,16 @@ export class McpManagerService {
       seenLower.add(lower);
       const sc = validateServerSpec(sSpec);
       if (!sc.ok) errors.push(...sc.errors.map((e) => `[${sName}] ${e}`));
-      if (sc.requiresStdioConfirmation) hasStdio = true;
+      if (sc.warnings.length > 0) allWarnings.push(...sc.warnings.map((w) => `[${sName}] ${w}`));
+      if (sc.requiresStdioConfirmation) {
+        stdioServers.push({
+          name: sName,
+          command: sSpec.command,
+          args: Array.isArray(sSpec.args) ? sSpec.args : [],
+          envKeys: isPlainObject(sSpec.env) ? Object.keys(sSpec.env) : [],
+          warnings: sc.warnings,
+        });
+      }
     }
     if (errors.length > 0) {
       return { ok: false, code: ERROR_CODES.VALIDATION_ERROR, errors };
@@ -497,11 +507,24 @@ export class McpManagerService {
       };
     }
 
-    if (hasStdio && !confirmStdio) {
+    if (stdioServers.length > 0 && !confirmStdio) {
+      const previewCommand = stdioServers
+        .map((s) => `${s.name}: ${s.command} ${(s.args || []).join(' ')}`.trim())
+        .join(' | ');
+      const envKeys = [...new Set(stdioServers.flatMap((s) => s.envKeys))];
       return {
         ok: false,
         code: ERROR_CODES.CONFIRMATION_REQUIRED,
         errors: ['Raw JSON contains Stdio command server(s); explicit confirmation is required before saving.'],
+        warnings: allWarnings,
+        confirmationPreview: {
+          name: stdioServers.map((s) => s.name).join(', '),
+          command: previewCommand,
+          args: [],
+          envKeys,
+          warnings: allWarnings,
+          servers: stdioServers,
+        },
       };
     }
 

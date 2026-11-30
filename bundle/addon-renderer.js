@@ -50,16 +50,41 @@
     new Set([
       'LD_PRELOAD',
       'LD_LIBRARY_PATH',
+      'LD_AUDIT',
+      'LD_DEBUG',
+      'LD_DEBUG_OUTPUT',
+      'GCONV_PATH',
+      'HOSTALIASES',
       'DYLD_INSERT_LIBRARIES',
       'DYLD_LIBRARY_PATH',
       'NODE_OPTIONS',
+      'NODE_PATH',
       'NODE_EXTRA_CA_CERTS',
       'NODE_TLS_REJECT_UNAUTHORIZED',
+      'ELECTRON_RUN_AS_NODE',
+      'JAVA_TOOL_OPTIONS',
+      '_JAVA_OPTIONS',
+      'JDK_JAVA_OPTIONS',
+      'SSL_CERT_FILE',
+      'SSL_CERT_DIR',
+      'REQUESTS_CA_BUNDLE',
+      'CURL_CA_BUNDLE',
+      'GIT_SSH_COMMAND',
+      'GIT_EXEC_PATH',
+      'GIT_EXTERNAL_DIFF',
+      'EDITOR',
+      'VISUAL',
       'PYTHONPATH',
       'PYTHONSTARTUP',
+      'PYTHONHOME',
+      'PYTHONUSERBASE',
       'RUBYOPT',
+      'RUBYLIB',
       'PERL5OPT',
+      'PERL5LIB',
       'BASH_ENV',
+      'ZDOTDIR',
+      'CDPATH',
       'ENV',
       'IFS',
       'COMSPEC',
@@ -299,6 +324,8 @@
   const HEADER_NAME_RE = /^[!#$%&'*+\-.^_`|~0-9A-Za-z]+$/;
   const ENV_KEY_RE = /^[A-Za-z_][A-Za-z0-9_]{0,127}$/;
   const SENSITIVE_HEADER_RE = /^(authorization|proxy-authorization|x-api-key|api-key|x-auth-token|cookie)$/i;
+  const RAW_URL_CONTROL_OR_SPACE_RE = /[\x00-\x20\x7f]/;
+  const ARG_CONTROL_RE = /[\r\n\0]/;
 
   function isLoopbackHostname(hostname) {
     const clean = String(hostname || '').trim().toLowerCase().replace(/^\[|\]$/g, '');
@@ -343,6 +370,56 @@
     if (hasUrl) return { url: spec.url, key: 'url' };
     if (hasServerUrl) return { url: spec.serverUrl, key: 'serverUrl' };
     return { url: null, key: null };
+  }
+
+  function validateEnvMap(env, errors, warnings) {
+    if (!isPlainObject(env)) {
+      errors.push('"env" must be an object mapping string keys to string values.');
+      return;
+    }
+    for (const [k, v] of Object.entries(env)) {
+      if (FORBIDDEN_OBJECT_KEYS.has(k)) {
+        errors.push(`Forbidden env key "${k}".`);
+        continue;
+      }
+      if (!ENV_KEY_RE.test(k)) {
+        errors.push(`Invalid env key "${k}".`);
+      }
+      if (typeof v !== 'string') {
+        errors.push(`Env value for "${k}" must be a string.`);
+      }
+      const upper = k.toUpperCase();
+      if (DANGEROUS_ENV_KEYS.has(upper)) {
+        errors.push(`Dangerous environment variable "${k}" is blocked for security.`);
+      } else if (CAUTION_ENV_KEYS.has(upper)) {
+        warnings.push(`Overriding "${k}" alters executable resolution; verify before saving.`);
+      }
+    }
+  }
+
+  function validateHeadersMap(headers, errors) {
+    if (!isPlainObject(headers)) {
+      errors.push('"headers" must be an object mapping header names to string values.');
+      return;
+    }
+    const seenLower = new Set();
+    for (const [hk, hv] of Object.entries(headers)) {
+      if (FORBIDDEN_OBJECT_KEYS.has(hk)) {
+        errors.push(`Forbidden header key "${hk}".`);
+        continue;
+      }
+      if (!HEADER_NAME_RE.test(hk)) {
+        errors.push(`Invalid HTTP header name "${hk}".`);
+      }
+      const lower = hk.toLowerCase();
+      if (seenLower.has(lower)) {
+        errors.push(`Duplicate HTTP header "${hk}" (case-insensitive).`);
+      }
+      seenLower.add(lower);
+      if (typeof hv !== 'string' || /[\r\n\0]/.test(hv)) {
+        errors.push(`Header "${hk}" value must be a single-line string.`);
+      }
+    }
   }
 
   function validateServerSpec(spec) {
@@ -397,33 +474,8 @@
           for (let i = 0; i < spec.args.length; i += 1) {
             if (typeof spec.args[i] !== 'string') {
               errors.push(`"args[${i}]" must be a string.`);
-            } else if (/\0/.test(spec.args[i])) {
-              errors.push(`"args[${i}]" must not contain NUL bytes.`);
-            }
-          }
-        }
-      }
-
-      if (spec.env !== undefined) {
-        if (!isPlainObject(spec.env)) {
-          errors.push('"env" must be an object mapping string keys to string values.');
-        } else {
-          for (const [k, v] of Object.entries(spec.env)) {
-            if (FORBIDDEN_OBJECT_KEYS.has(k)) {
-              errors.push(`Forbidden env key "${k}".`);
-              continue;
-            }
-            if (!ENV_KEY_RE.test(k)) {
-              errors.push(`Invalid env key "${k}".`);
-            }
-            if (typeof v !== 'string') {
-              errors.push(`Env value for "${k}" must be a string.`);
-            }
-            const upper = k.toUpperCase();
-            if (DANGEROUS_ENV_KEYS.has(upper)) {
-              errors.push(`Dangerous environment variable "${k}" is blocked for security.`);
-            } else if (CAUTION_ENV_KEYS.has(upper)) {
-              warnings.push(`Overriding "${k}" alters executable resolution; verify before saving.`);
+            } else if (ARG_CONTROL_RE.test(spec.args[i])) {
+              errors.push(`"args[${i}]" must not contain control characters (CR, LF, or NUL).`);
             }
           }
         }
@@ -433,10 +485,12 @@
     if (hasUrl) {
       if (typeof urlInfo.url !== 'string' || !urlInfo.url.trim()) {
         errors.push(`"${urlInfo.key}" must be a non-empty string.`);
+      } else if (RAW_URL_CONTROL_OR_SPACE_RE.test(urlInfo.url)) {
+        errors.push(`"${urlInfo.key}" must not contain control characters or unencoded whitespace.`);
       } else {
         let parsed = null;
         try {
-          parsed = new URL(urlInfo.url.trim());
+          parsed = new URL(urlInfo.url);
         } catch {
           errors.push(`"${urlInfo.key}" must be a valid absolute http(s) URL.`);
         }
@@ -468,31 +522,14 @@
           }
         }
       }
+    }
 
-      if (spec.headers !== undefined) {
-        if (!isPlainObject(spec.headers)) {
-          errors.push('"headers" must be an object mapping header names to string values.');
-        } else {
-          const seenLower = new Set();
-          for (const [hk, hv] of Object.entries(spec.headers)) {
-            if (FORBIDDEN_OBJECT_KEYS.has(hk)) {
-              errors.push(`Forbidden header key "${hk}".`);
-              continue;
-            }
-            if (!HEADER_NAME_RE.test(hk)) {
-              errors.push(`Invalid HTTP header name "${hk}".`);
-            }
-            const lower = hk.toLowerCase();
-            if (seenLower.has(lower)) {
-              errors.push(`Duplicate HTTP header "${hk}" (case-insensitive).`);
-            }
-            seenLower.add(lower);
-            if (typeof hv !== 'string' || /[\r\n\0]/.test(hv)) {
-              errors.push(`Header "${hk}" value must be a single-line string.`);
-            }
-          }
-        }
-      }
+    if (spec.env !== undefined) {
+      validateEnvMap(spec.env, errors, warnings);
+    }
+
+    if (spec.headers !== undefined) {
+      validateHeadersMap(spec.headers, errors);
     }
 
     if (spec.disabled !== undefined && typeof spec.disabled !== 'boolean') {
@@ -829,15 +866,27 @@
     return spec;
   }
 
+  function resolveCanonicalHttpHref(rawUrl) {
+    if (typeof rawUrl !== 'string' || /[\x00-\x20\x7f]/.test(rawUrl)) return null;
+    try {
+      const parsed = new URL(rawUrl);
+      if (parsed.protocol !== 'https:' && parsed.protocol !== 'http:') return null;
+      return parsed.href;
+    } catch {
+      return null;
+    }
+  }
+
   function buildEntryPreview(name, rawSpec) {
     const normalized = normalizeParsedSpec(rawSpec);
     const nameCheck = validateServerName(name);
     const specCheck = validateServerSpec(normalized);
     const legacySseDetected = specCheck.transport === TRANSPORT_KINDS.LEGACY_SSE;
-    const mcpRemotePreview = legacySseDetected
+    const canonicalSseHref = legacySseDetected && specCheck.ok ? resolveCanonicalHttpHref(normalized.url) : null;
+    const mcpRemotePreview = canonicalSseHref
       ? {
           command: 'npx',
-          args: ['-y', 'mcp-remote', String(normalized.url || '').trim()],
+          args: ['-y', 'mcp-remote', canonicalSseHref],
         }
       : null;
 
@@ -1433,7 +1482,8 @@
       }
 
       const errors = [];
-      let hasStdio = false;
+      const allWarnings = [];
+      const stdioServers = [];
       const seenLower = new Set();
       for (const [sName, sSpec] of Object.entries(parsedNext.servers)) {
         const nc = validateServerName(sName);
@@ -1443,7 +1493,16 @@
         seenLower.add(lower);
         const sc = validateServerSpec(sSpec);
         if (!sc.ok) errors.push(...sc.errors.map((e) => `[${sName}] ${e}`));
-        if (sc.requiresStdioConfirmation) hasStdio = true;
+        if (sc.warnings.length > 0) allWarnings.push(...sc.warnings.map((w) => `[${sName}] ${w}`));
+        if (sc.requiresStdioConfirmation) {
+          stdioServers.push({
+            name: sName,
+            command: sSpec.command,
+            args: Array.isArray(sSpec.args) ? sSpec.args : [],
+            envKeys: isPlainObject(sSpec.env) ? Object.keys(sSpec.env) : [],
+            warnings: sc.warnings,
+          });
+        }
       }
       if (errors.length > 0) {
         return { ok: false, code: ERROR_CODES.VALIDATION_ERROR, errors };
@@ -1461,11 +1520,24 @@
         };
       }
 
-      if (hasStdio && !confirmStdio) {
+      if (stdioServers.length > 0 && !confirmStdio) {
+        const previewCommand = stdioServers
+          .map((s) => `${s.name}: ${s.command} ${(s.args || []).join(' ')}`.trim())
+          .join(' | ');
+        const envKeys = [...new Set(stdioServers.flatMap((s) => s.envKeys))];
         return {
           ok: false,
           code: ERROR_CODES.CONFIRMATION_REQUIRED,
           errors: ['Raw JSON contains Stdio command server(s); explicit confirmation is required before saving.'],
+          warnings: allWarnings,
+          confirmationPreview: {
+            name: stdioServers.map((s) => s.name).join(', '),
+            command: previewCommand,
+            args: [],
+            envKeys,
+            warnings: allWarnings,
+            servers: stdioServers,
+          },
         };
       }
 
@@ -2335,7 +2407,7 @@
     const v3 = assertAddonContextV3(ctx);
     const pluginId = String(v3.meta.pluginId || 'antigravity-mcp-manager');
     const displayName = String(v3.meta.displayName || 'Antigravity MCP Manager');
-    const version = String(v3.meta.version || '4.4.0');
+    const version = String(v3.meta.version || '4.4.1');
     const trustLevel = String(v3.meta.trustLevel || 'restricted');
     const surface = v3.env.surface === 'remote-web' ? 'remote-web' : 'desktop';
 
@@ -2449,7 +2521,7 @@
       try {
         return Boolean(await v3.ui.confirm(opts));
       } catch {
-        return true;
+        return false;
       }
     }
 
@@ -3657,7 +3729,9 @@
           transport: isStdio ? 'stdio' : 'streamable_http',
           url: spec.url || spec.serverUrl || '',
           command: spec.command || '',
-          argsText: Array.isArray(spec.args) ? spec.args.join('\n') : '',
+          argsText: Array.isArray(spec.args)
+            ? spec.args.map((a) => String(a).replace(/[\r\n\0]+/g, '')).join('\n')
+            : '',
           envRows: Object.entries(spec.env || {}).map(([k, v]) => ({ key: k, value: v })),
           headerRows: Object.entries(spec.headers || {}).map(([k, v]) => ({ key: k, value: v })),
           disabled: Boolean(serverEntry.disabled),
@@ -3848,10 +3922,16 @@
         const data = await service.upsertServer(payload);
         if (disposed) return false;
         if (data.code === 'CONFIRMATION_REQUIRED') {
+          const preview = data.confirmationPreview || {
+            name: payload.name,
+            command: spec.command,
+            args: spec.args || [],
+            envKeys: spec.env ? Object.keys(spec.env) : [],
+          };
           pendingStdioConfirm = {
             kind: 'upsert',
             payload,
-            preview: data.confirmationPreview || { name: payload.name, command: spec.command, args: spec.args || [] },
+            preview: { ...preview, warnings: preview.warnings || data.warnings || [] },
           };
           renderAll();
           return false;
@@ -3952,11 +4032,17 @@
         const data = await service.saveRawJson(payload);
         if (disposed) return false;
         if (data.code === 'CONFIRMATION_REQUIRED') {
+          const preview = data.confirmationPreview || {
+            name: t('rawStdioPreviewName'),
+            command: t('rawStdioPreviewCmd'),
+            args: [],
+            envKeys: [],
+          };
           pendingStdioConfirm = {
             kind: 'raw',
             payload,
             successNoticeKey,
-            preview: { name: t('rawStdioPreviewName'), command: t('rawStdioPreviewCmd'), args: [] },
+            preview: { ...preview, warnings: preview.warnings || data.warnings || [] },
           };
           renderAll();
           return false;
@@ -4222,11 +4308,19 @@
     function renderStdioConfirmPanel() {
       if (!pendingStdioConfirm) return null;
       const p = pendingStdioConfirm.preview || {};
+      const envKeys = Array.isArray(p.envKeys) ? p.envKeys.filter(Boolean) : [];
+      const warnings = Array.isArray(p.warnings) ? p.warnings.filter(Boolean) : [];
       return el(
         'div',
         { className: 'mcp-banner mcp-banner-warn', dataset: { testid: 'stdio-confirm-panel' } },
         el('strong', null, t('confirmStdioTitle', p.name)),
         el('div', { className: 'mcp-server-meta' }, `${p.command || ''} ${(p.args || []).join(' ')}`.trim()),
+        envKeys.length > 0
+          ? el('div', { className: 'mcp-server-meta', dataset: { testid: 'stdio-confirm-env-keys' } }, `env: ${envKeys.join(', ')}`)
+          : null,
+        warnings.length > 0
+          ? el('div', { className: 'mcp-badge mcp-badge-warn', dataset: { testid: 'stdio-confirm-warnings' } }, warnings.join(' '))
+          : null,
         el(
           'div',
           { className: 'mcp-banner-actions' },

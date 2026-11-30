@@ -1125,7 +1125,9 @@ export function createNativeMcpPanel({
         transport: isStdio ? 'stdio' : 'streamable_http',
         url: spec.url || spec.serverUrl || '',
         command: spec.command || '',
-        argsText: Array.isArray(spec.args) ? spec.args.join('\n') : '',
+        argsText: Array.isArray(spec.args)
+          ? spec.args.map((a) => String(a).replace(/[\r\n\0]+/g, '')).join('\n')
+          : '',
         envRows: Object.entries(spec.env || {}).map(([k, v]) => ({ key: k, value: v })),
         headerRows: Object.entries(spec.headers || {}).map(([k, v]) => ({ key: k, value: v })),
         disabled: Boolean(serverEntry.disabled),
@@ -1316,10 +1318,16 @@ export function createNativeMcpPanel({
       const data = await service.upsertServer(payload);
       if (disposed) return false;
       if (data.code === 'CONFIRMATION_REQUIRED') {
+        const preview = data.confirmationPreview || {
+          name: payload.name,
+          command: spec.command,
+          args: spec.args || [],
+          envKeys: spec.env ? Object.keys(spec.env) : [],
+        };
         pendingStdioConfirm = {
           kind: 'upsert',
           payload,
-          preview: data.confirmationPreview || { name: payload.name, command: spec.command, args: spec.args || [] },
+          preview: { ...preview, warnings: preview.warnings || data.warnings || [] },
         };
         renderAll();
         return false;
@@ -1420,11 +1428,17 @@ export function createNativeMcpPanel({
       const data = await service.saveRawJson(payload);
       if (disposed) return false;
       if (data.code === 'CONFIRMATION_REQUIRED') {
+        const preview = data.confirmationPreview || {
+          name: t('rawStdioPreviewName'),
+          command: t('rawStdioPreviewCmd'),
+          args: [],
+          envKeys: [],
+        };
         pendingStdioConfirm = {
           kind: 'raw',
           payload,
           successNoticeKey,
-          preview: { name: t('rawStdioPreviewName'), command: t('rawStdioPreviewCmd'), args: [] },
+          preview: { ...preview, warnings: preview.warnings || data.warnings || [] },
         };
         renderAll();
         return false;
@@ -1690,11 +1704,19 @@ export function createNativeMcpPanel({
   function renderStdioConfirmPanel() {
     if (!pendingStdioConfirm) return null;
     const p = pendingStdioConfirm.preview || {};
+    const envKeys = Array.isArray(p.envKeys) ? p.envKeys.filter(Boolean) : [];
+    const warnings = Array.isArray(p.warnings) ? p.warnings.filter(Boolean) : [];
     return el(
       'div',
       { className: 'mcp-banner mcp-banner-warn', dataset: { testid: 'stdio-confirm-panel' } },
       el('strong', null, t('confirmStdioTitle', p.name)),
       el('div', { className: 'mcp-server-meta' }, `${p.command || ''} ${(p.args || []).join(' ')}`.trim()),
+      envKeys.length > 0
+        ? el('div', { className: 'mcp-server-meta', dataset: { testid: 'stdio-confirm-env-keys' } }, `env: ${envKeys.join(', ')}`)
+        : null,
+      warnings.length > 0
+        ? el('div', { className: 'mcp-badge mcp-badge-warn', dataset: { testid: 'stdio-confirm-warnings' } }, warnings.join(' '))
+        : null,
       el(
         'div',
         { className: 'mcp-banner-actions' },

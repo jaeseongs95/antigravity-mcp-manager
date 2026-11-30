@@ -31,8 +31,11 @@ const __dirname = path.dirname(fileURLToPath(import.meta.url));
 export const ROOT_DIR = path.resolve(__dirname, '..');
 export const DEFAULT_OUT_DIR = path.join(ROOT_DIR, 'dist', 'userscript');
 export const DEFAULT_NAMESPACE = 'https://github.com/jaeseongs95/extenra';
-export const DEFAULT_HOST_LIB_URL =
-  'https://github.com/jaeseongs95/extenra/releases/latest/download/antigravity-remote-host.lib.js';
+export const DEFAULT_HOST_LIB_SHA256 =
+  'f673d92d3a5e40a16dc1388225e92e859c9e729fa0a8d4f860fc7ab8669d0882';
+export const DEFAULT_HOST_LIB_BASE_URL =
+  'https://github.com/jaeseongs95/extenra/releases/download/v3.3.12/antigravity-remote-host.lib.js';
+export const DEFAULT_HOST_LIB_URL = `${DEFAULT_HOST_LIB_BASE_URL}#sha256=${DEFAULT_HOST_LIB_SHA256}`;
 export const DEFAULT_UPDATE_BASE_URL =
   'https://github.com/jaeseongs95/antigravity-mcp-manager/releases/latest/download';
 export const REMOTE_WEB_PROFILE = Object.freeze({
@@ -44,6 +47,7 @@ export const USERSCRIPT_GRANTS = Object.freeze(['GM_getValue', 'GM_setValue', 'G
 
 const SRI_SHA256_HASH_RE = /^#sha256=([a-f0-9]{64})$/i;
 const HEX_SHA256_RE = /^[a-f0-9]{64}$/i;
+const PLUGIN_ID_RE = /^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$/;
 
 const FORBIDDEN_SINK_PATTERNS = Object.freeze([
   /\.innerHTML\b/,
@@ -88,7 +92,10 @@ function normalizeHttpsUrl(rawUrl, errPrefix) {
   return href;
 }
 
-export function normalizeHostLibUrl(rawUrl, { hostLibSha256 = null, hostLibFile = null } = {}) {
+export function normalizeHostLibUrl(
+  rawUrl,
+  { hostLibSha256 = null, hostLibFile = null, allowUnpinned = false } = {}
+) {
   const effective = typeof rawUrl === 'string' && rawUrl.trim() ? rawUrl.trim() : DEFAULT_HOST_LIB_URL;
   let parsed;
   try {
@@ -137,6 +144,12 @@ export function normalizeHostLibUrl(rawUrl, { hostLibSha256 = null, hostLibFile 
   const finalSha = computedSha || urlSha;
   const hashIdx = parsed.href.indexOf('#');
   const baseHref = hashIdx === -1 ? parsed.href : parsed.href.slice(0, hashIdx);
+  if (!allowUnpinned && /\/releases\/latest\/download\//i.test(parsed.pathname)) {
+    throw new Error(`ERR_HOST_LIB_FLOATING_LATEST_FORBIDDEN:${baseHref}`);
+  }
+  if (!finalSha && !allowUnpinned) {
+    throw new Error(`ERR_HOST_LIB_SRI_REQUIRED:${baseHref}`);
+  }
   return finalSha ? `${baseHref}#sha256=${finalSha}` : baseHref;
 }
 
@@ -242,15 +255,28 @@ export function buildUserscriptArtifacts({
   if (relCheck.startsWith('..') || path.isAbsolute(relCheck)) {
     throw new Error(`ERR_RENDERER_OUTSIDE_PLUGIN_DIR:${relRenderer}`);
   }
+  if (!fs.existsSync(absRenderer) || !fs.statSync(absRenderer).isFile()) {
+    throw new Error(`ERR_RENDERER_NOT_FOUND:${relRenderer}`);
+  }
+  const realPluginDir = fs.realpathSync(resolvedPluginDir);
+  const realRenderer = fs.realpathSync(absRenderer);
+  const realRelCheck = path.relative(realPluginDir, realRenderer);
+  if (realRelCheck.startsWith('..') || path.isAbsolute(realRelCheck)) {
+    throw new Error(`ERR_RENDERER_SYMLINK_ESCAPE:${relRenderer}`);
+  }
 
-  const rendererBuf = fs.readFileSync(absRenderer);
+  const rendererBuf = fs.readFileSync(realRenderer);
   const rendererSha256 = sha256Hex(rendererBuf);
   const rendererSource = toLf(rendererBuf.toString('utf8'));
 
   const safeHostLibUrl = normalizeHostLibUrl(hostLibUrl, { hostLibSha256, hostLibFile });
   const safeUpdateBaseUrl = updateBaseUrl ? normalizeHttpsUrl(updateBaseUrl, 'ERR_INVALID_UPDATE_BASE_URL') : null;
 
-  const pluginId = String(manifest.pluginId);
+  const rawPluginId = typeof manifest.pluginId === 'string' ? manifest.pluginId : '';
+  if (!PLUGIN_ID_RE.test(rawPluginId)) {
+    throw new Error(`ERR_INVALID_PLUGIN_ID:${rawPluginId}`);
+  }
+  const pluginId = rawPluginId;
   const displayName = String(manifest.displayName || pluginId).replace(/[\r\n]+/g, ' ').trim();
   const version = String(manifest.version || '1.0.0').replace(/[\r\n]+/g, ' ').trim();
   const userscriptFile = `${pluginId}.user.js`;
