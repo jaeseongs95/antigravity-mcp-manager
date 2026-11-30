@@ -29,8 +29,17 @@ jobs:
         with:
           node-version: '22'
 
+      - name: Checkout Extenra v3.3.5 (SDK & renderer kernel bundle for 0-skip parity tests)
+        shell: bash
+        run: |
+          rm -rf "${RUNNER_TEMP}/extenra"
+          git clone --depth 1 --branch v3.3.5 https://github.com/jaeseongs95/extenra.git "${RUNNER_TEMP}/extenra"
+
       - name: Install dependencies
         run: npm ci
 
-      - name: Run full test suite (Core Purity, Security, FS Store, Antigravity Adapter, Sidecar HTTP, UI Safety)
+      - name: Run full test suite (Core Purity, Security, FS Store, Antigravity Adapter, Sidecar HTTP, UI Safety, Extenra v3.3.5 SDK/CDP Parity)
+        env:
+          EXTENRA_ROOT: ${{ runner.temp }}/extenra
+          EXTENRA_SDK_PATH: ${{ runner.temp }}/extenra/packages/sdk/src/index.js
         run: npm test

@@ -4,7 +4,7 @@
  * SOLID Responsibility (SRP):
  * - Single source of truth for locating Chromium/Edge, allocating ephemeral CDP ports,
  *   capturing stderr on launch failure, connecting CDP WebSocket sessions, and simulating
- *   Extenra (`extenra`, v3.3.3) `AddonManifest.v3` + `AddonContextV3` browser host runtime contract
+ *   Extenra (`extenra`, v3.3.5) `AddonManifest.v3` + `AddonContextV3` browser host runtime contract
  *   (3-Tier UI, host header locale switcher `showLocaleSwitch` + dynamic `getTitle`/`setTitle`,
  *   `PlacementSpec` + mobile `<=640px` sheet, 17-primitive declarative schema incl. `segmented` +
  *   `handle.update`, `ctx.storage`, `ctx.configBridge`, `ctx.lifecycle.signal`, and minimal-permission
@@ -64,7 +64,7 @@ export async function waitUntil(fn, timeoutMs = 8000, intervalMs = 40) {
 }
 
 /**
- * Builds an inline browser script that mirrors Extenra (`extenra`, v3.3.3) `AddonContextV3`:
+ * Builds an inline browser script that mirrors Extenra (`extenra`, v3.3.5) `AddonContextV3`:
  * - Minimal ISP namespaces: `net` and `dom` omitted when undeclared; `configBridge` omitted on remote-web
  * - Tier 1: `showToast`, `confirm`, `prompt`, `registerCommand`, `registerStatusItem`, `registerSectionAction`, `registerSettingsPage`
  * - Tier 2: `openPanel` / `openPopup` / `openModal` with 17-primitive declarative schema renderer (incl. `segmented`),
