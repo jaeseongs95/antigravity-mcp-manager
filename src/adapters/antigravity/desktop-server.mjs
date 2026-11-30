@@ -19,6 +19,7 @@ import { resolveAntigravityPaths } from './paths.mjs';
 import { createAntigravityLsInspector } from './ls-inspector.mjs';
 import {
   attachSidecarSecurityMiddleware,
+  DEFAULT_MAX_BODY_BYTES,
   registerSidecarRoutes,
   SECURITY_HEADERS,
 } from '../sidecar/http-app.mjs';
@@ -117,10 +118,42 @@ export async function startDesktopMcpServer({
         res.end(JSON.stringify({ ok: false, error: 'Method Not Allowed' }));
         return;
       }
+      if (req.method === 'GET' || req.method === 'HEAD') {
+        Promise.resolve(methodMap.get(req.method)({}))
+          .then((out) => {
+            if (res.headersSent) return;
+            res.writeHead(out.status || 200, { 'Content-Type': out.contentType, ...out.headers });
+            res.end(out.body);
+          })
+          .catch(() => {
+            if (!res.headersSent) {
+              res.writeHead(500, { 'Content-Type': 'application/json; charset=utf-8', ...SECURITY_HEADERS });
+              res.end(JSON.stringify({ ok: false, error: 'Failed to serve resource' }));
+            }
+          });
+        return;
+      }
       const chunks = [];
-      req.on('data', (c) => chunks.push(Buffer.isBuffer(c) ? c : Buffer.from(String(c))));
+      let receivedBytes = 0;
+      let oversized = false;
+      req.on('data', (c) => {
+        if (oversized) return;
+        const buf = Buffer.isBuffer(c) ? c : Buffer.from(String(c));
+        receivedBytes += buf.length;
+        if (receivedBytes > DEFAULT_MAX_BODY_BYTES) {
+          oversized = true;
+          chunks.length = 0;
+          if (!res.headersSent) {
+            res.writeHead(413, { 'Content-Type': 'application/json; charset=utf-8', Connection: 'close', ...SECURITY_HEADERS });
+            res.end(JSON.stringify({ ok: false, error: 'Payload Too Large' }));
+          }
+          req.resume();
+          return;
+        }
+        chunks.push(buf);
+      });
       req.on('end', async () => {
-        if (res.headersSent) return;
+        if (oversized || res.headersSent) return;
         try {
           const rawBody = Buffer.concat(chunks).toString('utf8');
           const data = rawBody ? JSON.parse(rawBody) : {};

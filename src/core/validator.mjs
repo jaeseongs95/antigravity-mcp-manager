@@ -16,10 +16,10 @@ const SERVER_NAME_RE = /^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$/;
 const HEADER_NAME_RE = /^[!#$%&'*+\-.^_`|~0-9A-Za-z]+$/;
 const ENV_KEY_RE = /^[A-Za-z_][A-Za-z0-9_]{0,127}$/;
 const SENSITIVE_HEADER_RE = /^(authorization|proxy-authorization|x-api-key|api-key|x-auth-token|cookie)$/i;
-export const RAW_URL_FORBIDDEN_CHAR_RE = /[\x00-\x20\x7f-\x9f\s\ufeff]/;
-const HEADER_VALUE_CONTROL_RE = /[\x00-\x1f\x7f-\x9f]/;
-const COMMAND_CONTROL_RE = /[\x00-\x1f\x7f-\x9f\u2028\u2029]/;
-const ARG_CONTROL_RE = /[\r\n\0\u2028\u2029]/;
+export const RAW_URL_FORBIDDEN_CHAR_RE = /[\x00-\x20\x7f-\x9f\s\u00ad\u061c\u180e\u200b-\u200f\u2028-\u202f\u2060-\u206f\ufeff]/;
+const HEADER_VALUE_CONTROL_RE = /[\x00-\x1f\x7f-\x9f\u00ad\u061c\u180e\u200b-\u200f\u2028-\u202f\u2060-\u206f\ufeff]/;
+const COMMAND_CONTROL_RE = /[\x00-\x1f\x7f-\x9f\u061c\u180e\u200b-\u200f\u2028-\u202f\u2060-\u206f\ufeff]/;
+const ARG_CONTROL_RE = /[\r\n\0\u061c\u200e\u200f\u2028-\u202e\u2066-\u2069]/;
 
 export function isLoopbackHostname(hostname) {
   const clean = String(hostname || '').trim().toLowerCase().replace(/^\[|\]$/g, '');

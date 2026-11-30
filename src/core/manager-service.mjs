@@ -21,6 +21,13 @@ import { REDACTED_MASK, redactErrorMessage, redactServerSpec } from './secret-re
 import { sha256Hex } from './sha256.mjs';
 import { normalizeSafeOAuthUrl, validateServerName, validateServerSpec } from './validator.mjs';
 
+const SAFE_ERROR_CODE_RE = /^[A-Z][A-Z0-9_]{1,63}$/;
+
+function sanitizeErrorCode(rawCode, fallbackCode) {
+  const clean = typeof rawCode === 'string' ? rawCode.trim() : '';
+  return SAFE_ERROR_CODE_RE.test(clean) ? clean : fallbackCode;
+}
+
 function restoreMaskedUrlQuery(existingUrl, incomingUrl) {
   if (typeof existingUrl !== 'string' || typeof incomingUrl !== 'string') return incomingUrl;
   try {
@@ -337,7 +344,7 @@ export class McpManagerService {
     if (!writeRes.ok) {
       return {
         ok: false,
-        code: writeRes.code || ERROR_CODES.IO_ERROR,
+        code: sanitizeErrorCode(writeRes.code, ERROR_CODES.IO_ERROR),
         errors: [redactErrorMessage(writeRes.error || 'Failed to write mcp_config.json')],
         actualSha256: writeRes.actualSha256 ?? null,
       };
@@ -374,7 +381,7 @@ export class McpManagerService {
     if (!writeRes.ok) {
       return {
         ok: false,
-        code: writeRes.code || ERROR_CODES.IO_ERROR,
+        code: sanitizeErrorCode(writeRes.code, ERROR_CODES.IO_ERROR),
         errors: [redactErrorMessage(writeRes.error || 'Failed to toggle server')],
         actualSha256: writeRes.actualSha256 ?? null,
       };
@@ -407,7 +414,7 @@ export class McpManagerService {
     if (!writeRes.ok) {
       return {
         ok: false,
-        code: writeRes.code || ERROR_CODES.IO_ERROR,
+        code: sanitizeErrorCode(writeRes.code, ERROR_CODES.IO_ERROR),
         errors: [redactErrorMessage(writeRes.error || 'Failed to delete server')],
         actualSha256: writeRes.actualSha256 ?? null,
       };
@@ -537,7 +544,7 @@ export class McpManagerService {
     if (!writeRes.ok) {
       return {
         ok: false,
-        code: writeRes.code || ERROR_CODES.IO_ERROR,
+        code: sanitizeErrorCode(writeRes.code, ERROR_CODES.IO_ERROR),
         errors: [redactErrorMessage(writeRes.error || 'Failed to save raw JSON')],
         actualSha256: writeRes.actualSha256 ?? null,
       };
@@ -554,7 +561,12 @@ export class McpManagerService {
     }
     const res = await this.configStore.restoreLastBackup({ expectedSha256 });
     if (!res.ok) {
-      return { ok: false, code: res.code || ERROR_CODES.IO_ERROR, errors: [res.error || 'No backup available to restore.'], actualSha256: res.actualSha256 ?? null };
+      return {
+        ok: false,
+        code: sanitizeErrorCode(res.code, ERROR_CODES.IO_ERROR),
+        errors: [redactErrorMessage(res.error || 'No backup available to restore.')],
+        actualSha256: res.actualSha256 ?? null,
+      };
     }
     return { ok: true, sha256: res.sha256, ...extractHostRefreshMeta(res) };
   }
@@ -598,17 +610,18 @@ export class McpManagerService {
         supported: res?.supported !== false,
         hostRefreshed: false,
         hostRefreshReason: reason || 'ERR_HOST_REFRESH_REQUEST_FAILED',
-        code: res?.code || reason || ERROR_CODES.IO_ERROR,
+        code: sanitizeErrorCode(res?.code || reason, ERROR_CODES.IO_ERROR),
         errors: [errMsg],
       };
     } catch (err) {
       const errMsg = redactErrorMessage(err?.message || 'Host MCP server refresh failed.');
+      const safeErrCode = sanitizeErrorCode(err?.code, ERROR_CODES.IO_ERROR);
       return {
         ok: false,
         supported: true,
         hostRefreshed: false,
-        hostRefreshReason: err?.code || 'ERR_HOST_REFRESH_REQUEST_FAILED',
-        code: err?.code || ERROR_CODES.IO_ERROR,
+        hostRefreshReason: sanitizeErrorCode(err?.code, 'ERR_HOST_REFRESH_REQUEST_FAILED'),
+        code: safeErrCode,
         errors: [errMsg],
       };
     }
@@ -634,8 +647,9 @@ export class McpManagerService {
     try {
       const res = await this.oauthPort[methodName](payload);
       if (!res?.ok) {
-        const code = String(res?.code || res?.reason || fallbackCode).trim();
-        const errMsg = redactErrorMessage(res?.error || code || fallbackMessage);
+        const rawCode = String(res?.code || res?.reason || '').trim();
+        const code = sanitizeErrorCode(rawCode, fallbackCode);
+        const errMsg = redactErrorMessage(res?.error || res?.reason || rawCode || fallbackMessage);
         return { ok: false, supported: true, code, errors: [errMsg] };
       }
       return {
@@ -645,7 +659,7 @@ export class McpManagerService {
         ...mapSuccess(res),
       };
     } catch (err) {
-      const code = String(err?.code || fallbackCode).trim();
+      const code = sanitizeErrorCode(err?.code, fallbackCode);
       const errMsg = redactErrorMessage(err?.message || fallbackMessage);
       return { ok: false, supported: true, code, errors: [errMsg] };
     }
