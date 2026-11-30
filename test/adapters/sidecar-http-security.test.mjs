@@ -106,12 +106,23 @@ test('NMCP-TC-014: Official plugin.json, .gitignore, src/ui assets, and zero leg
   assert.equal(fs.existsSync(path.join(ROOT_DIR, '.gitignore')), true);
   assert.equal(fs.existsSync(path.join(ROOT_DIR, 'docs/templates/README_TEMPLATE.md')), false);
 
+  const gitignoreText = fs.readFileSync(path.join(ROOT_DIR, '.gitignore'), 'utf8');
+  assert.equal(/^\s*dist\/?\s*$/m.test(gitignoreText), true, '.gitignore must ignore local dist/ build artifacts');
+
   assert.equal(fs.existsSync(path.join(ROOT_DIR, 'sidecars')), false, 'AUX_PANE sidecars/ directory must be removed');
   assert.equal(fs.existsSync(path.join(UI_DIR, 'index.html')), true);
   assert.equal(fs.existsSync(path.join(UI_DIR, 'app.js')), true);
   assert.equal(fs.existsSync(path.join(UI_DIR, 'styles.css')), true);
   assert.equal(fs.existsSync(path.join(ROOT_DIR, 'skills')), false);
-  assert.equal(fs.existsSync(path.join(ROOT_DIR, 'dist')), false);
+  const distDir = path.join(ROOT_DIR, 'dist');
+  if (fs.existsSync(distDir)) {
+    const unexpectedDistEntries = fs.readdirSync(distDir).filter((name) => name !== 'userscript');
+    assert.deepEqual(
+      unexpectedDistEntries,
+      [],
+      `dist/ may only contain gitignored userscript build output (unexpected: ${unexpectedDistEntries.join(', ')})`
+    );
+  }
 });
 
 test('NMCP-TC-015 & NMCP-TC-016: Sidecar security middleware enforces Host/Origin/Sec-Fetch-Site/body-limit/timingSafeEqual, exact HTTP status codes, and zero child_process', async () => {

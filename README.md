@@ -47,6 +47,8 @@ A safe, vendor-independent **MCP Server Manager** built on the [**Extenra**](htt
   - `mcp-v3-shell.mjs`: 3-Tier API-First coordinator with `ctx.lifecycle.signal` / `onDispose` cleanup.
 - `scripts/build-renderer.mjs` & `scripts/build-userscript.mjs`: Zero-dependency deterministic builders (supporting Extenra `@namespace`, `@require`, and optional `#sha256=` SRI pinning).
 - `src/core/**`: 100% vendor-independent pure ESM domain logic.
+- **Retained Standalone Loopback HTTP Server & Local UI (`src/adapters/antigravity/desktop-server.mjs`, `src/adapters/sidecar/http-app.mjs`, `src/adapters/fs-config-store.mjs`, `src/adapters/antigravity/ls-inspector.mjs`, `src/ui/*`)**:
+  - Separate from the primary Extenra `AddonManifest.v3` plugin (`addon-renderer.js`), these zero-dependency Node modules provide a hardened local loopback (`127.0.0.1:0`) reference adapter and test harness (`NMCP-TC-011`–`NMCP-TC-020C`, `NMCP-TC-023`) for write-jailed FS persistence, LS inspection, and CSP/CSRF-hardened standalone web UI verification. No `AUX_PANE` `sidecars/` package is shipped.
 
 ## Install, Register & Trust Approve (Antigravity Desktop via Extenra `v3.3.3+`)
 1. Upgrade [**Extenra**](https://github.com/jaeseongs95/extenra) to **`v3.3.3+`** (`extenra --upgrade`, backward-compatible alias `addon-host --upgrade`).

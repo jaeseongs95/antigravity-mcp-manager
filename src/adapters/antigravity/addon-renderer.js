@@ -2,7 +2,7 @@
  * AUTO-GENERATED AddonManifest.v3 Renderer Entry (`src/adapters/antigravity/addon-renderer.js`).
  * Source of truth: `src/adapters/antigravity/renderer/*.mjs` (run `npm run build:renderer`).
  *
- * Executed by Extenra (`extenra`, v3.1.0+/v3.2.1, Desktop & Remote Web) as
+ * Executed by Extenra (`extenra`, v3.3.3+, Desktop & Remote Web) as
  * `(function(addonHost){ ... })(__addonHandle)` with `AddonContextV3` (`apiVersion: 3`).
  * ZERO unsafe DOM sinks, ZERO direct DOM scraping, 100% 3-Tier API-First.
  */
@@ -1427,7 +1427,7 @@
    * Host Named-Scope Config Bridge Store Adapter (`src/adapters/antigravity/renderer/host-config-store.mjs`).
    *
    * SOLID Boundaries:
-   * - SRP: Translates Extenra (`extenra`, v3.1.0+/v3.2.1) `AddonContextV3` Named-Scope Config Bridge
+   * - SRP: Translates Extenra (`extenra`, v3.3.3+) `AddonContextV3` Named-Scope Config Bridge
    *   (`ctx.env.capabilities.hasConfigBridge`, `ctx.configBridge.scopes`, `ctx.configBridge.read`,
    *   `ctx.configBridge.write`) into the vendor-independent `ConfigStorePort` contract consumed by
    *   `src/core/manager-service.mjs`.
@@ -1636,8 +1636,9 @@
         const rawId = String(item.pluginId || '').trim();
         if (!rawId) continue;
         const colonIdx = rawId.indexOf(':');
+        const lastColonIdx = rawId.lastIndexOf(':');
         const pluginScope = rawId.startsWith('workspace:') ? 'workspace' : 'global';
-        const pluginDir = colonIdx >= 0 ? rawId.slice(colonIdx + 1).trim() : rawId;
+        const pluginDir = lastColonIdx >= 0 ? rawId.slice(lastColonIdx + 1).trim() : rawId;
         if (!pluginDir) continue;
         const pluginId = colonIdx >= 0 ? rawId : `${pluginScope}:${pluginDir}`;
         normalized.push({

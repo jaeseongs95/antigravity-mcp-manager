@@ -36,6 +36,11 @@
   - `ui.openModal({ showLocaleSwitch: true, getTitle, placement: { zone: 'surface-center', surface: 'auto', width: 820, maxHeight: 720 } })` 및 인라인 설정 페이지 `render(canvasRoot)`에서 `ctx.ui.createStyleElementSafe(buildNativePanelCss())` (Extenra `v3.2.1+` `--ag-*` 시맨틱 토큰)와 함께 `NativeMcpPanel`을 마운트합니다(중복 내부 언어 토글 제거).
   - 전역 CRUD, 디스크 원본 SHA-256 CAS(CRLF 호환), 비밀값 마스킹 보존, Stdio 확인 게이트, 스마트 붙여넣기, Raw JSON 충돌 복구, 플러그인 전역 복제, 레거시 가져오기, 원격 웹 JSON 가져오기/복사/다운로드를 모두 지원합니다.
 
+## 아키텍처 및 유지 모듈 범위
+- **주 배포 경로 (Extenra `AddonManifest.v3`)**: `addon-manifest.json`, `src/core/**` (9개 순수 ESM 모듈), `src/adapters/antigravity/renderer/*.mjs` → `src/adapters/antigravity/addon-renderer.js`, `scripts/build-renderer.mjs`, `scripts/build-userscript.mjs`.
+- **독립 루프백 HTTP 서버 및 로컬 UI 유지 범위 (`src/adapters/antigravity/desktop-server.mjs`, `src/adapters/sidecar/http-app.mjs`, `src/adapters/fs-config-store.mjs`, `src/adapters/antigravity/ls-inspector.mjs`, `src/ui/*`)**:
+  - `v3.0.0`에서 `AUX_PANE` `sidecars/` 패키지는 제거되었으며, 위 무의존성 Node 모듈들은 Extenra 주 플러그인과 별개로 로컬 FS 쓰기 감옥·LS 읽기 전용 조회·보안 강화 루프백(`127.0.0.1:0`) HTTP/UI 참조 구현 및 회귀 시험 하네스(`NMCP-TC-011`~`NMCP-TC-020C`, `NMCP-TC-023`) 용도로 유지·검증됩니다.
+
 ## 설치, 등록 및 신뢰 승인 (Extenra `v3.3.3+`)
 1. [**Extenra**](https://github.com/jaeseongs95/extenra)를 **`v3.3.3+`**로 업그레이드합니다(`extenra --upgrade`, 하위 호환 별칭 `addon-host --upgrade`).
 2. Antigravity Desktop을 종료한 뒤 본 저장소를 `~/.gemini/config/plugins/antigravity-mcp-manager/`에 배치합니다(`.git`, `node_modules` 제외).
