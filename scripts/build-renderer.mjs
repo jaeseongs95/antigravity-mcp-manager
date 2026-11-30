@@ -4,7 +4,7 @@
  *
  * Assembles the modular SOLID renderer sources (`src/adapters/antigravity/renderer/*.mjs`)
  * into the single browser-executable `AddonManifest.v3` entry script
- * (`src/adapters/antigravity/addon-renderer.js`) executed by Extenra (`extenra`, v3.3.5+)
+ * (`bundle/addon-renderer.js`) executed by Extenra (`extenra`, v3.3.5+)
  * (Desktop & Remote Web) inside `(function(addonHost){ ... })(__addonHandle)`.
  */
 
@@ -16,7 +16,7 @@ const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const ROOT_DIR = path.resolve(__dirname, '..');
 const CORE_SRC_DIR = path.join(ROOT_DIR, 'src', 'core');
 const RENDERER_SRC_DIR = path.join(ROOT_DIR, 'src', 'adapters', 'antigravity', 'renderer');
-export const RENDERER_OUTPUT_PATH = path.join(ROOT_DIR, 'src', 'adapters', 'antigravity', 'addon-renderer.js');
+export const RENDERER_OUTPUT_PATH = path.join(ROOT_DIR, 'bundle', 'addon-renderer.js');
 
 export const CORE_MODULE_ORDER = Object.freeze([
   'model.mjs',
@@ -126,7 +126,7 @@ export function assembleRendererSource() {
 
   return [
     '/**',
-    ' * AUTO-GENERATED AddonManifest.v3 Renderer Entry (`src/adapters/antigravity/addon-renderer.js`).',
+    ' * AUTO-GENERATED AddonManifest.v3 Renderer Entry (`bundle/addon-renderer.js`).',
     ' * Source of truth: `src/adapters/antigravity/renderer/*.mjs` (run `npm run build:renderer`).',
     ' *',
     ' * Executed by Extenra (`extenra`, v3.3.5+, Desktop & Remote Web) as',

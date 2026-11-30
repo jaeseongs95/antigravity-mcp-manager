@@ -7,6 +7,7 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 
 import { V3_IDS } from '../../src/adapters/antigravity/renderer/mcp-v3-shell.mjs';
+import { RENDERER_OUTPUT_PATH } from '../../scripts/build-renderer.mjs';
 import {
   buildAddonContextV3HarnessScript,
   findChromiumBinary,
@@ -16,7 +17,7 @@ import {
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const ROOT_DIR = path.resolve(__dirname, '../..');
-const RENDERER_PATH = path.join(ROOT_DIR, 'src', 'adapters', 'antigravity', 'addon-renderer.js');
+const RENDERER_PATH = RENDERER_OUTPUT_PATH;
 const MANIFEST_PATH = path.join(ROOT_DIR, 'addon-manifest.json');
 
 test('NMCP-TC-027 & NMCP-TC-033 (Real Chromium CDP E2E): Tier-2 declarative openPanel (Status Item click -> drawer placement -> handle.update in-place language & server toggle -> mobile <=640px bottom sheet auto-switch) and Tier-3 openModal (surface-center placement -> Escape close -> clean dispose())', async (t) => {

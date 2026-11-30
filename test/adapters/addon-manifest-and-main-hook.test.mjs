@@ -43,7 +43,7 @@ test('NMCP-TC-022 (Contract & SOLID Parity): addon-manifest.json satisfies Addon
     minHostVersion: '3.3.5',
   });
   assert.deepEqual(manifest.capabilities, ['renderer']);
-  assert.equal(manifest.entry.rendererScript, 'src/adapters/antigravity/addon-renderer.js');
+  assert.equal(manifest.entry.rendererScript, 'bundle/addon-renderer.js');
   assert.equal(manifest.entry.mainHookScript, undefined);
   assert.equal(fs.existsSync(path.join(ROOT_DIR, manifest.entry.rendererScript)), true);
 
@@ -97,7 +97,7 @@ test('NMCP-TC-022 (Contract & SOLID Parity): addon-manifest.json satisfies Addon
   assert.equal(
     actualAssembled,
     expectedAssembled,
-    'src/adapters/antigravity/addon-renderer.js is out of sync with renderer/*.mjs (run npm run build:renderer)'
+    'bundle/addon-renderer.js is out of sync with renderer/*.mjs (run npm run build:renderer)'
   );
 
   const forbiddenPatterns = [

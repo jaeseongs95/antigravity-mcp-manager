@@ -25,7 +25,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { assembleRendererSource } from './build-renderer.mjs';
+import { RENDERER_OUTPUT_PATH, assembleRendererSource } from './build-renderer.mjs';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 export const ROOT_DIR = path.resolve(__dirname, '..');
@@ -420,7 +420,7 @@ function parseCliArgs(argv) {
 
 if (process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {
   const opts = parseCliArgs(process.argv.slice(2));
-  const actualRenderer = fs.readFileSync(path.join(ROOT_DIR, 'src', 'adapters', 'antigravity', 'addon-renderer.js'), 'utf8');
+  const actualRenderer = fs.readFileSync(RENDERER_OUTPUT_PATH, 'utf8');
   if (actualRenderer !== assembleRendererSource()) {
     process.stderr.write('addon-renderer.js is out of sync with renderer/*.mjs. Run `npm run build:renderer` first.\n');
     process.exit(1);

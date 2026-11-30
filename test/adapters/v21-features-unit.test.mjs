@@ -7,6 +7,7 @@ import path from 'node:path';
 import vm from 'node:vm';
 import { fileURLToPath } from 'node:url';
 
+import { RENDERER_OUTPUT_PATH } from '../../scripts/build-renderer.mjs';
 import { startDesktopMcpServer } from '../../src/adapters/antigravity/desktop-server.mjs';
 import { V3_IDS } from '../../src/adapters/antigravity/renderer/mcp-v3-shell.mjs';
 import {
@@ -19,7 +20,7 @@ import {
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const ROOT_DIR = path.resolve(__dirname, '../..');
 const APP_JS_PATH = path.join(ROOT_DIR, 'src', 'ui', 'app.js');
-const RENDERER_PATH = path.join(ROOT_DIR, 'src', 'adapters', 'antigravity', 'addon-renderer.js');
+const RENDERER_PATH = RENDERER_OUTPUT_PATH;
 const MANIFEST_PATH = path.join(ROOT_DIR, 'addon-manifest.json');
 
 function httpRequest({ port, method = 'GET', reqPath = '/', headers = {}, body = null }) {

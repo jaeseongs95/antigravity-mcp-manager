@@ -14,6 +14,7 @@ import {
   verifyUserscriptSafety,
 } from '../../scripts/build-userscript.mjs';
 import {
+  RENDERER_OUTPUT_PATH,
   assembleRendererSource,
   buildRendererFile,
 } from '../../scripts/build-renderer.mjs';
@@ -147,7 +148,7 @@ test('NMCP-TC-051 (Scripts Unit): covers build-userscript.mjs validation, SRI fi
     assert.equal(cliCheck.status, 0, cliCheck.stderr);
 
     // 5. build-renderer.mjs assembleRendererSource & isolated buildRendererFile parity (F11: never mutate tracked addon-renderer.js)
-    const trackedRendererPath = path.join(ROOT_DIR, 'src', 'adapters', 'antigravity', 'addon-renderer.js');
+    const trackedRendererPath = RENDERER_OUTPUT_PATH;
     const trackedMtimeBefore = fs.statSync(trackedRendererPath).mtimeMs;
     const isolatedRendererPath = path.join(tmpDir, 'isolated-out', 'addon-renderer.js');
     const assembled = assembleRendererSource();

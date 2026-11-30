@@ -1,5 +1,5 @@
 /**
- * AUTO-GENERATED AddonManifest.v3 Renderer Entry (`src/adapters/antigravity/addon-renderer.js`).
+ * AUTO-GENERATED AddonManifest.v3 Renderer Entry (`bundle/addon-renderer.js`).
  * Source of truth: `src/adapters/antigravity/renderer/*.mjs` (run `npm run build:renderer`).
  *
  * Executed by Extenra (`extenra`, v3.3.5+, Desktop & Remote Web) as

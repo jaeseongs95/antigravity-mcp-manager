@@ -22,7 +22,7 @@
     "renderer"
   ],
   "entry": {
-    "rendererScript": "src/adapters/antigravity/addon-renderer.js"
+    "rendererScript": "bundle/addon-renderer.js"
   },
   "permissions": {
     "ui": {
