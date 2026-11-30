@@ -195,18 +195,21 @@ test('NMCP-TC-037 (@extenra/sdk v3.3.3 Desktop Parity): real createTestHost({ su
   const mountedKoBtn = rightActions.querySelector(mountedBtnSelector);
   assert.ok(mountedKoBtn && mountedKoBtn.textContent.includes('MCP 매니저'));
 
-  // Extenra v3.3.1 global locale sync (ctx.i18n.onDidChange) updates mounted DOM button live
+  // Extenra v3.3.1+ global locale sync (ctx.i18n.onDidChange) updates mounted DOM button in place
+  // without detaching or recreating the <button> node (regression guard for I-0036 30ms DOM thrashing).
   host.setLocale('en-US');
   await flushMicrotasks(20);
   assert.equal(host.getSectionActions()[0].label, 'MCP Manager', 'Host locale switch must update section action label via ctx.i18n.onDidChange');
-  assert.equal(rightActions.querySelector(mountedBtnSelector).textContent.includes('MCP Manager'), true);
+  assert.equal(rightActions.querySelector(mountedBtnSelector), mountedKoBtn, 'Section action button node identity must remain stable across updates');
+  assert.equal(mountedKoBtn.textContent.includes('MCP Manager'), true);
   host.setLocale('ko-KR');
   await flushMicrotasks(20);
   assert.equal(host.getSectionActions()[0].label, 'MCP 매니저');
-  assert.equal(rightActions.querySelector(mountedBtnSelector).textContent.includes('MCP 매니저'), true);
+  assert.equal(rightActions.querySelector(mountedBtnSelector), mountedKoBtn, 'Section action button node identity must remain stable across locale round-trip');
+  assert.equal(mountedKoBtn.textContent.includes('MCP 매니저'), true);
 
-  // Trusted click on actual mounted DOM button opens the Tier-3 Full Editor modal
-  rightActions.querySelector(mountedBtnSelector).click({ isTrusted: true });
+  // Trusted click on the original surviving mounted DOM button opens the Tier-3 Full Editor modal
+  mountedKoBtn.click({ isTrusted: true });
   await flushMicrotasks(40);
   const dialogEl = host.doc.body.querySelector('dialog[data-addon-host-v3-overlay="modal"]');
   assert.ok(dialogEl, 'Clicking mounted Customizations MCP Servers header button must open Full Editor modal');
