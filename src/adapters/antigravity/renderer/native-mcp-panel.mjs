@@ -26,9 +26,22 @@ export const NATIVE_PANEL_I18N = Object.freeze({
       'Connect your Desktop host in the bottom-right Addons → Host Bridge tab on Remote Web.',
     remoteDraftBadge: 'Remote Draft (Browser)',
     refresh: 'Reload Config',
-    refreshTitle: 'Reload mcp_config.json and plugin MCP configs from disk (does not restart MCP servers)',
+    refreshTitle: 'Reload mcp_config.json and plugin MCP configs from disk, and refresh host MCP servers when supported',
     reloadedConfigNotice: (count) => `Reloaded mcp_config.json from disk (${count} global server${count === 1 ? '' : 's'}).`,
+    reloadedAndHostRefreshedNotice: (count) =>
+      `Reloaded mcp_config.json (${count} global server${count === 1 ? '' : 's'}) and refreshed Antigravity MCP servers.`,
+    reloadedHostRefreshFailedNotice: (count, reason) =>
+      `Reloaded mcp_config.json (${count} global server${count === 1 ? '' : 's'}), but host MCP refresh failed${reason ? ` (${reason})` : ''}.`,
     reloadedDraftNotice: (count) => `Reloaded browser draft (${count} server${count === 1 ? '' : 's'}).`,
+    savedAndHostRefreshedNotice: 'Saved mcp_config.json and refreshed Antigravity MCP servers.',
+    savedPendingHostRefreshNotice:
+      'Saved mcp_config.json. Automatic host refresh requires Extenra v3.3.11+ (start a new turn or restart Antigravity if the native MCP Servers list does not update immediately).',
+    savedHostRefreshFailedNotice: (reason) =>
+      `Saved mcp_config.json, but host MCP refresh failed${reason ? ` (${reason})` : ''}. Retry host refresh or start a new turn to update the native MCP Servers list.`,
+    retryHostRefresh: 'Retry Host Refresh',
+    hostRefreshSucceededNotice: 'Refreshed Antigravity MCP servers.',
+    hostRefreshFailedNotice: (reason) =>
+      `Host MCP refresh failed${reason ? ` (${reason})` : ''}. Start a new turn or restart Antigravity to sync.`,
     addServer: '+ Add Server',
     tabServers: 'Servers',
     tabRaw: 'Raw JSON',
@@ -115,9 +128,22 @@ export const NATIVE_PANEL_I18N = Object.freeze({
       '원격 웹 우측 하단 Addons → Host Bridge 탭에서 데스크톱 호스트를 연결하세요.',
     remoteDraftBadge: '원격 초안 (브라우저 저장)',
     refresh: '설정 다시 읽기',
-    refreshTitle: '디스크의 mcp_config.json 및 플러그인 MCP 설정을 다시 불러옵니다 (MCP 서버 재시작 아님)',
+    refreshTitle: '디스크의 mcp_config.json·플러그인 MCP 설정을 다시 읽고, 호스트 지원 시 Antigravity MCP 서버 목록도 갱신합니다',
     reloadedConfigNotice: (count) => `설정 파일을 다시 불러왔습니다 (전역 서버 ${count}개).`,
+    reloadedAndHostRefreshedNotice: (count) =>
+      `설정을 다시 불러오고 Antigravity MCP 서버 목록을 갱신했습니다 (전역 서버 ${count}개).`,
+    reloadedHostRefreshFailedNotice: (count, reason) =>
+      `설정은 다시 불러왔으나(전역 서버 ${count}개) 호스트 MCP 목록 갱신에 실패했습니다${reason ? ` (${reason})` : ''}.`,
     reloadedDraftNotice: (count) => `임시 초안을 다시 불러왔습니다 (서버 ${count}개).`,
+    savedAndHostRefreshedNotice: 'mcp_config.json을 저장하고 Antigravity MCP 서버 목록을 갱신했습니다.',
+    savedPendingHostRefreshNotice:
+      'mcp_config.json에 저장했습니다. 즉시 자동 갱신은 Extenra v3.3.11+가 필요하며, 기본 MCP 서버 목록에 바로 보이지 않으면 새 대화를 시작하거나 Antigravity를 재시작하세요.',
+    savedHostRefreshFailedNotice: (reason) =>
+      `mcp_config.json에 저장했으나 호스트 MCP 목록 갱신에 실패했습니다${reason ? ` (${reason})` : ''}. 호스트 갱신 재시도 또는 새 대화 시작 후 확인해 주세요.`,
+    retryHostRefresh: '호스트 갱신 재시도',
+    hostRefreshSucceededNotice: 'Antigravity MCP 서버 목록을 갱신했습니다.',
+    hostRefreshFailedNotice: (reason) =>
+      `호스트 MCP 목록 갱신에 실패했습니다${reason ? ` (${reason})` : ''}. 새 대화를 시작하거나 Antigravity를 재시작하세요.`,
     addServer: '+ 서버 추가',
     tabServers: '서버 목록',
     tabRaw: '원본 JSON',
@@ -502,6 +528,98 @@ export function createNativeMcpPanel({
     renderBanners();
   }
 
+  function canRetryHostRefresh() {
+    return (
+      !isRemoteDraftMode() &&
+      typeof service.supportsHostRefresh === 'function' &&
+      service.supportsHostRefresh() &&
+      typeof service.refreshHostMcpServers === 'function'
+    );
+  }
+
+  function buildRetryHostRefreshActions() {
+    if (!canRetryHostRefresh()) return [];
+    return [
+      {
+        label: t('retryHostRefresh'),
+        testid: 'btn-retry-host-refresh',
+        onClick: () => void handleRetryHostRefresh(),
+      },
+    ];
+  }
+
+  function applyPostMutationSyncFeedback(data, { successNoticeKey = null } = {}) {
+    if (successNoticeKey) {
+      setBanner('info', t(successNoticeKey));
+      return;
+    }
+    if (isRemoteDraftMode()) {
+      clearBanner();
+      return;
+    }
+    if (data?.hostRefreshed === true) {
+      const msg = t('savedAndHostRefreshedNotice');
+      setBanner('info', msg);
+      if (typeof runtime.showToast === 'function') {
+        runtime.showToast({ message: msg, variant: 'success' });
+      }
+      return;
+    }
+    if (data?.hostRefreshed === false) {
+      const msg = t('savedHostRefreshFailedNotice', data.hostRefreshReason || '');
+      setBanner('warn', msg, buildRetryHostRefreshActions());
+      if (typeof runtime.showToast === 'function') {
+        runtime.showToast({ message: msg, variant: 'warning' });
+      }
+      return;
+    }
+    setBanner('info', t('savedPendingHostRefreshNotice'));
+  }
+
+  async function handleRetryHostRefresh() {
+    if (mutating || disposed || !canRetryHostRefresh()) return;
+    mutating = true;
+    try {
+      const res = await service.refreshHostMcpServers();
+      if (disposed) return;
+      if (isRemoteBridgeDisconnectedReason(res?.code || res?.hostRefreshReason || (res?.errors || []).join(' '))) {
+        remoteBridgeDisconnected = true;
+        snapshot = null;
+        bannerState = null;
+        syncStaticLabels();
+        renderAll();
+        return;
+      }
+      if (res?.ok && res?.hostRefreshed === true) {
+        const msg = t('hostRefreshSucceededNotice');
+        setBanner('info', msg);
+        if (typeof runtime.showToast === 'function') {
+          runtime.showToast({ message: msg, variant: 'success' });
+        }
+        return;
+      }
+      const msg = t('hostRefreshFailedNotice', res?.hostRefreshReason || '');
+      setBanner('warn', msg, buildRetryHostRefreshActions());
+      if (typeof runtime.showToast === 'function') {
+        runtime.showToast({ message: msg, variant: 'warning' });
+      }
+    } catch (err) {
+      if (disposed) return;
+      if (isRemoteBridgeDisconnectedReason(err)) {
+        remoteBridgeDisconnected = true;
+        snapshot = null;
+        bannerState = null;
+        syncStaticLabels();
+        renderAll();
+      } else {
+        const msg = t('hostRefreshFailedNotice', err?.code || err?.message || '');
+        setBanner('warn', msg, buildRetryHostRefreshActions());
+      }
+    } finally {
+      mutating = false;
+    }
+  }
+
   function handleConflictBanner() {
     pendingStdioConfirm = null;
     bannerState = {
@@ -583,6 +701,39 @@ export function createNativeMcpPanel({
     return spec;
   }
 
+  async function applyReloadNotifyBanner(count, seq) {
+    if (isRemoteDraftMode()) {
+      const msg = t('reloadedDraftNotice', count);
+      bannerState = { kind: 'info', message: msg, actions: [] };
+      runtime.showToast?.({ message: msg, variant: 'success' });
+      return true;
+    }
+    if (!canRetryHostRefresh()) {
+      const msg = t('reloadedConfigNotice', count);
+      bannerState = { kind: 'info', message: msg, actions: [] };
+      runtime.showToast?.({ message: msg, variant: 'success' });
+      return true;
+    }
+    const hr = await service.refreshHostMcpServers();
+    if (disposed || seq !== snapshotRequestSeq) return false;
+    if (hr?.ok && hr?.hostRefreshed === true) {
+      const msg = t('reloadedAndHostRefreshedNotice', count);
+      bannerState = { kind: 'info', message: msg, actions: [] };
+      runtime.showToast?.({ message: msg, variant: 'success' });
+      return true;
+    }
+    if (hr?.supported === false) {
+      const msg = t('reloadedConfigNotice', count);
+      bannerState = { kind: 'info', message: msg, actions: [] };
+      runtime.showToast?.({ message: msg, variant: 'success' });
+      return true;
+    }
+    const msg = t('reloadedHostRefreshFailedNotice', count, hr?.hostRefreshReason || '');
+    bannerState = { kind: 'warn', message: msg, actions: buildRetryHostRefreshActions() };
+    runtime.showToast?.({ message: msg, variant: 'warning' });
+    return true;
+  }
+
   async function loadSnapshot(includeRawText = activeTab === 'raw', { notifyUser = false } = {}) {
     if (disposed) return;
     const seq = ++snapshotRequestSeq;
@@ -633,11 +784,8 @@ export function createNativeMcpPanel({
       }
       if (notifyUser) {
         const count = Array.isArray(data.globalConfig?.servers) ? data.globalConfig.servers.length : 0;
-        const msg = isRemoteDraftMode() ? t('reloadedDraftNotice', count) : t('reloadedConfigNotice', count);
-        bannerState = { kind: 'info', message: msg, actions: [] };
-        if (typeof runtime.showToast === 'function') {
-          runtime.showToast({ message: msg, variant: 'success' });
-        }
+        const stillCurrent = await applyReloadNotifyBanner(count, seq);
+        if (!stillCurrent) return;
       }
       syncStaticLabels();
       renderAll();
@@ -713,7 +861,7 @@ export function createNativeMcpPanel({
         return false;
       }
       scrubSensitiveState({ keepRawIfMalformed: true });
-      clearBanner();
+      applyPostMutationSyncFeedback(data);
       return activeTab === 'raw' ? 'raw' : 'list';
     });
   }
@@ -750,7 +898,7 @@ export function createNativeMcpPanel({
         return false;
       }
       pendingStdioConfirm = null;
-      clearBanner();
+      applyPostMutationSyncFeedback(data);
       return 'list';
     });
   }
@@ -783,7 +931,7 @@ export function createNativeMcpPanel({
         return false;
       }
       pendingStdioConfirm = null;
-      clearBanner();
+      applyPostMutationSyncFeedback(data);
       return 'list';
     });
   }
@@ -818,11 +966,7 @@ export function createNativeMcpPanel({
         return false;
       }
       pendingStdioConfirm = null;
-      if (successNoticeKey) {
-        setBanner('info', t(successNoticeKey));
-      } else {
-        clearBanner();
-      }
+      applyPostMutationSyncFeedback(data, { successNoticeKey });
       return activeTab === 'raw' ? 'raw' : 'list';
     });
   }
@@ -1025,7 +1169,7 @@ export function createNativeMcpPanel({
         setBanner('error', (data.errors || [t('toggleFailed')]).join(' '));
         return false;
       }
-      clearBanner();
+      applyPostMutationSyncFeedback(data);
       return 'list';
     });
   }
@@ -1046,7 +1190,7 @@ export function createNativeMcpPanel({
         setBanner('error', (data.errors || [t('deleteFailed')]).join(' '));
         return false;
       }
-      clearBanner();
+      applyPostMutationSyncFeedback(data);
       return 'list';
     });
   }
@@ -1066,7 +1210,7 @@ export function createNativeMcpPanel({
         setBanner('error', (data.errors || [t('restoreFailed')]).join(' '));
         return false;
       }
-      clearBanner();
+      applyPostMutationSyncFeedback(data);
       return 'raw';
     });
   }

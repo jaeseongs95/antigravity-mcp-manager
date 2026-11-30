@@ -312,9 +312,13 @@ test('NMCP-TC-037 (@extenra/sdk v3.3.5 Desktop Parity): real createTestHost({ su
   assert.equal(host.kernel.getErrors().length, 0, 'Quick Panel refresh must record 0 kernel errors');
   const toastRoot = host.doc.body.querySelector('[data-addon-host-toast-root="1"]');
   const toastText = toastRoot?.shadowRoot?.textContent || toastRoot?.textContent || '';
+  const expectedReloadToast =
+    typeof ctx.configBridge?.refresh === 'function'
+      ? '설정을 다시 불러오고 Antigravity MCP 서버 목록을 갱신했습니다 (전역 서버 1개).'
+      : '설정을 다시 불러왔습니다 (전역 서버 1개).';
   assert.ok(
-    toastText.includes('설정을 다시 불러왔습니다 (전역 서버 1개).'),
-    `Quick Panel refresh must emit localized reload success toast, got: ${toastText}`
+    toastText.includes(expectedReloadToast),
+    `Quick Panel refresh must emit localized reload success toast (${expectedReloadToast}), got: ${toastText}`
   );
   const desktopPlacement = panelHandle.getPlacement();
   assert.equal(desktopPlacement.zone, 'drawer');
@@ -470,7 +474,7 @@ test('NMCP-TC-038 (@extenra/sdk v3.3.5 Remote Web Parity — Disconnected): real
   urlInput.value = 'https://sdk-remote.example/mcp';
   urlInput.dispatchEvent({ type: 'input', target: urlInput });
   panelRoot.querySelector('[data-testid="btn-save-server"]').click();
-  await flushMicrotasks(80);
+  await waitUntil(() => host.getStatusItems()[0]?.badge === '1', 1500);
 
   const storedDraft = await ctx.storage.get('remote-draft:v1');
   assert.ok(storedDraft && typeof storedDraft.rawText === 'string');

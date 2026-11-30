@@ -405,7 +405,8 @@ test('NMCP-TC-043 (Native Panel Unit): covers full CRUD, Stdio confirm gates, CA
   assert.equal(calls.upsertServer[upsertCountBeforeStdio + 1].spec.command, 'npx');
   assert.equal(byTestId(panel.element, 'stdio-confirm-panel'), null);
   assert.equal(byTestId(panel.element, 'server-editor-card'), null);
-  assert.equal(byTestId(panel.element, 'status-banner'), null);
+  assert.ok(byTestId(panel.element, 'status-banner').className.includes('mcp-banner-info'));
+  assert.ok(byTestId(panel.element, 'status-banner').textContent.includes('Saved mcp_config.json'));
   assert.equal(calls.getSnapshot.length, snapCountBeforeStdio + 1);
 
   // 3. Edit existing servers (HTTP + Stdio), test IME Esc ignored, real Esc closes, Cancel button closes
@@ -441,7 +442,8 @@ test('NMCP-TC-043 (Native Panel Unit): covers full CRUD, Stdio confirm gates, CA
   const snapsBeforeToggleOk = calls.getSnapshot.length;
   byTestId(panel.element, 'btn-toggle-srv1').click();
   await flushAsync();
-  assert.equal(byTestId(panel.element, 'status-banner'), null);
+  assert.ok(byTestId(panel.element, 'status-banner').className.includes('mcp-banner-info'));
+  assert.ok(byTestId(panel.element, 'status-banner').textContent.includes('Saved mcp_config.json'));
   assert.equal(calls.getSnapshot.length, snapsBeforeToggleOk + 1);
 
   deleteQueue.push({ ok: false, code: 'CONFLICT' }, { ok: false, errors: ['del err'] }, { ok: true });
@@ -459,7 +461,8 @@ test('NMCP-TC-043 (Native Panel Unit): covers full CRUD, Stdio confirm gates, CA
   const snapsBeforeDeleteOk = calls.getSnapshot.length;
   byTestId(panel.element, 'btn-delete-srv1').click();
   await flushAsync();
-  assert.equal(byTestId(panel.element, 'status-banner'), null);
+  assert.ok(byTestId(panel.element, 'status-banner').className.includes('mcp-banner-info'));
+  assert.ok(byTestId(panel.element, 'status-banner').textContent.includes('Saved mcp_config.json'));
   assert.equal(calls.getSnapshot.length, snapsBeforeDeleteOk + 1);
 
   // 5. Plugin clone (CONFIRMATION_REQUIRED -> confirmStdio:true, CONFLICT, !ok)
@@ -488,7 +491,8 @@ test('NMCP-TC-043 (Native Panel Unit): covers full CRUD, Stdio confirm gates, CA
     confirmStdio: true,
   });
   assert.equal(byTestId(panel.element, 'stdio-confirm-panel'), null);
-  assert.equal(byTestId(panel.element, 'status-banner'), null);
+  assert.ok(byTestId(panel.element, 'status-banner').className.includes('mcp-banner-info'));
+  assert.ok(byTestId(panel.element, 'status-banner').textContent.includes('Saved mcp_config.json'));
   assert.equal(calls.getSnapshot.length, snapsBeforeCloneOk + 1);
 
   byTestId(panel.element, 'btn-clone-plug-one-srv1').click();
@@ -521,7 +525,8 @@ test('NMCP-TC-043 (Native Panel Unit): covers full CRUD, Stdio confirm gates, CA
     confirmStdio: true,
   });
   assert.equal(byTestId(panel.element, 'stdio-confirm-panel'), null);
-  assert.equal(byTestId(panel.element, 'status-banner'), null);
+  assert.ok(byTestId(panel.element, 'status-banner').className.includes('mcp-banner-info'));
+  assert.ok(byTestId(panel.element, 'status-banner').textContent.includes('Saved mcp_config.json'));
   assert.equal(calls.getSnapshot.length, snapsBeforeLegacyOk + 1);
 
   byTestId(panel.element, 'btn-import-legacy-legacy1').click();
@@ -584,7 +589,8 @@ test('NMCP-TC-043 (Native Panel Unit): covers full CRUD, Stdio confirm gates, CA
     confirmStdio: true,
   });
   assert.equal(byTestId(panel.element, 'stdio-confirm-panel'), null);
-  assert.equal(byTestId(panel.element, 'status-banner'), null);
+  assert.ok(byTestId(panel.element, 'status-banner').className.includes('mcp-banner-info'));
+  assert.ok(byTestId(panel.element, 'status-banner').textContent.includes('Saved mcp_config.json'));
   assert.equal(calls.getSnapshot.length, snapsBeforeRawOk + 1);
   assert.deepEqual(calls.getSnapshot.at(-1), { includeRawText: true });
 
@@ -630,7 +636,8 @@ test('NMCP-TC-043 (Native Panel Unit): covers full CRUD, Stdio confirm gates, CA
   const snapsBeforeRestoreOk = calls.getSnapshot.length;
   byTestId(panel.element, 'btn-restore-backup').click();
   await flushAsync();
-  assert.equal(byTestId(panel.element, 'status-banner'), null);
+  assert.ok(byTestId(panel.element, 'status-banner').className.includes('mcp-banner-info'));
+  assert.ok(byTestId(panel.element, 'status-banner').textContent.includes('Saved mcp_config.json'));
   assert.equal(calls.getSnapshot.length, snapsBeforeRestoreOk + 1);
 
   // 10. loadSnapshot error & rejection & remote-bridge-disconnected recovery
@@ -921,6 +928,142 @@ test('NMCP-TC-044 (Native Panel Remote Draft I/O Unit): covers Remote Copy JSON,
   byTestId(panel.element, 'btn-copy-json').click();
   await flushAsync();
   assert.ok(copied.some((c) => c.includes('dirty')));
+
+  panel.dispose();
+  assert.equal(panel.element.children.length, 0);
+});
+
+test('NMCP-TC-052 (Native Panel Host Refresh Sync & Retry Unit): surfaces hostRefreshed=true/false/undefined banners, toasts, btn-retry-host-refresh, and btn-refresh host sync', async () => {
+  const doc = createFakeDoc();
+  const toasts = [];
+  const runtime = {
+    readSavedLang: () => 'en',
+    writeSavedLang: () => {},
+    getSurface: () => 'desktop',
+    getConfigStoreMode: () => 'host-bridge',
+    hasRemoteHostBridge: () => false,
+    showToast: (t) => toasts.push(t),
+  };
+
+  let hostRefreshSupported = true;
+  const toggleQueue = [];
+  const refreshHostQueue = [];
+  let hostRefreshCalls = 0;
+
+  const service = {
+    getSnapshot: async () => makeSnapshot(),
+    upsertServer: async () => ({ ok: true, hostRefreshed: true, hostRefreshReason: null }),
+    toggleServerDisabled: async () => toggleQueue.shift() || { ok: true },
+    deleteServer: async () => ({ ok: true }),
+    clonePluginServer: async () => ({ ok: true }),
+    importLegacyServer: async () => ({ ok: true }),
+    saveRawJson: async () => ({ ok: true }),
+    restoreBackup: async () => ({ ok: true }),
+    supportsHostRefresh: () => hostRefreshSupported,
+    refreshHostMcpServers: async () => {
+      hostRefreshCalls += 1;
+      const next = refreshHostQueue.shift();
+      if (typeof next === 'function') return next();
+      return next || { ok: true, supported: true, hostRefreshed: true, hostRefreshReason: null };
+    },
+  };
+
+  const panel = createNativeMcpPanel({ runtime, service, doc });
+  await flushAsync();
+
+  // 1. Mutation with hostRefreshed: true -> info banner + success toast, no retry button
+  toggleQueue.push({ ok: true, hostRefreshed: true, hostRefreshReason: null });
+  byTestId(panel.element, 'btn-toggle-srv1').click();
+  await flushAsync();
+  assert.ok(byTestId(panel.element, 'status-banner').className.includes('mcp-banner-info'));
+  assert.ok(byTestId(panel.element, 'status-banner').textContent.includes('refreshed Antigravity MCP servers'));
+  assert.equal(byTestId(panel.element, 'btn-retry-host-refresh'), null);
+  assert.equal(toasts.at(-1).variant, 'success');
+
+  // 2. Mutation with hostRefreshed: false + reason -> warn banner + btn-retry-host-refresh + warning toast
+  toggleQueue.push({ ok: true, hostRefreshed: false, hostRefreshReason: 'ERR_HOST_REFRESH_TIMEOUT' });
+  byTestId(panel.element, 'btn-toggle-srv1').click();
+  await flushAsync();
+  assert.ok(byTestId(panel.element, 'status-banner').className.includes('mcp-banner-warn'));
+  assert.ok(byTestId(panel.element, 'status-banner').textContent.includes('ERR_HOST_REFRESH_TIMEOUT'));
+  assert.ok(byTestId(panel.element, 'btn-retry-host-refresh'));
+  assert.equal(toasts.at(-1).variant, 'warning');
+
+  // 3. Click btn-retry-host-refresh -> failure then success then throw then disconnect
+  refreshHostQueue.push(
+    { ok: false, supported: true, hostRefreshed: false, hostRefreshReason: 'ERR_HOST_REFRESH_LS_UNAVAILABLE' },
+    { ok: true, supported: true, hostRefreshed: true, hostRefreshReason: null }
+  );
+  byTestId(panel.element, 'btn-retry-host-refresh').click();
+  await flushAsync();
+  assert.equal(hostRefreshCalls, 1);
+  assert.ok(byTestId(panel.element, 'status-banner').className.includes('mcp-banner-warn'));
+  assert.ok(byTestId(panel.element, 'status-banner').textContent.includes('ERR_HOST_REFRESH_LS_UNAVAILABLE'));
+  assert.equal(toasts.at(-1).variant, 'warning');
+
+  byTestId(panel.element, 'btn-retry-host-refresh').click();
+  await flushAsync();
+  assert.equal(hostRefreshCalls, 2);
+  assert.ok(byTestId(panel.element, 'status-banner').className.includes('mcp-banner-info'));
+  assert.ok(byTestId(panel.element, 'status-banner').textContent.includes('Refreshed Antigravity MCP servers'));
+  assert.equal(toasts.at(-1).variant, 'success');
+
+  // 4. btn-refresh calls refreshHostMcpServers when supported: ok, supported:false fallback, failure
+  refreshHostQueue.push(
+    { ok: true, supported: true, hostRefreshed: true, hostRefreshReason: null },
+    { ok: false, supported: false, hostRefreshed: false, hostRefreshReason: 'ERR_HOST_REFRESH_UNSUPPORTED' },
+    { ok: false, supported: true, hostRefreshed: false, hostRefreshReason: 'ERR_HOST_REFRESH_HTTP_500' }
+  );
+  byTestId(panel.element, 'btn-refresh').click();
+  await flushAsync();
+  assert.equal(hostRefreshCalls, 3);
+  assert.ok(byTestId(panel.element, 'status-banner').className.includes('mcp-banner-info'));
+  assert.ok(byTestId(panel.element, 'status-banner').textContent.includes('refreshed Antigravity MCP servers'));
+
+  byTestId(panel.element, 'btn-refresh').click();
+  await flushAsync();
+  assert.equal(hostRefreshCalls, 4);
+  assert.ok(byTestId(panel.element, 'status-banner').className.includes('mcp-banner-info'));
+  assert.ok(byTestId(panel.element, 'status-banner').textContent.includes('Reloaded mcp_config.json from disk'));
+
+  byTestId(panel.element, 'btn-refresh').click();
+  await flushAsync();
+  assert.equal(hostRefreshCalls, 5);
+  assert.ok(byTestId(panel.element, 'status-banner').className.includes('mcp-banner-warn'));
+  assert.ok(byTestId(panel.element, 'status-banner').textContent.includes('ERR_HOST_REFRESH_HTTP_500'));
+  assert.ok(byTestId(panel.element, 'btn-retry-host-refresh'));
+
+  // 5. Retry throw -> warn banner; retry remote disconnect -> disconnected notice
+  refreshHostQueue.push(() => Promise.reject(new Error('ERR_HOST_REFRESH_REQUEST_FAILED')));
+  byTestId(panel.element, 'btn-retry-host-refresh').click();
+  await flushAsync();
+  assert.ok(byTestId(panel.element, 'status-banner').className.includes('mcp-banner-warn'));
+  assert.ok(byTestId(panel.element, 'status-banner').textContent.includes('ERR_HOST_REFRESH_REQUEST_FAILED'));
+
+  refreshHostQueue.push({ ok: false, supported: true, hostRefreshed: false, code: 'ERR_REMOTE_HOST_NOT_CONNECTED', hostRefreshReason: 'ERR_REMOTE_HOST_NOT_CONNECTED' });
+  byTestId(panel.element, 'btn-retry-host-refresh').click();
+  await flushAsync();
+  assert.ok(byTestId(panel.element, 'remote-bridge-disconnected-notice'));
+
+  // Recover and verify retry throw with ERR_REMOTE_HOST_NOT_CONNECTED
+  await panel.refresh();
+  await flushAsync();
+  toggleQueue.push({ ok: true, hostRefreshed: false, hostRefreshReason: 'ERR_HOST_REFRESH_TIMEOUT' });
+  byTestId(panel.element, 'btn-toggle-srv1').click();
+  await flushAsync();
+  refreshHostQueue.push(() => Promise.reject(new Error('ERR_REMOTE_HOST_NOT_CONNECTED')));
+  byTestId(panel.element, 'btn-retry-host-refresh').click();
+  await flushAsync();
+  assert.ok(byTestId(panel.element, 'remote-bridge-disconnected-notice'));
+
+  // Older host without supportsHostRefresh -> btn-retry-host-refresh omitted
+  hostRefreshSupported = false;
+  await panel.refresh();
+  await flushAsync();
+  toggleQueue.push({ ok: true, hostRefreshed: false, hostRefreshReason: 'ERR_HOST_REFRESH_TIMEOUT' });
+  byTestId(panel.element, 'btn-toggle-srv1').click();
+  await flushAsync();
+  assert.equal(byTestId(panel.element, 'btn-retry-host-refresh'), null);
 
   panel.dispose();
   assert.equal(panel.element.children.length, 0);

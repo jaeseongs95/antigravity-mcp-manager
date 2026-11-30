@@ -28,6 +28,7 @@ import {
   validateServerSpec,
 } from '../../src/core/validator.mjs';
 import { McpManagerService } from '../../src/core/manager-service.mjs';
+import { sha256Hex } from '../../src/core/sha256.mjs';
 import { createFsConfigStore } from '../../src/adapters/fs-config-store.mjs';
 import { statusForErrorCode } from '../../src/adapters/sidecar/http-app.mjs';
 import { createAntigravityLsInspector } from '../../src/adapters/antigravity/ls-inspector.mjs';
@@ -475,4 +476,90 @@ test('NMCP-TC-050 (Adapters Unit): covers fs-config-store, http-app status codes
   } finally {
     fs.rmSync(tmpRoot, { recursive: true, force: true });
   }
+});
+
+test('NMCP-TC-054 (Core Service Host Refresh Contract Unit): McpManagerService forwards hostRefreshed/hostRefreshReason across all writes, redacts secrets, and delegates refreshHostMcpServers', async () => {
+  let storedRaw = JSON.stringify({ mcpServers: { s1: { url: 'https://s1.example/mcp' } } }, null, 2) + '\n';
+  let writeMeta = { hostRefreshed: true, hostRefreshReason: null };
+  let refreshResult = { ok: true, supported: true, hostRefreshed: true, hostRefreshReason: null };
+  let refreshSupported = true;
+
+  const store = {
+    readGlobalConfig: async () => ({
+      exists: true,
+      rawText: storedRaw,
+      sha256: await sha256Hex(storedRaw),
+      displayPath: '~/.gemini/config/mcp_config.json',
+    }),
+    writeGlobalConfig: async ({ rawText }) => {
+      storedRaw = rawText;
+      return { ok: true, sha256: await sha256Hex(storedRaw), ...writeMeta };
+    },
+    restoreLastBackup: async () => ({ ok: true, sha256: await sha256Hex(storedRaw), ...writeMeta }),
+    supportsHostRefresh: () => refreshSupported,
+    refreshGlobalConfig: async () => (typeof refreshResult === 'function' ? refreshResult() : refreshResult),
+  };
+
+  const svc = new McpManagerService({ configStore: store });
+  assert.equal(svc.supportsHostRefresh(), true);
+
+  let snap = await svc.getSnapshot({ includeRawText: true });
+  const up = await svc.upsertServer({
+    name: 's2',
+    spec: { url: 'https://s2.example/mcp' },
+    expectedSha256: snap.globalConfig.sha256,
+  });
+  assert.equal(up.ok, true);
+  assert.equal(up.hostRefreshed, true);
+  assert.equal(up.hostRefreshReason, null);
+
+  writeMeta = { hostRefreshed: false, hostRefreshReason: 'ERR_HOST_REFRESH_TIMEOUT Bearer ghp_secret1234567890' };
+  snap = await svc.getSnapshot();
+  const tog = await svc.toggleServerDisabled({ name: 's2', disabled: true, expectedSha256: snap.globalConfig.sha256 });
+  assert.equal(tog.ok, true);
+  assert.equal(tog.hostRefreshed, false);
+  assert.ok(tog.hostRefreshReason.includes('ERR_HOST_REFRESH_TIMEOUT'));
+  assert.equal(tog.hostRefreshReason.includes('ghp_secret1234567890'), false);
+
+  snap = await svc.getSnapshot();
+  const del = await svc.deleteServer({ name: 's2', expectedSha256: snap.globalConfig.sha256 });
+  assert.equal(del.ok, true);
+  assert.equal(del.hostRefreshed, false);
+
+  writeMeta = {};
+  snap = await svc.getSnapshot({ includeRawText: true });
+  const rawRes = await svc.saveRawJson({ rawText: snap.globalConfig.rawText, expectedSha256: snap.globalConfig.sha256 });
+  assert.equal(rawRes.ok, true);
+  assert.equal('hostRefreshed' in rawRes, false, 'Older host omitting hostRefreshed must leave field undefined');
+
+  writeMeta = { hostRefreshed: true, hostRefreshReason: null };
+  snap = await svc.getSnapshot();
+  const rest = await svc.restoreBackup({ expectedSha256: snap.globalConfig.sha256 });
+  assert.equal(rest.ok, true);
+  assert.equal(rest.hostRefreshed, true);
+
+  // refreshHostMcpServers: ok, failure, throw, unsupported
+  assert.deepEqual(await svc.refreshHostMcpServers(), {
+    ok: true,
+    supported: true,
+    hostRefreshed: true,
+    hostRefreshReason: null,
+  });
+  refreshResult = { ok: false, supported: true, hostRefreshed: false, hostRefreshReason: 'ERR_HOST_REFRESH_HTTP_500', error: 'ERR_HOST_REFRESH_HTTP_500' };
+  const failHr = await svc.refreshHostMcpServers();
+  assert.equal(failHr.ok, false);
+  assert.equal(failHr.hostRefreshed, false);
+  assert.equal(failHr.hostRefreshReason, 'ERR_HOST_REFRESH_HTTP_500');
+
+  refreshResult = () => Promise.reject(Object.assign(new Error('socket reset'), { code: 'ERR_HOST_REFRESH_REQUEST_FAILED' }));
+  const throwHr = await svc.refreshHostMcpServers();
+  assert.equal(throwHr.ok, false);
+  assert.equal(throwHr.hostRefreshReason, 'ERR_HOST_REFRESH_REQUEST_FAILED');
+
+  refreshSupported = false;
+  assert.equal(svc.supportsHostRefresh(), false);
+  const unsupHr = await svc.refreshHostMcpServers();
+  assert.equal(unsupHr.ok, false);
+  assert.equal(unsupHr.supported, false);
+  assert.equal(unsupHr.hostRefreshReason, 'ERR_HOST_REFRESH_UNSUPPORTED');
 });

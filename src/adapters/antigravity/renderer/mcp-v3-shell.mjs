@@ -60,8 +60,20 @@ export const SHELL_I18N = Object.freeze({
     openSettingsBtn: 'Settings Page',
     refreshBtn: 'Reload Config',
     reloadedToast: (count) => `Reloaded MCP config (${count} global server${count === 1 ? '' : 's'}).`,
+    reloadedAndHostRefreshedToast: (count) =>
+      `Reloaded MCP config (${count} global server${count === 1 ? '' : 's'}) and refreshed Antigravity MCP servers.`,
+    reloadedHostRefreshFailedToast: (count) =>
+      `Reloaded MCP config (${count} global server${count === 1 ? '' : 's'}), but host MCP refresh did not complete.`,
     toggledToast: (name, disabled) =>
       disabled ? `Disabled "${name}".` : `Enabled "${name}".`,
+    toggledPendingHostRefreshToast: (name, disabled) =>
+      disabled
+        ? `Disabled "${name}" in mcp_config.json (native list syncs on next turn/restart without Extenra v3.3.11+).`
+        : `Enabled "${name}" in mcp_config.json (native list syncs on next turn/restart without Extenra v3.3.11+).`,
+    toggledHostRefreshFailedToast: (name, disabled) =>
+      disabled
+        ? `Disabled "${name}" in mcp_config.json, but host MCP refresh did not complete.`
+        : `Enabled "${name}" in mcp_config.json, but host MCP refresh did not complete.`,
     conflictToast: 'Config changed externally (CAS conflict). Reloaded latest snapshot.',
     toggleFailedToast: 'Failed to toggle MCP server.',
   }),
@@ -97,8 +109,20 @@ export const SHELL_I18N = Object.freeze({
     openSettingsBtn: '설정 페이지',
     refreshBtn: '설정 다시 읽기',
     reloadedToast: (count) => `설정을 다시 불러왔습니다 (전역 서버 ${count}개).`,
+    reloadedAndHostRefreshedToast: (count) =>
+      `설정을 다시 불러오고 Antigravity MCP 서버 목록을 갱신했습니다 (전역 서버 ${count}개).`,
+    reloadedHostRefreshFailedToast: (count) =>
+      `설정은 다시 불러왔으나(전역 서버 ${count}개) 호스트 MCP 목록 갱신이 완료되지 않았습니다.`,
     toggledToast: (name, disabled) =>
       disabled ? `"${name}" 서버를 비활성화했습니다.` : `"${name}" 서버를 활성화했습니다.`,
+    toggledPendingHostRefreshToast: (name, disabled) =>
+      disabled
+        ? `"${name}" 서버를 비활성화했습니다 (Extenra v3.3.11+ 미적용 시 다음 대화/재시작 후 기본 목록 반영).`
+        : `"${name}" 서버를 활성화했습니다 (Extenra v3.3.11+ 미적용 시 다음 대화/재시작 후 기본 목록 반영).`,
+    toggledHostRefreshFailedToast: (name, disabled) =>
+      disabled
+        ? `"${name}" 서버를 비활성화했으나 호스트 MCP 자동 갱신이 완료되지 않았습니다.`
+        : `"${name}" 서버를 활성화했으나 호스트 MCP 자동 갱신이 완료되지 않았습니다.`,
     conflictToast: '외부에서 설정이 변경되었습니다(CAS 충돌). 최신 상태를 다시 불러왔습니다.',
     toggleFailedToast: 'MCP 서버 상태 변경에 실패했습니다.',
   }),
@@ -398,6 +422,44 @@ export function createMcpV3Shell({
     return latestSnapshot;
   }
 
+  function emitQuickToggleToast(name, disabled, res) {
+    if (getMode() !== 'host-bridge' || res?.hostRefreshed === true) {
+      runtime.showToast({ message: dict().toggledToast(name, disabled), variant: 'success' });
+      return;
+    }
+    if (res?.hostRefreshed === false) {
+      runtime.showToast({ message: dict().toggledHostRefreshFailedToast(name, disabled), variant: 'warning' });
+      return;
+    }
+    runtime.showToast({ message: dict().toggledPendingHostRefreshToast(name, disabled), variant: 'info' });
+  }
+
+  async function handleQuickRefresh() {
+    await refreshSnapshot();
+    if (disposed || latestError || remoteBridgeDisconnected || !latestSnapshot?.ok) return;
+    const count = Array.isArray(latestSnapshot.globalConfig?.servers) ? latestSnapshot.globalConfig.servers.length : 0;
+    const canRefreshHost =
+      getMode() === 'host-bridge' &&
+      typeof service.supportsHostRefresh === 'function' &&
+      service.supportsHostRefresh() &&
+      typeof service.refreshHostMcpServers === 'function';
+    if (!canRefreshHost) {
+      runtime.showToast({ message: dict().reloadedToast(count), variant: 'success' });
+      return;
+    }
+    const hr = await service.refreshHostMcpServers();
+    if (disposed) return;
+    if (hr?.ok && hr?.hostRefreshed === true) {
+      runtime.showToast({ message: dict().reloadedAndHostRefreshedToast(count), variant: 'success' });
+      return;
+    }
+    if (hr?.supported === false) {
+      runtime.showToast({ message: dict().reloadedToast(count), variant: 'success' });
+      return;
+    }
+    runtime.showToast({ message: dict().reloadedHostRefreshFailedToast(count), variant: 'warning' });
+  }
+
   async function handleQuickToggle(payload) {
     if (!payload || !payload.name || disposed) return;
     if (!latestSnapshot) {
@@ -428,7 +490,7 @@ export function createMcpV3Shell({
         runtime.showToast({ message: (res.errors || [dict().toggleFailedToast]).join(' '), variant: 'error' });
         return;
       }
-      runtime.showToast({ message: dict().toggledToast(payload.name, Boolean(payload.disabled)), variant: 'success' });
+      emitQuickToggleToast(payload.name, Boolean(payload.disabled), res);
       await refreshSnapshot();
       if (fullModalPanel) void fullModalPanel.refresh();
       if (settingsCanvasPanel) void settingsCanvasPanel.refresh();
@@ -561,14 +623,7 @@ export function createMcpV3Shell({
           }
           openFullModal();
         } else if (ev.actionId === 'refresh') {
-          void refreshSnapshot()
-            .then(() => {
-              if (!disposed && !latestError && !remoteBridgeDisconnected && latestSnapshot?.ok) {
-                const count = Array.isArray(latestSnapshot.globalConfig?.servers) ? latestSnapshot.globalConfig.servers.length : 0;
-                runtime.showToast({ message: dict().reloadedToast(count), variant: 'success' });
-              }
-            })
-            .catch(() => {});
+          void handleQuickRefresh().catch(() => {});
         } else if (ev.actionId === 'toggle-server') {
           void handleQuickToggle(ev.payload);
         }
