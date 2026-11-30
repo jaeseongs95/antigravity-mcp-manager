@@ -1,5 +1,15 @@
 # Changelog
 
+## 4.3.5 — Extenra `v3.3.11` Immediate Host MCP Refresh (`hostRefreshed` / `configBridge.refresh`), Sync Feedback Banners & Retry Action
+- **Immediate Host MCP Server List Sync (`src/adapters/antigravity/renderer/host-config-store.mjs`, `src/core/manager-service.mjs`)**:
+  - Propagated Extenra `v3.3.11+` `configBridge.write('antigravity:mcp-config', ...)` post-write `RefreshMcpServers` outcome (`hostRefreshed: boolean` and redacted `hostRefreshReason: string | null`) through `HostBridgeConfigStore` and all 5 write mutations in `McpManagerService` (`upsertServer`, `toggleServerDisabled`, `deleteServer`, `saveRawJson`, `restoreBackup`), while keeping backward compatibility when omitted by Extenra `v3.3.5`–`v3.3.10`.
+  - Added `supportsHostRefresh()` and `refreshGlobalConfig()` / `refreshHostMcpServers()` wired to `ctx.configBridge.refresh?.('antigravity:mcp-config')`.
+- **Transparent Sync Banners, Retry Button & Quick Panel Toasts (`src/adapters/antigravity/renderer/native-mcp-panel.mjs`, `mcp-v3-shell.mjs`, `bundle/addon-renderer.js`)**:
+  - Surfaced 3-state post-mutation feedback across all CRUD actions (`hostRefreshed: true` immediate sync confirmation, `hostRefreshed: false` warning banner with diagnostic code and interactive `Retry Host Refresh` / `호스트 갱신 재시도` button, and `hostRefreshed: undefined` fallback guidance for Extenra `<= v3.3.10`).
+  - Wired manual `Reload Config` (`btn-refresh` and Quick Panel `refresh`) to also invoke `ctx.configBridge.refresh('antigravity:mcp-config')` when supported.
+- **Tests (`test/adapters/native-mcp-panel-coverage.test.mjs`, `renderer-runtime-coverage.test.mjs`, `v21-features-unit.test.mjs`, `v40-addon-v3-sdk-parity.test.mjs`, `test/core/core-and-adapters-coverage.test.mjs`, `docs/TEST_CASES.md`)**:
+  - Added `NMCP-TC-052`, `NMCP-TC-053`, and `NMCP-TC-054` covering all `hostRefreshed` and `configBridge.refresh` states, expanded `NMCP-TC-025` EN/KO I18N parity checks, and stabilized `NMCP-TC-038` async badge assertion with `waitUntil` (`50/50` 0-skip pass, SonarQube 0 issues A/A/A, 95.8% coverage).
+
 ## 4.3.4 — Quick Panel Reload Fix (`F10`/`F12`), SonarQube 0-Issue Hardening, 95%+ Coverage & Test/Build Isolation (`F11`/`F13`/`F14`)
 - **Quick Panel Reload Bug & False-Success Toast Fix (`src/adapters/antigravity/renderer/mcp-v3-shell.mjs`, `addon-renderer.js`)**:
   - Fixed `ReferenceError: lastSnapshot is not defined` (`F10`) by referencing `latestSnapshot` and guarded the reload success toast with `!disposed && !latestError && !remoteBridgeDisconnected && latestSnapshot?.ok` plus `.catch(() => {})` (`F12`) so failed reloads (`{ ok: false }` or thrown errors) after a prior successful load never emit a false-positive green success toast.

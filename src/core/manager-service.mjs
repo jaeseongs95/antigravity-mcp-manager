@@ -74,6 +74,18 @@ function resolveAuthoritativeSha256(readRes, fallbackSha256) {
   return fallbackSha256 ?? null;
 }
 
+function extractHostRefreshMeta(res) {
+  if (typeof res?.hostRefreshed !== 'boolean') return {};
+  const reason =
+    typeof res.hostRefreshReason === 'string' && res.hostRefreshReason.trim()
+      ? redactErrorMessage(res.hostRefreshReason.trim())
+      : null;
+  return {
+    hostRefreshed: res.hostRefreshed,
+    hostRefreshReason: reason,
+  };
+}
+
 export class McpManagerService {
   constructor({ configStore, dialect = DEFAULT_GENERIC_DIALECT, runtimeInspector = null }) {
     assertConfigStorePort(configStore);
@@ -314,7 +326,7 @@ export class McpManagerService {
       };
     }
 
-    return { ok: true, sha256: writeRes.sha256, warnings: specCheck.warnings };
+    return { ok: true, sha256: writeRes.sha256, warnings: specCheck.warnings, ...extractHostRefreshMeta(writeRes) };
   }
 
   async toggleServerDisabled({ name, disabled, expectedSha256 }) {
@@ -350,7 +362,7 @@ export class McpManagerService {
         actualSha256: writeRes.actualSha256 ?? null,
       };
     }
-    return { ok: true, sha256: writeRes.sha256 };
+    return { ok: true, sha256: writeRes.sha256, ...extractHostRefreshMeta(writeRes) };
   }
 
   async deleteServer({ name, expectedSha256 }) {
@@ -383,7 +395,7 @@ export class McpManagerService {
         actualSha256: writeRes.actualSha256 ?? null,
       };
     }
-    return { ok: true, sha256: writeRes.sha256 };
+    return { ok: true, sha256: writeRes.sha256, ...extractHostRefreshMeta(writeRes) };
   }
 
   async clonePluginServer({ pluginId = null, pluginDir = null, serverName, targetName = null, workspaceUris = [], expectedSha256, confirmStdio = false }) {
@@ -490,7 +502,7 @@ export class McpManagerService {
         actualSha256: writeRes.actualSha256 ?? null,
       };
     }
-    return { ok: true, sha256: writeRes.sha256 };
+    return { ok: true, sha256: writeRes.sha256, ...extractHostRefreshMeta(writeRes) };
   }
 
   async restoreBackup({ expectedSha256 } = {}) {
@@ -504,6 +516,61 @@ export class McpManagerService {
     if (!res.ok) {
       return { ok: false, code: res.code || ERROR_CODES.IO_ERROR, errors: [res.error || 'No backup available to restore.'], actualSha256: res.actualSha256 ?? null };
     }
-    return { ok: true, sha256: res.sha256 };
+    return { ok: true, sha256: res.sha256, ...extractHostRefreshMeta(res) };
+  }
+
+  supportsHostRefresh() {
+    if (typeof this.configStore?.refreshGlobalConfig !== 'function') return false;
+    if (typeof this.configStore.supportsHostRefresh === 'function') {
+      return Boolean(this.configStore.supportsHostRefresh());
+    }
+    return true;
+  }
+
+  async refreshHostMcpServers() {
+    if (!this.supportsHostRefresh()) {
+      return {
+        ok: false,
+        supported: false,
+        hostRefreshed: false,
+        hostRefreshReason: 'ERR_HOST_REFRESH_UNSUPPORTED',
+        code: 'ERR_HOST_REFRESH_UNSUPPORTED',
+        errors: ['Host MCP server refresh is not supported by this config store.'],
+      };
+    }
+    try {
+      const res = await this.configStore.refreshGlobalConfig();
+      const reason =
+        typeof res?.hostRefreshReason === 'string' && res.hostRefreshReason.trim()
+          ? redactErrorMessage(res.hostRefreshReason.trim())
+          : null;
+      if (res?.ok && res?.hostRefreshed === true) {
+        return {
+          ok: true,
+          supported: true,
+          hostRefreshed: true,
+          hostRefreshReason: null,
+        };
+      }
+      const errMsg = redactErrorMessage(res?.error || reason || 'Host MCP server refresh failed.');
+      return {
+        ok: false,
+        supported: res?.supported !== false,
+        hostRefreshed: false,
+        hostRefreshReason: reason || 'ERR_HOST_REFRESH_REQUEST_FAILED',
+        code: res?.code || reason || ERROR_CODES.IO_ERROR,
+        errors: [errMsg],
+      };
+    } catch (err) {
+      const errMsg = redactErrorMessage(err?.message || 'Host MCP server refresh failed.');
+      return {
+        ok: false,
+        supported: true,
+        hostRefreshed: false,
+        hostRefreshReason: err?.code || 'ERR_HOST_REFRESH_REQUEST_FAILED',
+        code: err?.code || ERROR_CODES.IO_ERROR,
+        errors: [errMsg],
+      };
+    }
   }
 }

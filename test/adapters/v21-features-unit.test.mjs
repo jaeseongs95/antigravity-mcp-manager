@@ -229,7 +229,11 @@ test('NMCP-TC-025 (Unit): Shipped v3 I18N dictionaries (NATIVE_PANEL_I18N + SHEL
     minKeys: 80,
     formatterArgMap: {
       reloadedConfigNotice: [[0], [1], [3]],
+      reloadedAndHostRefreshedNotice: [[0], [1], [3]],
+      reloadedHostRefreshFailedNotice: [[1, 'ERR_HOST_REFRESH_TIMEOUT'], [2, '']],
       reloadedDraftNotice: [[0], [1], [2]],
+      savedHostRefreshFailedNotice: [['ERR_HOST_REFRESH_LS_UNAVAILABLE'], ['']],
+      hostRefreshFailedNotice: [['ERR_HOST_REFRESH_HTTP_500'], ['']],
       confirmStdioTitle: [['local-tool'], ['']],
       brokenJsonTitle: [[' (line 3, col 7)'], ['']],
       addKvItem: [['HTTP Header'], ['Environment Variable']],
@@ -259,7 +263,11 @@ test('NMCP-TC-025 (Unit): Shipped v3 I18N dictionaries (NATIVE_PANEL_I18N + SHEL
       ],
       summaryLine: [[3, 2, 1], [0, 0, 0]],
       reloadedToast: [[0], [1], [4]],
+      reloadedAndHostRefreshedToast: [[0], [1], [4]],
+      reloadedHostRefreshFailedToast: [[0], [1], [4]],
       toggledToast: [['ledger', true], ['ledger', false]],
+      toggledPendingHostRefreshToast: [['ledger', true], ['ledger', false]],
+      toggledHostRefreshFailedToast: [['ledger', true], ['ledger', false]],
     },
   });
   assert.equal(SHELL_I18N.en.statusTooltip('remote-bridge-disconnected', 0).includes('Disconnected'), true);
