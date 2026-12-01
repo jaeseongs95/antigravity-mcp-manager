@@ -169,6 +169,11 @@ test('NMCP-TC-068 (Release Archive & Extenra v3.7.0 Trusted Asset Parity): deter
   const longGz = packDeterministicTarGz([{ path: longPath, data: Buffer.from('hello') }]);
   assert.ok(longGz.length > 0);
   assert.throws(() => createUstarHeader(`${'a/'.repeat(130)}x.txt`, 1), /ERR_TAR_PATH_TOO_LONG/);
+  assert.throws(() => createUstarHeader('overflow.bin', 0o100000000000), /ERR_TAR_OCTAL_OVERFLOW/);
+  assert.throws(() => packDeterministicTarGz([{ path: '', data: Buffer.from('x') }]), /ERR_RELEASE_EMPTY_PATH/);
+  assert.throws(() => packDeterministicTarGz([{ path: '/abs/evil.js', data: Buffer.from('x') }]), /ERR_RELEASE_UNSAFE_PATH/);
+  assert.throws(() => packDeterministicTarGz([{ path: 'pkg/../evil.js', data: Buffer.from('x') }]), /ERR_RELEASE_UNSAFE_PATH/);
+  assert.throws(() => packDeterministicTarGz([{ path: 'pkg/CON.txt', data: Buffer.from('x') }]), /ERR_RELEASE_UNSAFE_PATH/);
 
   // CLI argument parsing & execution (--check and --out-dir)
   const tmpCliOut = fs.mkdtempSync(path.join(os.tmpdir(), 'nmcp-tc068-cli-'));
@@ -219,6 +224,11 @@ test('NMCP-TC-068 (Release Archive & Extenra v3.7.0 Trusted Asset Parity): deter
     const linkType = process.platform === 'win32' ? 'junction' : 'dir';
     fs.symlinkSync(tmpOutside, path.join(tmpRepo, 'src', 'linked-outside'), linkType);
     assert.throws(() => collectReleaseFilePaths(tmpRepo), /ERR_RELEASE_SYMLINK_FORBIDDEN/);
+
+    // Required root file replaced by directory must fail closed
+    fs.rmSync(path.join(tmpRepo, 'LICENSE'), { force: true });
+    fs.mkdirSync(path.join(tmpRepo, 'LICENSE'), { recursive: true });
+    assert.throws(() => collectReleaseFilePaths(tmpRepo), /ERR_RELEASE_NON_REGULAR_FILE/);
   } finally {
     fs.rmSync(tmpRepo, { recursive: true, force: true });
     fs.rmSync(tmpOutside, { recursive: true, force: true });

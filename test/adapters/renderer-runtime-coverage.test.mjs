@@ -1727,4 +1727,70 @@ test('NMCP-TC-067A (Extenra v3.7.0 host-runtime updates facade coverage): suppor
   assert.equal(badReq.ok, false);
   assert.equal(badReq.applied, false);
   assert.equal(badReq.reason.includes('secret_api_key_987654'), false);
+
+  // 4. Shell deduplicates update-available toasts per latestVersion and updates command labels on locale switch
+  let shellUpdateCb = null;
+  let shellLocaleCb = null;
+  const shellToasts = [];
+  const cmdUpdates = [];
+  const { ctx: shellCtx } = makeBaseCtx({
+    env: { surface: 'desktop', hostVersion: '3.7.0', layoutMode: 'desktop', capabilities: { hasConfigBridge: true } },
+    i18n: {
+      getLocale: () => 'en',
+      onDidChange: (cb) => {
+        shellLocaleCb = cb;
+        return () => {};
+      },
+    },
+    ui: {
+      openPanel: () => ({ setTitle: () => {}, update: () => {}, close: () => {} }),
+      openModal: () => ({ setTitle: () => {}, close: () => {} }),
+      registerSettingsPage: () => ({ dispose: () => {} }),
+      registerSectionAction: () => ({ dispose: () => {} }),
+      registerStatusItem: () => ({ update: () => {}, dispose: () => {} }),
+      registerCommand: () => ({
+        update: (patch) => cmdUpdates.push(patch),
+        dispose: () => {},
+      }),
+      showToast: (t) => shellToasts.push(t),
+      confirm: async () => true,
+    },
+    updates: {
+      getStatus: async () => ({ ok: true, supported: true, updateAvailable: false }),
+      check: async () => ({ ok: true, supported: true, updateAvailable: false }),
+      requestUpdate: async () => ({ ok: true, supported: true, applied: false }),
+      onStatusChange: (cb) => {
+        shellUpdateCb = cb;
+        return () => {
+          shellUpdateCb = null;
+        };
+      },
+    },
+  });
+  const shellRt = createHostRuntime({ ctx: shellCtx, doc: null });
+  const shell = createMcpV3Shell({
+    runtime: shellRt,
+    service: {
+      getSnapshot: async () => ({
+        globalConfig: { exists: true, sha256: 's0', malformed: false, rawText: '{}', servers: [] },
+        pluginServers: [],
+        collisions: { globalCollisions: [], pluginCollisions: [] },
+        legacyImport: { exists: false, servers: [] },
+      }),
+    },
+  });
+  shell.start();
+  await flushAsync();
+  shellUpdateCb({ ok: true, supported: true, updateAvailable: false, latestVersion: '4.6.1' });
+  assert.equal(shellToasts.length, 0);
+  shellUpdateCb({ kind: 'plugin', pluginId: 'antigravity-mcp-manager', plugin: { ok: true, supported: true, updateAvailable: true, latestVersion: '4.9.0' } });
+  shellUpdateCb({ kind: 'plugin', pluginId: 'antigravity-mcp-manager', plugin: { ok: true, supported: true, updateAvailable: true, latestVersion: '4.9.0' } });
+  assert.equal(shellToasts.length, 1, 'Duplicate update-available status for same version must toast only once');
+  shellUpdateCb({ kind: 'plugin', pluginId: 'antigravity-mcp-manager', plugin: { ok: true, supported: true, updateAvailable: true, latestVersion: '4.9.1' } });
+  assert.equal(shellToasts.length, 2, 'Newer latestVersion must trigger a new toast');
+  if (shellLocaleCb) shellLocaleCb('ko');
+  await flushAsync();
+  assert.ok(cmdUpdates.length >= 1, 'Locale change must update registered command labels');
+  shell.dispose();
+  assert.equal(shellUpdateCb, null);
 });

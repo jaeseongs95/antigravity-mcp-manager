@@ -4,6 +4,12 @@
 이 문서는 [Keep a Changelog 1.1.0](https://keepachangelog.com/ko/1.1.0/) 및 [유의적 버전(Semantic Versioning)](https://semver.org/lang/ko/) 기준을 따릅니다.
 영문 변경 이력은 [CHANGELOG.md](./CHANGELOG.md)를 참조하세요.
 
+## [4.6.2] - 2026-12-01
+
+### 수정
+- 길거나 반복적인 오류 문자열에서도 백트래킹 지연 없이 선형 시간으로 동작하도록 민감 정보 마스킹 패턴 처리를 단순화했습니다.
+- 상위 보안 미들웨어가 요청 본문 크기 제한을 사전 적용하도록 통합됨에 따라 독립 데스크톱 HTTP 서버의 중복 본문 크기 검사 코드를 정리했습니다.
+
 ## [4.6.1] - 2026-12-01
 
 ### 보안 강화
@@ -180,6 +186,7 @@
 ### 제거
 - 구 v1.x 바이너리 패치 및 DOM 스크래핑 코드를 제거했습니다.
 
+[4.6.2]: https://github.com/jaeseongs95/antigravity-mcp-manager/compare/v4.6.1...v4.6.2
 [4.6.1]: https://github.com/jaeseongs95/antigravity-mcp-manager/compare/v4.6.0...v4.6.1
 [4.6.0]: https://github.com/jaeseongs95/antigravity-mcp-manager/compare/v4.5.0...v4.6.0
 [4.5.0]: https://github.com/jaeseongs95/antigravity-mcp-manager/compare/v4.4.4...v4.5.0
