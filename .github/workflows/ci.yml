@@ -32,14 +32,14 @@ jobs:
         with:
           node-version: '22'
 
-      - name: Checkout Extenra v3.3.12 (pinned commit SHA for 0-skip parity tests)
+      - name: Checkout Extenra v3.5.0 (pinned commit SHA for 0-skip parity tests)
         shell: bash
         run: |
           rm -rf "${RUNNER_TEMP}/extenra"
           mkdir -p "${RUNNER_TEMP}/extenra"
           git -C "${RUNNER_TEMP}/extenra" init
           git -C "${RUNNER_TEMP}/extenra" remote add origin https://github.com/jaeseongs95/extenra.git
-          git -C "${RUNNER_TEMP}/extenra" fetch --depth 1 origin c20c76b54a6a13fd04c1333b59c45da7c4ca8e6d
+          git -C "${RUNNER_TEMP}/extenra" fetch --depth 1 origin 0556a16e9eb031efae58d7f94f58ba9d14c11389
           git -C "${RUNNER_TEMP}/extenra" checkout --detach FETCH_HEAD
 
       - name: Install dependencies

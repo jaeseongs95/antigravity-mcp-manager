@@ -35,6 +35,7 @@ flowchart LR
   - `v3.3.5+`: 기본 Desktop·Remote Web 3-Tier UI 및 Config Bridge CRUD
   - `v3.3.11+`: 저장 직후 호스트 MCP 서버 목록 즉시 갱신
   - `v3.3.12+`: 실시간 인증 상태 배지 및 대화형 OAuth 인증/로그아웃
+  - `v3.5.0+`: 호스트 브리지 백업 복원, 호스트 브리지 연결 단축 버튼, 호스트 클립보드·파일 I/O, 확장 빠른 패널 목록, 라이프사이클 타이머·시작 연동
 - **Antigravity Remote Web**: Violentmonkey / Tampermonkey(데스크톱) 또는 Userscripts(iOS/iPadOS Safari), 또는 Extenra 1-Click Hub
 - **소스 빌드 및 개발**: Node.js `>= 22.0.0`
 

@@ -64,8 +64,10 @@ export const SHELL_I18N = Object.freeze({
     oauthStartFailedToast: (name) => `Failed to start OAuth sign-in for "${name}".`,
     languageLabel: 'Language',
     openEditorBtn: 'Open Full Editor',
+    openEditorTooltip: 'Open the full MCP Manager editor to add, edit, import, or repair servers',
     openSettingsBtn: 'Settings Page',
     refreshBtn: 'Reload Config',
+    refreshTooltip: 'Reload mcp_config.json and sync Antigravity MCP servers',
     reloadedToast: (count) => `Reloaded MCP config (${count} global server${count === 1 ? '' : 's'}).`,
     reloadedAndHostRefreshedToast: (count) =>
       `Reloaded MCP config (${count} global server${count === 1 ? '' : 's'}) and refreshed Antigravity MCP servers.`,
@@ -119,8 +121,10 @@ export const SHELL_I18N = Object.freeze({
     oauthStartFailedToast: (name) => `"${name}" OAuth 인증을 시작하지 못했습니다.`,
     languageLabel: '언어',
     openEditorBtn: '전체 편집기 열기',
+    openEditorTooltip: '전체 MCP 매니저 편집기를 열어 서버 추가·편집·가져오기·복구를 수행합니다',
     openSettingsBtn: '설정 페이지',
     refreshBtn: '설정 다시 읽기',
+    refreshTooltip: 'mcp_config.json을 다시 읽고 Antigravity MCP 서버 목록을 갱신합니다',
     reloadedToast: (count) => `설정을 다시 불러왔습니다 (전역 서버 ${count}개).`,
     reloadedAndHostRefreshedToast: (count) =>
       `설정을 다시 불러오고 Antigravity MCP 서버 목록을 갱신했습니다 (전역 서버 ${count}개).`,
@@ -180,10 +184,38 @@ export function buildQuickPanelSchema({
                 : s.transport === 'stdio'
                   ? 'Stdio'
                   : 'HTTP';
+          const transportLabel = s.transport === 'stdio' ? 'Stdio' : 'Streamable HTTP';
+          const toolCount = Number(s.runtime?.toolCount || 0);
+          const subtitle = toolCount > 0 ? `${transportLabel} · ${toolCount} tools` : transportLabel;
+          const statusBadgeVariant = s.disabled
+            ? 'default'
+            : needsAuth
+              ? 'warning'
+              : isAuthenticated
+                ? 'success'
+                : 'default';
+          const badges = [{ label: statusSuffix, variant: statusBadgeVariant }];
+          const toggleAction = {
+            actionId: 'toggle-server',
+            label: s.disabled ? dict.enableAction : dict.disableAction,
+            variant: s.disabled ? 'primary' : 'default',
+            payload: { name: s.name, disabled: !s.disabled },
+          };
           if (needsAuth && supportsOAuth) {
             return {
               id: `srv-${s.name}`,
               label: `${s.name} · ${statusSuffix}`,
+              subtitle,
+              badges,
+              actions: [
+                {
+                  actionId: 'start-oauth',
+                  label: dict.authenticateAction,
+                  variant: 'primary',
+                  payload: { name: s.name },
+                },
+                toggleAction,
+              ],
               actionId: 'start-oauth',
               actionLabel: dict.authenticateAction,
               payload: { name: s.name },
@@ -192,9 +224,12 @@ export function buildQuickPanelSchema({
           return {
             id: `srv-${s.name}`,
             label: `${s.name} · ${statusSuffix}`,
+            subtitle,
+            badges,
+            actions: [toggleAction],
             actionId: 'toggle-server',
-            actionLabel: s.disabled ? dict.enableAction : dict.disableAction,
-            payload: { name: s.name, disabled: !s.disabled },
+            actionLabel: toggleAction.label,
+            payload: toggleAction.payload,
           };
         })
       : [{ id: 'empty-global', label: dict.noServersItem }];
@@ -270,6 +305,7 @@ export function buildQuickPanelSchema({
             type: 'button',
             id: 'mcp-btn-open-editor',
             label: dict.openEditorBtn,
+            tooltip: dict.openEditorTooltip,
             variant: 'primary',
             actionId: 'open-full-editor',
           },
@@ -277,6 +313,7 @@ export function buildQuickPanelSchema({
             type: 'button',
             id: 'mcp-btn-refresh',
             label: dict.refreshBtn,
+            tooltip: dict.refreshTooltip,
             actionId: 'refresh',
           },
         ],
@@ -402,11 +439,22 @@ export function createMcpV3Shell({
     }
   }
 
+  function redactText(text) {
+    return typeof runtime.redactText === 'function' ? runtime.redactText(text) : redactErrorMessage(text);
+  }
+
   function syncAllUi() {
     if (disposed) return;
     const d = dict();
     syncStatusItem();
     syncQuickPanel();
+    for (const entry of commandHandles) {
+      if (entry?.handle && typeof entry.handle.update === 'function') {
+        try {
+          entry.handle.update({ label: d[entry.labelKey] });
+        } catch {}
+      }
+    }
     if (quickPanelHandle && typeof quickPanelHandle.setTitle === 'function') {
       try {
         quickPanelHandle.setTitle(d.panelTitle);
@@ -460,7 +508,7 @@ export function createMcpV3Shell({
         latestSnapshot = null;
         latestError = '';
       } else {
-        latestError = redactErrorMessage(err?.message || '') || dict().loadErrorAlert;
+        latestError = redactText(err?.message || '') || dict().loadErrorAlert;
       }
     }
     syncStatusItem();
@@ -587,7 +635,7 @@ export function createMcpV3Shell({
         if (isRemoteBridgeDisconnectedReason(err)) {
           markQuickRemoteDisconnected();
         } else {
-          runtime.showToast({ message: redactErrorMessage(err?.message || '') || dict().toggleFailedToast, variant: 'error' });
+          runtime.showToast({ message: redactText(err?.message || '') || dict().toggleFailedToast, variant: 'error' });
         }
       }
     }
@@ -604,7 +652,7 @@ export function createMcpV3Shell({
       service,
       mode: null,
       surface: panelSurface,
-      inline: overlayHandle?.kind === 'inline-settings',
+      inline: (overlayHandle?.surfaceMode || overlayHandle?.kind) === 'inline-settings',
       showLangSwitch: false,
       doc,
       win,
@@ -737,10 +785,11 @@ export function createMcpV3Shell({
         unsub();
       } catch {}
     }
-    for (const cmd of commandHandles.splice(0)) {
+    for (const entry of commandHandles.splice(0)) {
+      const cmd = entry?.handle || entry;
       try {
-        if (typeof cmd.dispose === 'function') cmd.dispose();
-        else if (typeof cmd.unregister === 'function') cmd.unregister();
+        if (typeof cmd?.dispose === 'function') cmd.dispose();
+        else if (typeof cmd?.unregister === 'function') cmd.unregister();
       } catch {}
     }
     if (quickPanelHandle) {
@@ -795,6 +844,8 @@ export function createMcpV3Shell({
       statusItemHandle = runtime.registerStatusItem({
         id: V3_IDS.STATUS_ITEM,
         label: d.statusLabel,
+        getLabel: () => dict().statusLabel,
+        surfaces: ['remote-web'],
         tooltip: d.statusTooltip(getMode(), 0),
         align: 'right',
         priority: 60,
@@ -804,14 +855,19 @@ export function createMcpV3Shell({
       });
     }
 
-    // Extenra v3.3.1 Tier-1 Declarative Section Action:
+    // Extenra v3.3.1+ Tier-1 Declarative Section Action:
     // Mounts a host-styled action button on the Customizations -> MCP Servers section header
     // (Desktop & Remote Web) with zero plugin-side DOM scraping.
-    if (typeof runtime.registerSectionAction === 'function') {
+    const canMountSectionAction =
+      typeof runtime.registerSectionAction === 'function' &&
+      (typeof runtime.hasSectionTarget === 'function' ? runtime.hasSectionTarget(V3_IDS.SECTION_TARGET) : true);
+    if (canMountSectionAction) {
       sectionActionHandle = runtime.registerSectionAction({
         id: V3_IDS.SECTION_ACTION,
         target: V3_IDS.SECTION_TARGET,
         label: d.title,
+        getLabel: () => dict().title,
+        surfaces: ['desktop', 'remote-web'],
         tooltip: d.statusTooltip(getMode(), 0),
         order: 60,
         onClick: () => {
@@ -845,18 +901,30 @@ export function createMcpV3Shell({
     });
 
     commandHandles.push(
-      runtime.registerCommand(V3_IDS.CMD_OPEN_MANAGER, {
-        label: d.cmdOpenManager,
-        run: () => openFullModal(),
-      }),
-      runtime.registerCommand(V3_IDS.CMD_OPEN_PANEL, {
-        label: d.cmdOpenPanel,
-        run: () => openQuickPanel(),
-      }),
-      runtime.registerCommand(V3_IDS.CMD_OPEN_SETTINGS, {
-        label: d.cmdOpenSettings,
-        run: () => openSettingsPage(),
-      })
+      {
+        labelKey: 'cmdOpenManager',
+        handle: runtime.registerCommand(V3_IDS.CMD_OPEN_MANAGER, {
+          label: d.cmdOpenManager,
+          getLabel: () => dict().cmdOpenManager,
+          run: () => openFullModal(),
+        }),
+      },
+      {
+        labelKey: 'cmdOpenPanel',
+        handle: runtime.registerCommand(V3_IDS.CMD_OPEN_PANEL, {
+          label: d.cmdOpenPanel,
+          getLabel: () => dict().cmdOpenPanel,
+          run: () => openQuickPanel(),
+        }),
+      },
+      {
+        labelKey: 'cmdOpenSettings',
+        handle: runtime.registerCommand(V3_IDS.CMD_OPEN_SETTINGS, {
+          label: d.cmdOpenSettings,
+          getLabel: () => dict().cmdOpenSettings,
+          run: () => openSettingsPage(),
+        }),
+      }
     );
 
     unsubscribers.push(

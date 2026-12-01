@@ -35,6 +35,7 @@ flowchart LR
   - `v3.3.5+`: Base Desktop & Remote Web 3-Tier UI and Config Bridge CRUD
   - `v3.3.11+`: Immediate post-write host MCP server list refresh
   - `v3.3.12+`: Live authentication badges and interactive OAuth sign-in / sign-out
+  - `v3.5.0+`: Host-bridge backup restore, Host Bridge shortcut dialog, native clipboard/file I/O, rich Quick Panel items, and lifecycle-managed timers/startup
 - **Antigravity Remote Web**: Violentmonkey / Tampermonkey (Desktop) or Userscripts (iOS/iPadOS Safari), or the Extenra 1-Click Hub
 - **Building from Source / Development**: Node.js `>= 22.0.0`
 
