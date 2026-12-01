@@ -11,7 +11,7 @@ import {
   isPlainObject,
 } from '../../src/core/model.mjs';
 import { assertConfigStorePort } from '../../src/core/ports.mjs';
-import { redactErrorMessage, redactUrl } from '../../src/core/secret-redactor.mjs';
+import { redactErrorMessage, redactUrl, sanitizeJsonParseErrorMessage } from '../../src/core/secret-redactor.mjs';
 import {
   applyDeleteFromDocument,
   applyToggleDisabledToDocument,
@@ -40,7 +40,7 @@ import { sha256Hex } from '../../src/core/sha256.mjs';
 import { createFsConfigStore } from '../../src/adapters/fs-config-store.mjs';
 import { statusForErrorCode } from '../../src/adapters/sidecar/http-app.mjs';
 import { createAntigravityLsInspector } from '../../src/adapters/antigravity/ls-inspector.mjs';
-import { resolveAntigravityPaths } from '../../src/adapters/antigravity/paths.mjs';
+import { isUnsafeLocalPath, resolveAntigravityPaths, workspaceUriToLocalPath } from '../../src/adapters/antigravity/paths.mjs';
 
 test('NMCP-TC-048 (Core Unit): covers document-engine, input-parser, validator, model, ports, and secret-redactor remaining branches', async () => {
   // model & ports & redactor
@@ -864,6 +864,7 @@ test('NMCP-TC-059 (Security Audit I-0042 Regression Unit): blocks URL control-ch
   const ciYml = fs.readFileSync(path.resolve(process.cwd(), '.github', 'workflows', 'ci.yml'), 'utf8');
   assert.match(ciYml, /^permissions:\s*\r?\n\s+contents:\s*read/m);
   assert.match(ciYml, /uses:\s*actions\/checkout@[a-f0-9]{40}/);
+  assert.match(ciYml, /persist-credentials:\s*false/);
   assert.match(ciYml, /uses:\s*actions\/setup-node@[a-f0-9]{40}/);
   assert.match(ciYml, /fetch --depth 1 origin [a-f0-9]{40}/);
   assert.equal(/uses:\s*actions\/[a-z-]+@v\d+\b/.test(ciYml), false, 'CI must not use floating action tags');
@@ -1260,4 +1261,140 @@ test('NMCP-TC-062 (Wave 7 Security Audit I-0042/I-0044/I-0045 Regression Unit): 
     await srv.close();
     fs.rmSync(tmpHome, { recursive: true, force: true });
   }
+});
+
+test('NMCP-TC-069 (Path Safety, JSON Parse Error Redaction & Nested Secret Redaction Regression): blocks remote file:// UNC shares, mixed-slash/device/reserved paths, V8 JSON SyntaxError secret excerpts, multi-level percent-encoded URLs, escaped JSON, and colon-delimited secret KV', async () => {
+  // 1. Remote file:// UNC & unsafe local path blocking (paths.mjs + fs-config-store.mjs)
+  assert.equal(workspaceUriToLocalPath('file://attacker.example/share'), null);
+  assert.equal(workspaceUriToLocalPath('file://localhost/share/proj'), null);
+  assert.equal(workspaceUriToLocalPath('file://127.0.0.1/c$/share'), null);
+  assert.equal(workspaceUriToLocalPath('https://example.com/ws'), null);
+  assert.equal(workspaceUriToLocalPath('not-a-uri'), null);
+  assert.equal(workspaceUriToLocalPath('file:///tmp/bad\u0000path'), null);
+
+  for (const unsafe of [
+    '',
+    '\\\\attacker.example\\share\\mcp_config.json',
+    '//attacker.example/share/mcp_config.json',
+    '\\/attacker.example/share/mcp_config.json',
+    '/\\attacker.example/share/mcp_config.json',
+    '\\\\?\\C:\\temp\\mcp_config.json',
+    '\\\\.\\pipe\\mcp_config.json',
+    'C:relative\\mcp_config.json',
+    'C:\\safe\\CON\\mcp_config.json',
+    'C:\\safe\\nul.json',
+    'C:\\safe\\bad\npath\\mcp_config.json',
+  ]) {
+    assert.equal(isUnsafeLocalPath(unsafe), true, `Unsafe local path must be blocked: ${JSON.stringify(unsafe)}`);
+  }
+
+  const tmpHome = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), 'nmcp-tc069-')));
+  try {
+    const validWsDir = path.join(tmpHome, 'valid-ws');
+    fs.mkdirSync(validWsDir, { recursive: true });
+    const paths = resolveAntigravityPaths({
+      homeDir: tmpHome,
+      workspaceUris: [
+        'file://attacker.example/share',
+        'file://localhost/evil',
+        pathToFileURL(validWsDir).href,
+      ],
+    });
+    assert.equal(paths.pluginRoots.length, 2, 'Only global + valid local workspace plugin root may be included');
+    assert.equal(paths.pluginRoots.some((p) => p.includes('attacker.example')), false);
+    assert.throws(() => resolveAntigravityPaths({ homeDir: '\\\\attacker.example\\share' }), /ERR_UNSAFE_HOME_DIR/);
+
+    assert.throws(
+      () => createFsConfigStore({ globalConfigPath: '\\\\attacker.example\\share\\mcp_config.json' }),
+      (err) => err?.code === ERROR_CODES.WRITE_JAIL_VIOLATION
+    );
+    assert.throws(
+      () => createFsConfigStore({ globalConfigPath: '\\/attacker.example/share/mcp_config.json' }),
+      (err) => err?.code === ERROR_CODES.WRITE_JAIL_VIOLATION
+    );
+
+    const store = createFsConfigStore({
+      globalConfigPath: paths.globalConfigPath,
+      pluginRoots: [paths.pluginRoots[0], '\\\\attacker.example\\share\\plugins', '\\/evil/share/plugins'],
+      legacyConfigPath: '\\\\attacker.example\\share\\legacy.json',
+      backupDir: '\\\\attacker.example\\share\\backups',
+    });
+    const plugins = await store.readPluginConfigs({
+      workspaceUris: ['file://attacker.example/share', 'file://localhost/share'],
+    });
+    assert.deepEqual(plugins, []);
+    const legacy = await store.readLegacyConfig();
+    assert.equal(legacy.exists, false);
+    const badBackupRestore = await store.restoreLastBackup({ expectedSha256: null });
+    assert.equal(badBackupRestore.ok, false);
+    assert.equal(badBackupRestore.code, ERROR_CODES.WRITE_JAIL_VIOLATION);
+
+    // Corrupt backup JSON error must not leak embedded secret excerpt
+    const safeBackupDir = path.join(tmpHome, '.gemini', 'config', '.mcp-manager-backups');
+    fs.mkdirSync(safeBackupDir, { recursive: true });
+    fs.writeFileSync(
+      path.join(safeBackupDir, 'mcp_config.last-good.json'),
+      '{"api_key":"sk_live_BACKUP_LEAK_998877" broken',
+      'utf8'
+    );
+    const backupStore = createFsConfigStore({
+      globalConfigPath: paths.globalConfigPath,
+      backupDir: safeBackupDir,
+    });
+    const corruptRestore = await backupStore.restoreLastBackup({ expectedSha256: null });
+    assert.equal(corruptRestore.ok, false);
+    assert.equal(corruptRestore.code, ERROR_CODES.MALFORMED_JSON);
+    assert.equal(corruptRestore.error.includes('sk_live_BACKUP_LEAK_998877'), false);
+  } finally {
+    fs.rmSync(tmpHome, { recursive: true, force: true });
+  }
+
+  // 2. JSON.parse SyntaxError secret excerpt stripping & redaction (document-engine + input-parser)
+  const brokenSecretJson = '{"mcpServers":{"s":{"headers":{"Authorization":"Bearer sk_live_BROKEN_991122"}}} BROKEN';
+  const parsedDoc = await parseConfigDocument(brokenSecretJson, true);
+  assert.equal(parsedDoc.ok, false);
+  assert.equal(parsedDoc.code, ERROR_CODES.MALFORMED_JSON);
+  assert.equal(parsedDoc.parseError.message.includes('sk_live_BROKEN_991122'), false);
+  assert.equal(parsedDoc.parseError.message.includes('Bearer sk_live'), false);
+
+  const pastedBroken = parseDeclarativeInput('{"token": "sk_live_PASTE_SECRET_554433" !!!');
+  assert.equal(pastedBroken.ok, false);
+  assert.equal(pastedBroken.sourceKind, 'invalid_json');
+  assert.equal(pastedBroken.errors.join(' ').includes('sk_live_PASTE_SECRET_554433'), false);
+
+  const syntheticV8Err = new SyntaxError('Unexpected token \'s\', "{"access_token":"sk_live_EXCERPT_7766"}" is not valid JSON');
+  const sanitizedMsg = sanitizeJsonParseErrorMessage(syntheticV8Err);
+  assert.equal(sanitizedMsg.includes('sk_live_EXCERPT_7766'), false);
+  assert.equal(sanitizedMsg.includes('access_token'), false);
+
+  // 3. Single, double (%253F/%253D/%2526), and triple (%25253F/%25253D/%252526) percent-encoded nested URL secrets
+  const doubleEncodedNested =
+    'https://proxy.example/go?next=https%3A%2F%2Fauth.example%2Fcb%253Faccess_token%253DDoubleTok9988%2526code%253DDoubleCode7766%2526state%253Dok_state';
+  const tripleEncodedNested =
+    'redirect=https%25253A%25252F%25252Fauth.example%25252Fcb%25253Fclient_secret%25253DTripleSec4433%252526state%25253Dfine';
+  const redDoubleMsg = redactErrorMessage(doubleEncodedNested);
+  assert.equal(redDoubleMsg.includes('DoubleTok9988'), false, `Double-encoded access_token leaked: ${redDoubleMsg}`);
+  assert.equal(redDoubleMsg.includes('DoubleCode7766'), false, `Double-encoded code leaked: ${redDoubleMsg}`);
+  assert.ok(redDoubleMsg.includes('ok_state'), `Non-secret state must remain intact: ${redDoubleMsg}`);
+
+  const redDoubleUrl = redactUrl(doubleEncodedNested);
+  assert.equal(redDoubleUrl.includes('DoubleTok9988'), false, `redactUrl leaked double-encoded token: ${redDoubleUrl}`);
+  assert.equal(redDoubleUrl.includes('DoubleCode7766'), false, `redactUrl leaked double-encoded code: ${redDoubleUrl}`);
+
+  const redTripleMsg = redactErrorMessage(tripleEncodedNested);
+  assert.equal(redTripleMsg.includes('TripleSec4433'), false, `Triple-encoded client_secret leaked: ${redTripleMsg}`);
+  assert.ok(redTripleMsg.includes('fine'), `Non-secret triple-encoded param must remain intact: ${redTripleMsg}`);
+
+  // 4. Escaped JSON (\"key\":\"val\", \\"key\\":\\"val\\") & colon-delimited KV (key: val) redaction
+  const escapedJsonErr =
+    'upstream body: {\\"access_token\\":\\"sk_live_ESCAPED_112233\\",\\"client_secret\\":\\"ESC_SEC_4455\\",\\"status\\":\\"ok\\"} ' +
+    'nested: {\\\\"refresh_token\\\\":\\\\"RT_DOUBLE_ESC_6677\\\\"} ' +
+    'log: access_token: COLON_TOK_8899, client_secret:COLON_SEC_0011 password: COLON_PASS_2233 ' +
+    'safe: https://api.example.com/mcp code: ERR_TIMEOUT';
+  const redEsc = redactErrorMessage(escapedJsonErr);
+  for (const leaked of ['sk_live_ESCAPED_112233', 'ESC_SEC_4455', 'RT_DOUBLE_ESC_6677', 'COLON_TOK_8899', 'COLON_SEC_0011', 'COLON_PASS_2233']) {
+    assert.equal(redEsc.includes(leaked), false, `redactErrorMessage must redact ${leaked}, got: ${redEsc}`);
+  }
+  assert.ok(redEsc.includes('https://api.example.com/mcp'), `Safe HTTPS URL must remain intact: ${redEsc}`);
+  assert.ok(redEsc.includes('code: ERR_TIMEOUT'), `Safe error constant must remain intact: ${redEsc}`);
 });

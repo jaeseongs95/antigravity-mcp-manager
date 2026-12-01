@@ -6,9 +6,10 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import crypto from 'node:crypto';
-import { fileURLToPath } from 'node:url';
 import { ERROR_CODES } from '../core/model.mjs';
+import { sanitizeJsonParseErrorMessage } from '../core/secret-redactor.mjs';
 import { sha256Hex } from '../core/sha256.mjs';
+import { isUnsafeLocalPath, workspaceUriToLocalPath } from './antigravity/paths.mjs';
 
 const LOCK_STALE_MS = 15000;
 const RETRYABLE_RENAME_CODES = new Set(['EBUSY', 'EPERM', 'EACCES']);
@@ -19,6 +20,12 @@ function sleepSync(ms) {
 }
 
 function assertCanonicalWriteTarget(globalConfigPath) {
+  if (isUnsafeLocalPath(globalConfigPath)) {
+    throw Object.assign(
+      new Error('Write jail violation: unsafe UNC, device, or reserved path is forbidden.'),
+      { code: ERROR_CODES.WRITE_JAIL_VIOLATION }
+    );
+  }
   const resolved = path.resolve(globalConfigPath);
   const base = path.basename(resolved).toLowerCase();
   if (base !== 'mcp_config.json') {
@@ -193,6 +200,12 @@ function atomicWriteSameFs(targetPath, content) {
 
 function writePrivateBackup(backupDir, rawText) {
   if (!backupDir) return null;
+  if (isUnsafeLocalPath(backupDir)) {
+    throw Object.assign(
+      new Error('Write jail violation: unsafe backupDir path is forbidden.'),
+      { code: ERROR_CODES.WRITE_JAIL_VIOLATION }
+    );
+  }
   const resolvedBackupDir = path.resolve(backupDir);
   const normalizedBackupDir = resolvedBackupDir.replace(/\\/g, '/').toLowerCase();
   if (normalizedBackupDir.includes('/plugins/')) {
@@ -344,22 +357,18 @@ export function createFsConfigStore({
     }));
     let wsCounter = Math.max(0, pluginRoots.length - 1);
     for (const uri of Array.isArray(workspaceUris) ? workspaceUris : []) {
-      if (typeof uri !== 'string' || !uri.startsWith('file://')) continue;
-      try {
-        const wsPath = fileURLToPath(uri);
-        effectiveRoots.push({
-          root: path.join(wsPath, '.agents', 'plugins'),
-          pluginScope: 'workspace',
-          scopePrefix: `workspace:${wsCounter}`,
-        });
-        wsCounter += 1;
-      } catch {
-        // Ignore malformed workspace URI
-      }
+      const wsPath = workspaceUriToLocalPath(uri);
+      if (!wsPath) continue;
+      effectiveRoots.push({
+        root: path.join(wsPath, '.agents', 'plugins'),
+        pluginScope: 'workspace',
+        scopePrefix: `workspace:${wsCounter}`,
+      });
+      wsCounter += 1;
     }
 
     for (const { root, pluginScope, scopePrefix } of effectiveRoots) {
-      if (!root || !fs.existsSync(root)) continue;
+      if (!root || isUnsafeLocalPath(root) || !fs.existsSync(root)) continue;
       let rootReal;
       let entries;
       try {
@@ -415,7 +424,7 @@ export function createFsConfigStore({
   }
 
   async function readLegacyConfig() {
-    if (!legacyConfigPath || !fs.existsSync(legacyConfigPath)) {
+    if (!legacyConfigPath || isUnsafeLocalPath(legacyConfigPath) || !fs.existsSync(legacyConfigPath)) {
       return { exists: false, rawText: '', displayPath: legacyConfigPath || '' };
     }
     try {
@@ -437,6 +446,9 @@ export function createFsConfigStore({
     if (!backupDir) {
       return { ok: false, code: ERROR_CODES.NOT_FOUND, error: 'Backup directory is not configured.' };
     }
+    if (isUnsafeLocalPath(backupDir)) {
+      return { ok: false, code: ERROR_CODES.WRITE_JAIL_VIOLATION, error: 'Write jail violation: unsafe backupDir path is forbidden.' };
+    }
     const backupPath = path.join(path.resolve(backupDir), 'mcp_config.last-good.json');
     try {
       verifyNoSymlinkInChain(backupPath, { createParent: false, parentLevels: 2 });
@@ -452,7 +464,7 @@ export function createFsConfigStore({
       backupText = fs.readFileSync(backupPath, 'utf8');
       JSON.parse(backupText);
     } catch (err) {
-      return { ok: false, code: ERROR_CODES.MALFORMED_JSON, error: err?.message || 'Backup file is not valid JSON.' };
+      return { ok: false, code: ERROR_CODES.MALFORMED_JSON, error: sanitizeJsonParseErrorMessage(err) };
     }
 
     let safeTarget;

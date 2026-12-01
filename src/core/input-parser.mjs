@@ -8,6 +8,7 @@
  */
 
 import { FORBIDDEN_OBJECT_KEYS, TRANSPORT_KINDS, isPlainObject } from './model.mjs';
+import { sanitizeJsonParseErrorMessage } from './secret-redactor.mjs';
 import { isLegacySseUrl, validateServerName, validateServerSpec } from './validator.mjs';
 
 function deriveNameFromUrl(rawUrl) {
@@ -118,7 +119,7 @@ export function parseDeclarativeInput(rawInput) {
       ok: false,
       sourceKind: 'invalid_json',
       entries: [],
-      errors: [`Invalid JSON: ${err?.message || String(err)}`],
+      errors: [`Invalid JSON: ${sanitizeJsonParseErrorMessage(err)}`],
       warnings: [],
     };
   }
