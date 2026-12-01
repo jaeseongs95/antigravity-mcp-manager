@@ -42,9 +42,9 @@ test('NMCP-TC-068 (Release Archive & Extenra v3.7.0 Trusted Asset Parity): deter
   assert.equal(checkRes.assetCount, 4);
 
   // 2. Build into temp dir and verify SHA256SUMS.txt + real Extenra v3.7.0 extractor, verifier & installer
-  const tmpOut = fs.mkdtempSync(path.join(os.tmpdir(), 'nmcp-tc068-out-'));
-  const tmpExtract = fs.mkdtempSync(path.join(os.tmpdir(), 'nmcp-tc068-extract-'));
-  const tmpInstallRoot = fs.mkdtempSync(path.join(os.tmpdir(), 'nmcp-tc068-install-'));
+  const tmpOut = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), 'nmcp-tc068-out-')));
+  const tmpExtract = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), 'nmcp-tc068-extract-')));
+  const tmpInstallRoot = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), 'nmcp-tc068-install-')));
   try {
     const built = buildReleaseArtifacts({ rootDir: ROOT_DIR, outDir: tmpOut, includeUserscript: true });
     const sumsText = fs.readFileSync(built.checksumsPath, 'utf8');
