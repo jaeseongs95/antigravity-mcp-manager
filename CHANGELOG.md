@@ -4,11 +4,21 @@ All notable changes to **Antigravity MCP Manager** are documented in this file.
 This changelog follows [Keep a Changelog 1.1.0](https://keepachangelog.com/en/1.1.0/) and [Semantic Versioning](https://semver.org/).
 For the Korean edition, see [CHANGELOG.ko.md](./CHANGELOG.ko.md).
 
+## [4.6.5] - 2026-12-01
+
+### Security
+- Hardened diagnostic redaction across malformed JSON errors, structured key-value messages, and nested encoded URLs with guaranteed linear-time processing so sensitive fragments are consistently masked.
+- Strengthened release archive and remote userscript build validation for input/output paths, package identifiers, and userscript header metadata to prevent out-of-scope file access and malformed metadata generation. Users on versions prior to `v4.6.5` are advised to upgrade.
+
+### Documentation
+- Updated installation guides and the release notes template to reference `SHA256SUMS.txt` and current release assets.
+- Sanitized recent changelog and release notes entries to follow user-facing non-disclosure conventions.
+
 ## [4.6.4] - 2026-12-01
 
 ### Fixed
-- Synchronized the runtime fallback version in `host-runtime.mjs` with the manifest version and added an automated manifest-parity check to prevent version drift.
-- Updated release-archive parity tests to explicitly report `t.skip()` when `EXTENRA_ROOT` is unavailable in non-CI local environments instead of silently bypassing host archive checks.
+- Synchronized the runtime fallback version with the package manifest version and added automated manifest-parity verification to prevent version drift.
+- Updated local test reporting so optional host-parity checks explicitly report skipped status when a local host checkout is not configured.
 
 ### Documentation
 - Updated Extenra minimum host version (`v3.7.0+`) and `AddonManifest.v3.update` metadata references across bilingual installation, configuration, tutorial, architecture, and release template docs.
@@ -16,21 +26,20 @@ For the Korean edition, see [CHANGELOG.ko.md](./CHANGELOG.ko.md).
 ## [4.6.3] - 2026-12-01
 
 ### Security
-- Hardened the release archive packager (`scripts/build-release-archive.mjs`) to validate source and output directories against UNC/mixed-slash paths, alternate data streams (`:`), and symlink/junction traversal before reading any source files or writing any release outputs.
-- Extended local path validation to reject colon-delimited alternate data stream suffixes after drive prefixes.
+- Hardened the release packaging workflow with stricter source and output path validation so unintended external or out-of-scope filesystem access is prevented. Users on versions prior to `v4.6.3` are advised to upgrade.
 
 ## [4.6.2] - 2026-12-01
 
 ### Fixed
-- Simplified secret redaction pattern matching to guarantee linear-time execution on long or repetitive error strings without backtracking overhead.
-- Removed redundant downstream body-size check in the standalone desktop HTTP server now that the upstream security middleware enforces the request size limit before listener replay.
+- Simplified secret redaction pattern matching to guarantee predictable linear-time execution on long or repetitive error strings.
+- Removed a redundant request size check in the standalone desktop HTTP server now that the upstream security middleware enforces the request size limit consistently.
 
 ## [4.6.1] - 2026-12-01
 
 ### Security
-- Hardened local filesystem and workspace URI path validation to reject remote `file://` hostnames, UNC/mixed-slash network prefixes, Win32 device namespaces, drive-relative paths, and Windows reserved device names across configuration, backup, and plugin discovery boundaries.
-- Sanitized JSON syntax error diagnostics across configuration parsing, Smart Paste input parsing, and backup validation so raw document excerpts and sensitive fragments are stripped and redacted before reaching API responses or UI banners.
-- Expanded error and URL secret redaction to handle multi-level percent-encoded nested URL parameters, escaped JSON key-value payloads, colon-delimited credential bindings, and well-known raw token prefixes. Users on versions prior to `v4.6.1` are advised to upgrade.
+- Hardened local filesystem and workspace path validation across configuration, backup, and plugin discovery boundaries to restrict access strictly to safe local paths.
+- Hardened configuration, Smart Paste, and backup JSON error diagnostics so raw document snippets and sensitive fragments are stripped and masked before reaching API responses or UI banners.
+- Expanded sensitive-value masking across error messages, URLs, and structured payload diagnostics. Users on versions prior to `v4.6.1` are advised to upgrade.
 
 ### Documentation
 - Completed missing version comparison links (`[4.6.1]` through `[4.4.3]`) in `CHANGELOG.md` and `CHANGELOG.ko.md`.
@@ -201,6 +210,7 @@ For the Korean edition, see [CHANGELOG.ko.md](./CHANGELOG.ko.md).
 ### Removed
 - Removed legacy v1.x binary patching and DOM scraping code.
 
+[4.6.5]: https://github.com/jaeseongs95/antigravity-mcp-manager/compare/v4.6.4...v4.6.5
 [4.6.4]: https://github.com/jaeseongs95/antigravity-mcp-manager/compare/v4.6.3...v4.6.4
 [4.6.3]: https://github.com/jaeseongs95/antigravity-mcp-manager/compare/v4.6.2...v4.6.3
 [4.6.2]: https://github.com/jaeseongs95/antigravity-mcp-manager/compare/v4.6.1...v4.6.2

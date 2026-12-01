@@ -24,7 +24,7 @@ Release Notes Authoring Rules:
 
 ### Compatibility & Artifacts
 - **Extenra Host**: `v3.7.0+` (required for `AddonManifest.v3.update`, self-scoped `ctx.updates`, backup restore, live host MCP refresh, and interactive OAuth)
-- **Release Assets**: `antigravity-mcp-manager.user.js`, `antigravity-mcp-manager.meta.js`, `antigravity-mcp-manager-v<MAJOR.MINOR.PATCH>.sha256.txt`
+- **Release Assets**: `antigravity-mcp-manager-v<MAJOR.MINOR.PATCH>.tar.gz`, `SHA256SUMS.txt`, `addon-renderer.js`, `antigravity-mcp-manager.user.js`, `antigravity-mcp-manager.meta.js`
 
 **Full Changelog**: https://github.com/jaeseongs95/antigravity-mcp-manager/compare/v<PREV>...v<MAJOR.MINOR.PATCH>
 
@@ -48,6 +48,6 @@ Release Notes Authoring Rules:
 
 ### 호환성 및 배포 자산
 - **Extenra 호스트**: `v3.7.0+` (`AddonManifest.v3.update`·`ctx.updates` 업데이트·백업 복원·즉시 MCP 목록 갱신·대화형 OAuth 지원)
-- **릴리즈 자산**: `antigravity-mcp-manager.user.js`, `antigravity-mcp-manager.meta.js`, `antigravity-mcp-manager-v<MAJOR.MINOR.PATCH>.sha256.txt`
+- **릴리즈 자산**: `antigravity-mcp-manager-v<MAJOR.MINOR.PATCH>.tar.gz`, `SHA256SUMS.txt`, `addon-renderer.js`, `antigravity-mcp-manager.user.js`, `antigravity-mcp-manager.meta.js`
 
 **전체 변경 이력**: https://github.com/jaeseongs95/antigravity-mcp-manager/compare/v<PREV>...v<MAJOR.MINOR.PATCH>

@@ -45,7 +45,7 @@ extenra --doctor
 
 1. Violentmonkey 또는 Tampermonkey(데스크톱 브라우저)나 Userscripts(iOS/iPadOS Safari)를 설치합니다.
 2. [최신 GitHub 릴리즈](https://github.com/jaeseongs95/antigravity-mcp-manager/releases/latest)에서 `antigravity-mcp-manager.user.js`를 내려받아 설치합니다.
-3. 같은 릴리즈에 첨부된 `antigravity-mcp-manager-v<version>.sha256.txt`로 파일 체크섬을 대조합니다.
+3. 같은 릴리즈에 첨부된 `SHA256SUMS.txt`로 파일 체크섬을 대조합니다.
 4. `https://antigravity.google.com/`에 접속합니다.
 
 ### 방법 B: 로컬에서 Userscript 직접 빌드
