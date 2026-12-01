@@ -39,6 +39,22 @@ class DesktopResponse {
 const MINIMAL_PRELOAD_JS =
   'window.sidecar = window.sidecar || { getWorkspaceUris: async () => [] };\n';
 
+function sendAsyncResponse(res, producer, fallbackError) {
+  Promise.resolve()
+    .then(producer)
+    .then((out) => {
+      if (res.headersSent) return;
+      res.writeHead(out.status || 200, { 'Content-Type': out.contentType, ...out.headers });
+      res.end(out.body);
+    })
+    .catch(() => {
+      if (!res.headersSent) {
+        res.writeHead(500, { 'Content-Type': 'application/json; charset=utf-8', ...SECURITY_HEADERS });
+        res.end(JSON.stringify({ ok: false, error: fallbackError }));
+      }
+    });
+}
+
 export async function startDesktopMcpServer({
   homeDir = process.env.AGY_MCP_HOME_OVERRIDE || undefined,
   lsAddress = process.env.ANTIGRAVITY_LS_ADDRESS || '',
@@ -96,18 +112,7 @@ export async function startDesktopMcpServer({
     }
 
     if (req.method === 'GET' && pages.has(pathname)) {
-      Promise.resolve(pages.get(pathname)())
-        .then((out) => {
-          if (res.headersSent) return;
-          res.writeHead(out.status || 200, { 'Content-Type': out.contentType, ...out.headers });
-          res.end(out.body);
-        })
-        .catch(() => {
-          if (!res.headersSent) {
-            res.writeHead(500, { 'Content-Type': 'application/json; charset=utf-8', ...SECURITY_HEADERS });
-            res.end(JSON.stringify({ ok: false, error: 'Failed to serve page' }));
-          }
-        });
+      sendAsyncResponse(res, () => pages.get(pathname)(), 'Failed to serve page');
       return;
     }
 
@@ -119,18 +124,7 @@ export async function startDesktopMcpServer({
         return;
       }
       if (req.method === 'GET' || req.method === 'HEAD') {
-        Promise.resolve(methodMap.get(req.method)({}))
-          .then((out) => {
-            if (res.headersSent) return;
-            res.writeHead(out.status || 200, { 'Content-Type': out.contentType, ...out.headers });
-            res.end(out.body);
-          })
-          .catch(() => {
-            if (!res.headersSent) {
-              res.writeHead(500, { 'Content-Type': 'application/json; charset=utf-8', ...SECURITY_HEADERS });
-              res.end(JSON.stringify({ ok: false, error: 'Failed to serve resource' }));
-            }
-          });
+        sendAsyncResponse(res, () => methodMap.get(req.method)({}), 'Failed to serve resource');
         return;
       }
       const chunks = [];

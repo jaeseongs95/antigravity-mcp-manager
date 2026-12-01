@@ -273,6 +273,50 @@ export class McpManagerService {
     return parseDeclarativeInput(rawInput);
   }
 
+  async _loadCasConfigDocument(expectedSha256, { malformedFallback = 'Malformed JSON', conflictMessage = 'Config changed on disk. Reload first.' } = {}) {
+    const readRes = await this.configStore.readGlobalConfig();
+    const parsed = await parseConfigDocument(readRes.rawText, readRes.exists, this.dialect.serversRootKey);
+    if (!parsed.ok) {
+      return {
+        ok: false,
+        response: {
+          ok: false,
+          code: ERROR_CODES.MALFORMED_JSON,
+          errors: [parsed.parseError?.message || malformedFallback],
+        },
+      };
+    }
+    const currentSha256 = resolveAuthoritativeSha256(readRes, parsed.sha256);
+    if (currentSha256 !== expectedSha256) {
+      return {
+        ok: false,
+        response: {
+          ok: false,
+          code: ERROR_CODES.CONFLICT,
+          errors: [conflictMessage],
+          actualSha256: currentSha256,
+        },
+      };
+    }
+    return { ok: true, parsed, currentSha256 };
+  }
+
+  async _writeCasGlobalConfig(rawText, expectedSha256, fallbackError, extraResult = {}) {
+    const writeRes = await this.configStore.writeGlobalConfig({
+      rawText,
+      expectedSha256,
+    });
+    if (!writeRes.ok) {
+      return {
+        ok: false,
+        code: sanitizeErrorCode(writeRes.code, ERROR_CODES.IO_ERROR),
+        errors: [redactErrorMessage(writeRes.error || fallbackError)],
+        actualSha256: writeRes.actualSha256 ?? null,
+      };
+    }
+    return { ok: true, sha256: writeRes.sha256, ...extraResult, ...extractHostRefreshMeta(writeRes) };
+  }
+
   async upsertServer({ name, originalName = null, spec, expectedSha256, confirmStdio = false }) {
     if (expectedSha256 === undefined) {
       return { ok: false, code: ERROR_CODES.VALIDATION_ERROR, errors: ['expectedSha256 is required for CAS-protected saves (pass null only when creating a new file).'] };
@@ -282,25 +326,12 @@ export class McpManagerService {
       return { ok: false, code: ERROR_CODES.VALIDATION_ERROR, errors: nameCheck.errors };
     }
 
-    const readRes = await this.configStore.readGlobalConfig();
-    const parsed = await parseConfigDocument(readRes.rawText, readRes.exists, this.dialect.serversRootKey);
-    if (!parsed.ok) {
-      return {
-        ok: false,
-        code: ERROR_CODES.MALFORMED_JSON,
-        errors: [parsed.parseError?.message || 'Config file contains invalid JSON; repair in Raw JSON mode first.'],
-      };
-    }
-
-    const currentSha256 = resolveAuthoritativeSha256(readRes, parsed.sha256);
-    if (currentSha256 !== expectedSha256) {
-      return {
-        ok: false,
-        code: ERROR_CODES.CONFLICT,
-        errors: ['Config file changed on disk since last load. Reload and review before saving.'],
-        actualSha256: currentSha256,
-      };
-    }
+    const loaded = await this._loadCasConfigDocument(expectedSha256, {
+      malformedFallback: 'Config file contains invalid JSON; repair in Raw JSON mode first.',
+      conflictMessage: 'Config file changed on disk since last load. Reload and review before saving.',
+    });
+    if (!loaded.ok) return loaded.response;
+    const { parsed, currentSha256 } = loaded;
 
     const existingNames = Object.keys(parsed.servers);
     // When originalName is null (create/clone/import), forbid overwriting ANY existing exact or case-insensitive server!
@@ -337,20 +368,9 @@ export class McpManagerService {
     }
 
     const nextRaw = applyUpsertToDocument(parsed, { name, originalName, spec: unmaskedSpec }, this.dialect.serversRootKey);
-    const writeRes = await this.configStore.writeGlobalConfig({
-      rawText: nextRaw,
-      expectedSha256: currentSha256,
+    return this._writeCasGlobalConfig(nextRaw, currentSha256, 'Failed to write mcp_config.json', {
+      warnings: specCheck.warnings,
     });
-    if (!writeRes.ok) {
-      return {
-        ok: false,
-        code: sanitizeErrorCode(writeRes.code, ERROR_CODES.IO_ERROR),
-        errors: [redactErrorMessage(writeRes.error || 'Failed to write mcp_config.json')],
-        actualSha256: writeRes.actualSha256 ?? null,
-      };
-    }
-
-    return { ok: true, sha256: writeRes.sha256, warnings: specCheck.warnings, ...extractHostRefreshMeta(writeRes) };
   }
 
   async toggleServerDisabled({ name, disabled, expectedSha256 }) {
@@ -360,66 +380,30 @@ export class McpManagerService {
     if (!this.dialect.supportsNativeDisabled) {
       return { ok: false, code: ERROR_CODES.VALIDATION_ERROR, errors: ['Native disabled toggle is not supported by this host dialect.'] };
     }
-    const readRes = await this.configStore.readGlobalConfig();
-    const parsed = await parseConfigDocument(readRes.rawText, readRes.exists, this.dialect.serversRootKey);
-    if (!parsed.ok) {
-      return { ok: false, code: ERROR_CODES.MALFORMED_JSON, errors: [parsed.parseError?.message || 'Malformed JSON'] };
-    }
-    const currentSha256 = resolveAuthoritativeSha256(readRes, parsed.sha256);
-    if (currentSha256 !== expectedSha256) {
-      return { ok: false, code: ERROR_CODES.CONFLICT, errors: ['Config changed on disk. Reload first.'], actualSha256: currentSha256 };
-    }
+    const loaded = await this._loadCasConfigDocument(expectedSha256);
+    if (!loaded.ok) return loaded.response;
+    const { parsed, currentSha256 } = loaded;
 
     const nextRaw = applyToggleDisabledToDocument(parsed, name, Boolean(disabled), this.dialect.serversRootKey);
     if (nextRaw === null) {
       return { ok: false, code: ERROR_CODES.NOT_FOUND, errors: [`Server "${name}" not found.`] };
     }
-    const writeRes = await this.configStore.writeGlobalConfig({
-      rawText: nextRaw,
-      expectedSha256: currentSha256,
-    });
-    if (!writeRes.ok) {
-      return {
-        ok: false,
-        code: sanitizeErrorCode(writeRes.code, ERROR_CODES.IO_ERROR),
-        errors: [redactErrorMessage(writeRes.error || 'Failed to toggle server')],
-        actualSha256: writeRes.actualSha256 ?? null,
-      };
-    }
-    return { ok: true, sha256: writeRes.sha256, ...extractHostRefreshMeta(writeRes) };
+    return this._writeCasGlobalConfig(nextRaw, currentSha256, 'Failed to toggle server');
   }
 
   async deleteServer({ name, expectedSha256 }) {
     if (expectedSha256 === undefined) {
       return { ok: false, code: ERROR_CODES.VALIDATION_ERROR, errors: ['expectedSha256 is required for CAS-protected delete.'] };
     }
-    const readRes = await this.configStore.readGlobalConfig();
-    const parsed = await parseConfigDocument(readRes.rawText, readRes.exists, this.dialect.serversRootKey);
-    if (!parsed.ok) {
-      return { ok: false, code: ERROR_CODES.MALFORMED_JSON, errors: [parsed.parseError?.message || 'Malformed JSON'] };
-    }
-    const currentSha256 = resolveAuthoritativeSha256(readRes, parsed.sha256);
-    if (currentSha256 !== expectedSha256) {
-      return { ok: false, code: ERROR_CODES.CONFLICT, errors: ['Config changed on disk. Reload first.'], actualSha256: currentSha256 };
-    }
+    const loaded = await this._loadCasConfigDocument(expectedSha256);
+    if (!loaded.ok) return loaded.response;
+    const { parsed, currentSha256 } = loaded;
 
     const nextRaw = applyDeleteFromDocument(parsed, name, this.dialect.serversRootKey);
     if (nextRaw === null) {
       return { ok: false, code: ERROR_CODES.NOT_FOUND, errors: [`Server "${name}" not found.`] };
     }
-    const writeRes = await this.configStore.writeGlobalConfig({
-      rawText: nextRaw,
-      expectedSha256: currentSha256,
-    });
-    if (!writeRes.ok) {
-      return {
-        ok: false,
-        code: sanitizeErrorCode(writeRes.code, ERROR_CODES.IO_ERROR),
-        errors: [redactErrorMessage(writeRes.error || 'Failed to delete server')],
-        actualSha256: writeRes.actualSha256 ?? null,
-      };
-    }
-    return { ok: true, sha256: writeRes.sha256, ...extractHostRefreshMeta(writeRes) };
+    return this._writeCasGlobalConfig(nextRaw, currentSha256, 'Failed to delete server');
   }
 
   async clonePluginServer({ pluginId = null, pluginDir = null, serverName, targetName = null, workspaceUris = [], expectedSha256, confirmStdio = false }) {
@@ -537,19 +521,7 @@ export class McpManagerService {
     }
 
     const normalizedRaw = serializeConfigDocument(parsedNext.doc, parsedNext.eol);
-    const writeRes = await this.configStore.writeGlobalConfig({
-      rawText: normalizedRaw,
-      expectedSha256: currentSha256,
-    });
-    if (!writeRes.ok) {
-      return {
-        ok: false,
-        code: sanitizeErrorCode(writeRes.code, ERROR_CODES.IO_ERROR),
-        errors: [redactErrorMessage(writeRes.error || 'Failed to save raw JSON')],
-        actualSha256: writeRes.actualSha256 ?? null,
-      };
-    }
-    return { ok: true, sha256: writeRes.sha256, ...extractHostRefreshMeta(writeRes) };
+    return this._writeCasGlobalConfig(normalizedRaw, currentSha256, 'Failed to save raw JSON');
   }
 
   async restoreBackup({ expectedSha256 } = {}) {
