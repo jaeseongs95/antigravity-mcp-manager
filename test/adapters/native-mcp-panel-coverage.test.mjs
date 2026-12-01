@@ -1772,19 +1772,21 @@ test('NMCP-TC-067B (Native Panel Extenra v3.7.0 ctx.updates UI Unit): check upda
   await flushAsync();
   assert.ok(panel.element.textContent.includes('Update check failed'));
 
-  // Unsafe javascript: releaseUrl must NOT render link-update-release
-  checkReturn = {
-    ok: true,
-    supported: true,
-    currentVersion: '4.6.0',
-    latestVersion: '4.7.0',
-    updateAvailable: true,
-    releaseUrl: 'javascript:alert(1)',
-  };
-  btnCheck.click();
-  await flushAsync();
-  assert.ok(byTestId(panel.element, 'update-available-banner'));
-  assert.equal(byTestId(panel.element, 'link-update-release'), null, 'Non-https releaseUrl must be rejected');
+  // Unsafe javascript:, credentialed, and malformed releaseUrls must NOT render link-update-release
+  for (const badReleaseUrl of ['javascript:alert(1)', 'https://user:secret@github.com/x', 'not-a-valid-url']) {
+    checkReturn = {
+      ok: true,
+      supported: true,
+      currentVersion: '4.6.0',
+      latestVersion: '4.7.0',
+      updateAvailable: true,
+      releaseUrl: badReleaseUrl,
+    };
+    btnCheck.click();
+    await flushAsync();
+    assert.ok(byTestId(panel.element, 'update-available-banner'));
+    assert.equal(byTestId(panel.element, 'link-update-release'), null, `Unsafe releaseUrl must be rejected: ${badReleaseUrl}`);
+  }
 
   // Live onUpdateStatusChange with valid https releaseUrl renders link and opens via openExternal
   updateListener({
@@ -1849,6 +1851,24 @@ test('NMCP-TC-067B (Native Panel Extenra v3.7.0 ctx.updates UI Unit): check upda
   // Dispose unsubscribes from onUpdateStatusChange
   panel.dispose();
   assert.equal(unsubscribed, true);
+
+  // Check updates gracefully handles unsupported host response and non-fatal initial status rejection
+  checkReturn = { ok: false, supported: false };
+  const degradedPanel = createNativeMcpPanel({
+    runtime: {
+      ...runtime,
+      getUpdateStatus: async () => {
+        throw new Error('transient host init error');
+      },
+    },
+    service,
+    doc,
+  });
+  await flushAsync();
+  byTestId(degradedPanel.element, 'btn-check-updates').click();
+  await flushAsync();
+  assert.equal(byTestId(degradedPanel.element, 'update-available-banner'), null);
+  degradedPanel.dispose();
 
   // 2. Remote Web surface must NOT render btn-check-updates
   surface = 'remote-web';

@@ -4,6 +4,12 @@ All notable changes to **Antigravity MCP Manager** are documented in this file.
 This changelog follows [Keep a Changelog 1.1.0](https://keepachangelog.com/en/1.1.0/) and [Semantic Versioning](https://semver.org/).
 For the Korean edition, see [CHANGELOG.ko.md](./CHANGELOG.ko.md).
 
+## [4.6.2] - 2026-12-01
+
+### Fixed
+- Simplified secret redaction pattern matching to guarantee linear-time execution on long or repetitive error strings without backtracking overhead.
+- Removed redundant downstream body-size check in the standalone desktop HTTP server now that the upstream security middleware enforces the request size limit before listener replay.
+
 ## [4.6.1] - 2026-12-01
 
 ### Security
@@ -180,6 +186,7 @@ For the Korean edition, see [CHANGELOG.ko.md](./CHANGELOG.ko.md).
 ### Removed
 - Removed legacy v1.x binary patching and DOM scraping code.
 
+[4.6.2]: https://github.com/jaeseongs95/antigravity-mcp-manager/compare/v4.6.1...v4.6.2
 [4.6.1]: https://github.com/jaeseongs95/antigravity-mcp-manager/compare/v4.6.0...v4.6.1
 [4.6.0]: https://github.com/jaeseongs95/antigravity-mcp-manager/compare/v4.5.0...v4.6.0
 [4.5.0]: https://github.com/jaeseongs95/antigravity-mcp-manager/compare/v4.4.4...v4.5.0

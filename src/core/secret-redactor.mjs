@@ -14,8 +14,8 @@ const SENSITIVE_BODY_KEY_RE =
 const SAFE_CODE_CONSTANT_RE = /^(?:ERR_[A-Z0-9_]{1,60}|\d{3})$/;
 const URL_KV_RE = /([?&#])([A-Za-z0-9._-]{1,128})=([^&#\s"'<>]+)/g;
 const BARE_KV_RE = /(\b([A-Za-z0-9._-]{1,128})\s*(?:=|:(?!\/\/))\s*)([^\s&"'<>},;]+)/g;
-const URL_EMBEDDED_CREDS_RE = /([a-z][a-z0-9+.-]*:\/\/)([^@/\s?#]+)@/gi;
-const ENCODED_SCHEME_RE = /[a-z][a-z0-9+.-]*%(?:25){0,4}3a%(?:25){0,4}2f%(?:25){0,4}2f/gi;
+const URL_EMBEDDED_CREDS_RE = /([a-z][a-z0-9+.-]{0,24}:\/\/)([^@/\s?#]{1,512})@/gi;
+const ENCODED_SCHEME_RE = /[a-z][a-z0-9+.-]{0,24}%(?:25){0,4}3a%(?:25){0,4}2f%(?:25){0,4}2f/gi;
 const RAW_JWT_RE = /\bey[IJ][A-Za-z0-9_-]{4,}\.[A-Za-z0-9_-]{6,}\.[A-Za-z0-9_-]{6,}\b/g;
 const RAW_SECRET_PREFIX_RE =
   /\b(?:sk_(?:live|test)_[A-Za-z0-9_-]{8,}|gh[pousr]_[A-Za-z0-9_]{16,}|github_pat_[A-Za-z0-9_]{16,}|xox[baprs]-[A-Za-z0-9-]{10,}|AKIA[0-9A-Z]{16})\b/g;
@@ -260,8 +260,10 @@ function redactBareKeyValues(text) {
     const prefix = match[1];
     const key = match[2];
     const rawVal = match[3];
-    const cleanVal = rawVal.replace(/,+$/, '');
-    const trailingCommas = rawVal.slice(cleanVal.length);
+    let valEnd = rawVal.length;
+    while (valEnd > 0 && rawVal.charCodeAt(valEnd - 1) === 44) valEnd -= 1;
+    const cleanVal = rawVal.slice(0, valEnd);
+    const trailingCommas = rawVal.slice(valEnd);
     if (isSensitiveKeyValue(key, cleanVal, { isUrlParam: false })) {
       out += text.slice(lastIdx, start + prefix.length);
       out += `REDACTED${trailingCommas}`;
