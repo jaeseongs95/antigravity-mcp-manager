@@ -31,11 +31,9 @@ flowchart LR
 ## 사전 요구사항
 
 - **운영체제**: Windows, macOS 또는 Linux
-- **Antigravity Desktop 호스트**: [Extenra](https://github.com/jaeseongs95/extenra) `v3.3.5+`
-  - `v3.3.5+`: 기본 Desktop·Remote Web 3-Tier UI 및 Config Bridge CRUD
-  - `v3.3.11+`: 저장 직후 호스트 MCP 서버 목록 즉시 갱신
-  - `v3.3.12+`: 실시간 인증 상태 배지 및 대화형 OAuth 인증/로그아웃
-  - `v3.5.0+`: 호스트 브리지 백업 복원, 호스트 브리지 연결 단축 버튼, 호스트 클립보드·파일 I/O, 확장 빠른 패널 목록, 라이프사이클 타이머·시작 연동
+- **Antigravity Desktop 호스트**: [Extenra](https://github.com/jaeseongs95/extenra) `v3.7.0+`
+  - `v3.3.5+` ~ `v3.5.0+`: 기본 3-Tier UI, Config Bridge CRUD, 저장 직후 호스트 갱신, 실시간 OAuth 인증/로그아웃, 백업 복원, 호스트 클립보드·파일 I/O 및 확장 빠른 패널 목록
+  - `v3.7.0+`: `AddonManifest.v3.update` 메타데이터, 신뢰 릴리즈 아카이브(`.tar.gz` + `SHA256SUMS.txt`) 기반 설치·자동 업데이트 및 앱 내 **업데이트 확인 / 지금 업데이트**(`ctx.updates`)
 - **Antigravity Remote Web**: Violentmonkey / Tampermonkey(데스크톱) 또는 Userscripts(iOS/iPadOS Safari), 또는 Extenra 1-Click Hub
 - **소스 빌드 및 개발**: Node.js `>= 22.0.0`
 
@@ -43,18 +41,21 @@ flowchart LR
 
 ### Antigravity Desktop (Extenra 경유)
 
-1. Extenra를 `v3.3.5+`로 업그레이드합니다(OAuth 및 즉시 갱신 사용 시 `v3.3.12+` 권장):
+1. Extenra를 `v3.7.0+`로 업그레이드합니다:
 
 ```bash
 extenra --upgrade
 ```
 
-2. Antigravity Desktop을 종료한 뒤 이 저장소를 `~/.gemini/config/plugins/antigravity-mcp-manager/` 경로에 배치합니다(`.git`, `node_modules` 제외).
-3. 매니페스트 검증, 애드온 등록, SHA-256 신뢰 승인 및 진단을 실행합니다:
+2. Extenra로 GitHub 릴리즈 아카이브와 `SHA256SUMS.txt`를 검증해 바로 설치하거나, 이 저장소를 `~/.gemini/config/plugins/antigravity-mcp-manager/` 경로에 배치합니다(`.git`, `node_modules` 제외):
 
 ```bash
-extenra --validate ~/.gemini/config/plugins/antigravity-mcp-manager/addon-manifest.json
-extenra --register ~/.gemini/config/plugins/antigravity-mcp-manager/addon-manifest.json
+extenra --install-github https://github.com/jaeseongs95/antigravity-mcp-manager
+```
+
+3. Extenra 설정 화면(**네이티브 호스트 애드온 목록**) 또는 CLI로 SHA-256 신뢰 승인을 확정하고 호스트 상태를 점검합니다:
+
+```bash
 extenra trust approve antigravity-mcp-manager
 extenra --doctor
 ```

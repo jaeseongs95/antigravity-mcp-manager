@@ -31,11 +31,9 @@ flowchart LR
 ## Prerequisites
 
 - **OS**: Windows, macOS, or Linux
-- **Antigravity Desktop Host**: [Extenra](https://github.com/jaeseongs95/extenra) `v3.3.5+`
-  - `v3.3.5+`: Base Desktop & Remote Web 3-Tier UI and Config Bridge CRUD
-  - `v3.3.11+`: Immediate post-write host MCP server list refresh
-  - `v3.3.12+`: Live authentication badges and interactive OAuth sign-in / sign-out
-  - `v3.5.0+`: Host-bridge backup restore, Host Bridge shortcut dialog, native clipboard/file I/O, rich Quick Panel items, and lifecycle-managed timers/startup
+- **Antigravity Desktop Host**: [Extenra](https://github.com/jaeseongs95/extenra) `v3.7.0+`
+  - `v3.3.5+` ~ `v3.5.0+`: Base 3-Tier UI, Config Bridge CRUD, immediate host refresh, live OAuth sign-in/sign-out, backup restore, native clipboard/file I/O, and rich Quick Panel items
+  - `v3.7.0+`: `AddonManifest.v3.update` metadata, trusted release archive (`tar.gz` + `SHA256SUMS.txt`) installation/auto-update, and in-app **Check Updates / Update Now** (`ctx.updates`)
 - **Antigravity Remote Web**: Violentmonkey / Tampermonkey (Desktop) or Userscripts (iOS/iPadOS Safari), or the Extenra 1-Click Hub
 - **Building from Source / Development**: Node.js `>= 22.0.0`
 
@@ -43,18 +41,21 @@ flowchart LR
 
 ### Antigravity Desktop (via Extenra)
 
-1. Upgrade Extenra to `v3.3.5+` (`v3.3.12+` recommended for OAuth and live refresh):
+1. Upgrade Extenra to `v3.7.0+`:
 
 ```bash
 extenra --upgrade
 ```
 
-2. Close Antigravity Desktop and place this repository at `~/.gemini/config/plugins/antigravity-mcp-manager/` (excluding `.git` and `node_modules`).
-3. Validate the manifest, register the addon, approve its SHA-256 trust pin, and verify host health:
+2. Install directly from GitHub via Extenra (verifies immutable release archive and `SHA256SUMS.txt`), or place this repository at `~/.gemini/config/plugins/antigravity-mcp-manager/` (excluding `.git` and `node_modules`):
 
 ```bash
-extenra --validate ~/.gemini/config/plugins/antigravity-mcp-manager/addon-manifest.json
-extenra --register ~/.gemini/config/plugins/antigravity-mcp-manager/addon-manifest.json
+extenra --install-github https://github.com/jaeseongs95/antigravity-mcp-manager
+```
+
+3. Approve its SHA-256 trust pin (in Extenra Settings → Native Host Addons or via CLI) and verify host health:
+
+```bash
 extenra trust approve antigravity-mcp-manager
 extenra --doctor
 ```

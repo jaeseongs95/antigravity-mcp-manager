@@ -85,6 +85,7 @@ export const SHELL_I18N = Object.freeze({
         : `Enabled "${name}" in mcp_config.json, but host MCP refresh did not complete.`,
     conflictToast: 'Config changed externally (CAS conflict). Reloaded latest snapshot.',
     toggleFailedToast: 'Failed to toggle MCP server.',
+    updateAvailableToast: (latest) => `Antigravity MCP Manager v${latest} update is available.`,
   }),
   ko: Object.freeze({
     title: 'MCP 매니저',
@@ -142,6 +143,7 @@ export const SHELL_I18N = Object.freeze({
         : `"${name}" 서버를 활성화했으나 호스트 MCP 자동 갱신이 완료되지 않았습니다.`,
     conflictToast: '외부에서 설정이 변경되었습니다(CAS 충돌). 최신 상태를 다시 불러왔습니다.',
     toggleFailedToast: 'MCP 서버 상태 변경에 실패했습니다.',
+    updateAvailableToast: (latest) => `Antigravity MCP 매니저 v${latest} 업데이트가 있습니다.`,
   }),
 });
 
@@ -954,6 +956,17 @@ export function createMcpV3Shell({
             if (settingsCanvasPanel) void settingsCanvasPanel.refresh();
             syncAllUi();
           })
+        : () => {},
+      typeof runtime.onUpdateStatusChange === 'function'
+        ? (() => {
+            let notifiedVersion = null;
+            return runtime.onUpdateStatusChange((status) => {
+              if (disposed || !status?.supported || !status?.updateAvailable || !status?.latestVersion) return;
+              if (notifiedVersion === status.latestVersion) return;
+              notifiedVersion = status.latestVersion;
+              runtime.showToast({ message: dict().updateAvailableToast(status.latestVersion), variant: 'info' });
+            });
+          })()
         : () => {}
     );
 

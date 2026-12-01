@@ -1686,3 +1686,144 @@ test('NMCP-TC-063 (@extenra/sdk v3.5.0 Full-Stack Parity): assembled addon-rende
   assert.equal(loadingHost.kernel.getErrors().length, 0);
   assert.equal(loadingHost.disposePlugin(manifest.pluginId), true);
 });
+
+test('NMCP-TC-066 (@extenra/sdk v3.7.0 Updates & Manifest Validation Parity): addon-manifest.json passes real Extenra v3.7.0 manifest-validator with update metadata, Desktop ctx.updates check/requestUpdate/emitUpdateStatus work end-to-end, and Remote Web guards ERR_UPDATE_DESKTOP_ONLY', async (t) => {
+  const sdk = loadAddonHostSdk();
+  if (!sdk) {
+    if (process.env.CI === 'true') {
+      assert.fail('Extenra SDK must be available in CI (EXTENRA_ROOT / EXTENRA_SDK_PATH)');
+    }
+    t.skip('Extenra SDK not found locally');
+    return;
+  }
+
+  const manifest = JSON.parse(fs.readFileSync(MANIFEST_PATH, 'utf8'));
+
+  // 1. Validate addon-manifest.json against real Extenra v3.7.0 manifest-validator.js
+  const extenraRoot = resolveExtenraRoot();
+  if (extenraRoot) {
+    const validatorPath = path.join(extenraRoot, 'src', 'core', 'manifest-validator.js');
+    if (fs.existsSync(validatorPath)) {
+      const require = createRequire(import.meta.url);
+      const { createManifestValidator } = require(validatorPath);
+      const validator = createManifestValidator();
+      const validation = validator.validate(manifest, {
+        hostVersion: '3.7.0',
+        hostProfileId: 'antigravity-desktop',
+        compatibleHostProfiles: ['antigravity-desktop', 'antigravity-remote-web'],
+        checkFilesExist: false,
+      });
+      assert.equal(
+        validation.ok,
+        true,
+        `addon-manifest.json must pass Extenra v3.7.0 validator: ${JSON.stringify(validation)}`
+      );
+    }
+  }
+
+  // 2. Desktop v3.7.0 host with ctx.updates + emitUpdateStatus + requestUpdate
+  const updateRequests = [];
+  const desktopHost = sdk.createTestHost({
+    surface: 'desktop',
+    hostVersion: '3.7.0',
+    uiSectionTargets: {
+      'customizations.mcp-servers.header': { headingTexts: ['MCP Servers'] },
+    },
+    updateState: {
+      [manifest.pluginId]: {
+        currentVersion: manifest.version,
+        latestVersion: '4.7.0',
+        updateAvailable: true,
+        releaseTag: 'v4.7.0',
+        releaseUrl: 'https://github.com/jaeseongs95/antigravity-mcp-manager/releases/tag/v4.7.0',
+        source: 'jaeseongs95/antigravity-mcp-manager',
+        trustedSource: true,
+      },
+    },
+    onPluginUpdateRequest: async (pid) => {
+      updateRequests.push(pid);
+      return {
+        ok: true,
+        supported: true,
+        applied: true,
+        pluginId: pid,
+        version: '4.7.0',
+        requiresTrustApproval: true,
+        liveRendererSha256: 'a'.repeat(64),
+        verifiedTier: 'release-checksum-verified',
+        signatureVerified: false,
+        reason: null,
+      };
+    },
+  });
+
+  let mountedCtx = null;
+  await desktopHost.mountPlugin(manifest, (ctx) => {
+    mountedCtx = ctx;
+    runAssembledRendererInSdkHost(desktopHost, ctx);
+  });
+  await flushMicrotasks(40);
+
+  const rtDesktop = createHostRuntime({ ctx: mountedCtx, doc: desktopHost.doc });
+  assert.equal(rtDesktop.hasUpdates(), true, 'Desktop v3.7.0 host must expose ctx.updates');
+  const st = await rtDesktop.getUpdateStatus();
+  assert.equal(st.ok, true);
+  assert.equal(st.supported, true);
+  assert.equal(st.updateAvailable, true);
+  assert.equal(st.latestVersion, '4.7.0');
+
+  const checked = await rtDesktop.checkForUpdates();
+  assert.equal(checked.ok, true);
+  assert.equal(checked.latestVersion, '4.7.0');
+
+  const applied = await rtDesktop.requestSelfUpdate();
+  assert.equal(applied.ok, true);
+  assert.equal(applied.applied, true);
+  assert.equal(applied.requiresTrustApproval, true);
+  assert.deepEqual(updateRequests, [manifest.pluginId]);
+
+  // Shell live notification on emitUpdateStatus (deduplicated per latestVersion)
+  desktopHost.emitUpdateStatus(manifest.pluginId, {
+    ok: true,
+    supported: true,
+    currentVersion: manifest.version,
+    latestVersion: '4.8.0',
+    updateAvailable: true,
+  });
+  desktopHost.emitUpdateStatus(manifest.pluginId, {
+    ok: true,
+    supported: true,
+    currentVersion: manifest.version,
+    latestVersion: '4.8.0',
+    updateAvailable: true,
+  });
+  await flushMicrotasks(20);
+  const toastRoot = desktopHost.doc.body.querySelector('[data-addon-host-toast-root="1"]');
+  const toastText = toastRoot?.shadowRoot?.textContent || toastRoot?.textContent || '';
+  const toastHits = toastText.split('4.8.0').length - 1;
+  assert.equal(toastHits, 1, `Shell must emit exactly one toast per newly available version, got: ${toastText}`);
+  assert.equal(desktopHost.kernel.getErrors().length, 0);
+  assert.equal(desktopHost.disposePlugin(manifest.pluginId), true);
+
+  // 3. Remote Web v3.7.0 host must report supported: false / ERR_UPDATE_DESKTOP_ONLY
+  const remoteHost = sdk.createTestHost({
+    surface: 'remote-web',
+    hostVersion: '3.7.0',
+    uiSectionTargets: {
+      'customizations.mcp-servers.header': { headingTexts: ['MCP Servers'] },
+    },
+  });
+  let remoteCtx = null;
+  await remoteHost.mountPlugin(manifest, (ctx) => {
+    remoteCtx = ctx;
+    runAssembledRendererInSdkHost(remoteHost, ctx);
+  });
+  await flushMicrotasks(40);
+  const rtRemote = createHostRuntime({ ctx: remoteCtx, doc: remoteHost.doc });
+  const remoteStatus = await rtRemote.getUpdateStatus();
+  assert.equal(remoteStatus.supported, false);
+  assert.equal(remoteStatus.updateAvailable, false);
+  assert.equal(remoteStatus.reason, 'ERR_UPDATE_DESKTOP_ONLY');
+  assert.equal(remoteHost.kernel.getErrors().length, 0);
+  assert.equal(remoteHost.disposePlugin(manifest.pluginId), true);
+});
