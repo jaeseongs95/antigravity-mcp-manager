@@ -4,6 +4,15 @@ All notable changes to **Antigravity MCP Manager** are documented in this file.
 This changelog follows [Keep a Changelog 1.1.0](https://keepachangelog.com/en/1.1.0/) and [Semantic Versioning](https://semver.org/).
 For the Korean edition, see [CHANGELOG.ko.md](./CHANGELOG.ko.md).
 
+## [4.6.4] - 2026-12-01
+
+### Fixed
+- Synchronized the runtime fallback version in `host-runtime.mjs` with the manifest version and added an automated manifest-parity check to prevent version drift.
+- Updated release-archive parity tests to explicitly report `t.skip()` when `EXTENRA_ROOT` is unavailable in non-CI local environments instead of silently bypassing host archive checks.
+
+### Documentation
+- Updated Extenra minimum host version (`v3.7.0+`) and `AddonManifest.v3.update` metadata references across bilingual installation, configuration, tutorial, architecture, and release template docs.
+
 ## [4.6.3] - 2026-12-01
 
 ### Security
@@ -192,6 +201,7 @@ For the Korean edition, see [CHANGELOG.ko.md](./CHANGELOG.ko.md).
 ### Removed
 - Removed legacy v1.x binary patching and DOM scraping code.
 
+[4.6.4]: https://github.com/jaeseongs95/antigravity-mcp-manager/compare/v4.6.3...v4.6.4
 [4.6.3]: https://github.com/jaeseongs95/antigravity-mcp-manager/compare/v4.6.2...v4.6.3
 [4.6.2]: https://github.com/jaeseongs95/antigravity-mcp-manager/compare/v4.6.1...v4.6.2
 [4.6.1]: https://github.com/jaeseongs95/antigravity-mcp-manager/compare/v4.6.0...v4.6.1

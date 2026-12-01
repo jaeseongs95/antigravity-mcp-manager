@@ -147,8 +147,18 @@ test('NMCP-TC-021 (Real Chromium + Real Extenra Kernel CDP E2E): Desktop AddonMa
     assert.equal(await evalMain(`window.__EXTENRA_TEST__.ctx.storage.get('lang')`), undefined);
 
     // Real trusted mouse click via CDP switches host locale -> persists to ctx.storage & updates header + panel live
-    await cdp('Input.dispatchMouseEvent', { type: 'mousePressed', x: switchCheck.x, y: switchCheck.y, button: 'left', clickCount: 1 });
-    await cdp('Input.dispatchMouseEvent', { type: 'mouseReleased', x: switchCheck.x, y: switchCheck.y, button: 'left', clickCount: 1 });
+    // Re-read fresh button coordinates after layout settles so vertically centered <dialog> reflow cannot shift hit target.
+    const koClickPt = await evalMain(`new Promise((resolve) => requestAnimationFrame(() => requestAnimationFrame(() => {
+      const sr = document.querySelector('dialog[data-addon-host-v3-overlay="modal"]').firstElementChild.shadowRoot;
+      const btn = sr.querySelector('[data-addon-host-lang="ko"]');
+      btn?.scrollIntoView({ block: 'center', inline: 'center' });
+      const rect = btn.getBoundingClientRect();
+      resolve({ x: rect.left + rect.width / 2, y: rect.top + rect.height / 2, w: rect.width, h: rect.height });
+    })))`);
+    assert.ok(koClickPt.w > 0 && koClickPt.h > 0, 'Host header locale button must have non-zero layout box');
+    await cdp('Input.dispatchMouseEvent', { type: 'mouseMoved', x: koClickPt.x, y: koClickPt.y });
+    await cdp('Input.dispatchMouseEvent', { type: 'mousePressed', x: koClickPt.x, y: koClickPt.y, button: 'left', clickCount: 1 });
+    await cdp('Input.dispatchMouseEvent', { type: 'mouseReleased', x: koClickPt.x, y: koClickPt.y, button: 'left', clickCount: 1 });
     assert.equal(
       await waitUntil(() => evalMain(`window.__EXTENRA_TEST__.kernel.getHostLocale() === 'ko'`)),
       true,
