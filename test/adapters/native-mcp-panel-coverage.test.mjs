@@ -1688,3 +1688,172 @@ test('NMCP-TC-065 (Native Panel Extenra v3.5.0 Integration Unit): covers openHos
   bridgePanel.dispose();
   assert.ok(timerClears.length >= 1);
 });
+
+test('NMCP-TC-067B (Native Panel Extenra v3.7.0 ctx.updates UI Unit): check updates, update banner, https release link, confirm cancel/apply, trust approval notice, error handling, Remote Web hiding, and dispose unsubscribe', async () => {
+  const doc = createFakeDoc();
+  const toasts = [];
+  const openExternalCalls = [];
+  let confirmResult = false;
+  let updateListener = null;
+  let unsubscribed = false;
+  let surface = 'desktop';
+  let checkReturn = {
+    ok: true,
+    supported: true,
+    currentVersion: '4.6.0',
+    latestVersion: '4.6.0',
+    updateAvailable: false,
+  };
+  let applyReturn = {
+    ok: true,
+    supported: true,
+    applied: true,
+    version: '4.7.0',
+    requiresTrustApproval: true,
+    liveRendererSha256: 'c'.repeat(64),
+    reason: null,
+  };
+
+  const runtime = {
+    version: '4.6.0',
+    getSurface: () => surface,
+    getConfigStoreMode: () => 'host-bridge',
+    hasRemoteHostBridge: () => true,
+    readSavedLang: () => 'en',
+    resolveEffectiveLang: () => 'en',
+    writeSavedLang: async () => {},
+    showToast: (t) => toasts.push(t),
+    confirm: async () => confirmResult,
+    canOpenExternal: () => true,
+    openExternal: async (url) => {
+      openExternalCalls.push(url);
+      return { ok: true, reason: null };
+    },
+    hasUpdates: () => true,
+    getUpdateStatus: async () => ({
+      ok: true,
+      supported: true,
+      currentVersion: '4.6.0',
+      latestVersion: '4.6.0',
+      updateAvailable: false,
+    }),
+    checkForUpdates: async () => checkReturn,
+    requestSelfUpdate: async () => applyReturn,
+    onUpdateStatusChange: (cb) => {
+      updateListener = cb;
+      return () => {
+        unsubscribed = true;
+        updateListener = null;
+      };
+    },
+  };
+  const service = {
+    supportsOAuth: () => false,
+    getSnapshot: async () => ({
+      globalConfig: { displayPath: '~/.gemini/config/mcp_config.json', sha256: 'h', malformed: false, rawText: '{}', servers: [] },
+      pluginServers: [],
+      collisions: { globalCollisions: [], pluginCollisions: [] },
+      legacyImport: { exists: false, servers: [] },
+    }),
+  };
+
+  // 1. Desktop panel renders btn-check-updates and checks up-to-date, error, and update available
+  const panel = createNativeMcpPanel({ runtime, service, doc });
+  await flushAsync();
+  const btnCheck = byTestId(panel.element, 'btn-check-updates');
+  assert.ok(btnCheck, 'Desktop panel with ctx.updates must render btn-check-updates');
+
+  btnCheck.click();
+  await flushAsync();
+  assert.ok(panel.element.textContent.includes('up to date'));
+
+  checkReturn = { ok: false, supported: true, reason: 'ERR_GITHUB_NETWORK_FAILED' };
+  btnCheck.click();
+  await flushAsync();
+  assert.ok(panel.element.textContent.includes('Update check failed'));
+
+  // Unsafe javascript: releaseUrl must NOT render link-update-release
+  checkReturn = {
+    ok: true,
+    supported: true,
+    currentVersion: '4.6.0',
+    latestVersion: '4.7.0',
+    updateAvailable: true,
+    releaseUrl: 'javascript:alert(1)',
+  };
+  btnCheck.click();
+  await flushAsync();
+  assert.ok(byTestId(panel.element, 'update-available-banner'));
+  assert.equal(byTestId(panel.element, 'link-update-release'), null, 'Non-https releaseUrl must be rejected');
+
+  // Live onUpdateStatusChange with valid https releaseUrl renders link and opens via openExternal
+  updateListener({
+    ok: true,
+    supported: true,
+    currentVersion: '4.6.0',
+    latestVersion: '4.7.0',
+    updateAvailable: true,
+    releaseUrl: 'https://github.com/jaeseongs95/antigravity-mcp-manager/releases/tag/v4.7.0',
+  });
+  await flushAsync();
+  const relLink = byTestId(panel.element, 'link-update-release');
+  assert.ok(relLink);
+  let prevented = false;
+  relLink.dispatch('click', { preventDefault: () => { prevented = true; } });
+  await flushAsync();
+  assert.equal(prevented, true);
+  assert.deepEqual(openExternalCalls, ['https://github.com/jaeseongs95/antigravity-mcp-manager/releases/tag/v4.7.0']);
+
+  // Cancel confirm keeps update-available-banner intact
+  confirmResult = false;
+  byTestId(panel.element, 'btn-apply-update').click();
+  await flushAsync();
+  assert.ok(byTestId(panel.element, 'update-available-banner'));
+
+  // Confirm + failure shows error banner
+  confirmResult = true;
+  applyReturn = { ok: false, supported: true, applied: false, reason: 'ERR_ASSET_CHECKSUM_MISMATCH' };
+  byTestId(panel.element, 'btn-apply-update').click();
+  await flushAsync();
+  assert.ok(panel.element.textContent.includes('ERR_ASSET_CHECKSUM_MISMATCH'));
+
+  // Confirm + success with requiresTrustApproval shows SHA prefix & trust approval instructions
+  applyReturn = {
+    ok: true,
+    supported: true,
+    applied: true,
+    version: '4.7.0',
+    requiresTrustApproval: true,
+    liveRendererSha256: 'c'.repeat(64),
+    reason: null,
+  };
+  byTestId(panel.element, 'btn-apply-update').click();
+  await flushAsync();
+  assert.equal(byTestId(panel.element, 'update-available-banner'), null);
+  assert.ok(panel.element.textContent.includes('cccccccccccc'));
+
+  // Confirm + success without trust approval shows applied notice
+  updateListener({
+    ok: true,
+    supported: true,
+    currentVersion: '4.7.0',
+    latestVersion: '4.8.0',
+    updateAvailable: true,
+  });
+  await flushAsync();
+  applyReturn = { ok: true, supported: true, applied: true, version: '4.8.0', requiresTrustApproval: false, reason: null };
+  byTestId(panel.element, 'btn-apply-update').click();
+  await flushAsync();
+  assert.ok(panel.element.textContent.includes('Updated to v4.8.0'));
+
+  // Dispose unsubscribes from onUpdateStatusChange
+  panel.dispose();
+  assert.equal(unsubscribed, true);
+
+  // 2. Remote Web surface must NOT render btn-check-updates
+  surface = 'remote-web';
+  const remotePanel = createNativeMcpPanel({ runtime, service, doc });
+  await flushAsync();
+  assert.equal(byTestId(remotePanel.element, 'btn-check-updates'), null, 'Remote Web must hide desktop-only update button');
+  remotePanel.dispose();
+});

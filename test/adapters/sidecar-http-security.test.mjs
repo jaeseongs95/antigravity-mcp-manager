@@ -116,11 +116,12 @@ test('NMCP-TC-014: Official plugin.json, .gitignore, src/ui assets, and zero leg
   assert.equal(fs.existsSync(path.join(ROOT_DIR, 'skills')), false);
   const distDir = path.join(ROOT_DIR, 'dist');
   if (fs.existsSync(distDir)) {
-    const unexpectedDistEntries = fs.readdirSync(distDir).filter((name) => name !== 'userscript');
+    const allowedDistEntries = new Set(['userscript', 'release']);
+    const unexpectedDistEntries = fs.readdirSync(distDir).filter((name) => !allowedDistEntries.has(name));
     assert.deepEqual(
       unexpectedDistEntries,
       [],
-      `dist/ may only contain gitignored userscript build output (unexpected: ${unexpectedDistEntries.join(', ')})`
+      `dist/ may only contain gitignored userscript/release build output (unexpected: ${unexpectedDistEntries.join(', ')})`
     );
   }
 });

@@ -272,6 +272,115 @@ export function createHostRuntime({ ctx, doc = typeof document !== 'undefined' ?
     }
   }
 
+  function hasUpdates() {
+    return Boolean(v3.updates && typeof v3.updates.getStatus === 'function');
+  }
+
+  function normalizeUpdateStatus(res, fallbackReason = null) {
+    const outer = res && typeof res === 'object' ? res : {};
+    const inner = outer.plugin && typeof outer.plugin === 'object' ? outer.plugin : null;
+    const raw = inner ? { ...outer, ...inner } : outer;
+    const hostSummary =
+      (inner && inner.host && typeof inner.host === 'object' ? inner.host : null) ||
+      (outer.host && typeof outer.host === 'object' ? outer.host : null);
+    const supported = raw.supported !== false && fallbackReason !== 'ERR_UPDATES_UNSUPPORTED';
+    return {
+      ok: raw.ok !== undefined ? Boolean(raw.ok) : Boolean(inner),
+      supported,
+      pluginId: typeof raw.pluginId === 'string' && raw.pluginId ? raw.pluginId : pluginId,
+      currentVersion: typeof raw.currentVersion === 'string' ? raw.currentVersion : version,
+      latestVersion: typeof raw.latestVersion === 'string' ? raw.latestVersion : version,
+      updateAvailable: Boolean(supported && raw.updateAvailable),
+      releaseTag: typeof raw.releaseTag === 'string' ? raw.releaseTag : null,
+      releaseUrl: typeof raw.releaseUrl === 'string' ? raw.releaseUrl : null,
+      publishedAt: typeof raw.publishedAt === 'string' ? raw.publishedAt : null,
+      source: typeof raw.source === 'string' ? raw.source : null,
+      trustedSource: Boolean(raw.trustedSource),
+      reason: raw.reason ? redactText(raw.reason) : fallbackReason,
+      checkedAt: typeof raw.checkedAt === 'string' ? raw.checkedAt : null,
+      pendingTrustApproval: Boolean(raw.pendingTrustApproval),
+      ...(hostSummary ? { host: hostSummary } : {}),
+    };
+  }
+
+  async function callUpdateStatusMethod(methodName, failReason) {
+    if (!v3.updates || typeof v3.updates[methodName] !== 'function') {
+      return normalizeUpdateStatus({ ok: false, supported: false }, 'ERR_UPDATES_UNSUPPORTED');
+    }
+    try {
+      const res = await v3.updates[methodName]();
+      return normalizeUpdateStatus(res);
+    } catch (err) {
+      return normalizeUpdateStatus(
+        { ok: false, supported: getSurface() === 'desktop' },
+        redactText(err?.message || failReason)
+      );
+    }
+  }
+
+  function getUpdateStatus() {
+    return callUpdateStatusMethod('getStatus', 'ERR_UPDATE_STATUS_FAILED');
+  }
+
+  function checkForUpdates() {
+    return callUpdateStatusMethod('check', 'ERR_UPDATE_CHECK_FAILED');
+  }
+
+  async function requestSelfUpdate() {
+    if (!v3.updates || typeof v3.updates.requestUpdate !== 'function') {
+      return {
+        ok: false,
+        supported: false,
+        applied: false,
+        pluginId,
+        version,
+        requiresTrustApproval: false,
+        liveRendererSha256: null,
+        verifiedTier: null,
+        signatureVerified: false,
+        reason: 'ERR_UPDATES_UNSUPPORTED',
+      };
+    }
+    try {
+      const res = await v3.updates.requestUpdate();
+      const raw = res && typeof res === 'object' ? res : {};
+      return {
+        ok: Boolean(raw.ok),
+        supported: raw.supported !== false,
+        applied: Boolean(raw.applied),
+        pluginId: typeof raw.pluginId === 'string' && raw.pluginId ? raw.pluginId : pluginId,
+        version: typeof raw.version === 'string' ? raw.version : null,
+        requiresTrustApproval: Boolean(raw.requiresTrustApproval),
+        liveRendererSha256: typeof raw.liveRendererSha256 === 'string' ? raw.liveRendererSha256 : null,
+        verifiedTier: typeof raw.verifiedTier === 'string' ? raw.verifiedTier : null,
+        signatureVerified: Boolean(raw.signatureVerified),
+        reason: raw.reason ? redactText(raw.reason) : null,
+      };
+    } catch (err) {
+      return {
+        ok: false,
+        supported: getSurface() === 'desktop',
+        applied: false,
+        pluginId,
+        version: null,
+        requiresTrustApproval: false,
+        liveRendererSha256: null,
+        verifiedTier: null,
+        signatureVerified: false,
+        reason: redactText(err?.message || 'ERR_UPDATE_APPLY_FAILED'),
+      };
+    }
+  }
+
+  function onUpdateStatusChange(cb) {
+    if (typeof cb !== 'function' || !v3.updates || typeof v3.updates.onStatusChange !== 'function') {
+      return () => {};
+    }
+    return v3.updates.onStatusChange((status) => {
+      cb(normalizeUpdateStatus(status));
+    });
+  }
+
   function createConfigService() {
     if (hasConfigBridge()) {
       const configStore = createHostBridgeConfigStore(v3);
@@ -380,6 +489,11 @@ export function createHostRuntime({ ctx, doc = typeof document !== 'undefined' ?
     registerStatusItem: (spec) => v3.ui.registerStatusItem(spec),
     registerSectionAction,
     hasSectionTarget,
+    hasUpdates,
+    getUpdateStatus,
+    checkForUpdates,
+    requestSelfUpdate,
+    onUpdateStatusChange,
     registerSettingsPage: (spec) => v3.ui.registerSettingsPage(spec),
     openPanel: (opts) => v3.ui.openPanel(opts),
     openModal: (opts) => v3.ui.openModal(opts),

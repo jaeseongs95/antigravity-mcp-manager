@@ -247,6 +247,46 @@ export const NATIVE_PANEL_I18N = Object.freeze(buildBilingualI18n({
   ],
   cloneToGlobal: ['Clone to Global', '전역으로 복제'],
   validateAndSaveRaw: ['Validate & Save Raw JSON', '검증 후 원본 JSON 저장'],
+  checkUpdates: ['Check Updates', '업데이트 확인'],
+  checkingUpdates: ['Checking…', '확인 중…'],
+  updateAvailableBanner: [
+    (latest, current) => `Update available: v${latest} (current v${current || '?'})`,
+    (latest, current) => `새 업데이트 있음: v${latest} (현재 v${current || '?'})`,
+  ],
+  updateNow: ['Update Now', '지금 업데이트'],
+  updatingNow: ['Updating…', '업데이트 중…'],
+  updateViewRelease: ['Release Notes', '릴리즈 노트'],
+  updateConfirmTitle: ['Update Antigravity MCP Manager', 'Antigravity MCP 매니저 업데이트'],
+  updateConfirmMessage: [
+    (latest) => `Download and apply verified release v${latest}?`,
+    (latest) => `검증된 릴리즈 v${latest}을(를) 다운로드하여 적용할까요?`,
+  ],
+  updateConfirmDetail: [
+    'Your saved mcp_config.json and plugin data directory are preserved. Trusted plugins require SHA-256 trust confirmation after update.',
+    '기존 mcp_config.json과 플러그인 data 폴더는 보존됩니다. 신뢰(trusted) 플러그인은 업데이트 후 SHA-256 신뢰 승인이 필요합니다.',
+  ],
+  updateUpToDateNotice: [
+    (ver) => `Antigravity MCP Manager is up to date (v${ver}).`,
+    (ver) => `Antigravity MCP 매니저가 최신 버전입니다 (v${ver}).`,
+  ],
+  updateAppliedNotice: [
+    (ver) => `Updated to v${ver}. Restart Antigravity if prompted to load the updated bundle.`,
+    (ver) => `v${ver}(으)로 업데이트를 적용했습니다. 안내에 따라 Antigravity를 재시작하면 새 번들이 로드됩니다.`,
+  ],
+  updateTrustApprovalNotice: [
+    (ver, shaPrefix) =>
+      `Updated to v${ver}${shaPrefix ? ` (SHA-256 ${shaPrefix}…)` : ''}. Confirm trust approval in Extenra Settings -> Native Host Addons to activate.`,
+    (ver, shaPrefix) =>
+      `v${ver}(으)로 업데이트되었습니다${shaPrefix ? ` (SHA-256 ${shaPrefix}…)` : ''}. Extenra 설정 → 네이티브 호스트 애드온 목록에서 신뢰 승인을 확정해 활성화하세요.`,
+  ],
+  updateCheckFailedNotice: [
+    (reason) => `Update check failed${reason ? ` (${reason})` : ''}.`,
+    (reason) => `업데이트 확인에 실패했습니다${reason ? ` (${reason})` : ''}.`,
+  ],
+  updateApplyFailedNotice: [
+    (reason) => `Update failed${reason ? ` (${reason})` : ''}.`,
+    (reason) => `업데이트 적용에 실패했습니다${reason ? ` (${reason})` : ''}.`,
+  ],
 }));
 
 export function resolveRuntimeStatusPresentation(server, t) {
@@ -386,6 +426,28 @@ export function createNativeMcpPanel({
   let oauthPollTimer = null;
   let oauthPollServer = null;
   let oauthPollAttempts = 0;
+  let updateStatus = null;
+  let updateChecking = false;
+  let updateApplying = false;
+  let unsubscribeUpdates = null;
+
+  function canUseUpdates() {
+    const isRemoteSurface = typeof runtime.getSurface === 'function' && runtime.getSurface() === 'remote-web';
+    if (isRemoteSurface) return false;
+    if (typeof runtime.hasUpdates !== 'function' || !runtime.hasUpdates()) return false;
+    return updateStatus?.supported !== false;
+  }
+
+  function normalizeSafeHttpsUrl(rawUrl) {
+    if (typeof rawUrl !== 'string' || !rawUrl.trim()) return null;
+    try {
+      const parsed = new URL(rawUrl.trim());
+      if (parsed.protocol !== 'https:' || parsed.username || parsed.password) return null;
+      return parsed.href;
+    } catch {
+      return null;
+    }
+  }
 
   function getLang() {
     const resolved =
@@ -551,6 +613,12 @@ export function createNativeMcpPanel({
   langSwitch.appendChild(btnLangEn);
   langSwitch.appendChild(btnLangKo);
 
+  const btnCheckUpdates = el('button', {
+    type: 'button',
+    className: 'mcp-btn',
+    dataset: { testid: 'btn-check-updates' },
+    onClick: () => void handleCheckUpdates(),
+  });
   const btnRefresh = el('button', {
     type: 'button',
     className: 'mcp-btn',
@@ -565,6 +633,9 @@ export function createNativeMcpPanel({
   });
   if (showLangSwitch) {
     actionsGroup.appendChild(langSwitch);
+  }
+  if (canUseUpdates()) {
+    actionsGroup.appendChild(btnCheckUpdates);
   }
   actionsGroup.appendChild(btnRefresh);
   actionsGroup.appendChild(btnAdd);
@@ -1805,8 +1876,147 @@ export function createNativeMcpPanel({
     );
   }
 
+  async function loadInitialUpdateStatus() {
+    if (!canUseUpdates() || typeof runtime.getUpdateStatus !== 'function') return;
+    try {
+      const res = await runtime.getUpdateStatus();
+      if (disposed) return;
+      updateStatus = res;
+      syncStaticLabels();
+      renderBanners();
+    } catch {
+      // Non-fatal: ignore initial update status check errors
+    }
+  }
+
+  async function handleCheckUpdates() {
+    if (disposed || updateChecking || updateApplying || !canUseUpdates()) return;
+    if (typeof runtime.checkForUpdates !== 'function') return;
+    updateChecking = true;
+    syncStaticLabels();
+    try {
+      const res = await runtime.checkForUpdates();
+      if (disposed) return;
+      updateStatus = res;
+      if (!res?.supported) {
+        syncStaticLabels();
+        renderBanners();
+        return;
+      }
+      if (!res.ok) {
+        const msg = t('updateCheckFailedNotice', res.reason || '');
+        setBanner('warn', msg);
+        runtime.showToast?.({ message: msg, variant: 'warning' });
+        return;
+      }
+      if (res.updateAvailable) {
+        const msg = t('updateAvailableBanner', res.latestVersion, res.currentVersion || runtime.version);
+        runtime.showToast?.({ message: msg, variant: 'info' });
+      } else {
+        const msg = t('updateUpToDateNotice', res.currentVersion || runtime.version || '');
+        setBanner('info', msg);
+        runtime.showToast?.({ message: msg, variant: 'success' });
+      }
+    } finally {
+      if (!disposed) {
+        updateChecking = false;
+        syncStaticLabels();
+        renderBanners();
+      }
+    }
+  }
+
+  async function handleApplyUpdate() {
+    if (disposed || updateApplying || !canUseUpdates() || !updateStatus?.updateAvailable) return;
+    if (typeof runtime.requestSelfUpdate !== 'function') return;
+    const targetVer = updateStatus.latestVersion || '';
+    const confirmed = await runtime.confirm({
+      title: t('updateConfirmTitle'),
+      message: t('updateConfirmMessage', targetVer),
+      details: [t('updateConfirmDetail')],
+      confirmLabel: t('updateNow'),
+      cancelLabel: t('cancel'),
+    });
+    if (!confirmed || disposed) return;
+    updateApplying = true;
+    renderBanners();
+    try {
+      const res = await runtime.requestSelfUpdate();
+      if (disposed) return;
+      if (!res?.ok || !res?.applied) {
+        const msg = t('updateApplyFailedNotice', res?.reason || '');
+        setBanner('error', msg);
+        runtime.showToast?.({ message: msg, variant: 'error' });
+        return;
+      }
+      const appliedVer = res.version || targetVer;
+      updateStatus = {
+        ...updateStatus,
+        updateAvailable: false,
+        latestVersion: appliedVer,
+        pendingTrustApproval: Boolean(res.requiresTrustApproval),
+      };
+      const shaPrefix = res.liveRendererSha256 ? res.liveRendererSha256.slice(0, 12) : '';
+      const msg = res.requiresTrustApproval
+        ? t('updateTrustApprovalNotice', appliedVer, shaPrefix)
+        : t('updateAppliedNotice', appliedVer);
+      setBanner('info', msg);
+      runtime.showToast?.({ message: msg, variant: 'success' });
+    } finally {
+      if (!disposed) {
+        updateApplying = false;
+        syncStaticLabels();
+        renderBanners();
+      }
+    }
+  }
+
   function renderBanners() {
     clearNode(bannerRegion);
+    if (canUseUpdates() && updateStatus?.supported && updateStatus?.updateAvailable) {
+      const safeReleaseUrl = normalizeSafeHttpsUrl(updateStatus.releaseUrl);
+      bannerRegion.appendChild(
+        el(
+          'div',
+          { className: 'mcp-banner mcp-banner-info', role: 'status', dataset: { testid: 'update-available-banner' } },
+          el('div', null, t('updateAvailableBanner', updateStatus.latestVersion, updateStatus.currentVersion || runtime.version)),
+          el(
+            'div',
+            { className: 'mcp-banner-actions' },
+            el(
+              'button',
+              {
+                type: 'button',
+                className: 'mcp-btn mcp-btn-primary mcp-btn-sm',
+                disabled: updateApplying,
+                dataset: { testid: 'btn-apply-update' },
+                onClick: () => void handleApplyUpdate(),
+              },
+              updateApplying ? t('updatingNow') : t('updateNow')
+            ),
+            safeReleaseUrl
+              ? el(
+                  'a',
+                  {
+                    href: safeReleaseUrl,
+                    target: '_blank',
+                    rel: 'noopener noreferrer',
+                    className: 'mcp-btn mcp-btn-sm mcp-btn-link',
+                    dataset: { testid: 'link-update-release' },
+                    onClick: (e) => {
+                      if (typeof runtime.canOpenExternal === 'function' && runtime.canOpenExternal()) {
+                        e.preventDefault();
+                        void runtime.openExternal(safeReleaseUrl);
+                      }
+                    },
+                  },
+                  t('updateViewRelease')
+                )
+              : null
+          )
+        )
+      );
+    }
     if (snapshot?.globalConfig?.malformed) {
       const err = snapshot.globalConfig.parseError;
       const loc = err?.line ? ` (line ${err.line}, col ${err.column || 1})` : '';
@@ -2578,6 +2788,15 @@ export function createNativeMcpPanel({
       btnLangEn.setAttribute('aria-pressed', lang === 'en' ? 'true' : 'false');
       btnLangKo.setAttribute('aria-pressed', lang === 'ko' ? 'true' : 'false');
     }
+    if (canUseUpdates()) {
+      if (btnCheckUpdates.parentNode !== actionsGroup) {
+        actionsGroup.insertBefore(btnCheckUpdates, btnRefresh);
+      }
+      btnCheckUpdates.textContent = updateChecking ? t('checkingUpdates') : t('checkUpdates');
+      btnCheckUpdates.disabled = updateChecking || updateApplying;
+    } else if (btnCheckUpdates.parentNode === actionsGroup) {
+      actionsGroup.removeChild(btnCheckUpdates);
+    }
     btnRefresh.textContent = t('refresh');
     btnRefresh.setAttribute('title', t('refreshTitle'));
     btnRefresh.setAttribute('aria-label', t('refreshTitle'));
@@ -2610,13 +2829,29 @@ export function createNativeMcpPanel({
     if (disposed) return;
     disposed = true;
     stopOAuthPoll();
+    if (typeof unsubscribeUpdates === 'function') {
+      try {
+        unsubscribeUpdates();
+      } catch {}
+      unsubscribeUpdates = null;
+    }
     scrubSensitiveState({ keepRawIfMalformed: false });
     clearNode(root);
+  }
+
+  if (canUseUpdates() && typeof runtime.onUpdateStatusChange === 'function') {
+    unsubscribeUpdates = runtime.onUpdateStatusChange((nextStatus) => {
+      if (disposed) return;
+      updateStatus = nextStatus;
+      syncStaticLabels();
+      renderBanners();
+    });
   }
 
   syncStaticLabels();
   renderAll();
   void loadSnapshot(false);
+  void loadInitialUpdateStatus();
 
   return Object.freeze({
     element: root,

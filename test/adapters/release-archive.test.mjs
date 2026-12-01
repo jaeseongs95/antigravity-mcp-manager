@@ -1,0 +1,226 @@
+import assert from 'node:assert/strict';
+import fs from 'node:fs';
+import { createRequire } from 'node:module';
+import os from 'node:os';
+import path from 'node:path';
+import test from 'node:test';
+import { fileURLToPath } from 'node:url';
+import {
+  ROOT_DIR,
+  buildReleaseArtifacts,
+  checkReleaseArtifacts,
+  collectReleaseFilePaths,
+  createUstarHeader,
+  formatSha256Sums,
+  packDeterministicTarGz,
+  parseCliArgs,
+  runReleaseArchiveCli,
+} from '../../scripts/build-release-archive.mjs';
+
+const __dirname = path.dirname(fileURLToPath(import.meta.url));
+
+function resolveExtenraRoot() {
+  const candidates = [
+    process.env.EXTENRA_ROOT,
+    path.resolve(ROOT_DIR, '..', 'extenra'),
+  ].filter(Boolean);
+  for (const dir of candidates) {
+    if (fs.existsSync(path.join(dir, 'src', 'runtime', 'main', 'github-addon-installer.js'))) {
+      return dir;
+    }
+  }
+  return null;
+}
+
+test('NMCP-TC-068 (Release Archive & Extenra v3.7.0 Trusted Asset Parity): deterministic .tar.gz + SHA256SUMS.txt pass Extenra extractTarGzSafe, parseSha256SumsText, verifyDownloadedAssetIntegrity, installAddonFromGitHub, and symlink/traversal guards', async () => {
+  // 1. Deterministic double-build check
+  const checkRes = checkReleaseArtifacts({ rootDir: ROOT_DIR });
+  assert.equal(checkRes.ok, true);
+  assert.match(checkRes.archiveName, /^antigravity-mcp-manager-v\d+\.\d+\.\d+\.tar\.gz$/);
+  assert.match(checkRes.archiveSha256, /^[a-f0-9]{64}$/);
+  assert.ok(checkRes.fileCount >= 15);
+  assert.equal(checkRes.assetCount, 4);
+
+  // 2. Build into temp dir and verify SHA256SUMS.txt + real Extenra v3.7.0 extractor, verifier & installer
+  const tmpOut = fs.mkdtempSync(path.join(os.tmpdir(), 'nmcp-tc068-out-'));
+  const tmpExtract = fs.mkdtempSync(path.join(os.tmpdir(), 'nmcp-tc068-extract-'));
+  const tmpInstallRoot = fs.mkdtempSync(path.join(os.tmpdir(), 'nmcp-tc068-install-'));
+  try {
+    const built = buildReleaseArtifacts({ rootDir: ROOT_DIR, outDir: tmpOut, includeUserscript: true });
+    const sumsText = fs.readFileSync(built.checksumsPath, 'utf8');
+    assert.equal(sumsText.includes('\r'), false, 'SHA256SUMS.txt must use LF newlines');
+    assert.ok(sumsText.includes(`${built.archiveSha256}  ${built.archiveName}\n`));
+    assert.ok(sumsText.includes('  addon-renderer.js\n'));
+    assert.ok(sumsText.includes('  antigravity-mcp-manager.user.js\n'));
+    assert.ok(sumsText.includes('  antigravity-mcp-manager.meta.js\n'));
+
+    const extenraRoot = resolveExtenraRoot();
+    if (!extenraRoot) {
+      if (process.env.CI === 'true') {
+        assert.fail('Extenra root must be present in CI for NMCP-TC-068 end-to-end archive verification');
+      }
+    } else {
+      const require = createRequire(import.meta.url);
+      const { extractTarGzSafe, installAddonFromGitHub } = require(
+        path.join(extenraRoot, 'src', 'runtime', 'main', 'github-addon-installer.js')
+      );
+      const { parseSha256SumsText, verifyDownloadedAssetIntegrity } = require(
+        path.join(extenraRoot, 'src', 'runtime', 'main', 'trusted-asset-verifier.js')
+      );
+
+      const releaseBase = `https://github.com/jaeseongs95/antigravity-mcp-manager/releases/download/v${built.version}`;
+      const fakeReleaseAssets = [
+        ...built.checksumEntries.map((e) => ({
+          name: e.fileName,
+          digest: `sha256:${e.sha256}`,
+          browser_download_url: `${releaseBase}/${e.fileName}`,
+        })),
+        {
+          name: 'SHA256SUMS.txt',
+          digest: `sha256:${built.checksumsSha256}`,
+          browser_download_url: `${releaseBase}/SHA256SUMS.txt`,
+        },
+      ];
+
+      // Verify SHA256SUMS.txt parses cleanly and passes verifyDownloadedAssetIntegrity
+      const checksumsMap = parseSha256SumsText(sumsText);
+      assert.equal(checksumsMap.get(built.archiveName), built.archiveSha256);
+      const archiveBuf = fs.readFileSync(built.archivePath);
+      const integrity = verifyDownloadedAssetIntegrity({
+        assetName: built.archiveName,
+        buffer: archiveBuf,
+        releaseAsset: fakeReleaseAssets[0],
+        checksumsMap,
+        requireInChecksums: true,
+      });
+      assert.equal(integrity.ok, true);
+      assert.equal(integrity.verifiedByDigest, true);
+      assert.equal(integrity.verifiedByChecksums, true);
+
+      // Verify real Extenra extractTarGzSafe extracts addon-manifest.json, package.json, and bundle/addon-renderer.js
+      const extracted = extractTarGzSafe(archiveBuf, tmpExtract);
+      assert.equal(extracted.fileCount, built.fileCount);
+      assert.equal(fs.existsSync(path.join(tmpExtract, 'addon-manifest.json')), true);
+      assert.equal(fs.existsSync(path.join(tmpExtract, 'package.json')), true);
+      assert.equal(fs.existsSync(path.join(tmpExtract, 'bundle', 'addon-renderer.js')), true);
+      const extractedManifest = JSON.parse(fs.readFileSync(path.join(tmpExtract, 'addon-manifest.json'), 'utf8'));
+      assert.equal(extractedManifest.pluginId, 'antigravity-mcp-manager');
+      assert.equal(extractedManifest.version, built.version);
+
+      // Verify full Extenra v3.7.0 installAddonFromGitHub pipeline end-to-end with strict trusted-sources policy
+      const addonsDir = path.join(tmpInstallRoot, 'addons.d');
+      const pluginsRootDir = path.join(tmpInstallRoot, 'plugins');
+      fs.mkdirSync(addonsDir, { recursive: true });
+      fs.mkdirSync(pluginsRootDir, { recursive: true });
+      const assetBufByUrl = new Map([
+        [`${releaseBase}/${built.archiveName}`, archiveBuf],
+        [`${releaseBase}/SHA256SUMS.txt`, Buffer.from(sumsText, 'utf8')],
+      ]);
+      const installRes = await installAddonFromGitHub({
+        repoUrl: 'https://github.com/jaeseongs95/antigravity-mcp-manager',
+        addonsDir,
+        pluginsRootDir,
+        hostVersion: '3.7.0',
+        profile: {
+          id: 'antigravity-desktop',
+          compatibleHostProfiles: ['antigravity-desktop', 'antigravity-remote-web'],
+        },
+        fetchJson: async () => ({
+          ok: true,
+          status: 200,
+          data: {
+            tag_name: `v${built.version}`,
+            draft: false,
+            prerelease: false,
+            html_url: `https://github.com/jaeseongs95/antigravity-mcp-manager/releases/tag/v${built.version}`,
+            published_at: '2026-12-01T00:00:00Z',
+            assets: fakeReleaseAssets,
+          },
+        }),
+        fetchBuffer: async (url) => {
+          const buf = assetBufByUrl.get(url);
+          if (!buf) return { ok: false, status: 404, reason: 'ERR_NOT_FOUND', buffer: null };
+          return { ok: true, status: 200, reason: null, buffer: buf };
+        },
+      });
+      assert.equal(installRes.ok, true, `installAddonFromGitHub failed: ${JSON.stringify(installRes)}`);
+      assert.equal(installRes.pluginId, 'antigravity-mcp-manager');
+      assert.equal(installRes.version, built.version);
+      assert.equal(installRes.verifiedTier, 'release-checksum-verified');
+      assert.equal(installRes.assetSha256, built.archiveSha256);
+    }
+  } finally {
+    fs.rmSync(tmpOut, { recursive: true, force: true });
+    fs.rmSync(tmpExtract, { recursive: true, force: true });
+    fs.rmSync(tmpInstallRoot, { recursive: true, force: true });
+  }
+
+  // 3. Security boundary, USTAR prefix split, CLI modes, and version/missing-file rejection tests
+  assert.throws(() => packDeterministicTarGz([{ path: '', data: 'x' }]), /ERR_RELEASE_EMPTY_PATH/);
+  assert.throws(() => packDeterministicTarGz([{ path: '../escape.txt', data: 'x' }]), /ERR_RELEASE_UNSAFE_PATH/);
+  assert.throws(() => packDeterministicTarGz([{ path: 'pkg/CON.txt', data: 'x' }]), /ERR_RELEASE_UNSAFE_PATH/);
+  assert.equal(formatSha256Sums([{ sha256: 'A'.repeat(64), fileName: 'a.tar.gz' }]), `${'a'.repeat(64)}  a.tar.gz\n`);
+
+  // USTAR >100 byte path splits cleanly into prefix + name; >255 byte path fails closed
+  const longPath = `pkg/${'segment-dir/'.repeat(9)}long-file.txt`;
+  assert.ok(longPath.length > 100 && longPath.length <= 255);
+  const longHeader = createUstarHeader(longPath, 5);
+  assert.equal(longHeader.length, 512);
+  const longGz = packDeterministicTarGz([{ path: longPath, data: Buffer.from('hello') }]);
+  assert.ok(longGz.length > 0);
+  assert.throws(() => createUstarHeader(`${'a/'.repeat(130)}x.txt`, 1), /ERR_TAR_PATH_TOO_LONG/);
+
+  // CLI argument parsing & execution (--check and --out-dir)
+  const tmpCliOut = fs.mkdtempSync(path.join(os.tmpdir(), 'nmcp-tc068-cli-'));
+  try {
+    const parsedSpace = parseCliArgs(['--out-dir', tmpCliOut]);
+    assert.equal(parsedSpace.outDir, path.resolve(tmpCliOut));
+    assert.equal(parsedSpace.check, false);
+    const logs = [];
+    const cliCheck = runReleaseArchiveCli(['--check'], { log: (s) => logs.push(s) });
+    assert.equal(cliCheck.ok, true);
+    const cliBuild = runReleaseArchiveCli([`--out-dir=${tmpCliOut}`], { log: (s) => logs.push(s) });
+    assert.equal(cliBuild.ok, true);
+    assert.equal(fs.existsSync(cliBuild.checksumsPath), true);
+    assert.equal(logs.length, 2);
+  } finally {
+    fs.rmSync(tmpCliOut, { recursive: true, force: true });
+  }
+
+  // Symlink/junction rejection + missing file/dir & version mismatch errors
+  const tmpRepo = fs.mkdtempSync(path.join(os.tmpdir(), 'nmcp-tc068-sym-'));
+  const tmpOutside = fs.mkdtempSync(path.join(os.tmpdir(), 'nmcp-tc068-outside-'));
+  try {
+    fs.mkdirSync(path.join(tmpRepo, 'bundle'), { recursive: true });
+    assert.throws(() => collectReleaseFilePaths(tmpRepo), /ERR_RELEASE_REQUIRED_FILE_MISSING/);
+    for (const rel of [
+      'addon-manifest.json',
+      'plugin.json',
+      'package.json',
+      'LICENSE',
+      'README.md',
+      'README.ko.md',
+      'CHANGELOG.md',
+      'CHANGELOG.ko.md',
+      'bundle/addon-renderer.js',
+    ]) {
+      fs.writeFileSync(path.join(tmpRepo, ...rel.split('/')), '{}', 'utf8');
+    }
+    assert.throws(() => collectReleaseFilePaths(tmpRepo), /ERR_RELEASE_REQUIRED_DIR_MISSING/);
+
+    // Invalid manifest meta & version mismatch
+    fs.mkdirSync(path.join(tmpRepo, 'src'), { recursive: true });
+    assert.throws(() => buildReleaseArtifacts({ rootDir: tmpRepo, outDir: tmpOutside, includeUserscript: false }), /ERR_RELEASE_INVALID_MANIFEST_META/);
+    fs.writeFileSync(path.join(tmpRepo, 'package.json'), JSON.stringify({ version: '1.0.0' }), 'utf8');
+    fs.writeFileSync(path.join(tmpRepo, 'addon-manifest.json'), JSON.stringify({ pluginId: 'demo', version: '2.0.0' }), 'utf8');
+    assert.throws(() => buildReleaseArtifacts({ rootDir: tmpRepo, outDir: tmpOutside, includeUserscript: false }), /ERR_RELEASE_VERSION_MISMATCH/);
+
+    fs.writeFileSync(path.join(tmpOutside, 'secret.txt'), 'outside', 'utf8');
+    const linkType = process.platform === 'win32' ? 'junction' : 'dir';
+    fs.symlinkSync(tmpOutside, path.join(tmpRepo, 'src', 'linked-outside'), linkType);
+    assert.throws(() => collectReleaseFilePaths(tmpRepo), /ERR_RELEASE_SYMLINK_FORBIDDEN/);
+  } finally {
+    fs.rmSync(tmpRepo, { recursive: true, force: true });
+    fs.rmSync(tmpOutside, { recursive: true, force: true });
+  }
+});
