@@ -6,7 +6,7 @@ This guide covers installing Antigravity MCP Manager on Antigravity Desktop and 
 
 ## Prerequisites
 
-- [Extenra](https://github.com/jaeseongs95/extenra) `v3.3.5+` (upgrade first via `extenra --upgrade`; `v3.3.12+` enables live refresh and OAuth)
+- [Extenra](https://github.com/jaeseongs95/extenra) `v3.7.0+` (upgrade first via `extenra --upgrade`; required for `AddonManifest.v3.update` metadata, trusted GitHub installation/updates, backup restore, live refresh, and OAuth)
 - For source builds: Node.js `>= 22.0.0`
 
 ## Install on Antigravity Desktop

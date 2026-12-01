@@ -32,7 +32,7 @@ function resolveExtenraRoot() {
   return null;
 }
 
-test('NMCP-TC-068 (Release Archive & Extenra v3.7.0 Trusted Asset Parity): deterministic .tar.gz + SHA256SUMS.txt pass Extenra extractTarGzSafe, parseSha256SumsText, verifyDownloadedAssetIntegrity, installAddonFromGitHub, and symlink/traversal guards', async () => {
+test('NMCP-TC-068 (Release Archive & Extenra v3.7.0 Trusted Asset Parity): deterministic .tar.gz + SHA256SUMS.txt pass Extenra extractTarGzSafe, parseSha256SumsText, verifyDownloadedAssetIntegrity, installAddonFromGitHub, and symlink/traversal guards', async (t) => {
   // 1. Deterministic double-build check
   const checkRes = checkReleaseArtifacts({ rootDir: ROOT_DIR });
   assert.equal(checkRes.ok, true);
@@ -54,12 +54,15 @@ test('NMCP-TC-068 (Release Archive & Extenra v3.7.0 Trusted Asset Parity): deter
     assert.ok(sumsText.includes('  antigravity-mcp-manager.user.js\n'));
     assert.ok(sumsText.includes('  antigravity-mcp-manager.meta.js\n'));
 
-    const extenraRoot = resolveExtenraRoot();
-    if (!extenraRoot) {
-      if (process.env.CI === 'true') {
-        assert.fail('Extenra root must be present in CI for NMCP-TC-068 end-to-end archive verification');
+    await t.test('Extenra v3.7.0 extractTarGzSafe, verifyDownloadedAssetIntegrity & installAddonFromGitHub parity', async (st) => {
+      const extenraRoot = resolveExtenraRoot();
+      if (!extenraRoot) {
+        if (process.env.CI === 'true') {
+          assert.fail('Extenra root must be present in CI for NMCP-TC-068 end-to-end archive verification');
+        }
+        st.skip('EXTENRA_ROOT unavailable in non-CI local environment');
+        return;
       }
-    } else {
       const require = createRequire(import.meta.url);
       const { extractTarGzSafe, installAddonFromGitHub } = require(
         path.join(extenraRoot, 'src', 'runtime', 'main', 'github-addon-installer.js')
@@ -148,7 +151,7 @@ test('NMCP-TC-068 (Release Archive & Extenra v3.7.0 Trusted Asset Parity): deter
       assert.equal(installRes.version, built.version);
       assert.equal(installRes.verifiedTier, 'release-checksum-verified');
       assert.equal(installRes.assetSha256, built.archiveSha256);
-    }
+    });
   } finally {
     fs.rmSync(tmpOut, { recursive: true, force: true });
     fs.rmSync(tmpExtract, { recursive: true, force: true });
