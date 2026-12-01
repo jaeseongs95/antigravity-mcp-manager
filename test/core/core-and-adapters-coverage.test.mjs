@@ -1253,6 +1253,44 @@ test('NMCP-TC-062 (Wave 7 Security Audit I-0042/I-0044/I-0045 Regression Unit): 
     });
     assert.equal(smallStatus, 200);
 
+    // Verify authenticated oversized chunked POST /api/raw-json is also capped with 413
+    const post413Status = await new Promise((resolve, reject) => {
+      let settled = false;
+      const done = (val, isErr = false) => {
+        if (settled) return;
+        settled = true;
+        if (isErr) reject(val);
+        else resolve(val);
+      };
+      const req = http.request(
+        {
+          host: '127.0.0.1',
+          port,
+          path: '/api/raw-json',
+          method: 'POST',
+          headers: {
+            'x-sidecar-token': srv.token,
+            'Content-Type': 'application/json',
+            'Transfer-Encoding': 'chunked',
+            Connection: 'close',
+          },
+        },
+        (res) => {
+          res.resume();
+          done(res.statusCode);
+        }
+      );
+      req.on('error', (err) => {
+        if (!settled) done(err, true);
+      });
+      const chunk = Buffer.alloc(64 * 1024, 'B');
+      for (let i = 0; i < 17; i += 1) {
+        req.write(chunk);
+      }
+      req.end();
+    });
+    assert.equal(post413Status, 413, `Oversized authenticated chunked POST must return 413, got: ${post413Status}`);
+
     // Verify normal GET /app.js still works cleanly right after
     const okRes = await fetch(`http://127.0.0.1:${port}/app.js`, { headers: { connection: 'close' } });
     assert.equal(okRes.status, 200);
@@ -1265,6 +1303,7 @@ test('NMCP-TC-062 (Wave 7 Security Audit I-0042/I-0044/I-0045 Regression Unit): 
 
 test('NMCP-TC-069 (Path Safety, JSON Parse Error Redaction & Nested Secret Redaction Regression): blocks remote file:// UNC shares, mixed-slash/device/reserved paths, V8 JSON SyntaxError secret excerpts, multi-level percent-encoded URLs, escaped JSON, and colon-delimited secret KV', async () => {
   // 1. Remote file:// UNC & unsafe local path blocking (paths.mjs + fs-config-store.mjs)
+  assert.equal(workspaceUriToLocalPath(null), null);
   assert.equal(workspaceUriToLocalPath('file://attacker.example/share'), null);
   assert.equal(workspaceUriToLocalPath('file://localhost/share/proj'), null);
   assert.equal(workspaceUriToLocalPath('file://127.0.0.1/c$/share'), null);
@@ -1274,6 +1313,7 @@ test('NMCP-TC-069 (Path Safety, JSON Parse Error Redaction & Nested Secret Redac
   assert.equal(workspaceUriToLocalPath('not-a-uri'), null);
   assert.equal(workspaceUriToLocalPath('file:///tmp/bad\u0000path'), null);
   assert.equal(workspaceUriToLocalPath('file:///tmp/a%00b'), null);
+  assert.equal(isUnsafeLocalPath(null), true);
 
   for (const unsafe of [
     '',
@@ -1300,11 +1340,13 @@ test('NMCP-TC-069 (Path Safety, JSON Parse Error Redaction & Nested Secret Redac
       workspaceUris: [
         'file://attacker.example/share',
         'file://localhost/evil',
+        pathToFileURL(path.join(tmpHome, 'CON')).href,
         pathToFileURL(validWsDir).href,
       ],
     });
     assert.equal(paths.pluginRoots.length, 2, 'Only global + valid local workspace plugin root may be included');
     assert.equal(paths.pluginRoots.some((p) => p.includes('attacker.example')), false);
+    assert.equal(resolveAntigravityPaths({ homeDir: tmpHome, workspaceUris: null }).pluginRoots.length, 1);
     assert.throws(() => resolveAntigravityPaths({ homeDir: '\\\\attacker.example\\share' }), /ERR_UNSAFE_HOME_DIR/);
 
     assert.throws(
@@ -1331,6 +1373,17 @@ test('NMCP-TC-069 (Path Safety, JSON Parse Error Redaction & Nested Secret Redac
     const badBackupRestore = await store.restoreLastBackup({ expectedSha256: null });
     assert.equal(badBackupRestore.ok, false);
     assert.equal(badBackupRestore.code, ERROR_CODES.WRITE_JAIL_VIOLATION);
+
+    // Writing global config with an existing file must also reject unsafe UNC backupDir
+    fs.mkdirSync(path.dirname(paths.globalConfigPath), { recursive: true });
+    fs.writeFileSync(paths.globalConfigPath, '{"mcpServers":{}}\n', 'utf8');
+    const curGlobal = await store.readGlobalConfig();
+    const badBackupWrite = await store.writeGlobalConfig({
+      rawText: '{"mcpServers":{"a":{"url":"https://a.example/mcp"}}}\n',
+      expectedSha256: curGlobal.sha256,
+    });
+    assert.equal(badBackupWrite.ok, false);
+    assert.equal(badBackupWrite.code, ERROR_CODES.WRITE_JAIL_VIOLATION);
 
     // Corrupt backup JSON error must not leak embedded secret excerpt
     const safeBackupDir = path.join(tmpHome, '.gemini', 'config', '.mcp-manager-backups');
@@ -1400,4 +1453,12 @@ test('NMCP-TC-069 (Path Safety, JSON Parse Error Redaction & Nested Secret Redac
   }
   assert.ok(redEsc.includes('https://api.example.com/mcp'), `Safe HTTPS URL must remain intact: ${redEsc}`);
   assert.ok(redEsc.includes('code: ERR_TIMEOUT'), `Safe error constant must remain intact: ${redEsc}`);
+
+  // 5. Linear-time redaction guard against pathological scheme prefixes and trailing comma runs
+  const longPathological = `${'a'.repeat(5000)} access_token=LINEAR_SECRET_9900${','.repeat(5000)}`;
+  const t0 = Date.now();
+  const redLinear = redactErrorMessage(longPathological);
+  assert.ok(Date.now() - t0 < 2000, 'Redaction must finish in linear time on pathological inputs');
+  assert.equal(redLinear.includes('LINEAR_SECRET_9900'), false);
+  assert.ok(redLinear.includes('access_token=REDACTED'));
 });
