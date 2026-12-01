@@ -1326,6 +1326,8 @@ test('NMCP-TC-069 (Path Safety, JSON Parse Error Redaction & Nested Secret Redac
     'C:relative\\mcp_config.json',
     'C:\\safe\\CON\\mcp_config.json',
     'C:\\safe\\nul.json',
+    'C:\\safe\\mcp_config.json:$DATA',
+    '/tmp/safe/mcp_config.json:ads',
     'C:\\safe\\bad\npath\\mcp_config.json',
   ]) {
     assert.equal(isUnsafeLocalPath(unsafe), true, `Unsafe local path must be blocked: ${JSON.stringify(unsafe)}`);

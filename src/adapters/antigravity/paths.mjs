@@ -28,6 +28,8 @@ export function isUnsafeLocalPath(rawPath) {
   if (!trimmed || CONTROL_CHAR_RE.test(trimmed)) return true;
   if (MIXED_UNC_OR_DEVICE_PREFIX_RE.test(trimmed)) return true;
   if (DRIVE_RELATIVE_RE.test(trimmed)) return true;
+  const withoutDrive = /^[A-Za-z]:[\\/]/.test(trimmed) ? trimmed.slice(2) : trimmed;
+  if (withoutDrive.includes(':')) return true;
 
   const norm = path.normalize(trimmed);
   if (MIXED_UNC_OR_DEVICE_PREFIX_RE.test(norm)) return true;

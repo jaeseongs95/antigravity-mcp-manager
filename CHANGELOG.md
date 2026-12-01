@@ -4,6 +4,12 @@ All notable changes to **Antigravity MCP Manager** are documented in this file.
 This changelog follows [Keep a Changelog 1.1.0](https://keepachangelog.com/en/1.1.0/) and [Semantic Versioning](https://semver.org/).
 For the Korean edition, see [CHANGELOG.ko.md](./CHANGELOG.ko.md).
 
+## [4.6.3] - 2026-12-01
+
+### Security
+- Hardened the release archive packager (`scripts/build-release-archive.mjs`) to validate source and output directories against UNC/mixed-slash paths, alternate data streams (`:`), and symlink/junction traversal before reading any source files or writing any release outputs.
+- Extended local path validation to reject colon-delimited alternate data stream suffixes after drive prefixes.
+
 ## [4.6.2] - 2026-12-01
 
 ### Fixed
@@ -186,6 +192,7 @@ For the Korean edition, see [CHANGELOG.ko.md](./CHANGELOG.ko.md).
 ### Removed
 - Removed legacy v1.x binary patching and DOM scraping code.
 
+[4.6.3]: https://github.com/jaeseongs95/antigravity-mcp-manager/compare/v4.6.2...v4.6.3
 [4.6.2]: https://github.com/jaeseongs95/antigravity-mcp-manager/compare/v4.6.1...v4.6.2
 [4.6.1]: https://github.com/jaeseongs95/antigravity-mcp-manager/compare/v4.6.0...v4.6.1
 [4.6.0]: https://github.com/jaeseongs95/antigravity-mcp-manager/compare/v4.5.0...v4.6.0
