@@ -21,6 +21,7 @@ import { fileURLToPath } from 'node:url';
 import zlib from 'node:zlib';
 import { assembleRendererSource } from './build-renderer.mjs';
 import { buildUserscriptArtifacts } from './build-userscript.mjs';
+import { isUnsafeLocalPath } from '../src/adapters/antigravity/paths.mjs';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 export const ROOT_DIR = path.resolve(__dirname, '..');
@@ -64,7 +65,7 @@ function assertSafeRelativePosixPath(relPosix) {
     CONTROL_CHAR_RE.test(relPosix) ||
     relPosix.startsWith('/') ||
     relPosix.includes('\\') ||
-    /^[A-Za-z]:/.test(relPosix)
+    relPosix.includes(':')
   ) {
     throw new Error(`ERR_RELEASE_UNSAFE_PATH:${relPosix}`);
   }
@@ -74,6 +75,67 @@ function assertSafeRelativePosixPath(relPosix) {
       throw new Error(`ERR_RELEASE_UNSAFE_PATH:${relPosix}`);
     }
   }
+}
+
+function normalizeOsTempAlias(absPath) {
+  const tmpPrefix = path.resolve(os.tmpdir());
+  const realTmp = fs.realpathSync(tmpPrefix);
+  const rel = path.relative(tmpPrefix, absPath);
+  if (rel && !rel.startsWith('..') && !path.isAbsolute(rel)) {
+    return path.join(realTmp, rel);
+  }
+  return absPath;
+}
+
+function assertSafeLocalDirPath(rawDirPath, errCode) {
+  if (isUnsafeLocalPath(rawDirPath)) {
+    throw new Error(`${errCode}:${rawDirPath}`);
+  }
+  const target = normalizeOsTempAlias(path.resolve(rawDirPath));
+  const parsed = path.parse(target);
+  const segs = target.slice(parsed.root.length).split(path.sep).filter(Boolean);
+  let cur = parsed.root;
+  for (const seg of segs) {
+    cur = path.join(cur, seg);
+    const st = lstatSafeNoFollow(cur);
+    if (!st) break;
+    if (st.isSymbolicLink()) {
+      throw new Error(`ERR_RELEASE_SYMLINK_FORBIDDEN:${rawDirPath}`);
+    }
+    if (!st.isDirectory()) {
+      throw new Error(`${errCode}:${rawDirPath}`);
+    }
+  }
+  return target;
+}
+
+function resolveSafeRootDir(rootDir) {
+  const safeRoot = assertSafeLocalDirPath(rootDir, 'ERR_RELEASE_UNSAFE_ROOT_DIR');
+  const st = lstatSafeNoFollow(safeRoot);
+  if (!st || !st.isDirectory()) {
+    throw new Error(`ERR_RELEASE_UNSAFE_ROOT_DIR:${rootDir}`);
+  }
+  return fs.realpathSync(safeRoot);
+}
+
+function readRegularFileNoFollow(filePath) {
+  const openFlags = fs.constants.O_RDONLY | (fs.constants.O_NOFOLLOW || 0);
+  const fd = fs.openSync(filePath, openFlags);
+  try {
+    return fs.readFileSync(fd);
+  } finally {
+    fs.closeSync(fd);
+  }
+}
+
+function assertSafeOutputTarget(realOutDir, fileName) {
+  assertSafeRelativePosixPath(fileName);
+  const fullPath = path.join(realOutDir, fileName);
+  const st = lstatSafeNoFollow(fullPath);
+  if (st && (st.isSymbolicLink() || !st.isFile())) {
+    throw new Error(`ERR_RELEASE_SYMLINK_FORBIDDEN:${fileName}`);
+  }
+  return fullPath;
 }
 
 function assertConfinedNoSymlink(realRoot, targetPath) {
@@ -118,20 +180,17 @@ function collectFilesRecursively(realRoot, dirPath, outRelPaths) {
 }
 
 export function collectReleaseFilePaths(rootDir = ROOT_DIR) {
-  const realRoot = fs.realpathSync(path.resolve(rootDir));
+  const realRoot = resolveSafeRootDir(rootDir);
   const relSet = new Set();
 
   for (const rel of RELEASE_ROOT_FILES) {
     assertSafeRelativePosixPath(rel);
     const full = path.join(realRoot, ...rel.split('/'));
+    const { relPosix } = assertConfinedNoSymlink(realRoot, full);
     const st = lstatSafeNoFollow(full);
-    if (!st) {
-      throw new Error(`ERR_RELEASE_REQUIRED_FILE_MISSING:${rel}`);
-    }
-    if (st.isSymbolicLink() || !st.isFile()) {
+    if (!st.isFile()) {
       throw new Error(`ERR_RELEASE_NON_REGULAR_FILE:${rel}`);
     }
-    const { relPosix } = assertConfinedNoSymlink(realRoot, full);
     relSet.add(relPosix);
   }
 
@@ -264,9 +323,13 @@ export function buildReleaseArtifacts({
   includeUserscript = true,
   hostLibUrl = '',
 } = {}) {
-  const realRoot = fs.realpathSync(path.resolve(rootDir));
-  const pkg = JSON.parse(fs.readFileSync(path.join(realRoot, 'package.json'), 'utf8'));
-  const manifest = JSON.parse(fs.readFileSync(path.join(realRoot, 'addon-manifest.json'), 'utf8'));
+  const realRoot = resolveSafeRootDir(rootDir);
+  const safeOutTarget = assertSafeLocalDirPath(outDir, 'ERR_RELEASE_UNSAFE_OUT_DIR');
+  // Validate all required files, parent directories (including bundle/), and src/** BEFORE reading any file bytes.
+  const relFiles = collectReleaseFilePaths(realRoot);
+
+  const pkg = JSON.parse(readRegularFileNoFollow(path.join(realRoot, 'package.json')).toString('utf8'));
+  const manifest = JSON.parse(readRegularFileNoFollow(path.join(realRoot, 'addon-manifest.json')).toString('utf8'));
   const pluginId = String(manifest.pluginId || '').trim();
   const version = String(manifest.version || '').trim();
   if (!pluginId || !version) {
@@ -276,8 +339,13 @@ export function buildReleaseArtifacts({
     throw new Error(`ERR_RELEASE_VERSION_MISMATCH:package=${pkg.version},manifest=${version}`);
   }
 
+  const rootPrefix = `${pluginId}-v${version}`;
+  const archiveName = `${pluginId}-v${version}.tar.gz`;
+  assertSafeRelativePosixPath(rootPrefix);
+  assertSafeRelativePosixPath(archiveName);
+
   const rendererPath = path.join(realRoot, 'bundle', 'addon-renderer.js');
-  const rendererBytes = fs.readFileSync(rendererPath);
+  const rendererBytes = readRegularFileNoFollow(rendererPath);
   if (realRoot === fs.realpathSync(ROOT_DIR)) {
     const assembled = Buffer.from(assembleRendererSource(), 'utf8');
     if (!rendererBytes.equals(assembled)) {
@@ -285,24 +353,24 @@ export function buildReleaseArtifacts({
     }
   }
 
-  const relFiles = collectReleaseFilePaths(realRoot);
-  const rootPrefix = `${pluginId}-v${version}`;
   const tarEntries = relFiles.map((rel) => ({
     path: `${rootPrefix}/${rel}`,
-    data: fs.readFileSync(path.join(realRoot, ...rel.split('/'))),
+    data: readRegularFileNoFollow(path.join(realRoot, ...rel.split('/'))),
     mode: 0o644,
   }));
 
-  const archiveName = `${pluginId}-v${version}.tar.gz`;
   const archiveBuf = packDeterministicTarGz(tarEntries);
   const archiveSha256 = sha256Hex(archiveBuf);
 
-  fs.mkdirSync(outDir, { recursive: true });
-  const archivePath = path.join(outDir, archiveName);
+  fs.mkdirSync(safeOutTarget, { recursive: true });
+  assertSafeLocalDirPath(safeOutTarget, 'ERR_RELEASE_UNSAFE_OUT_DIR');
+  const realOutDir = fs.realpathSync(safeOutTarget);
+
+  const archivePath = assertSafeOutputTarget(realOutDir, archiveName);
   fs.writeFileSync(archivePath, archiveBuf);
 
   const rendererAssetName = 'addon-renderer.js';
-  const rendererAssetPath = path.join(outDir, rendererAssetName);
+  const rendererAssetPath = assertSafeOutputTarget(realOutDir, rendererAssetName);
   fs.writeFileSync(rendererAssetPath, rendererBytes);
   const rendererSha256 = sha256Hex(rendererBytes);
 
@@ -312,10 +380,13 @@ export function buildReleaseArtifacts({
   ];
 
   if (includeUserscript) {
+    assertSafeOutputTarget(realOutDir, `${pluginId}.user.js`);
+    assertSafeOutputTarget(realOutDir, `${pluginId}.meta.js`);
+    assertSafeOutputTarget(realOutDir, 'build-manifest.json');
     const usRes = buildUserscriptArtifacts({
       manifestPath: path.join(realRoot, 'addon-manifest.json'),
       pluginDir: realRoot,
-      outDir,
+      outDir: realOutDir,
       ...(hostLibUrl ? { hostLibUrl } : {}),
     });
     const userFileName = path.basename(usRes.userscriptPath);
@@ -337,7 +408,7 @@ export function buildReleaseArtifacts({
   }
 
   const checksumsText = formatSha256Sums(checksumEntries);
-  const checksumsPath = path.join(outDir, 'SHA256SUMS.txt');
+  const checksumsPath = assertSafeOutputTarget(realOutDir, 'SHA256SUMS.txt');
   fs.writeFileSync(checksumsPath, checksumsText, 'utf8');
   const checksumsSha256 = sha256Hex(Buffer.from(checksumsText, 'utf8'));
 
