@@ -9,7 +9,7 @@
  * Guarantees:
  * - Zero external dependencies (Node 22+ built-ins only).
  * - Windows FS safety: uses `lstatSync` directly (never `existsSync` precheck), rejects symlinks/junctions,
- *   traversal, UNC prefixes, and Windows reserved filenames.
+ *   traversal, UNC prefixes, NTFS ADS (`:`), and Windows reserved filenames.
  * - Cross-OS byte-exact determinism: sorted POSIX paths, fixed mtime=0, uid=0, gid=0, gzip OS byte=0x03.
  */
 
@@ -21,14 +21,22 @@ import { fileURLToPath } from 'node:url';
 import zlib from 'node:zlib';
 import { assembleRendererSource } from './build-renderer.mjs';
 import { buildUserscriptArtifacts } from './build-userscript.mjs';
-import { isUnsafeLocalPath } from '../src/adapters/antigravity/paths.mjs';
+import {
+  CONTROL_CHAR_RE,
+  WINDOWS_RESERVED_NAME_RE,
+  assertSafeLocalDirPath,
+  assertSafeOutputTarget,
+  assertSafePluginId,
+  assertSafeVersion,
+  lstatSafeNoFollow,
+  prepareSafeOutputDir,
+  readRegularFileNoFollow,
+  resolveSafeLocalDir,
+} from './fs-safety.mjs';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 export const ROOT_DIR = path.resolve(__dirname, '..');
 export const DEFAULT_RELEASE_OUT_DIR = path.join(ROOT_DIR, 'dist', 'release');
-
-const WINDOWS_RESERVED_NAME_RE = /^(?:con|prn|aux|nul|com[1-9]|lpt[1-9])(?:\.|$)/i;
-const CONTROL_CHAR_RE = /[\x00-\x1f\x7f]/;
 
 export const RELEASE_ROOT_FILES = Object.freeze([
   'addon-manifest.json',
@@ -43,15 +51,6 @@ export const RELEASE_ROOT_FILES = Object.freeze([
 ]);
 
 export const RELEASE_RECURSIVE_DIRS = Object.freeze(['src']);
-
-function lstatSafeNoFollow(targetPath) {
-  try {
-    return fs.lstatSync(targetPath);
-  } catch (err) {
-    if (err && err.code === 'ENOENT') return null;
-    throw err;
-  }
-}
 
 function sha256Hex(bufOrStr) {
   return crypto.createHash('sha256').update(bufOrStr).digest('hex');
@@ -71,71 +70,14 @@ function assertSafeRelativePosixPath(relPosix) {
   }
   const segs = relPosix.split('/');
   for (const seg of segs) {
-    if (!seg || seg === '.' || seg === '..' || WINDOWS_RESERVED_NAME_RE.test(seg)) {
+    if (!seg || seg === '.' || seg === '..' || seg.endsWith('.') || WINDOWS_RESERVED_NAME_RE.test(seg)) {
       throw new Error(`ERR_RELEASE_UNSAFE_PATH:${relPosix}`);
     }
   }
 }
 
-function normalizeOsTempAlias(absPath) {
-  const tmpPrefix = path.resolve(os.tmpdir());
-  const realTmp = fs.realpathSync(tmpPrefix);
-  const rel = path.relative(tmpPrefix, absPath);
-  if (rel && !rel.startsWith('..') && !path.isAbsolute(rel)) {
-    return path.join(realTmp, rel);
-  }
-  return absPath;
-}
-
-function assertSafeLocalDirPath(rawDirPath, errCode) {
-  if (isUnsafeLocalPath(rawDirPath)) {
-    throw new Error(`${errCode}:${rawDirPath}`);
-  }
-  const target = normalizeOsTempAlias(path.resolve(rawDirPath));
-  const parsed = path.parse(target);
-  const segs = target.slice(parsed.root.length).split(path.sep).filter(Boolean);
-  let cur = parsed.root;
-  for (const seg of segs) {
-    cur = path.join(cur, seg);
-    const st = lstatSafeNoFollow(cur);
-    if (!st) break;
-    if (st.isSymbolicLink()) {
-      throw new Error(`ERR_RELEASE_SYMLINK_FORBIDDEN:${rawDirPath}`);
-    }
-    if (!st.isDirectory()) {
-      throw new Error(`${errCode}:${rawDirPath}`);
-    }
-  }
-  return target;
-}
-
 function resolveSafeRootDir(rootDir) {
-  const safeRoot = assertSafeLocalDirPath(rootDir, 'ERR_RELEASE_UNSAFE_ROOT_DIR');
-  const st = lstatSafeNoFollow(safeRoot);
-  if (!st || !st.isDirectory()) {
-    throw new Error(`ERR_RELEASE_UNSAFE_ROOT_DIR:${rootDir}`);
-  }
-  return fs.realpathSync(safeRoot);
-}
-
-function readRegularFileNoFollow(filePath) {
-  const openFlags = fs.constants.O_RDONLY | (fs.constants.O_NOFOLLOW || 0);
-  const fd = fs.openSync(filePath, openFlags);
-  try {
-    return fs.readFileSync(fd);
-  } finally {
-    fs.closeSync(fd);
-  }
-}
-
-function assertSafeOutputTarget(realOutDir, fileName) {
-  assertSafeRelativePosixPath(fileName);
-  const fullPath = path.join(realOutDir, fileName);
-  const st = lstatSafeNoFollow(fullPath);
-  if (st && (st.isSymbolicLink() || !st.isFile())) {
-    throw new Error(`ERR_RELEASE_SYMLINK_FORBIDDEN:${fileName}`);
-  }
-  return fullPath;
+  return resolveSafeLocalDir(rootDir, 'ERR_RELEASE_UNSAFE_ROOT_DIR', 'ERR_RELEASE_SYMLINK_FORBIDDEN');
 }
 
 function assertConfinedNoSymlink(realRoot, targetPath) {
@@ -317,6 +259,15 @@ export function formatSha256Sums(entries) {
   );
 }
 
+function safeReleaseOutputPath(realOutDir, fileName) {
+  return assertSafeOutputTarget(
+    realOutDir,
+    fileName,
+    'ERR_RELEASE_UNSAFE_PATH',
+    'ERR_RELEASE_SYMLINK_FORBIDDEN'
+  );
+}
+
 export function buildReleaseArtifacts({
   rootDir = ROOT_DIR,
   outDir = DEFAULT_RELEASE_OUT_DIR,
@@ -324,17 +275,19 @@ export function buildReleaseArtifacts({
   hostLibUrl = '',
 } = {}) {
   const realRoot = resolveSafeRootDir(rootDir);
-  const safeOutTarget = assertSafeLocalDirPath(outDir, 'ERR_RELEASE_UNSAFE_OUT_DIR');
+  assertSafeLocalDirPath(outDir, 'ERR_RELEASE_UNSAFE_OUT_DIR', 'ERR_RELEASE_SYMLINK_FORBIDDEN');
   // Validate all required files, parent directories (including bundle/), and src/** BEFORE reading any file bytes.
   const relFiles = collectReleaseFilePaths(realRoot);
 
   const pkg = JSON.parse(readRegularFileNoFollow(path.join(realRoot, 'package.json')).toString('utf8'));
   const manifest = JSON.parse(readRegularFileNoFollow(path.join(realRoot, 'addon-manifest.json')).toString('utf8'));
-  const pluginId = String(manifest.pluginId || '').trim();
-  const version = String(manifest.version || '').trim();
-  if (!pluginId || !version) {
+  const rawPluginId = typeof manifest.pluginId === 'string' ? manifest.pluginId.trim() : '';
+  const rawVersion = typeof manifest.version === 'string' ? manifest.version.trim() : '';
+  if (!rawPluginId || !rawVersion) {
     throw new Error('ERR_RELEASE_INVALID_MANIFEST_META');
   }
+  const pluginId = assertSafePluginId(rawPluginId);
+  const version = assertSafeVersion(rawVersion, 'ERR_RELEASE_INVALID_VERSION');
   if (pkg.version !== version) {
     throw new Error(`ERR_RELEASE_VERSION_MISMATCH:package=${pkg.version},manifest=${version}`);
   }
@@ -362,15 +315,17 @@ export function buildReleaseArtifacts({
   const archiveBuf = packDeterministicTarGz(tarEntries);
   const archiveSha256 = sha256Hex(archiveBuf);
 
-  fs.mkdirSync(safeOutTarget, { recursive: true });
-  assertSafeLocalDirPath(safeOutTarget, 'ERR_RELEASE_UNSAFE_OUT_DIR');
-  const realOutDir = fs.realpathSync(safeOutTarget);
+  const realOutDir = prepareSafeOutputDir(
+    outDir,
+    'ERR_RELEASE_UNSAFE_OUT_DIR',
+    'ERR_RELEASE_SYMLINK_FORBIDDEN'
+  );
 
-  const archivePath = assertSafeOutputTarget(realOutDir, archiveName);
+  const archivePath = safeReleaseOutputPath(realOutDir, archiveName);
   fs.writeFileSync(archivePath, archiveBuf);
 
   const rendererAssetName = 'addon-renderer.js';
-  const rendererAssetPath = assertSafeOutputTarget(realOutDir, rendererAssetName);
+  const rendererAssetPath = safeReleaseOutputPath(realOutDir, rendererAssetName);
   fs.writeFileSync(rendererAssetPath, rendererBytes);
   const rendererSha256 = sha256Hex(rendererBytes);
 
@@ -380,9 +335,9 @@ export function buildReleaseArtifacts({
   ];
 
   if (includeUserscript) {
-    assertSafeOutputTarget(realOutDir, `${pluginId}.user.js`);
-    assertSafeOutputTarget(realOutDir, `${pluginId}.meta.js`);
-    assertSafeOutputTarget(realOutDir, 'build-manifest.json');
+    safeReleaseOutputPath(realOutDir, `${pluginId}.user.js`);
+    safeReleaseOutputPath(realOutDir, `${pluginId}.meta.js`);
+    safeReleaseOutputPath(realOutDir, 'build-manifest.json');
     const usRes = buildUserscriptArtifacts({
       manifestPath: path.join(realRoot, 'addon-manifest.json'),
       pluginDir: realRoot,
@@ -408,7 +363,7 @@ export function buildReleaseArtifacts({
   }
 
   const checksumsText = formatSha256Sums(checksumEntries);
-  const checksumsPath = assertSafeOutputTarget(realOutDir, 'SHA256SUMS.txt');
+  const checksumsPath = safeReleaseOutputPath(realOutDir, 'SHA256SUMS.txt');
   fs.writeFileSync(checksumsPath, checksumsText, 'utf8');
   const checksumsSha256 = sha256Hex(Buffer.from(checksumsText, 'utf8'));
 
