@@ -1119,6 +1119,16 @@
     };
   }
 
+  function buildEntriesPreviewResult(sourceKind, entries) {
+    return {
+      ok: entries.every((e) => e.valid),
+      sourceKind,
+      entries,
+      errors: entries.flatMap((e) => e.errors.map((m) => `[${e.name}] ${m}`)),
+      warnings: entries.flatMap((e) => e.warnings.map((m) => `[${e.name}] ${m}`)),
+    };
+  }
+
   function parseDeclarativeInput(rawInput) {
     const text = String(rawInput ?? '').trim();
     if (!text) {
@@ -1187,15 +1197,7 @@
       if (entries.length === 0) {
         return { ok: false, sourceKind: 'json_map', entries: [], errors: ['"mcpServers" object is empty.'], warnings: [] };
       }
-      const allErrors = entries.flatMap((e) => e.errors.map((m) => `[${e.name}] ${m}`));
-      const allWarnings = entries.flatMap((e) => e.warnings.map((m) => `[${e.name}] ${m}`));
-      return {
-        ok: entries.every((e) => e.valid),
-        sourceKind: 'json_map',
-        entries,
-        errors: allErrors,
-        warnings: allWarnings,
-      };
+      return buildEntriesPreviewResult('json_map', entries);
     }
 
     // Case B: Raw single server spec { "command": ... } or { "url": ... } or { "serverUrl": ... }
@@ -1220,15 +1222,7 @@
     const keys = Object.keys(parsed);
     if (keys.length > 0 && keys.every((k) => !FORBIDDEN_OBJECT_KEYS.has(k) && isPlainObject(parsed[k]))) {
       const entries = keys.map((k) => buildEntryPreview(k, parsed[k]));
-      const allErrors = entries.flatMap((e) => e.errors.map((m) => `[${e.name}] ${m}`));
-      const allWarnings = entries.flatMap((e) => e.warnings.map((m) => `[${e.name}] ${m}`));
-      return {
-        ok: entries.every((e) => e.valid),
-        sourceKind: 'json_named',
-        entries,
-        errors: allErrors,
-        warnings: allWarnings,
-      };
+      return buildEntriesPreviewResult('json_named', entries);
     }
 
     return {
@@ -1502,6 +1496,50 @@
       return parseDeclarativeInput(rawInput);
     }
 
+    async _loadCasConfigDocument(expectedSha256, { malformedFallback = 'Malformed JSON', conflictMessage = 'Config changed on disk. Reload first.' } = {}) {
+      const readRes = await this.configStore.readGlobalConfig();
+      const parsed = await parseConfigDocument(readRes.rawText, readRes.exists, this.dialect.serversRootKey);
+      if (!parsed.ok) {
+        return {
+          ok: false,
+          response: {
+            ok: false,
+            code: ERROR_CODES.MALFORMED_JSON,
+            errors: [parsed.parseError?.message || malformedFallback],
+          },
+        };
+      }
+      const currentSha256 = resolveAuthoritativeSha256(readRes, parsed.sha256);
+      if (currentSha256 !== expectedSha256) {
+        return {
+          ok: false,
+          response: {
+            ok: false,
+            code: ERROR_CODES.CONFLICT,
+            errors: [conflictMessage],
+            actualSha256: currentSha256,
+          },
+        };
+      }
+      return { ok: true, parsed, currentSha256 };
+    }
+
+    async _writeCasGlobalConfig(rawText, expectedSha256, fallbackError, extraResult = {}) {
+      const writeRes = await this.configStore.writeGlobalConfig({
+        rawText,
+        expectedSha256,
+      });
+      if (!writeRes.ok) {
+        return {
+          ok: false,
+          code: sanitizeErrorCode(writeRes.code, ERROR_CODES.IO_ERROR),
+          errors: [redactErrorMessage(writeRes.error || fallbackError)],
+          actualSha256: writeRes.actualSha256 ?? null,
+        };
+      }
+      return { ok: true, sha256: writeRes.sha256, ...extraResult, ...extractHostRefreshMeta(writeRes) };
+    }
+
     async upsertServer({ name, originalName = null, spec, expectedSha256, confirmStdio = false }) {
       if (expectedSha256 === undefined) {
         return { ok: false, code: ERROR_CODES.VALIDATION_ERROR, errors: ['expectedSha256 is required for CAS-protected saves (pass null only when creating a new file).'] };
@@ -1511,25 +1549,12 @@
         return { ok: false, code: ERROR_CODES.VALIDATION_ERROR, errors: nameCheck.errors };
       }
 
-      const readRes = await this.configStore.readGlobalConfig();
-      const parsed = await parseConfigDocument(readRes.rawText, readRes.exists, this.dialect.serversRootKey);
-      if (!parsed.ok) {
-        return {
-          ok: false,
-          code: ERROR_CODES.MALFORMED_JSON,
-          errors: [parsed.parseError?.message || 'Config file contains invalid JSON; repair in Raw JSON mode first.'],
-        };
-      }
-
-      const currentSha256 = resolveAuthoritativeSha256(readRes, parsed.sha256);
-      if (currentSha256 !== expectedSha256) {
-        return {
-          ok: false,
-          code: ERROR_CODES.CONFLICT,
-          errors: ['Config file changed on disk since last load. Reload and review before saving.'],
-          actualSha256: currentSha256,
-        };
-      }
+      const loaded = await this._loadCasConfigDocument(expectedSha256, {
+        malformedFallback: 'Config file contains invalid JSON; repair in Raw JSON mode first.',
+        conflictMessage: 'Config file changed on disk since last load. Reload and review before saving.',
+      });
+      if (!loaded.ok) return loaded.response;
+      const { parsed, currentSha256 } = loaded;
 
       const existingNames = Object.keys(parsed.servers);
       // When originalName is null (create/clone/import), forbid overwriting ANY existing exact or case-insensitive server!
@@ -1566,20 +1591,9 @@
       }
 
       const nextRaw = applyUpsertToDocument(parsed, { name, originalName, spec: unmaskedSpec }, this.dialect.serversRootKey);
-      const writeRes = await this.configStore.writeGlobalConfig({
-        rawText: nextRaw,
-        expectedSha256: currentSha256,
+      return this._writeCasGlobalConfig(nextRaw, currentSha256, 'Failed to write mcp_config.json', {
+        warnings: specCheck.warnings,
       });
-      if (!writeRes.ok) {
-        return {
-          ok: false,
-          code: sanitizeErrorCode(writeRes.code, ERROR_CODES.IO_ERROR),
-          errors: [redactErrorMessage(writeRes.error || 'Failed to write mcp_config.json')],
-          actualSha256: writeRes.actualSha256 ?? null,
-        };
-      }
-
-      return { ok: true, sha256: writeRes.sha256, warnings: specCheck.warnings, ...extractHostRefreshMeta(writeRes) };
     }
 
     async toggleServerDisabled({ name, disabled, expectedSha256 }) {
@@ -1589,66 +1603,30 @@
       if (!this.dialect.supportsNativeDisabled) {
         return { ok: false, code: ERROR_CODES.VALIDATION_ERROR, errors: ['Native disabled toggle is not supported by this host dialect.'] };
       }
-      const readRes = await this.configStore.readGlobalConfig();
-      const parsed = await parseConfigDocument(readRes.rawText, readRes.exists, this.dialect.serversRootKey);
-      if (!parsed.ok) {
-        return { ok: false, code: ERROR_CODES.MALFORMED_JSON, errors: [parsed.parseError?.message || 'Malformed JSON'] };
-      }
-      const currentSha256 = resolveAuthoritativeSha256(readRes, parsed.sha256);
-      if (currentSha256 !== expectedSha256) {
-        return { ok: false, code: ERROR_CODES.CONFLICT, errors: ['Config changed on disk. Reload first.'], actualSha256: currentSha256 };
-      }
+      const loaded = await this._loadCasConfigDocument(expectedSha256);
+      if (!loaded.ok) return loaded.response;
+      const { parsed, currentSha256 } = loaded;
 
       const nextRaw = applyToggleDisabledToDocument(parsed, name, Boolean(disabled), this.dialect.serversRootKey);
       if (nextRaw === null) {
         return { ok: false, code: ERROR_CODES.NOT_FOUND, errors: [`Server "${name}" not found.`] };
       }
-      const writeRes = await this.configStore.writeGlobalConfig({
-        rawText: nextRaw,
-        expectedSha256: currentSha256,
-      });
-      if (!writeRes.ok) {
-        return {
-          ok: false,
-          code: sanitizeErrorCode(writeRes.code, ERROR_CODES.IO_ERROR),
-          errors: [redactErrorMessage(writeRes.error || 'Failed to toggle server')],
-          actualSha256: writeRes.actualSha256 ?? null,
-        };
-      }
-      return { ok: true, sha256: writeRes.sha256, ...extractHostRefreshMeta(writeRes) };
+      return this._writeCasGlobalConfig(nextRaw, currentSha256, 'Failed to toggle server');
     }
 
     async deleteServer({ name, expectedSha256 }) {
       if (expectedSha256 === undefined) {
         return { ok: false, code: ERROR_CODES.VALIDATION_ERROR, errors: ['expectedSha256 is required for CAS-protected delete.'] };
       }
-      const readRes = await this.configStore.readGlobalConfig();
-      const parsed = await parseConfigDocument(readRes.rawText, readRes.exists, this.dialect.serversRootKey);
-      if (!parsed.ok) {
-        return { ok: false, code: ERROR_CODES.MALFORMED_JSON, errors: [parsed.parseError?.message || 'Malformed JSON'] };
-      }
-      const currentSha256 = resolveAuthoritativeSha256(readRes, parsed.sha256);
-      if (currentSha256 !== expectedSha256) {
-        return { ok: false, code: ERROR_CODES.CONFLICT, errors: ['Config changed on disk. Reload first.'], actualSha256: currentSha256 };
-      }
+      const loaded = await this._loadCasConfigDocument(expectedSha256);
+      if (!loaded.ok) return loaded.response;
+      const { parsed, currentSha256 } = loaded;
 
       const nextRaw = applyDeleteFromDocument(parsed, name, this.dialect.serversRootKey);
       if (nextRaw === null) {
         return { ok: false, code: ERROR_CODES.NOT_FOUND, errors: [`Server "${name}" not found.`] };
       }
-      const writeRes = await this.configStore.writeGlobalConfig({
-        rawText: nextRaw,
-        expectedSha256: currentSha256,
-      });
-      if (!writeRes.ok) {
-        return {
-          ok: false,
-          code: sanitizeErrorCode(writeRes.code, ERROR_CODES.IO_ERROR),
-          errors: [redactErrorMessage(writeRes.error || 'Failed to delete server')],
-          actualSha256: writeRes.actualSha256 ?? null,
-        };
-      }
-      return { ok: true, sha256: writeRes.sha256, ...extractHostRefreshMeta(writeRes) };
+      return this._writeCasGlobalConfig(nextRaw, currentSha256, 'Failed to delete server');
     }
 
     async clonePluginServer({ pluginId = null, pluginDir = null, serverName, targetName = null, workspaceUris = [], expectedSha256, confirmStdio = false }) {
@@ -1766,19 +1744,7 @@
       }
 
       const normalizedRaw = serializeConfigDocument(parsedNext.doc, parsedNext.eol);
-      const writeRes = await this.configStore.writeGlobalConfig({
-        rawText: normalizedRaw,
-        expectedSha256: currentSha256,
-      });
-      if (!writeRes.ok) {
-        return {
-          ok: false,
-          code: sanitizeErrorCode(writeRes.code, ERROR_CODES.IO_ERROR),
-          errors: [redactErrorMessage(writeRes.error || 'Failed to save raw JSON')],
-          actualSha256: writeRes.actualSha256 ?? null,
-        };
-      }
-      return { ok: true, sha256: writeRes.sha256, ...extractHostRefreshMeta(writeRes) };
+      return this._writeCasGlobalConfig(normalizedRaw, currentSha256, 'Failed to save raw JSON');
     }
 
     async restoreBackup({ expectedSha256 } = {}) {
@@ -2868,274 +2834,234 @@
 
   const NATIVE_PANEL_ATTR = 'data-agy-mcp-native-panel';
 
-  const NATIVE_PANEL_I18N = Object.freeze({
-    en: Object.freeze({
-      appTitle: 'MCP Manager',
-      langAria: 'Language',
-      loading: 'Loading…',
-      bridgeConnected: 'Host Bridge Connected',
-      remoteBridgeDisconnectedBadge: 'Host Bridge Disconnected',
-      remoteBridgeDisconnectedTitle: 'Desktop Host Bridge Not Connected',
-      remoteBridgeDisconnectedNotice:
-        'Connect your Desktop host in the bottom-right Addons → Host Bridge tab on Remote Web.',
-      remoteDraftBadge: 'Remote Draft (Browser)',
-      refresh: 'Reload Config',
-      refreshTitle: 'Reload mcp_config.json and plugin MCP configs from disk, and refresh host MCP servers when supported',
-      reloadedConfigNotice: (count) => `Reloaded mcp_config.json from disk (${count} global server${count === 1 ? '' : 's'}).`,
-      reloadedAndHostRefreshedNotice: (count) =>
-        `Reloaded mcp_config.json (${count} global server${count === 1 ? '' : 's'}) and refreshed Antigravity MCP servers.`,
-      reloadedHostRefreshFailedNotice: (count, reason) =>
-        `Reloaded mcp_config.json (${count} global server${count === 1 ? '' : 's'}), but host MCP refresh failed${reason ? ` (${reason})` : ''}.`,
-      reloadedDraftNotice: (count) => `Reloaded browser draft (${count} server${count === 1 ? '' : 's'}).`,
-      savedAndHostRefreshedNotice: 'Saved mcp_config.json and refreshed Antigravity MCP servers.',
-      savedPendingHostRefreshNotice:
-        'Saved mcp_config.json. Automatic host refresh requires Extenra v3.3.11+ (start a new turn or restart Antigravity if the native MCP Servers list does not update immediately).',
-      savedHostRefreshFailedNotice: (reason) =>
-        `Saved mcp_config.json, but host MCP refresh failed${reason ? ` (${reason})` : ''}. Retry host refresh or start a new turn to update the native MCP Servers list.`,
-      retryHostRefresh: 'Retry Host Refresh',
-      hostRefreshSucceededNotice: 'Refreshed Antigravity MCP servers.',
-      hostRefreshFailedNotice: (reason) =>
-        `Host MCP refresh failed${reason ? ` (${reason})` : ''}. Start a new turn or restart Antigravity to sync.`,
-      addServer: '+ Add Server',
-      tabServers: 'Servers',
-      tabRaw: 'Raw JSON',
-      remoteDraftHint: 'Browser-local draft (ctx.storage). Import or export mcp_config.json to sync with Desktop.',
-      importJsonFile: 'Import JSON',
-      copyJson: 'Copy JSON',
-      downloadJson: 'Download JSON',
-      copiedJsonNotice: 'Copied mcp_config.json to clipboard.',
-      downloadedJsonNotice: 'Downloaded mcp_config.json.',
-      importedJsonNotice: 'Imported mcp_config.json into browser draft.',
-      importJsonFailed: 'Failed to import JSON file.',
-      copyJsonFailed: 'Clipboard copy unavailable. Use Raw JSON or Download JSON.',
-      downloadJsonFailed: 'Failed to download mcp_config.json.',
-      loadFailed: 'Failed to load MCP configuration.',
-      saveFailed: 'Save failed.',
-      cloneFailed: 'Clone failed.',
-      importFailed: 'Import failed.',
-      rawSaveFailed: 'Raw JSON save failed.',
-      toggleFailed: 'Toggle failed.',
-      deleteFailed: 'Delete failed.',
-      restoreFailed: 'Restore failed.',
-      conflictMessage: 'mcp_config.json changed on disk (Conflict). Reload latest before retrying.',
-      reloadLatest: 'Reload Latest',
-      confirmStdioTitle: (name) => `Confirm Local Stdio Command: ${name || ''}`,
-      rawStdioPreviewName: 'mcp_config.json (Raw JSON)',
-      rawStdioPreviewCmd: 'Contains Stdio command server(s)',
-      confirmAndSave: 'Confirm & Save',
-      cancel: 'Cancel',
-      brokenJsonTitle: (loc) => `Broken mcp_config.json detected${loc}`,
-      brokenJsonFallback: 'File cannot be parsed as JSON. Structured edits are blocked to prevent data loss.',
-      restoreBackup: 'Restore Last Good Backup',
-      smartPasteTitle: 'Declarative Smart Paste',
-      smartPastePlaceholder: 'Paste mcpServers JSON or https://... Streamable HTTP URL (raw shell commands are rejected)',
-      previewPaste: 'Preview Paste',
-      loadIntoEditor: 'Load into Editor',
-      useMcpRemoteTemplate: 'Use mcp-remote Stdio Template',
-      hideQuickPaste: 'Hide',
-      quickPasteBtn: 'Quick Paste JSON / URL',
-      settingsSubtitle: 'Manage global MCP servers in ~/.gemini/config/mcp_config.json and inspect plugin servers.',
-      kvKeyPlaceholder: 'KEY',
-      kvValuePlaceholder: 'VALUE (masked)',
-      remove: 'Remove',
-      addKvItem: (label) => `+ Add ${label}`,
-      editServerTitle: (name) => `Edit Server: ${name}`,
-      addGlobalServerTitle: 'Add Global MCP Server',
-      serverNameLabel: 'Server Name',
-      transportLabel: 'Transport',
-      transportHttpOption: 'Streamable HTTP (url)',
-      transportStdioOption: 'Stdio (local command)',
-      commandLabel: 'Command',
-      argsLabel: 'Arguments (one per line)',
-      envVarLabel: 'Environment Variable',
-      endpointUrlLabel: 'Endpoint URL',
-      httpHeaderLabel: 'HTTP Header',
-      save: 'Save',
-      legacyDetected: (count) => `Legacy config detected (${count} server(s))`,
-      importNamed: (name) => `Import "${name}"`,
-      dismiss: 'Dismiss',
-      globalServersTitle: (count) => `Global MCP Servers (${count})`,
-      pluginServersTitle: (count) => `Plugin MCP Servers (Read-Only · ${count})`,
-      noGlobalServers: 'No global MCP servers configured yet.',
-      statusDisabled: 'Disabled',
-      statusReady: 'Ready',
-      statusPending: 'Connecting…',
-      statusError: 'Error',
-      statusDisabledByAdmin: 'Disabled by Admin',
-      statusConfigured: 'Configured',
-      authAuthenticated: 'Authenticated',
-      authRequired: 'Auth Required',
-      authenticate: 'Authenticate',
-      authenticating: 'Authenticating…',
-      signOut: 'Sign Out',
-      oauthFlowTitle: (name) => `OAuth Sign-In: ${name || ''}`,
-      oauthOpenPage: 'Open Sign-In Page',
-      oauthPasteHint: 'Open the sign-in page, copy the authorization code, and paste it below to complete authentication.',
-      oauthRemoteOpenHint: 'Open the sign-in page in a new tab to complete login, then click Check Status.',
-      oauthCodeLabel: 'Authorization Code',
-      oauthCodePlaceholder: 'Paste authorization code',
-      oauthCompleteBtn: 'Complete Sign-In',
-      oauthCheckStatusBtn: 'Check Status',
-      oauthBrowserOpenedNotice: (name) =>
-        `Opened browser for "${name}" OAuth sign-in. Complete login in your browser; status updates automatically.`,
-      oauthCompletedNotice: (name) => `Authenticated "${name}" successfully.`,
-      oauthPollTimeoutNotice: (name) =>
-        `Still waiting for "${name}" OAuth sign-in. After completing login in your browser, click Reload Config.`,
-      oauthStartFailed: (name, reason) =>
-        `Failed to start OAuth sign-in for "${name}"${reason ? ` (${reason})` : ''}.`,
-      oauthCompleteFailed: (name, reason) =>
-        `Failed to complete OAuth sign-in for "${name}"${reason ? ` (${reason})` : ''}.`,
-      oauthCodeRequired: 'Please enter the authorization code.',
-      oauthDisconnectConfirmTitle: (name) => `Sign Out: ${name || ''}`,
-      oauthDisconnectConfirmMessage: (name) => `Disconnect the saved OAuth session for "${name}"?`,
-      oauthDisconnectedNotice: (name) => `Signed out of "${name}".`,
-      oauthDisconnectFailed: (name, reason) =>
-        `Failed to sign out of "${name}"${reason ? ` (${reason})` : ''}.`,
-      toolsSuffix: (count) => ` · ${count} tools`,
-      transportUnknown: 'unknown',
-      enable: 'Enable',
-      disable: 'Disable',
-      edit: 'Edit',
-      delete: 'Delete',
-      pluginBadge: (name, disabled) => `Plugin · ${name}${disabled ? ' (Disabled)' : ''}`,
-      collidesWithGlobal: (name) => `Collides with global "${name}"`,
-      cloneToGlobal: 'Clone to Global',
-      validateAndSaveRaw: 'Validate & Save Raw JSON',
-    }),
-    ko: Object.freeze({
-      appTitle: 'MCP 매니저',
-      langAria: '언어 선택',
-      loading: '불러오는 중…',
-      bridgeConnected: '호스트 브리지 연결됨',
-      remoteBridgeDisconnectedBadge: '호스트 브리지 미연결',
-      remoteBridgeDisconnectedTitle: '데스크톱 호스트 브리지 미연결',
-      remoteBridgeDisconnectedNotice:
-        '원격 웹 우측 하단 Addons → Host Bridge 탭에서 데스크톱 호스트를 연결하세요.',
-      remoteDraftBadge: '원격 초안 (브라우저 저장)',
-      refresh: '설정 다시 읽기',
-      refreshTitle: '디스크의 mcp_config.json·플러그인 MCP 설정을 다시 읽고, 호스트 지원 시 Antigravity MCP 서버 목록도 갱신합니다',
-      reloadedConfigNotice: (count) => `설정 파일을 다시 불러왔습니다 (전역 서버 ${count}개).`,
-      reloadedAndHostRefreshedNotice: (count) =>
-        `설정을 다시 불러오고 Antigravity MCP 서버 목록을 갱신했습니다 (전역 서버 ${count}개).`,
-      reloadedHostRefreshFailedNotice: (count, reason) =>
-        `설정은 다시 불러왔으나(전역 서버 ${count}개) 호스트 MCP 목록 갱신에 실패했습니다${reason ? ` (${reason})` : ''}.`,
-      reloadedDraftNotice: (count) => `임시 초안을 다시 불러왔습니다 (서버 ${count}개).`,
-      savedAndHostRefreshedNotice: 'mcp_config.json을 저장하고 Antigravity MCP 서버 목록을 갱신했습니다.',
-      savedPendingHostRefreshNotice:
-        'mcp_config.json에 저장했습니다. 즉시 자동 갱신은 Extenra v3.3.11+가 필요하며, 기본 MCP 서버 목록에 바로 보이지 않으면 새 대화를 시작하거나 Antigravity를 재시작하세요.',
-      savedHostRefreshFailedNotice: (reason) =>
-        `mcp_config.json에 저장했으나 호스트 MCP 목록 갱신에 실패했습니다${reason ? ` (${reason})` : ''}. 호스트 갱신 재시도 또는 새 대화 시작 후 확인해 주세요.`,
-      retryHostRefresh: '호스트 갱신 재시도',
-      hostRefreshSucceededNotice: 'Antigravity MCP 서버 목록을 갱신했습니다.',
-      hostRefreshFailedNotice: (reason) =>
-        `호스트 MCP 목록 갱신에 실패했습니다${reason ? ` (${reason})` : ''}. 새 대화를 시작하거나 Antigravity를 재시작하세요.`,
-      addServer: '+ 서버 추가',
-      tabServers: '서버 목록',
-      tabRaw: '원본 JSON',
-      remoteDraftHint: '브라우저 저장소(ctx.storage) 기반 원격 초안입니다. PC와 동기화하려면 mcp_config.json을 가져오거나 내보내세요.',
-      importJsonFile: 'JSON 가져오기',
-      copyJson: 'JSON 복사',
-      downloadJson: 'JSON 다운로드',
-      copiedJsonNotice: 'mcp_config.json을 클립보드에 복사했습니다.',
-      downloadedJsonNotice: 'mcp_config.json 파일을 다운로드했습니다.',
-      importedJsonNotice: 'JSON 파일을 브라우저 초안으로 가져왔습니다.',
-      importJsonFailed: 'JSON 파일 가져오기에 실패했습니다.',
-      copyJsonFailed: '클립보드 복사를 사용할 수 없습니다. 원본 JSON 또는 다운로드를 이용해 주세요.',
-      downloadJsonFailed: 'mcp_config.json 다운로드에 실패했습니다.',
-      loadFailed: 'MCP 설정을 불러오지 못했습니다.',
-      saveFailed: '저장에 실패했습니다.',
-      cloneFailed: '복제에 실패했습니다.',
-      importFailed: '가져오기에 실패했습니다.',
-      rawSaveFailed: '원본 JSON 저장에 실패했습니다.',
-      toggleFailed: '상태 변경에 실패했습니다.',
-      deleteFailed: '삭제에 실패했습니다.',
-      restoreFailed: '백업 복원에 실패했습니다.',
-      conflictMessage: '디스크의 mcp_config.json이 변경되었습니다 (충돌). 최신 상태를 불러온 뒤 다시 시도하세요.',
-      reloadLatest: '최신 상태 불러오기',
-      confirmStdioTitle: (name) => `로컬 Stdio 명령 확인: ${name || ''}`,
-      rawStdioPreviewName: 'mcp_config.json (원본 JSON)',
-      rawStdioPreviewCmd: 'Stdio 명령어 서버가 포함되어 있습니다',
-      confirmAndSave: '확인 후 저장',
-      cancel: '취소',
-      brokenJsonTitle: (loc) => `손상된 mcp_config.json 감지${loc}`,
-      brokenJsonFallback: 'JSON 구문 오류가 있어 데이터 손실을 막기 위해 구조화 편집이 차단되었습니다.',
-      restoreBackup: '마지막 정상 백업 복원',
-      smartPasteTitle: '스마트 붙여넣기 (JSON / URL)',
-      smartPastePlaceholder: 'mcpServers JSON 또는 https://... Streamable HTTP URL을 붙여넣으세요 (일반 셸 명령은 거부됨)',
-      previewPaste: '미리보기',
-      loadIntoEditor: '편집기로 불러오기',
-      useMcpRemoteTemplate: 'mcp-remote Stdio 템플릿 사용',
-      hideQuickPaste: '닫기',
-      quickPasteBtn: 'JSON / URL 빠른 붙여넣기',
-      settingsSubtitle: '~/.gemini/config/mcp_config.json의 전역 MCP 서버를 관리하고 플러그인 서버를 확인합니다.',
-      kvKeyPlaceholder: '키 (KEY)',
-      kvValuePlaceholder: '값 (마스킹됨)',
-      remove: '제거',
-      addKvItem: (label) => `+ ${label} 추가`,
-      editServerTitle: (name) => `서버 편집: ${name}`,
-      addGlobalServerTitle: '전역 MCP 서버 추가',
-      serverNameLabel: '서버 이름',
-      transportLabel: '전송 방식',
-      transportHttpOption: 'Streamable HTTP (URL)',
-      transportStdioOption: 'Stdio (로컬 명령어)',
-      commandLabel: '명령어',
-      argsLabel: '인자 (한 줄에 하나씩)',
-      envVarLabel: '환경 변수',
-      endpointUrlLabel: '엔드포인트 URL',
-      httpHeaderLabel: 'HTTP 헤더',
-      save: '저장',
-      legacyDetected: (count) => `이전 설정 파일 감지됨 (서버 ${count}개)`,
-      importNamed: (name) => `"${name}" 가져오기`,
-      dismiss: '닫기',
-      globalServersTitle: (count) => `전역 MCP 서버 (${count})`,
-      pluginServersTitle: (count) => `플러그인 MCP 서버 (읽기 전용 · ${count})`,
-      noGlobalServers: '등록된 전역 MCP 서버가 없습니다.',
-      statusDisabled: '비활성화됨',
-      statusReady: '준비됨',
-      statusPending: '연결 중',
-      statusError: '오류',
-      statusDisabledByAdmin: '관리자 비활성화',
-      statusConfigured: '설정됨',
-      authAuthenticated: '인증됨',
-      authRequired: '인증 필요',
-      authenticate: '인증하기',
-      authenticating: '인증 중…',
-      signOut: '로그아웃',
-      oauthFlowTitle: (name) => `OAuth 인증: ${name || ''}`,
-      oauthOpenPage: '인증 페이지 열기',
-      oauthPasteHint: '인증 페이지를 열어 로그인한 뒤 발급된 인증 코드를 아래에 붙여넣고 인증을 완료하세요.',
-      oauthRemoteOpenHint: '새 탭에서 인증 페이지를 열어 로그인을 완료한 뒤 상태 확인을 누르세요.',
-      oauthCodeLabel: '인증 코드',
-      oauthCodePlaceholder: '인증 코드를 붙여넣으세요',
-      oauthCompleteBtn: '인증 완료',
-      oauthCheckStatusBtn: '상태 확인',
-      oauthBrowserOpenedNotice: (name) =>
-        `"${name}" MCP 인증 페이지를 브라우저에서 열었습니다. 브라우저에서 로그인을 완료하면 상태가 자동으로 갱신됩니다.`,
-      oauthCompletedNotice: (name) => `"${name}" MCP 인증이 완료되었습니다.`,
-      oauthPollTimeoutNotice: (name) =>
-        `"${name}" 인증 완료를 기다리고 있습니다. 브라우저에서 로그인을 마친 뒤 설정 다시 읽기를 눌러주세요.`,
-      oauthStartFailed: (name, reason) =>
-        `"${name}" OAuth 인증을 시작하지 못했습니다${reason ? ` (${reason})` : ''}.`,
-      oauthCompleteFailed: (name, reason) =>
-        `"${name}" OAuth 인증 완료 처리에 실패했습니다${reason ? ` (${reason})` : ''}.`,
-      oauthCodeRequired: '인증 코드를 입력해 주세요.',
-      oauthDisconnectConfirmTitle: (name) => `로그아웃: ${name || ''}`,
-      oauthDisconnectConfirmMessage: (name) => `"${name}" MCP 서버의 저장된 OAuth 인증을 해제할까요?`,
-      oauthDisconnectedNotice: (name) => `"${name}" MCP 인증을 해제했습니다.`,
-      oauthDisconnectFailed: (name, reason) =>
-        `"${name}" 로그아웃에 실패했습니다${reason ? ` (${reason})` : ''}.`,
-      toolsSuffix: (count) => ` · 도구 ${count}개`,
-      transportUnknown: '알 수 없음',
-      enable: '활성화',
-      disable: '비활성화',
-      edit: '편집',
-      delete: '삭제',
-      pluginBadge: (name, disabled) => `플러그인 · ${name}${disabled ? ' (비활성화됨)' : ''}`,
-      collidesWithGlobal: (name) => `전역 "${name}"과 이름 충돌`,
-      cloneToGlobal: '전역으로 복제',
-      validateAndSaveRaw: '검증 후 원본 JSON 저장',
-    }),
-  });
+  function buildBilingualI18n(entries) {
+    const en = {};
+    const ko = {};
+    for (const [key, pair] of Object.entries(entries)) {
+      en[key] = pair[0];
+      ko[key] = pair[1];
+    }
+    return {
+      en: Object.freeze(en),
+      ko: Object.freeze(ko),
+    };
+  }
+
+  const NATIVE_PANEL_I18N = Object.freeze(buildBilingualI18n({
+    appTitle: ['MCP Manager', 'MCP 매니저'],
+    langAria: ['Language', '언어 선택'],
+    loading: ['Loading…', '불러오는 중…'],
+    bridgeConnected: ['Host Bridge Connected', '호스트 브리지 연결됨'],
+    remoteBridgeDisconnectedBadge: ['Host Bridge Disconnected', '호스트 브리지 미연결'],
+    remoteBridgeDisconnectedTitle: ['Desktop Host Bridge Not Connected', '데스크톱 호스트 브리지 미연결'],
+    remoteBridgeDisconnectedNotice: [
+      'Connect your Desktop host in the bottom-right Addons → Host Bridge tab on Remote Web.',
+      '원격 웹 우측 하단 Addons → Host Bridge 탭에서 데스크톱 호스트를 연결하세요.',
+    ],
+    remoteDraftBadge: ['Remote Draft (Browser)', '원격 초안 (브라우저 저장)'],
+    refresh: ['Reload Config', '설정 다시 읽기'],
+    refreshTitle: [
+      'Reload mcp_config.json and plugin MCP configs from disk, and refresh host MCP servers when supported',
+      '디스크의 mcp_config.json·플러그인 MCP 설정을 다시 읽고, 호스트 지원 시 Antigravity MCP 서버 목록도 갱신합니다',
+    ],
+    reloadedConfigNotice: [
+      (count) => `Reloaded mcp_config.json from disk (${count} global server${count === 1 ? '' : 's'}).`,
+      (count) => `설정 파일을 다시 불러왔습니다 (전역 서버 ${count}개).`,
+    ],
+    reloadedAndHostRefreshedNotice: [
+      (count) => `Reloaded mcp_config.json (${count} global server${count === 1 ? '' : 's'}) and refreshed Antigravity MCP servers.`,
+      (count) => `설정을 다시 불러오고 Antigravity MCP 서버 목록을 갱신했습니다 (전역 서버 ${count}개).`,
+    ],
+    reloadedHostRefreshFailedNotice: [
+      (count, reason) => `Reloaded mcp_config.json (${count} global server${count === 1 ? '' : 's'}), but host MCP refresh failed${reason ? ` (${reason})` : ''}.`,
+      (count, reason) => `설정은 다시 불러왔으나(전역 서버 ${count}개) 호스트 MCP 목록 갱신에 실패했습니다${reason ? ` (${reason})` : ''}.`,
+    ],
+    reloadedDraftNotice: [
+      (count) => `Reloaded browser draft (${count} server${count === 1 ? '' : 's'}).`,
+      (count) => `임시 초안을 다시 불러왔습니다 (서버 ${count}개).`,
+    ],
+    savedAndHostRefreshedNotice: [
+      'Saved mcp_config.json and refreshed Antigravity MCP servers.',
+      'mcp_config.json을 저장하고 Antigravity MCP 서버 목록을 갱신했습니다.',
+    ],
+    savedPendingHostRefreshNotice: [
+      'Saved mcp_config.json. Automatic host refresh requires Extenra v3.3.11+ (start a new turn or restart Antigravity if the native MCP Servers list does not update immediately).',
+      'mcp_config.json에 저장했습니다. 즉시 자동 갱신은 Extenra v3.3.11+가 필요하며, 기본 MCP 서버 목록에 바로 보이지 않으면 새 대화를 시작하거나 Antigravity를 재시작하세요.',
+    ],
+    savedHostRefreshFailedNotice: [
+      (reason) => `Saved mcp_config.json, but host MCP refresh failed${reason ? ` (${reason})` : ''}. Retry host refresh or start a new turn to update the native MCP Servers list.`,
+      (reason) => `mcp_config.json에 저장했으나 호스트 MCP 목록 갱신에 실패했습니다${reason ? ` (${reason})` : ''}. 호스트 갱신 재시도 또는 새 대화 시작 후 확인해 주세요.`,
+    ],
+    retryHostRefresh: ['Retry Host Refresh', '호스트 갱신 재시도'],
+    hostRefreshSucceededNotice: ['Refreshed Antigravity MCP servers.', 'Antigravity MCP 서버 목록을 갱신했습니다.'],
+    hostRefreshFailedNotice: [
+      (reason) => `Host MCP refresh failed${reason ? ` (${reason})` : ''}. Start a new turn or restart Antigravity to sync.`,
+      (reason) => `호스트 MCP 목록 갱신에 실패했습니다${reason ? ` (${reason})` : ''}. 새 대화를 시작하거나 Antigravity를 재시작하세요.`,
+    ],
+    addServer: ['+ Add Server', '+ 서버 추가'],
+    tabServers: ['Servers', '서버 목록'],
+    tabRaw: ['Raw JSON', '원본 JSON'],
+    remoteDraftHint: [
+      'Browser-local draft (ctx.storage). Import or export mcp_config.json to sync with Desktop.',
+      '브라우저 저장소(ctx.storage) 기반 원격 초안입니다. PC와 동기화하려면 mcp_config.json을 가져오거나 내보내세요.',
+    ],
+    importJsonFile: ['Import JSON', 'JSON 가져오기'],
+    copyJson: ['Copy JSON', 'JSON 복사'],
+    downloadJson: ['Download JSON', 'JSON 다운로드'],
+    copiedJsonNotice: ['Copied mcp_config.json to clipboard.', 'mcp_config.json을 클립보드에 복사했습니다.'],
+    downloadedJsonNotice: ['Downloaded mcp_config.json.', 'mcp_config.json 파일을 다운로드했습니다.'],
+    importedJsonNotice: ['Imported mcp_config.json into browser draft.', 'JSON 파일을 브라우저 초안으로 가져왔습니다.'],
+    importJsonFailed: ['Failed to import JSON file.', 'JSON 파일 가져오기에 실패했습니다.'],
+    copyJsonFailed: [
+      'Clipboard copy unavailable. Use Raw JSON or Download JSON.',
+      '클립보드 복사를 사용할 수 없습니다. 원본 JSON 또는 다운로드를 이용해 주세요.',
+    ],
+    downloadJsonFailed: ['Failed to download mcp_config.json.', 'mcp_config.json 다운로드에 실패했습니다.'],
+    loadFailed: ['Failed to load MCP configuration.', 'MCP 설정을 불러오지 못했습니다.'],
+    saveFailed: ['Save failed.', '저장에 실패했습니다.'],
+    cloneFailed: ['Clone failed.', '복제에 실패했습니다.'],
+    importFailed: ['Import failed.', '가져오기에 실패했습니다.'],
+    rawSaveFailed: ['Raw JSON save failed.', '원본 JSON 저장에 실패했습니다.'],
+    toggleFailed: ['Toggle failed.', '상태 변경에 실패했습니다.'],
+    deleteFailed: ['Delete failed.', '삭제에 실패했습니다.'],
+    restoreFailed: ['Restore failed.', '백업 복원에 실패했습니다.'],
+    conflictMessage: [
+      'mcp_config.json changed on disk (Conflict). Reload latest before retrying.',
+      '디스크의 mcp_config.json이 변경되었습니다 (충돌). 최신 상태를 불러온 뒤 다시 시도하세요.',
+    ],
+    reloadLatest: ['Reload Latest', '최신 상태 불러오기'],
+    confirmStdioTitle: [
+      (name) => `Confirm Local Stdio Command: ${name || ''}`,
+      (name) => `로컬 Stdio 명령 확인: ${name || ''}`,
+    ],
+    rawStdioPreviewName: ['mcp_config.json (Raw JSON)', 'mcp_config.json (원본 JSON)'],
+    rawStdioPreviewCmd: ['Contains Stdio command server(s)', 'Stdio 명령어 서버가 포함되어 있습니다'],
+    confirmAndSave: ['Confirm & Save', '확인 후 저장'],
+    cancel: ['Cancel', '취소'],
+    brokenJsonTitle: [
+      (loc) => `Broken mcp_config.json detected${loc}`,
+      (loc) => `손상된 mcp_config.json 감지${loc}`,
+    ],
+    brokenJsonFallback: [
+      'File cannot be parsed as JSON. Structured edits are blocked to prevent data loss.',
+      'JSON 구문 오류가 있어 데이터 손실을 막기 위해 구조화 편집이 차단되었습니다.',
+    ],
+    restoreBackup: ['Restore Last Good Backup', '마지막 정상 백업 복원'],
+    smartPasteTitle: ['Declarative Smart Paste', '스마트 붙여넣기 (JSON / URL)'],
+    smartPastePlaceholder: [
+      'Paste mcpServers JSON or https://... Streamable HTTP URL (raw shell commands are rejected)',
+      'mcpServers JSON 또는 https://... Streamable HTTP URL을 붙여넣으세요 (일반 셸 명령은 거부됨)',
+    ],
+    previewPaste: ['Preview Paste', '미리보기'],
+    loadIntoEditor: ['Load into Editor', '편집기로 불러오기'],
+    useMcpRemoteTemplate: ['Use mcp-remote Stdio Template', 'mcp-remote Stdio 템플릿 사용'],
+    hideQuickPaste: ['Hide', '닫기'],
+    quickPasteBtn: ['Quick Paste JSON / URL', 'JSON / URL 빠른 붙여넣기'],
+    settingsSubtitle: [
+      'Manage global MCP servers in ~/.gemini/config/mcp_config.json and inspect plugin servers.',
+      '~/.gemini/config/mcp_config.json의 전역 MCP 서버를 관리하고 플러그인 서버를 확인합니다.',
+    ],
+    kvKeyPlaceholder: ['KEY', '키 (KEY)'],
+    kvValuePlaceholder: ['VALUE (masked)', '값 (마스킹됨)'],
+    remove: ['Remove', '제거'],
+    addKvItem: [(label) => `+ Add ${label}`, (label) => `+ ${label} 추가`],
+    editServerTitle: [(name) => `Edit Server: ${name}`, (name) => `서버 편집: ${name}`],
+    addGlobalServerTitle: ['Add Global MCP Server', '전역 MCP 서버 추가'],
+    serverNameLabel: ['Server Name', '서버 이름'],
+    transportLabel: ['Transport', '전송 방식'],
+    transportHttpOption: ['Streamable HTTP (url)', 'Streamable HTTP (URL)'],
+    transportStdioOption: ['Stdio (local command)', 'Stdio (로컬 명령어)'],
+    commandLabel: ['Command', '명령어'],
+    argsLabel: ['Arguments (one per line)', '인자 (한 줄에 하나씩)'],
+    envVarLabel: ['Environment Variable', '환경 변수'],
+    endpointUrlLabel: ['Endpoint URL', '엔드포인트 URL'],
+    httpHeaderLabel: ['HTTP Header', 'HTTP 헤더'],
+    save: ['Save', '저장'],
+    legacyDetected: [
+      (count) => `Legacy config detected (${count} server(s))`,
+      (count) => `이전 설정 파일 감지됨 (서버 ${count}개)`,
+    ],
+    importNamed: [(name) => `Import "${name}"`, (name) => `"${name}" 가져오기`],
+    dismiss: ['Dismiss', '닫기'],
+    globalServersTitle: [(count) => `Global MCP Servers (${count})`, (count) => `전역 MCP 서버 (${count})`],
+    pluginServersTitle: [
+      (count) => `Plugin MCP Servers (Read-Only · ${count})`,
+      (count) => `플러그인 MCP 서버 (읽기 전용 · ${count})`,
+    ],
+    noGlobalServers: ['No global MCP servers configured yet.', '등록된 전역 MCP 서버가 없습니다.'],
+    statusDisabled: ['Disabled', '비활성화됨'],
+    statusReady: ['Ready', '준비됨'],
+    statusPending: ['Connecting…', '연결 중'],
+    statusError: ['Error', '오류'],
+    statusDisabledByAdmin: ['Disabled by Admin', '관리자 비활성화'],
+    statusConfigured: ['Configured', '설정됨'],
+    authAuthenticated: ['Authenticated', '인증됨'],
+    authRequired: ['Auth Required', '인증 필요'],
+    authenticate: ['Authenticate', '인증하기'],
+    authenticating: ['Authenticating…', '인증 중…'],
+    signOut: ['Sign Out', '로그아웃'],
+    oauthFlowTitle: [(name) => `OAuth Sign-In: ${name || ''}`, (name) => `OAuth 인증: ${name || ''}`],
+    oauthOpenPage: ['Open Sign-In Page', '인증 페이지 열기'],
+    oauthPasteHint: [
+      'Open the sign-in page, copy the authorization code, and paste it below to complete authentication.',
+      '인증 페이지를 열어 로그인한 뒤 발급된 인증 코드를 아래에 붙여넣고 인증을 완료하세요.',
+    ],
+    oauthRemoteOpenHint: [
+      'Open the sign-in page in a new tab to complete login, then click Check Status.',
+      '새 탭에서 인증 페이지를 열어 로그인을 완료한 뒤 상태 확인을 누르세요.',
+    ],
+    oauthCodeLabel: ['Authorization Code', '인증 코드'],
+    oauthCodePlaceholder: ['Paste authorization code', '인증 코드를 붙여넣으세요'],
+    oauthCompleteBtn: ['Complete Sign-In', '인증 완료'],
+    oauthCheckStatusBtn: ['Check Status', '상태 확인'],
+    oauthBrowserOpenedNotice: [
+      (name) => `Opened browser for "${name}" OAuth sign-in. Complete login in your browser; status updates automatically.`,
+      (name) => `"${name}" MCP 인증 페이지를 브라우저에서 열었습니다. 브라우저에서 로그인을 완료하면 상태가 자동으로 갱신됩니다.`,
+    ],
+    oauthCompletedNotice: [
+      (name) => `Authenticated "${name}" successfully.`,
+      (name) => `"${name}" MCP 인증이 완료되었습니다.`,
+    ],
+    oauthPollTimeoutNotice: [
+      (name) => `Still waiting for "${name}" OAuth sign-in. After completing login in your browser, click Reload Config.`,
+      (name) => `"${name}" 인증 완료를 기다리고 있습니다. 브라우저에서 로그인을 마친 뒤 설정 다시 읽기를 눌러주세요.`,
+    ],
+    oauthStartFailed: [
+      (name, reason) => `Failed to start OAuth sign-in for "${name}"${reason ? ` (${reason})` : ''}.`,
+      (name, reason) => `"${name}" OAuth 인증을 시작하지 못했습니다${reason ? ` (${reason})` : ''}.`,
+    ],
+    oauthCompleteFailed: [
+      (name, reason) => `Failed to complete OAuth sign-in for "${name}"${reason ? ` (${reason})` : ''}.`,
+      (name, reason) => `"${name}" OAuth 인증 완료 처리에 실패했습니다${reason ? ` (${reason})` : ''}.`,
+    ],
+    oauthCodeRequired: ['Please enter the authorization code.', '인증 코드를 입력해 주세요.'],
+    oauthDisconnectConfirmTitle: [(name) => `Sign Out: ${name || ''}`, (name) => `로그아웃: ${name || ''}`],
+    oauthDisconnectConfirmMessage: [
+      (name) => `Disconnect the saved OAuth session for "${name}"?`,
+      (name) => `"${name}" MCP 서버의 저장된 OAuth 인증을 해제할까요?`,
+    ],
+    oauthDisconnectedNotice: [(name) => `Signed out of "${name}".`, (name) => `"${name}" MCP 인증을 해제했습니다.`],
+    oauthDisconnectFailed: [
+      (name, reason) => `Failed to sign out of "${name}"${reason ? ` (${reason})` : ''}.`,
+      (name, reason) => `"${name}" 로그아웃에 실패했습니다${reason ? ` (${reason})` : ''}.`,
+    ],
+    toolsSuffix: [(count) => ` · ${count} tools`, (count) => ` · 도구 ${count}개`],
+    transportUnknown: ['unknown', '알 수 없음'],
+    enable: ['Enable', '활성화'],
+    disable: ['Disable', '비활성화'],
+    edit: ['Edit', '편집'],
+    delete: ['Delete', '삭제'],
+    pluginBadge: [
+      (name, disabled) => `Plugin · ${name}${disabled ? ' (Disabled)' : ''}`,
+      (name, disabled) => `플러그인 · ${name}${disabled ? ' (비활성화됨)' : ''}`,
+    ],
+    collidesWithGlobal: [
+      (name) => `Collides with global "${name}"`,
+      (name) => `전역 "${name}"과 이름 충돌`,
+    ],
+    cloneToGlobal: ['Clone to Global', '전역으로 복제'],
+    validateAndSaveRaw: ['Validate & Save Raw JSON', '검증 후 원본 JSON 저장'],
+  }));
 
   function resolveRuntimeStatusPresentation(server, t) {
     if (server?.disabled) {
@@ -4478,23 +4404,23 @@
 
     async function confirmPendingStdio() {
       if (!pendingStdioConfirm || disposed) return;
-      const pending = pendingStdioConfirm;
-      if (pending.kind === 'upsert') {
-        await submitEditor(true);
-      } else if (pending.kind === 'clone') {
-        await submitClonePlugin(
-          {
-            pluginId: pending.payload.pluginId || null,
-            pluginDir: pending.payload.pluginDir,
-            name: pending.payload.serverName,
-          },
-          true
-        );
-      } else if (pending.kind === 'legacy') {
-        await submitImportLegacy({ name: pending.payload.serverName }, true);
-      } else if (pending.kind === 'raw') {
-        await submitRawJson(true, pending.payload?.rawText ?? null, pending.successNoticeKey || null);
-      }
+      const { kind, payload, successNoticeKey } = pendingStdioConfirm;
+      const dispatch = {
+        upsert: () => submitEditor(true),
+        clone: () =>
+          submitClonePlugin(
+            {
+              pluginId: payload.pluginId || null,
+              pluginDir: payload.pluginDir,
+              name: payload.serverName,
+            },
+            true
+          ),
+        legacy: () => submitImportLegacy({ name: payload.serverName }, true),
+        raw: () => submitRawJson(true, payload?.rawText ?? null, successNoticeKey || null),
+      };
+      const action = dispatch[kind];
+      if (action) await action();
     }
 
     async function handleToggleDisabled(server) {

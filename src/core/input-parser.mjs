@@ -67,6 +67,16 @@ function buildEntryPreview(name, rawSpec) {
   };
 }
 
+function buildEntriesPreviewResult(sourceKind, entries) {
+  return {
+    ok: entries.every((e) => e.valid),
+    sourceKind,
+    entries,
+    errors: entries.flatMap((e) => e.errors.map((m) => `[${e.name}] ${m}`)),
+    warnings: entries.flatMap((e) => e.warnings.map((m) => `[${e.name}] ${m}`)),
+  };
+}
+
 export function parseDeclarativeInput(rawInput) {
   const text = String(rawInput ?? '').trim();
   if (!text) {
@@ -135,15 +145,7 @@ export function parseDeclarativeInput(rawInput) {
     if (entries.length === 0) {
       return { ok: false, sourceKind: 'json_map', entries: [], errors: ['"mcpServers" object is empty.'], warnings: [] };
     }
-    const allErrors = entries.flatMap((e) => e.errors.map((m) => `[${e.name}] ${m}`));
-    const allWarnings = entries.flatMap((e) => e.warnings.map((m) => `[${e.name}] ${m}`));
-    return {
-      ok: entries.every((e) => e.valid),
-      sourceKind: 'json_map',
-      entries,
-      errors: allErrors,
-      warnings: allWarnings,
-    };
+    return buildEntriesPreviewResult('json_map', entries);
   }
 
   // Case B: Raw single server spec { "command": ... } or { "url": ... } or { "serverUrl": ... }
@@ -168,15 +170,7 @@ export function parseDeclarativeInput(rawInput) {
   const keys = Object.keys(parsed);
   if (keys.length > 0 && keys.every((k) => !FORBIDDEN_OBJECT_KEYS.has(k) && isPlainObject(parsed[k]))) {
     const entries = keys.map((k) => buildEntryPreview(k, parsed[k]));
-    const allErrors = entries.flatMap((e) => e.errors.map((m) => `[${e.name}] ${m}`));
-    const allWarnings = entries.flatMap((e) => e.warnings.map((m) => `[${e.name}] ${m}`));
-    return {
-      ok: entries.every((e) => e.valid),
-      sourceKind: 'json_named',
-      entries,
-      errors: allErrors,
-      warnings: allWarnings,
-    };
+    return buildEntriesPreviewResult('json_named', entries);
   }
 
   return {
