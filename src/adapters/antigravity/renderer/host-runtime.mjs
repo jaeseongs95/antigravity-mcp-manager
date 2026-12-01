@@ -11,6 +11,7 @@
  */
 
 import { McpManagerService } from '../../../core/manager-service.mjs';
+import { redactErrorMessage } from '../../../core/secret-redactor.mjs';
 import {
   createHostBridgeConfigStore,
   createHostBridgeOAuthPort,
@@ -61,15 +62,22 @@ export function createHostRuntime({ ctx, doc = typeof document !== 'undefined' ?
   const v3 = assertAddonContextV3(ctx);
   const pluginId = String(v3.meta.pluginId || 'antigravity-mcp-manager');
   const displayName = String(v3.meta.displayName || 'Antigravity MCP Manager');
-  const version = String(v3.meta.version || '4.4.1');
+  const version = String(v3.meta.version || '4.5.0');
   const trustLevel = String(v3.meta.trustLevel || 'restricted');
   const surface = v3.env.surface === 'remote-web' ? 'remote-web' : 'desktop';
+  const hostVersion =
+    typeof v3.env.hostVersion === 'string' && v3.env.hostVersion.trim() ? v3.env.hostVersion.trim() : null;
 
   let savedLang = '';
 
   function detectDefaultLang() {
     try {
-      const locale = typeof v3.i18n.getLocale === 'function' ? v3.i18n.getLocale() : 'en';
+      const locale =
+        typeof v3.i18n.getLanguage === 'function'
+          ? v3.i18n.getLanguage()
+          : typeof v3.i18n.getLocale === 'function'
+            ? v3.i18n.getLocale()
+            : 'en';
       return normalizeLangCode(locale) || 'en';
     } catch {
       return 'en';
@@ -119,8 +127,31 @@ export function createHostRuntime({ ctx, doc = typeof document !== 'undefined' ?
     return Boolean(resolveHostConfigBridge(v3));
   }
 
+  function getRemoteBridgeState() {
+    if (typeof v3.env.getRemoteBridgeState === 'function') {
+      try {
+        const st = v3.env.getRemoteBridgeState();
+        if (st && typeof st === 'object') {
+          return {
+            available: Boolean(st.available),
+            connected: Boolean(st.connected),
+            baseUrl: typeof st.baseUrl === 'string' && st.baseUrl.trim() ? st.baseUrl.trim() : null,
+          };
+        }
+      } catch {
+        // Fall back to capability flags
+      }
+    }
+    const connected = Boolean(v3.env?.capabilities?.hasRemoteHostBridge === true);
+    return {
+      available: surface === 'remote-web' && hasConfigBridge(),
+      connected,
+      baseUrl: null,
+    };
+  }
+
   function hasRemoteHostBridge() {
-    return Boolean(v3.env?.capabilities?.hasRemoteHostBridge === true);
+    return getRemoteBridgeState().connected;
   }
 
   function getConfigStoreMode() {
@@ -134,12 +165,111 @@ export function createHostRuntime({ ctx, doc = typeof document !== 'undefined' ?
   }
 
   function onRemoteBridgeChange(cb) {
-    if (typeof cb !== 'function' || !v3.events || typeof v3.events.on !== 'function') {
+    if (typeof cb !== 'function') return () => {};
+    if (typeof v3.env.onRemoteBridgeChange === 'function') {
+      return v3.env.onRemoteBridgeChange((state) => {
+        cb(state && typeof state === 'object' ? state : {});
+      });
+    }
+    if (!v3.events || typeof v3.events.on !== 'function') {
       return () => {};
     }
     return v3.events.on(REMOTE_BRIDGE_CHANGED_EVENT, (payload) => {
       cb(payload && typeof payload === 'object' ? payload : {});
     });
+  }
+
+  function redactText(text) {
+    const coreRedacted = redactErrorMessage(text);
+    if (typeof v3.security?.redactText === 'function') {
+      try {
+        const hostRedacted = v3.security.redactText(coreRedacted);
+        if (typeof hostRedacted === 'string') return hostRedacted;
+      } catch {
+        // Keep core redaction result on host helper failure
+      }
+    }
+    return coreRedacted;
+  }
+
+  function openHostBridgeDialog() {
+    if (typeof v3.ui.openHostBridgeDialog !== 'function') {
+      return { ok: false, reason: 'ERR_HOST_BRIDGE_DIALOG_UNSUPPORTED' };
+    }
+    try {
+      const res = v3.ui.openHostBridgeDialog();
+      return { ok: Boolean(res?.ok), reason: res?.reason || null };
+    } catch (err) {
+      return { ok: false, reason: redactText(err?.message || 'ERR_HOST_BRIDGE_DIALOG_FAILED') };
+    }
+  }
+
+  async function openExternal(url) {
+    if (typeof v3.env.openExternal !== 'function') {
+      return { ok: false, reason: 'ERR_OPEN_EXTERNAL_UNSUPPORTED' };
+    }
+    try {
+      const res = await v3.env.openExternal(String(url || ''));
+      return { ok: Boolean(res?.ok), reason: res?.reason || null };
+    } catch (err) {
+      return { ok: false, reason: redactText(err?.message || 'ERR_OPEN_EXTERNAL_FAILED') };
+    }
+  }
+
+  async function writeClipboardText(text) {
+    if (typeof v3.clipboard?.writeText !== 'function') {
+      return { ok: false, reason: 'ERR_CLIPBOARD_UNSUPPORTED' };
+    }
+    try {
+      const res = await v3.clipboard.writeText(String(text ?? ''));
+      return { ok: Boolean(res?.ok), reason: res?.reason || null };
+    } catch (err) {
+      return { ok: false, reason: redactText(err?.message || 'ERR_CLIPBOARD_WRITE_FAILED') };
+    }
+  }
+
+  async function exportText(opts) {
+    if (typeof v3.files?.exportText !== 'function') {
+      return { ok: false, reason: 'ERR_FILES_EXPORT_UNSUPPORTED' };
+    }
+    try {
+      const res = await v3.files.exportText(opts);
+      return {
+        ok: Boolean(res?.ok),
+        ...(typeof res?.filename === 'string' ? { filename: res.filename } : {}),
+        reason: res?.reason || null,
+      };
+    } catch (err) {
+      return { ok: false, reason: redactText(err?.message || 'ERR_FILES_EXPORT_FAILED') };
+    }
+  }
+
+  async function importText(opts) {
+    if (typeof v3.files?.importText !== 'function') {
+      return { ok: false, reason: 'ERR_FILES_IMPORT_UNSUPPORTED' };
+    }
+    try {
+      const res = await v3.files.importText(opts);
+      return {
+        ok: Boolean(res?.ok),
+        cancelled: Boolean(res?.cancelled),
+        ...(typeof res?.name === 'string' ? { name: res.name } : {}),
+        ...(typeof res?.size === 'number' ? { size: res.size } : {}),
+        ...(typeof res?.text === 'string' ? { text: res.text } : {}),
+        reason: res?.reason || null,
+      };
+    } catch (err) {
+      return { ok: false, reason: redactText(err?.message || 'ERR_FILES_IMPORT_FAILED') };
+    }
+  }
+
+  function hasSectionTarget(targetId) {
+    if (typeof v3.ui.hasSectionTarget !== 'function') return true;
+    try {
+      return Boolean(v3.ui.hasSectionTarget(targetId));
+    } catch {
+      return false;
+    }
   }
 
   function createConfigService() {
@@ -221,10 +351,12 @@ export function createHostRuntime({ ctx, doc = typeof document !== 'undefined' ?
     displayName,
     version,
     trustLevel,
+    hostVersion,
     getSurface,
     getLayoutMode,
     hasConfigBridge,
     hasRemoteHostBridge,
+    getRemoteBridgeState,
     getConfigStoreMode,
     createConfigService,
     readSavedLang,
@@ -233,9 +365,21 @@ export function createHostRuntime({ ctx, doc = typeof document !== 'undefined' ?
     resolveEffectiveLang,
     showToast,
     confirm,
+    openHostBridgeDialog,
+    canOpenHostBridgeDialog: () => typeof v3.ui.openHostBridgeDialog === 'function',
+    openExternal,
+    canOpenExternal: () => typeof v3.env.openExternal === 'function',
+    writeClipboardText,
+    hasClipboardWrite: () => typeof v3.clipboard?.writeText === 'function',
+    exportText,
+    hasFilesExport: () => typeof v3.files?.exportText === 'function',
+    importText,
+    hasFilesImport: () => typeof v3.files?.importText === 'function',
+    redactText,
     registerCommand: (commandId, spec) => v3.ui.registerCommand(commandId, spec),
     registerStatusItem: (spec) => v3.ui.registerStatusItem(spec),
     registerSectionAction,
+    hasSectionTarget,
     registerSettingsPage: (spec) => v3.ui.registerSettingsPage(spec),
     openPanel: (opts) => v3.ui.openPanel(opts),
     openModal: (opts) => v3.ui.openModal(opts),
@@ -248,6 +392,26 @@ export function createHostRuntime({ ctx, doc = typeof document !== 'undefined' ?
     onRemoteBridgeChange,
     signal: v3.lifecycle.signal || null,
     onDispose: (fn) => v3.lifecycle.onDispose(fn),
+    whenDomReady: () =>
+      typeof v3.lifecycle.whenDomReady === 'function'
+        ? Promise.resolve(v3.lifecycle.whenDomReady())
+        : Promise.resolve(true),
+    setTimeout: (fn, delayMs) =>
+      typeof v3.lifecycle.setTimeout === 'function'
+        ? v3.lifecycle.setTimeout(fn, delayMs)
+        : globalThis.setTimeout(fn, delayMs),
+    clearTimeout: (id) =>
+      typeof v3.lifecycle.clearTimeout === 'function'
+        ? v3.lifecycle.clearTimeout(id)
+        : globalThis.clearTimeout(id),
+    setInterval: (fn, intervalMs) =>
+      typeof v3.lifecycle.setInterval === 'function'
+        ? v3.lifecycle.setInterval(fn, intervalMs)
+        : globalThis.setInterval(fn, intervalMs),
+    clearInterval: (id) =>
+      typeof v3.lifecycle.clearInterval === 'function'
+        ? v3.lifecycle.clearInterval(id)
+        : globalThis.clearInterval(id),
     addManagedListener: (target, type, listener, opts) =>
       typeof v3.lifecycle.addManagedListener === 'function'
         ? v3.lifecycle.addManagedListener(target, type, listener, opts)

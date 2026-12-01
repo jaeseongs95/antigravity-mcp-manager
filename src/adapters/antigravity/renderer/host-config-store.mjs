@@ -65,12 +65,36 @@ function resolveSnapshotRawText(res) {
   return null;
 }
 
+function findDeclaredScope(configBridge, scopeId) {
+  if (!Array.isArray(configBridge?.scopes)) return null;
+  return configBridge.scopes.find((s) => s && s.scopeId === scopeId) || null;
+}
+
 function hasDeclaredScope(configBridge, scopeId, requiredAccess = null) {
   if (!Array.isArray(configBridge?.scopes)) return true;
-  const entry = configBridge.scopes.find((s) => s && s.scopeId === scopeId);
+  const entry = findDeclaredScope(configBridge, scopeId);
   if (!entry) return false;
   if (requiredAccess === 'rw') return entry.access === 'rw';
   if (requiredAccess === 'ro') return entry.access === 'ro' || entry.access === 'rw';
+  return true;
+}
+
+function resolveScopeDisplayPath(configBridge, scopeId, res = null) {
+  if (typeof res?.displayPath === 'string' && res.displayPath.trim()) {
+    return res.displayPath.trim();
+  }
+  const entry = findDeclaredScope(configBridge, scopeId);
+  if (typeof entry?.displayPath === 'string' && entry.displayPath.trim()) {
+    return entry.displayPath.trim();
+  }
+  return DEFAULT_DISPLAY_PATHS[scopeId] || '';
+}
+
+function scopeSupportsAction(configBridge, scopeId, actionId) {
+  const entry = findDeclaredScope(configBridge, scopeId);
+  if (Array.isArray(entry?.actions)) {
+    return entry.actions.includes(actionId);
+  }
   return true;
 }
 
@@ -87,6 +111,9 @@ function mapHostBridgeReasonToErrorCode(reason, fallbackCode = ERROR_CODES.IO_ER
   }
   if (code === 'ERR_CONFIG_LOCK_BUSY' || code === ERROR_CODES.LOCK_BUSY) {
     return ERROR_CODES.LOCK_BUSY;
+  }
+  if (code === 'ERR_CONFIG_NO_BACKUPS_AVAILABLE' || code === 'ERR_CONFIG_BACKUP_NOT_FOUND') {
+    return ERROR_CODES.NOT_FOUND;
   }
   if (
     code === 'ERR_CONFIG_INVALID_JSON' ||
@@ -143,7 +170,7 @@ export function createHostBridgeConfigStore(ctx) {
         exists: false,
         rawText: '',
         sha256: null,
-        displayPath: DEFAULT_DISPLAY_PATHS[HOST_CONFIG_SCOPES.GLOBAL_MCP],
+        displayPath: resolveScopeDisplayPath(bridge, HOST_CONFIG_SCOPES.GLOBAL_MCP, res),
       };
     }
     if (res.status === 'unavailable' || isRemoteBridgeDisconnectedReason(res.reason)) {
@@ -152,7 +179,7 @@ export function createHostBridgeConfigStore(ctx) {
     if (res.ok === false || res.status === 'error') {
       throw new Error(String(res.reason || 'ERR_CONFIG_READ_FAILED'));
     }
-    const displayPath = DEFAULT_DISPLAY_PATHS[HOST_CONFIG_SCOPES.GLOBAL_MCP];
+    const displayPath = resolveScopeDisplayPath(bridge, HOST_CONFIG_SCOPES.GLOBAL_MCP, res);
     const rawText = resolveSnapshotRawText(res);
     if (rawText === null) {
       throw new Error(String(res.reason || 'ERR_CONFIG_EMPTY_PAYLOAD'));
@@ -242,16 +269,26 @@ export function createHostBridgeConfigStore(ctx) {
       const pluginDir = lastColonIdx >= 0 ? rawId.slice(lastColonIdx + 1).trim() : rawId;
       if (!pluginDir) continue;
       const pluginId = colonIdx >= 0 ? rawId : `${pluginScope}:${pluginDir}`;
+      const metaObj =
+        (item.meta && typeof item.meta === 'object' ? item.meta : null) ||
+        (item.pluginMeta && typeof item.pluginMeta === 'object' ? item.pluginMeta : null);
+      const pluginName =
+        (typeof metaObj?.displayName === 'string' && metaObj.displayName.trim()) || pluginDir;
+      const pluginVersion =
+        typeof metaObj?.version === 'string' && metaObj.version.trim() ? metaObj.version.trim() : null;
+      const itemDisplayPath =
+        (typeof item.displayPath === 'string' && item.displayPath.trim()) ||
+        (pluginScope === 'workspace'
+          ? `<workspace>/.agents/plugins/${pluginDir}/mcp_config.json`
+          : `~/.gemini/config/plugins/${pluginDir}/mcp_config.json`);
       normalized.push({
         pluginId,
         pluginScope,
-        pluginName: pluginDir,
+        pluginName,
+        ...(pluginVersion ? { pluginVersion } : {}),
         pluginDir,
         rawText,
-        displayPath:
-          pluginScope === 'workspace'
-            ? `<workspace>/.agents/plugins/${pluginDir}/mcp_config.json`
-            : `~/.gemini/config/plugins/${pluginDir}/mcp_config.json`,
+        displayPath: itemDisplayPath,
       });
     }
     return normalized;
@@ -273,7 +310,7 @@ export function createHostBridgeConfigStore(ctx) {
       return {
         exists: true,
         rawText,
-        displayPath: DEFAULT_DISPLAY_PATHS[HOST_CONFIG_SCOPES.LEGACY_MCP],
+        displayPath: resolveScopeDisplayPath(bridge, HOST_CONFIG_SCOPES.LEGACY_MCP, res),
       };
     } catch {
       return { exists: false, rawText: '', displayPath: '' };
@@ -281,7 +318,9 @@ export function createHostBridgeConfigStore(ctx) {
   }
 
   function supportsHostRefresh() {
-    return typeof bridge.refresh === 'function';
+    if (typeof bridge.refresh !== 'function') return false;
+    const entry = findDeclaredScope(bridge, HOST_CONFIG_SCOPES.GLOBAL_MCP);
+    return entry?.supportsRefresh !== false;
   }
 
   async function refreshGlobalConfig() {
@@ -339,14 +378,102 @@ export function createHostBridgeConfigStore(ctx) {
     }
   }
 
-  return Object.freeze({
+  const globalScopeEntry = findDeclaredScope(bridge, HOST_CONFIG_SCOPES.GLOBAL_MCP);
+  const backupsEnabled =
+    ctx.env?.capabilities?.hasConfigBackups !== false && globalScopeEntry?.supportsBackups !== false;
+
+  async function listBackups() {
+    try {
+      const res = await bridge.listBackups(HOST_CONFIG_SCOPES.GLOBAL_MCP);
+      if (!res || typeof res !== 'object') {
+        return { ok: false, code: ERROR_CODES.IO_ERROR, error: 'Host Config Bridge returned an invalid backup list response.', backups: [] };
+      }
+      if (!res.ok) {
+        const rawReason = String(res.reason || 'ERR_CONFIG_LIST_BACKUPS_FAILED').trim();
+        return {
+          ok: false,
+          code: mapHostBridgeReasonToErrorCode(rawReason),
+          error: redactErrorMessage(rawReason),
+          backups: [],
+        };
+      }
+      const backups = Array.isArray(res.backups)
+        ? res.backups
+            .filter((b) => b && typeof b === 'object' && typeof b.fileName === 'string' && b.fileName.trim())
+            .map((b) => ({
+              fileName: b.fileName.trim(),
+              sizeBytes: Number.isFinite(Number(b.sizeBytes)) ? Math.max(0, Number(b.sizeBytes)) : 0,
+              modifiedAt: typeof b.modifiedAt === 'string' ? b.modifiedAt : '',
+            }))
+        : [];
+      return { ok: true, backups };
+    } catch (err) {
+      const rawReason = String(err?.code || err?.message || 'ERR_CONFIG_LIST_BACKUPS_FAILED').trim();
+      return {
+        ok: false,
+        code: mapHostBridgeReasonToErrorCode(rawReason),
+        error: redactErrorMessage(rawReason),
+        backups: [],
+      };
+    }
+  }
+
+  async function restoreLastBackup({ expectedSha256, backupFileName = null } = {}) {
+    try {
+      const opts = {
+        expectedSha256: expectedSha256 ?? null,
+        ...(typeof backupFileName === 'string' && backupFileName.trim() ? { backupFileName: backupFileName.trim() } : {}),
+      };
+      const res = await bridge.restoreBackup(HOST_CONFIG_SCOPES.GLOBAL_MCP, opts);
+      if (!res || typeof res !== 'object') {
+        return {
+          ok: false,
+          code: ERROR_CODES.IO_ERROR,
+          error: 'Host Config Bridge returned an invalid backup restore response.',
+          actualSha256: null,
+        };
+      }
+      if (!res.ok) {
+        const rawReason = String(res.reason || 'No backup available to restore.').trim();
+        return {
+          ok: false,
+          code: mapHostBridgeReasonToErrorCode(rawReason),
+          error: redactErrorMessage(rawReason),
+          actualSha256: typeof res.currentSha256 === 'string' ? res.currentSha256 : null,
+        };
+      }
+      return {
+        ok: true,
+        sha256: typeof res.currentSha256 === 'string' ? res.currentSha256 : null,
+        ...(typeof res.restoredFrom === 'string' && res.restoredFrom.trim() ? { restoredFrom: res.restoredFrom.trim() } : {}),
+        ...normalizeHostRefreshFields(res),
+      };
+    } catch (err) {
+      const rawReason = String(err?.code || err?.message || 'Host Config Bridge backup restore failed.').trim();
+      return {
+        ok: false,
+        code: mapHostBridgeReasonToErrorCode(rawReason),
+        error: redactErrorMessage(rawReason),
+        actualSha256: null,
+      };
+    }
+  }
+
+  const store = {
     readGlobalConfig,
     writeGlobalConfig,
     readPluginConfigs,
     readLegacyConfig,
     supportsHostRefresh,
     refreshGlobalConfig,
-  });
+  };
+  if (backupsEnabled && typeof bridge.listBackups === 'function') {
+    store.listBackups = listBackups;
+  }
+  if (backupsEnabled && typeof bridge.restoreBackup === 'function') {
+    store.restoreLastBackup = restoreLastBackup;
+  }
+  return Object.freeze(store);
 }
 
 function normalizeHostRefreshFields(res) {
@@ -360,7 +487,11 @@ function normalizeHostRefreshFields(res) {
 
 export function createHostBridgeRuntimeInspector(ctx) {
   const bridge = resolveHostConfigBridge(ctx);
-  if (!bridge || typeof bridge.invokeAction !== 'function') {
+  if (
+    !bridge ||
+    typeof bridge.invokeAction !== 'function' ||
+    !scopeSupportsAction(bridge, HOST_CONFIG_SCOPES.GLOBAL_MCP, HOST_MCP_ACTIONS.GET_STATES)
+  ) {
     return null;
   }
 
@@ -399,7 +530,11 @@ export function createHostBridgeRuntimeInspector(ctx) {
 
 export function createHostBridgeOAuthPort(ctx) {
   const bridge = resolveHostConfigBridge(ctx);
-  if (!bridge || typeof bridge.invokeAction !== 'function') {
+  if (
+    !bridge ||
+    typeof bridge.invokeAction !== 'function' ||
+    !scopeSupportsAction(bridge, HOST_CONFIG_SCOPES.GLOBAL_MCP, HOST_MCP_ACTIONS.START_OAUTH)
+  ) {
     return null;
   }
 

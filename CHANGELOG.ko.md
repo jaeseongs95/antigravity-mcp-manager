@@ -4,6 +4,17 @@
 이 문서는 [Keep a Changelog 1.1.0](https://keepachangelog.com/ko/1.1.0/) 및 [유의적 버전(Semantic Versioning)](https://semver.org/lang/ko/) 기준을 따릅니다.
 영문 변경 이력은 [CHANGELOG.md](./CHANGELOG.md)를 참조하세요.
 
+## [4.5.0] - 2026-12-01
+
+### 신규 기능
+- Extenra `v3.5.0+`(Desktop 및 Remote Web) 환경에서 호스트 브리지 기반 설정 백업 목록 조회 및 원클릭 마지막 정상 백업 복원 기능을 활성화했습니다(구버전 호스트에서는 안전하게 폴백).
+- Remote Bridge 미연결 카드·배너에 Extenra `v3.5.0+`의 **호스트 브리지 연결** 대화상자를 바로 여는 버튼을 추가했습니다.
+- Extenra `v3.5.0` 신규 호스트 API를 자동 폴백과 함께 연동했습니다: 플러그인 표시 이름·버전 메타데이터(`item.meta`), 실시간 원격 브리지 상태 구독, HTTPS OAuth 외부 열기(`openExternal`), 호스트 클립보드·파일 가져오기/내보내기, 빠른 패널 목록의 부제목·배지·다중 액션·버튼 툴팁, 동적 커맨드 라벨, `hasSectionTarget` 사전 확인, 라이프사이클 관리 타이머, `whenDomReady` 지연 시작 및 호스트 시크릿 마스킹 체이닝.
+
+### 개선 및 변경
+- 원격 유저스크립트 호스트 라이브러리 URL·SRI 해시 및 CI 패리티 테스트 기준을 Extenra `v3.5.0`으로 갱신했습니다.
+- OAuth 로그아웃 확인창을 위험 강조(`danger`) 스타일과 상세 안내 문구로 개선하고, 인라인 설정 감지를 공식 `surfaceMode` 기준으로 전환했습니다.
+
 ## [4.4.4] - 2026-12-01
 
 ### 개선 및 변경

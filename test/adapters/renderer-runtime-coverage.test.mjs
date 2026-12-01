@@ -1325,3 +1325,293 @@ test('NMCP-TC-056 (Host Bridge Scope Actions & Quick Panel OAuth Unit): isSafeOA
 
   shell.dispose();
 });
+
+test('NMCP-TC-064 (Extenra v3.5.0 Store, Runtime & Shell Unit): covers scope metadata, item.meta, listBackups/restoreLastBackup errors, runtime v3.5.0 facades & fallbacks, and rich Quick Panel list schema', async () => {
+  // 1. Scope displayPath priority (res.displayPath > scopes[].displayPath > DEFAULT), supportsRefresh, actions gating, item.meta & item.pluginMeta
+  let listBackupHandler = async () => ({ ok: true, backups: [] });
+  let restoreBackupHandler = async () => ({ ok: true, currentSha256: 'sha-restored', restoredFrom: 'b1.bak', hostRefreshed: true });
+  const { ctx: v350Ctx } = makeBaseCtx({
+    env: {
+      surface: 'remote-web',
+      hostVersion: '3.5.0',
+      layoutMode: 'desktop',
+      capabilities: {
+        hasConfigBridge: true,
+        hasRemoteHostBridge: true,
+        hasConfigBackups: true,
+      },
+      getRemoteBridgeState: () => ({ available: true, connected: true, baseUrl: 'http://127.0.0.1:19384' }),
+      onRemoteBridgeChange: (cb) => {
+        cb({ available: true, connected: true, baseUrl: 'http://127.0.0.1:19384' });
+        return () => {};
+      },
+      openExternal: async (url) => ({ ok: url.startsWith('https://'), reason: url.startsWith('https://') ? null : 'ERR_SCHEME' }),
+    },
+    i18n: {
+      getLanguage: () => 'ko',
+      getLocale: () => 'ko-KR',
+      t: (k) => k,
+      onDidChange: () => () => {},
+    },
+    clipboard: {
+      writeText: async () => ({ ok: true, reason: null }),
+    },
+    files: {
+      exportText: async ({ filename }) => ({ ok: true, filename, reason: null }),
+      importText: async () => ({ ok: true, cancelled: false, name: 'mcp_config.json', size: 18, text: '{"mcpServers":{}}', reason: null }),
+    },
+    security: {
+      redactText: (s) => String(s).replace(/CUSTOM_HOST_SECRET/g, '[HOST_REDACTED]'),
+    },
+    configBridge: {
+      scopes: [
+        {
+          scopeId: HOST_CONFIG_SCOPES.GLOBAL_MCP,
+          access: 'rw',
+          displayPath: '/custom/scope/mcp_config.json',
+          supportsRefresh: false,
+          supportsBackups: true,
+          actions: [HOST_MCP_ACTIONS.GET_STATES],
+        },
+        { scopeId: HOST_CONFIG_SCOPES.PLUGIN_MCP, access: 'ro' },
+        { scopeId: HOST_CONFIG_SCOPES.LEGACY_MCP, access: 'ro', displayPath: '/custom/legacy/mcp_config.json' },
+      ],
+      read: async (scopeId) => {
+        if (scopeId === HOST_CONFIG_SCOPES.GLOBAL_MCP) {
+          return { ok: true, status: 'ok', rawText: '{"mcpServers":{}}\n', sha256: 's0', displayPath: '/from/res/mcp_config.json' };
+        }
+        if (scopeId === HOST_CONFIG_SCOPES.PLUGIN_MCP) {
+          return {
+            ok: true,
+            status: 'ok',
+            items: [
+              {
+                status: 'ok',
+                pluginId: 'global:veridger-plug',
+                rawText: '{"mcpServers":{"v":{"url":"https://v.example/mcp"}}}',
+                meta: { displayName: 'Veridger Ledger', version: '2.0.1' },
+                displayPath: '/plugins/veridger/mcp_config.json',
+              },
+              {
+                status: 'ok',
+                pluginId: 'workspace:legacy-meta-plug',
+                rawText: '{"mcpServers":{"l":{"url":"https://l.example/mcp"}}}',
+                pluginMeta: { displayName: 'Legacy Meta Plugin', version: '1.0.0' },
+              },
+            ],
+          };
+        }
+        return { ok: true, status: 'ok', rawText: '{"mcpServers":{}}\n' };
+      },
+      write: async () => ({ ok: true, currentSha256: 's1' }),
+      refresh: async () => ({ ok: true, hostRefreshed: true }),
+      invokeAction: async () => ({ ok: true, isLoading: false, servers: {} }),
+      listBackups: async () => listBackupHandler(),
+      restoreBackup: async (scopeId, opts) => restoreBackupHandler(scopeId, opts),
+    },
+  });
+  v350Ctx.ui.openHostBridgeDialog = () => ({ ok: true, reason: null });
+  v350Ctx.ui.hasSectionTarget = (target) => target === 'customizations.mcp-servers.header';
+  v350Ctx.lifecycle.whenDomReady = async () => true;
+  v350Ctx.lifecycle.setTimeout = (fn, ms) => setTimeout(fn, ms);
+  v350Ctx.lifecycle.clearTimeout = (id) => clearTimeout(id);
+  v350Ctx.lifecycle.setInterval = (fn, ms) => setInterval(fn, ms);
+  v350Ctx.lifecycle.clearInterval = (id) => clearInterval(id);
+
+  const store = createHostBridgeConfigStore(v350Ctx);
+  assert.equal(store.supportsHostRefresh(), false, 'supportsRefresh: false must disable host refresh');
+  const gRead = await store.readGlobalConfig();
+  assert.equal(gRead.displayPath, '/from/res/mcp_config.json');
+  const lRead = await store.readLegacyConfig();
+  assert.equal(lRead.displayPath, '/custom/legacy/mcp_config.json');
+
+  const plugins = await store.readPluginConfigs();
+  assert.equal(plugins.length, 2);
+  assert.equal(plugins[0].pluginName, 'Veridger Ledger');
+  assert.equal(plugins[0].pluginVersion, '2.0.1');
+  assert.equal(plugins[0].displayPath, '/plugins/veridger/mcp_config.json');
+  assert.equal(plugins[1].pluginName, 'Legacy Meta Plugin');
+
+  // Actions gating: GET_STATES allowed, START_OAUTH omitted -> inspector exists, oauthPort is null
+  assert.ok(createHostBridgeRuntimeInspector(v350Ctx));
+  assert.equal(createHostBridgeOAuthPort(v350Ctx), null);
+
+  // listBackups: ok, invalid res, error res, throw
+  listBackupHandler = async () => ({
+    ok: true,
+    backups: [{ fileName: 'a.bak', sizeBytes: 42, modifiedAt: '2026-12-01T00:00:00Z' }, { fileName: '' }, null],
+  });
+  const lbOk = await store.listBackups();
+  assert.equal(lbOk.ok, true);
+  assert.equal(lbOk.backups.length, 1);
+  assert.equal(lbOk.backups[0].fileName, 'a.bak');
+
+  listBackupHandler = async () => null;
+  assert.equal((await store.listBackups()).code, ERROR_CODES.IO_ERROR);
+  listBackupHandler = async () => ({ ok: false, reason: 'ERR_CONFIG_NO_BACKUPS_AVAILABLE' });
+  assert.equal((await store.listBackups()).code, ERROR_CODES.NOT_FOUND);
+  listBackupHandler = async () => {
+    throw new Error('Authorization: Bearer super-secret-token');
+  };
+  const lbErr = await store.listBackups();
+  assert.equal(lbErr.ok, false);
+  assert.equal(lbErr.error.includes('super-secret-token'), false);
+
+  // restoreLastBackup: ok, invalid res, NOT_FOUND, CONFLICT, throw
+  const rbOk = await store.restoreLastBackup({ expectedSha256: 's1', backupFileName: 'a.bak' });
+  assert.equal(rbOk.ok, true);
+  assert.equal(rbOk.restoredFrom, 'b1.bak');
+  assert.equal(rbOk.hostRefreshed, true);
+
+  restoreBackupHandler = async () => null;
+  assert.equal((await store.restoreLastBackup({ expectedSha256: 's1' })).code, ERROR_CODES.IO_ERROR);
+  restoreBackupHandler = async () => ({ ok: false, reason: 'ERR_CONFIG_BACKUP_NOT_FOUND', currentSha256: 's1' });
+  assert.equal((await store.restoreLastBackup({ expectedSha256: 's1' })).code, ERROR_CODES.NOT_FOUND);
+  restoreBackupHandler = async () => ({ ok: false, reason: 'ERR_CONFIG_CAS_CONFLICT', currentSha256: 's2' });
+  const rbConflict = await store.restoreLastBackup({ expectedSha256: 's1' });
+  assert.equal(rbConflict.code, ERROR_CODES.CONFLICT);
+  assert.equal(rbConflict.actualSha256, 's2');
+  restoreBackupHandler = async () => {
+    throw new Error('Bearer raw-secret-999');
+  };
+  const rbThrow = await store.restoreLastBackup({ expectedSha256: 's1' });
+  assert.equal(rbThrow.ok, false);
+  assert.equal(rbThrow.error.includes('raw-secret-999'), false);
+
+  // Backups disabled via capability flag -> listBackups/restoreLastBackup omitted
+  const { ctx: noBackupCtx } = makeBaseCtx({
+    env: { surface: 'desktop', layoutMode: 'desktop', capabilities: { hasConfigBridge: true, hasConfigBackups: false } },
+    configBridge: {
+      scopes: [{ scopeId: HOST_CONFIG_SCOPES.GLOBAL_MCP, access: 'rw' }],
+      read: async () => ({ ok: true, status: 'missing' }),
+      write: async () => ({ ok: true }),
+      listBackups: async () => ({ ok: true, backups: [] }),
+      restoreBackup: async () => ({ ok: true }),
+    },
+  });
+  const noBackupStore = createHostBridgeConfigStore(noBackupCtx);
+  assert.equal(noBackupStore.listBackups, undefined);
+  assert.equal(noBackupStore.restoreLastBackup, undefined);
+
+  // 2. host-runtime v3.5.0 facades + secret redaction chaining + error/unsupported fallbacks
+  const rt = createHostRuntime({ ctx: v350Ctx, doc: makeFakeDoc() });
+  assert.equal(rt.hostVersion, '3.5.0');
+  assert.equal(rt.resolveEffectiveLang(), 'ko');
+  assert.deepEqual(rt.getRemoteBridgeState(), { available: true, connected: true, baseUrl: 'http://127.0.0.1:19384' });
+  let bridgeCbCalled = 0;
+  rt.onRemoteBridgeChange(() => {
+    bridgeCbCalled += 1;
+  });
+  assert.equal(bridgeCbCalled, 1);
+
+  const chained = rt.redactText('access_token=abc1234567890 CUSTOM_HOST_SECRET');
+  assert.equal(chained.includes('abc1234567890'), false);
+  assert.equal(chained.includes('CUSTOM_HOST_SECRET'), false);
+  assert.ok(chained.includes('[HOST_REDACTED]'));
+
+  assert.equal(rt.openHostBridgeDialog().ok, true);
+  assert.equal((await rt.openExternal('https://example.com')).ok, true);
+  assert.equal((await rt.writeClipboardText('abc')).ok, true);
+  assert.equal((await rt.exportText({ filename: 'x.json', content: '{}' })).ok, true);
+  assert.equal((await rt.importText({ accept: '.json' })).text, '{"mcpServers":{}}');
+  assert.equal(rt.hasSectionTarget('customizations.mcp-servers.header'), true);
+  assert.equal(await rt.whenDomReady(), true);
+  const tid = rt.setTimeout(() => {}, 5000);
+  rt.clearTimeout(tid);
+  const iid = rt.setInterval(() => {}, 5000);
+  rt.clearInterval(iid);
+
+  // Throwing & unsupported fallbacks in host-runtime
+  const { ctx: throwingCtx } = makeBaseCtx({
+    env: {
+      surface: 'desktop',
+      layoutMode: 'desktop',
+      capabilities: { hasConfigBridge: false },
+      getRemoteBridgeState: () => {
+        throw new Error('state boom');
+      },
+      openExternal: async () => {
+        throw new Error('open boom');
+      },
+    },
+    clipboard: {
+      writeText: async () => {
+        throw new Error('clip boom');
+      },
+    },
+    files: {
+      exportText: async () => {
+        throw new Error('exp boom');
+      },
+      importText: async () => {
+        throw new Error('imp boom');
+      },
+    },
+    security: {
+      redactText: () => {
+        throw new Error('redact boom');
+      },
+    },
+  });
+  throwingCtx.ui.openHostBridgeDialog = () => {
+    throw new Error('dlg boom');
+  };
+  throwingCtx.ui.hasSectionTarget = () => {
+    throw new Error('target boom');
+  };
+  const rtThrow = createHostRuntime({ ctx: throwingCtx, doc: null });
+  assert.equal(rtThrow.getRemoteBridgeState().connected, false);
+  assert.equal(rtThrow.openHostBridgeDialog().ok, false);
+  assert.equal((await rtThrow.openExternal('https://a.example')).ok, false);
+  assert.equal((await rtThrow.writeClipboardText('a')).ok, false);
+  assert.equal((await rtThrow.exportText({ filename: 'a', content: '' })).ok, false);
+  assert.equal((await rtThrow.importText()).ok, false);
+  assert.equal(rtThrow.hasSectionTarget('x'), false);
+  assert.ok(rtThrow.redactText('access_token=secret123456').includes('REDACTED'));
+
+  const { ctx: legacyCtx } = makeBaseCtx();
+  const legacyRt = createHostRuntime({ ctx: legacyCtx, doc: null });
+  assert.equal(legacyRt.openHostBridgeDialog().reason, 'ERR_HOST_BRIDGE_DIALOG_UNSUPPORTED');
+  assert.equal((await legacyRt.openExternal('https://a.example')).reason, 'ERR_OPEN_EXTERNAL_UNSUPPORTED');
+  assert.equal((await legacyRt.writeClipboardText('a')).reason, 'ERR_CLIPBOARD_UNSUPPORTED');
+  assert.equal((await legacyRt.exportText({ filename: 'a', content: '' })).reason, 'ERR_FILES_EXPORT_UNSUPPORTED');
+  assert.equal((await legacyRt.importText()).reason, 'ERR_FILES_IMPORT_UNSUPPORTED');
+  assert.equal(legacyRt.hasSectionTarget('anything'), true);
+  assert.equal(await legacyRt.whenDomReady(), true);
+  const gTid = legacyRt.setTimeout(() => {}, 5000);
+  legacyRt.clearTimeout(gTid);
+  const gIid = legacyRt.setInterval(() => {}, 5000);
+  legacyRt.clearInterval(gIid);
+
+  // 3. Rich Quick Panel Tier-2 schema items (subtitle, badges, actions[], button tooltips)
+  const richSchema = buildQuickPanelSchema({
+    snapshot: {
+      globalConfig: {
+        malformed: false,
+        servers: [
+          { name: 'auth_srv', transport: 'streamable_http', disabled: false, runtime: { hasAuthToken: false, needsAuth: true, toolCount: 0 } },
+          { name: 'ok_srv', transport: 'stdio', disabled: false, runtime: { hasAuthToken: true, needsAuth: false, toolCount: 12 } },
+        ],
+      },
+      pluginServers: [],
+    },
+    mode: 'host-bridge',
+    surface: 'desktop',
+    lang: 'en',
+    supportsOAuth: true,
+  });
+  const listItems = richSchema.tree.children
+    .find((n) => n.id === 'mcp-summary-section')
+    .children.find((n) => n.id === 'mcp-server-list').items;
+  assert.equal(listItems[0].subtitle, 'Streamable HTTP');
+  assert.equal(listItems[0].badges[0].variant, 'warning');
+  assert.equal(listItems[0].actions.length, 2);
+  assert.equal(listItems[0].actions[0].actionId, 'start-oauth');
+  assert.equal(listItems[1].subtitle, 'Stdio · 12 tools');
+  assert.equal(listItems[1].badges[0].variant, 'success');
+  assert.equal(listItems[1].actions.length, 1);
+
+  const quickActions = richSchema.tree.children.find((n) => n.id === 'mcp-quick-actions').children;
+  assert.ok(quickActions[0].tooltip);
+  assert.ok(quickActions[1].tooltip);
+});
