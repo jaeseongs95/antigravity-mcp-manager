@@ -11,8 +11,72 @@ import os from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 
+const CONTROL_CHAR_RE = /[\x00-\x1f\x7f]/;
+const LOCAL_FILE_URI_PREFIX_RE = /^file:\/\/\/(?![\\/])/i;
+const MIXED_UNC_OR_DEVICE_PREFIX_RE = /^(?:\\\\|\/\/|\\\/|\/\\)/;
+const DRIVE_RELATIVE_RE = /^[A-Za-z]:(?![\\/])/;
+const WINDOWS_RESERVED_NAME_RE = /^(?:con|prn|aux|nul|com[1-9]|lpt[1-9])(?:\.|$)/i;
+
+/**
+ * Rejects UNC shares (including mixed-slash `\/host/share`, `/\host/share`),
+ * Win32 device namespaces (`\\?\`, `\\.\`), drive-relative paths (`C:foo`),
+ * control characters, and Windows reserved DOS device names.
+ */
+export function isUnsafeLocalPath(rawPath) {
+  if (typeof rawPath !== 'string') return true;
+  const trimmed = rawPath.trim();
+  if (!trimmed || CONTROL_CHAR_RE.test(trimmed)) return true;
+  if (MIXED_UNC_OR_DEVICE_PREFIX_RE.test(trimmed)) return true;
+  if (DRIVE_RELATIVE_RE.test(trimmed)) return true;
+
+  const norm = path.normalize(trimmed);
+  if (MIXED_UNC_OR_DEVICE_PREFIX_RE.test(norm)) return true;
+  const winNorm = path.win32.normalize(trimmed);
+  if (winNorm.startsWith('\\\\')) return true;
+
+  const segs = trimmed.split(/[\\/]+/).filter(Boolean);
+  for (const seg of segs) {
+    if (WINDOWS_RESERVED_NAME_RE.test(seg)) return true;
+  }
+  return false;
+}
+
+/**
+ * Converts a local `file://` workspace URI to a safe local filesystem path.
+ * Fails closed (`null`) for any non-empty hostname (remote UNC SMB/NTLMv2 share)
+ * or unsafe path pattern.
+ */
+export function workspaceUriToLocalPath(rawUri) {
+  if (typeof rawUri !== 'string') return null;
+  const trimmed = rawUri.trim();
+  if (!trimmed || CONTROL_CHAR_RE.test(trimmed)) return null;
+  let parsed;
+  try {
+    parsed = new URL(trimmed);
+  } catch {
+    return null;
+  }
+  if (
+    parsed.protocol !== 'file:' ||
+    parsed.hostname !== '' ||
+    !LOCAL_FILE_URI_PREFIX_RE.test(trimmed)
+  ) {
+    return null;
+  }
+  try {
+    const localPath = fileURLToPath(parsed);
+    if (isUnsafeLocalPath(localPath)) return null;
+    return localPath;
+  } catch {
+    return null;
+  }
+}
+
 export function resolveAntigravityPaths({ homeDir = null, workspaceUris = [] } = {}) {
   const home = homeDir || process.env.USERPROFILE || process.env.HOME || os.homedir();
+  if (isUnsafeLocalPath(home)) {
+    throw new Error('ERR_UNSAFE_HOME_DIR');
+  }
   const configDir = path.join(home, '.gemini', 'config');
   const globalConfigPath = path.join(configDir, 'mcp_config.json');
   const globalPluginsDir = path.join(configDir, 'plugins');
@@ -20,14 +84,10 @@ export function resolveAntigravityPaths({ homeDir = null, workspaceUris = [] } =
   const backupDir = path.join(configDir, '.mcp-manager-backups');
 
   const pluginRoots = [globalPluginsDir];
-  for (const uri of workspaceUris) {
-    if (typeof uri !== 'string' || !uri.startsWith('file://')) continue;
-    try {
-      const wsPath = fileURLToPath(uri);
-      pluginRoots.push(path.join(wsPath, '.agents', 'plugins'));
-    } catch {
-      // Ignore malformed workspace URI
-    }
+  for (const uri of Array.isArray(workspaceUris) ? workspaceUris : []) {
+    const wsPath = workspaceUriToLocalPath(uri);
+    if (!wsPath) continue;
+    pluginRoots.push(path.join(wsPath, '.agents', 'plugins'));
   }
 
   return {

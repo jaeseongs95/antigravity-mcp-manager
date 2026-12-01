@@ -9,6 +9,7 @@
  */
 
 import { ERROR_CODES, FORBIDDEN_OBJECT_KEYS, isPlainObject } from './model.mjs';
+import { sanitizeJsonParseErrorMessage } from './secret-redactor.mjs';
 import { sha256Hex } from './sha256.mjs';
 
 function detectEol(text) {
@@ -101,7 +102,7 @@ export async function parseConfigDocument(rawText, exists = true, serversRootKey
       servers: {},
       rawText: text,
       parseError: {
-        message: err?.message || 'Invalid JSON',
+        message: sanitizeJsonParseErrorMessage(err),
         line: pos.line,
         column: pos.column,
       },

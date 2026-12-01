@@ -13,15 +13,18 @@ const SENSITIVE_BODY_KEY_RE =
   /token|api_?key|api-key|secret|passwd|password|private_?key|code_verifier|client_assertion|credential|jwt|authorization|cookie|session|^code$|auth_?code|authorization_code|signature/i;
 const SAFE_CODE_CONSTANT_RE = /^(?:ERR_[A-Z0-9_]{1,60}|\d{3})$/;
 const URL_KV_RE = /([?&#])([A-Za-z0-9._-]{1,128})=([^&#\s"'<>]+)/g;
-const BARE_KV_RE = /(\b([A-Za-z0-9._-]{1,128})=)([^\s&"'<>},;]+)/g;
+const BARE_KV_RE = /(\b([A-Za-z0-9._-]{1,128})\s*(?:=|:(?!\/\/))\s*)([^\s&"'<>},;]+)/g;
 const URL_EMBEDDED_CREDS_RE = /([a-z][a-z0-9+.-]*:\/\/)([^@/\s?#]+)@/gi;
-const ENCODED_SCHEME_RE = /[a-z][a-z0-9+.-]*%3a%2f%2f/gi;
+const ENCODED_SCHEME_RE = /[a-z][a-z0-9+.-]*%(?:25){0,4}3a%(?:25){0,4}2f%(?:25){0,4}2f/gi;
 const RAW_JWT_RE = /\bey[IJ][A-Za-z0-9_-]{4,}\.[A-Za-z0-9_-]{6,}\.[A-Za-z0-9_-]{6,}\b/g;
+const RAW_SECRET_PREFIX_RE =
+  /\b(?:sk_(?:live|test)_[A-Za-z0-9_-]{8,}|gh[pousr]_[A-Za-z0-9_]{16,}|github_pat_[A-Za-z0-9_]{16,}|xox[baprs]-[A-Za-z0-9-]{10,}|AKIA[0-9A-Z]{16})\b/g;
 const COOKIE_HEADER_RE = /\b((?:set-)?cookie\s*:\s*)([^\r\n]+)/gi;
 const AUTH_HEADER_RE = /\b((?:proxy-)?authorization\s*:\s*)(?:([A-Za-z0-9_-]{2,20})\s+)?([^\s\r\n"',;<>]+)/gi;
 const APIKEY_HEADER_RE = /\b((?:x-api-key|api-key|x-auth-token|x-access-token|x-session-token|x-secret-key)\s*:\s*)([^\s\r\n"',;<>]+)/gi;
-const PCT_PARAM_START_RE = /(%25){0,4}(?:%3[fF]|%26|%23)([A-Za-z0-9._-]{1,128})(%25){0,4}%3[dD]/g;
-const QUOTED_KV_PREFIX_RE = /(?:"([A-Za-z0-9._-]{1,128})"\s*:\s*|\b([A-Za-z0-9._-]{1,128})\s*(?:=|:)\s*)(["'])/g;
+const PCT_PARAM_START_RE = /%(?:25){0,4}(?:3[fF]|26|23)([A-Za-z0-9._-]{1,128})%(?:25){0,4}3[dD]/g;
+const QUOTED_KV_PREFIX_RE =
+  /(?:(\\{0,2}")([A-Za-z0-9._-]{1,128})\1\s*:\s*|\b([A-Za-z0-9._-]{1,128})\s*(?:=|:(?!\/\/))\s*)(\\{0,2}["'])/g;
 
 function isSensitiveKeyValue(key, value, { isUrlParam = false } = {}) {
   const re = isUrlParam ? SENSITIVE_PARAM_NAME_RE : SENSITIVE_BODY_KEY_RE;
@@ -81,12 +84,12 @@ function redactEmbeddedCredentials(text) {
 
 function isPercentEncodedDelimiter(text, idx) {
   if (text[idx] !== '%') return false;
-  let p = idx;
-  while (p + 2 < text.length && text[p] === '%' && text[p + 1] === '2' && text[p + 2] === '5') {
-    p += 3;
+  let p = idx + 1;
+  while (p + 1 < text.length && text[p] === '2' && text[p + 1] === '5') {
+    p += 2;
   }
-  if (p + 2 >= text.length || text[p] !== '%') return false;
-  const hex = text.slice(p + 1, p + 3).toUpperCase();
+  if (p + 1 >= text.length) return false;
+  const hex = text.slice(p, p + 2).toUpperCase();
   return hex === '26' || hex === '23' || hex === '20' || hex === '22' || hex === '27' || hex === '0A' || hex === '0D';
 }
 
@@ -98,7 +101,7 @@ function redactPercentEncodedParams(text) {
   while ((match = PCT_PARAM_START_RE.exec(text)) !== null) {
     const start = match.index;
     const prefixEnd = start + match[0].length;
-    const key = match[2];
+    const key = match[1];
     let end = prefixEnd;
     while (end < text.length) {
       const ch = text[end];
@@ -128,35 +131,49 @@ function redactQuotedKeyValues(text) {
   while ((match = QUOTED_KV_PREFIX_RE.exec(text)) !== null) {
     const start = match.index;
     if (start < lastIdx) continue;
-    const key = match[1] || match[2];
-    const quote = match[3];
+    const key = match[2] || match[3];
+    const openQuote = match[4];
+    const quoteChar = openQuote[openQuote.length - 1];
     const valStart = start + match[0].length;
     let i = valStart;
+    let matchedClose = '';
     while (i < text.length) {
       const ch = text[i];
-      if (ch === '\\' && i + 1 < text.length) {
-        i += 2;
-        continue;
+      if (ch === '\r' || ch === '\n') {
+        break;
       }
-      if (ch === quote || ch === '\r' || ch === '\n') {
+      if (openQuote.length > 1 && text.startsWith(openQuote, i)) {
+        matchedClose = openQuote;
+        break;
+      }
+      if (openQuote.length === 1) {
+        if (ch === '\\' && i + 1 < text.length) {
+          i += 2;
+          continue;
+        }
+        if (ch === quoteChar) {
+          matchedClose = quoteChar;
+          break;
+        }
+      } else if (ch === quoteChar) {
+        matchedClose = quoteChar;
         break;
       }
       i += 1;
     }
     const rawVal = text.slice(valStart, i);
-    const hasCloseQuote = i < text.length && text[i] === quote;
-    const endIdx = hasCloseQuote ? i + 1 : i;
+    const endIdx = matchedClose ? i + matchedClose.length : i;
     if (isSensitiveKeyValue(key, rawVal, { isUrlParam: false })) {
       out += text.slice(lastIdx, valStart);
       out += 'REDACTED';
-      if (hasCloseQuote) out += quote;
+      if (matchedClose) out += matchedClose;
       lastIdx = endIdx;
       QUOTED_KV_PREFIX_RE.lastIndex = endIdx;
-    } else if (rawVal.includes('://') || rawVal.includes('%3') || rawVal.includes('=')) {
+    } else if (rawVal.includes('://') || rawVal.includes('%3') || rawVal.includes('%25') || rawVal.includes('=')) {
       const nestedRedacted = redactUrlParams(redactPercentEncodedParams(redactEmbeddedCredentials(rawVal)));
       out += text.slice(lastIdx, valStart);
       out += nestedRedacted;
-      if (hasCloseQuote) out += quote;
+      if (matchedClose) out += matchedClose;
       lastIdx = endIdx;
       QUOTED_KV_PREFIX_RE.lastIndex = endIdx;
     }
@@ -233,6 +250,32 @@ export function redactServerSpec(spec) {
   return out;
 }
 
+function redactBareKeyValues(text) {
+  let out = '';
+  let lastIdx = 0;
+  BARE_KV_RE.lastIndex = 0;
+  let match;
+  while ((match = BARE_KV_RE.exec(text)) !== null) {
+    const start = match.index;
+    const prefix = match[1];
+    const key = match[2];
+    const rawVal = match[3];
+    const cleanVal = rawVal.replace(/,+$/, '');
+    const trailingCommas = rawVal.slice(cleanVal.length);
+    if (isSensitiveKeyValue(key, cleanVal, { isUrlParam: false })) {
+      out += text.slice(lastIdx, start + prefix.length);
+      out += `REDACTED${trailingCommas}`;
+      lastIdx = start + match[0].length;
+      BARE_KV_RE.lastIndex = lastIdx;
+    } else {
+      // Do not swallow a following `sensitive_key: secret` inside a non-sensitive label like `log: access_token: ...`
+      BARE_KV_RE.lastIndex = start + prefix.length;
+    }
+  }
+  out += text.slice(lastIdx);
+  return out;
+}
+
 export function redactErrorMessage(message) {
   let text = String(message || '')
     .replace(/(Bearer\s+)[A-Za-z0-9._~+/=-]+/gi, '$1REDACTED')
@@ -246,10 +289,23 @@ export function redactErrorMessage(message) {
     .replace(APIKEY_HEADER_RE, '$1REDACTED');
   text = redactPercentEncodedParams(text);
   text = redactUrlParams(text);
-  text = text.replace(BARE_KV_RE, (full, prefix, key, val) =>
-    isSensitiveKeyValue(key, val, { isUrlParam: false }) ? `${prefix}REDACTED` : full
-  );
+  text = redactBareKeyValues(text);
   text = redactEmbeddedCredentials(text);
   text = text.replace(RAW_JWT_RE, 'REDACTED');
+  text = text.replace(RAW_SECRET_PREFIX_RE, 'REDACTED');
   return text;
+}
+
+/**
+ * Strips raw document excerpts from V8 `JSON.parse` `SyntaxError` messages
+ * (e.g. `Unexpected token 's', "...secret..." is not valid JSON`) and redacts
+ * any remaining sensitive fragments so malformed JSON never leaks secrets.
+ */
+export function sanitizeJsonParseErrorMessage(err) {
+  const raw = String(err?.message || err || 'Invalid JSON');
+  const withoutExcerpt = raw
+    .replace(/,\s*"[\s\S]*"(?=\s+is not valid JSON)/gi, '')
+    .replace(/\bUnexpected token\s+['"][^'"]{0,32}['"]/gi, 'Unexpected token')
+    .replace(/\bUnexpected token\s+\S+\s+in JSON/gi, 'Unexpected token in JSON');
+  return redactErrorMessage(withoutExcerpt).trim() || 'Invalid JSON';
 }

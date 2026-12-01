@@ -4,6 +4,16 @@
 이 문서는 [Keep a Changelog 1.1.0](https://keepachangelog.com/ko/1.1.0/) 및 [유의적 버전(Semantic Versioning)](https://semver.org/lang/ko/) 기준을 따릅니다.
 영문 변경 이력은 [CHANGELOG.md](./CHANGELOG.md)를 참조하세요.
 
+## [4.6.1] - 2026-12-01
+
+### 보안 강화
+- 설정 파일, 백업 및 플러그인 탐색 경계 전반에서 원격 호스트명이 포함된 `file://` URI, UNC·혼합 슬래시 네트워크 경로, Win32 디바이스 경로, 드라이브 상대 경로 및 Windows 예약 장치명을 차단하도록 로컬 경로 검증을 강화했습니다.
+- 설정 파싱, 스마트 붙여넣기 파싱 및 백업 검증 중 발생하는 JSON 구문 오류 메시지에서 원문 발췌와 민감 조각을 제거·마스킹하여 API 응답이나 UI 배너로 노출되지 않도록 강화했습니다.
+- 다중 퍼센트 인코딩된 중첩 URL 파라미터, 이스케이프된 JSON 키-값 본문, 콜론 구분 자격증명 표현 및 주요 원시 토큰 접두사까지 일관되게 보호하도록 오류·URL 민감 정보 마스킹 범위를 확대했습니다. `v4.6.1` 미만 버전을 사용 중인 경우 업그레이드를 권장합니다.
+
+### 문서
+- `CHANGELOG.md` 및 `CHANGELOG.ko.md` 하단에 누락된 버전 비교 링크(`[4.6.1]` ~ `[4.4.3]`)를 보완했습니다.
+
 ## [4.6.0] - 2026-12-01
 
 ### 신규 기능
@@ -170,6 +180,11 @@
 ### 제거
 - 구 v1.x 바이너리 패치 및 DOM 스크래핑 코드를 제거했습니다.
 
+[4.6.1]: https://github.com/jaeseongs95/antigravity-mcp-manager/compare/v4.6.0...v4.6.1
+[4.6.0]: https://github.com/jaeseongs95/antigravity-mcp-manager/compare/v4.5.0...v4.6.0
+[4.5.0]: https://github.com/jaeseongs95/antigravity-mcp-manager/compare/v4.4.4...v4.5.0
+[4.4.4]: https://github.com/jaeseongs95/antigravity-mcp-manager/compare/v4.4.3...v4.4.4
+[4.4.3]: https://github.com/jaeseongs95/antigravity-mcp-manager/compare/v4.4.2...v4.4.3
 [4.4.2]: https://github.com/jaeseongs95/antigravity-mcp-manager/compare/v4.4.1...v4.4.2
 [4.4.1]: https://github.com/jaeseongs95/antigravity-mcp-manager/compare/v4.4.0...v4.4.1
 [4.4.0]: https://github.com/jaeseongs95/antigravity-mcp-manager/compare/v4.3.5...v4.4.0
