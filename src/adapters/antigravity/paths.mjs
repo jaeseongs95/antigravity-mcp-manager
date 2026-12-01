@@ -12,6 +12,7 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 
 const CONTROL_CHAR_RE = /[\x00-\x1f\x7f]/;
+const LOCAL_FILE_URI_PREFIX_RE = /^file:\/\/\/(?![\\/])/i;
 const MIXED_UNC_OR_DEVICE_PREFIX_RE = /^(?:\\\\|\/\/|\\\/|\/\\)/;
 const DRIVE_RELATIVE_RE = /^[A-Za-z]:(?![\\/])/;
 const WINDOWS_RESERVED_NAME_RE = /^(?:con|prn|aux|nul|com[1-9]|lpt[1-9])(?:\.|$)/i;
@@ -55,8 +56,13 @@ export function workspaceUriToLocalPath(rawUri) {
   } catch {
     return null;
   }
-  if (parsed.protocol !== 'file:') return null;
-  if (parsed.hostname !== '') return null;
+  if (
+    parsed.protocol !== 'file:' ||
+    parsed.hostname !== '' ||
+    !LOCAL_FILE_URI_PREFIX_RE.test(trimmed)
+  ) {
+    return null;
+  }
   try {
     const localPath = fileURLToPath(parsed);
     if (isUnsafeLocalPath(localPath)) return null;

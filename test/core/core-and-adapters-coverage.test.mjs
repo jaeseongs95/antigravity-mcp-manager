@@ -1268,9 +1268,12 @@ test('NMCP-TC-069 (Path Safety, JSON Parse Error Redaction & Nested Secret Redac
   assert.equal(workspaceUriToLocalPath('file://attacker.example/share'), null);
   assert.equal(workspaceUriToLocalPath('file://localhost/share/proj'), null);
   assert.equal(workspaceUriToLocalPath('file://127.0.0.1/c$/share'), null);
+  assert.equal(workspaceUriToLocalPath('file:////attacker.example/share'), null);
+  assert.equal(workspaceUriToLocalPath('file:///\\attacker.example/share'), null);
   assert.equal(workspaceUriToLocalPath('https://example.com/ws'), null);
   assert.equal(workspaceUriToLocalPath('not-a-uri'), null);
   assert.equal(workspaceUriToLocalPath('file:///tmp/bad\u0000path'), null);
+  assert.equal(workspaceUriToLocalPath('file:///tmp/a%00b'), null);
 
   for (const unsafe of [
     '',
