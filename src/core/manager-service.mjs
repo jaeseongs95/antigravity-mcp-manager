@@ -524,14 +524,17 @@ export class McpManagerService {
     return this._writeCasGlobalConfig(normalizedRaw, currentSha256, 'Failed to save raw JSON');
   }
 
-  async restoreBackup({ expectedSha256 } = {}) {
+  async restoreBackup({ expectedSha256, backupFileName = null } = {}) {
     if (expectedSha256 === undefined) {
       return { ok: false, code: ERROR_CODES.VALIDATION_ERROR, errors: ['expectedSha256 is required for CAS-protected backup restore.'] };
     }
     if (typeof this.configStore.restoreLastBackup !== 'function') {
       return { ok: false, code: ERROR_CODES.IO_ERROR, errors: ['Backup restore is not supported by this config store.'] };
     }
-    const res = await this.configStore.restoreLastBackup({ expectedSha256 });
+    const res = await this.configStore.restoreLastBackup({
+      expectedSha256,
+      ...(backupFileName ? { backupFileName } : {}),
+    });
     if (!res.ok) {
       return {
         ok: false,
@@ -540,7 +543,12 @@ export class McpManagerService {
         actualSha256: res.actualSha256 ?? null,
       };
     }
-    return { ok: true, sha256: res.sha256, ...extractHostRefreshMeta(res) };
+    return {
+      ok: true,
+      sha256: res.sha256,
+      ...(res.restoredFrom ? { restoredFrom: res.restoredFrom } : {}),
+      ...extractHostRefreshMeta(res),
+    };
   }
 
   supportsHostRefresh() {

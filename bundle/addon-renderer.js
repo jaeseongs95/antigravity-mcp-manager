@@ -1747,14 +1747,17 @@
       return this._writeCasGlobalConfig(normalizedRaw, currentSha256, 'Failed to save raw JSON');
     }
 
-    async restoreBackup({ expectedSha256 } = {}) {
+    async restoreBackup({ expectedSha256, backupFileName = null } = {}) {
       if (expectedSha256 === undefined) {
         return { ok: false, code: ERROR_CODES.VALIDATION_ERROR, errors: ['expectedSha256 is required for CAS-protected backup restore.'] };
       }
       if (typeof this.configStore.restoreLastBackup !== 'function') {
         return { ok: false, code: ERROR_CODES.IO_ERROR, errors: ['Backup restore is not supported by this config store.'] };
       }
-      const res = await this.configStore.restoreLastBackup({ expectedSha256 });
+      const res = await this.configStore.restoreLastBackup({
+        expectedSha256,
+        ...(backupFileName ? { backupFileName } : {}),
+      });
       if (!res.ok) {
         return {
           ok: false,
@@ -1763,7 +1766,12 @@
           actualSha256: res.actualSha256 ?? null,
         };
       }
-      return { ok: true, sha256: res.sha256, ...extractHostRefreshMeta(res) };
+      return {
+        ok: true,
+        sha256: res.sha256,
+        ...(res.restoredFrom ? { restoredFrom: res.restoredFrom } : {}),
+        ...extractHostRefreshMeta(res),
+      };
     }
 
     supportsHostRefresh() {
@@ -1999,12 +2007,36 @@
     return null;
   }
 
+  function findDeclaredScope(configBridge, scopeId) {
+    if (!Array.isArray(configBridge?.scopes)) return null;
+    return configBridge.scopes.find((s) => s && s.scopeId === scopeId) || null;
+  }
+
   function hasDeclaredScope(configBridge, scopeId, requiredAccess = null) {
     if (!Array.isArray(configBridge?.scopes)) return true;
-    const entry = configBridge.scopes.find((s) => s && s.scopeId === scopeId);
+    const entry = findDeclaredScope(configBridge, scopeId);
     if (!entry) return false;
     if (requiredAccess === 'rw') return entry.access === 'rw';
     if (requiredAccess === 'ro') return entry.access === 'ro' || entry.access === 'rw';
+    return true;
+  }
+
+  function resolveScopeDisplayPath(configBridge, scopeId, res = null) {
+    if (typeof res?.displayPath === 'string' && res.displayPath.trim()) {
+      return res.displayPath.trim();
+    }
+    const entry = findDeclaredScope(configBridge, scopeId);
+    if (typeof entry?.displayPath === 'string' && entry.displayPath.trim()) {
+      return entry.displayPath.trim();
+    }
+    return DEFAULT_DISPLAY_PATHS[scopeId] || '';
+  }
+
+  function scopeSupportsAction(configBridge, scopeId, actionId) {
+    const entry = findDeclaredScope(configBridge, scopeId);
+    if (Array.isArray(entry?.actions)) {
+      return entry.actions.includes(actionId);
+    }
     return true;
   }
 
@@ -2021,6 +2053,9 @@
     }
     if (code === 'ERR_CONFIG_LOCK_BUSY' || code === ERROR_CODES.LOCK_BUSY) {
       return ERROR_CODES.LOCK_BUSY;
+    }
+    if (code === 'ERR_CONFIG_NO_BACKUPS_AVAILABLE' || code === 'ERR_CONFIG_BACKUP_NOT_FOUND') {
+      return ERROR_CODES.NOT_FOUND;
     }
     if (
       code === 'ERR_CONFIG_INVALID_JSON' ||
@@ -2077,7 +2112,7 @@
           exists: false,
           rawText: '',
           sha256: null,
-          displayPath: DEFAULT_DISPLAY_PATHS[HOST_CONFIG_SCOPES.GLOBAL_MCP],
+          displayPath: resolveScopeDisplayPath(bridge, HOST_CONFIG_SCOPES.GLOBAL_MCP, res),
         };
       }
       if (res.status === 'unavailable' || isRemoteBridgeDisconnectedReason(res.reason)) {
@@ -2086,7 +2121,7 @@
       if (res.ok === false || res.status === 'error') {
         throw new Error(String(res.reason || 'ERR_CONFIG_READ_FAILED'));
       }
-      const displayPath = DEFAULT_DISPLAY_PATHS[HOST_CONFIG_SCOPES.GLOBAL_MCP];
+      const displayPath = resolveScopeDisplayPath(bridge, HOST_CONFIG_SCOPES.GLOBAL_MCP, res);
       const rawText = resolveSnapshotRawText(res);
       if (rawText === null) {
         throw new Error(String(res.reason || 'ERR_CONFIG_EMPTY_PAYLOAD'));
@@ -2176,16 +2211,26 @@
         const pluginDir = lastColonIdx >= 0 ? rawId.slice(lastColonIdx + 1).trim() : rawId;
         if (!pluginDir) continue;
         const pluginId = colonIdx >= 0 ? rawId : `${pluginScope}:${pluginDir}`;
+        const metaObj =
+          (item.meta && typeof item.meta === 'object' ? item.meta : null) ||
+          (item.pluginMeta && typeof item.pluginMeta === 'object' ? item.pluginMeta : null);
+        const pluginName =
+          (typeof metaObj?.displayName === 'string' && metaObj.displayName.trim()) || pluginDir;
+        const pluginVersion =
+          typeof metaObj?.version === 'string' && metaObj.version.trim() ? metaObj.version.trim() : null;
+        const itemDisplayPath =
+          (typeof item.displayPath === 'string' && item.displayPath.trim()) ||
+          (pluginScope === 'workspace'
+            ? `<workspace>/.agents/plugins/${pluginDir}/mcp_config.json`
+            : `~/.gemini/config/plugins/${pluginDir}/mcp_config.json`);
         normalized.push({
           pluginId,
           pluginScope,
-          pluginName: pluginDir,
+          pluginName,
+          ...(pluginVersion ? { pluginVersion } : {}),
           pluginDir,
           rawText,
-          displayPath:
-            pluginScope === 'workspace'
-              ? `<workspace>/.agents/plugins/${pluginDir}/mcp_config.json`
-              : `~/.gemini/config/plugins/${pluginDir}/mcp_config.json`,
+          displayPath: itemDisplayPath,
         });
       }
       return normalized;
@@ -2207,7 +2252,7 @@
         return {
           exists: true,
           rawText,
-          displayPath: DEFAULT_DISPLAY_PATHS[HOST_CONFIG_SCOPES.LEGACY_MCP],
+          displayPath: resolveScopeDisplayPath(bridge, HOST_CONFIG_SCOPES.LEGACY_MCP, res),
         };
       } catch {
         return { exists: false, rawText: '', displayPath: '' };
@@ -2215,7 +2260,9 @@
     }
 
     function supportsHostRefresh() {
-      return typeof bridge.refresh === 'function';
+      if (typeof bridge.refresh !== 'function') return false;
+      const entry = findDeclaredScope(bridge, HOST_CONFIG_SCOPES.GLOBAL_MCP);
+      return entry?.supportsRefresh !== false;
     }
 
     async function refreshGlobalConfig() {
@@ -2273,14 +2320,102 @@
       }
     }
 
-    return Object.freeze({
+    const globalScopeEntry = findDeclaredScope(bridge, HOST_CONFIG_SCOPES.GLOBAL_MCP);
+    const backupsEnabled =
+      ctx.env?.capabilities?.hasConfigBackups !== false && globalScopeEntry?.supportsBackups !== false;
+
+    async function listBackups() {
+      try {
+        const res = await bridge.listBackups(HOST_CONFIG_SCOPES.GLOBAL_MCP);
+        if (!res || typeof res !== 'object') {
+          return { ok: false, code: ERROR_CODES.IO_ERROR, error: 'Host Config Bridge returned an invalid backup list response.', backups: [] };
+        }
+        if (!res.ok) {
+          const rawReason = String(res.reason || 'ERR_CONFIG_LIST_BACKUPS_FAILED').trim();
+          return {
+            ok: false,
+            code: mapHostBridgeReasonToErrorCode(rawReason),
+            error: redactErrorMessage(rawReason),
+            backups: [],
+          };
+        }
+        const backups = Array.isArray(res.backups)
+          ? res.backups
+              .filter((b) => b && typeof b === 'object' && typeof b.fileName === 'string' && b.fileName.trim())
+              .map((b) => ({
+                fileName: b.fileName.trim(),
+                sizeBytes: Number.isFinite(Number(b.sizeBytes)) ? Math.max(0, Number(b.sizeBytes)) : 0,
+                modifiedAt: typeof b.modifiedAt === 'string' ? b.modifiedAt : '',
+              }))
+          : [];
+        return { ok: true, backups };
+      } catch (err) {
+        const rawReason = String(err?.code || err?.message || 'ERR_CONFIG_LIST_BACKUPS_FAILED').trim();
+        return {
+          ok: false,
+          code: mapHostBridgeReasonToErrorCode(rawReason),
+          error: redactErrorMessage(rawReason),
+          backups: [],
+        };
+      }
+    }
+
+    async function restoreLastBackup({ expectedSha256, backupFileName = null } = {}) {
+      try {
+        const opts = {
+          expectedSha256: expectedSha256 ?? null,
+          ...(typeof backupFileName === 'string' && backupFileName.trim() ? { backupFileName: backupFileName.trim() } : {}),
+        };
+        const res = await bridge.restoreBackup(HOST_CONFIG_SCOPES.GLOBAL_MCP, opts);
+        if (!res || typeof res !== 'object') {
+          return {
+            ok: false,
+            code: ERROR_CODES.IO_ERROR,
+            error: 'Host Config Bridge returned an invalid backup restore response.',
+            actualSha256: null,
+          };
+        }
+        if (!res.ok) {
+          const rawReason = String(res.reason || 'No backup available to restore.').trim();
+          return {
+            ok: false,
+            code: mapHostBridgeReasonToErrorCode(rawReason),
+            error: redactErrorMessage(rawReason),
+            actualSha256: typeof res.currentSha256 === 'string' ? res.currentSha256 : null,
+          };
+        }
+        return {
+          ok: true,
+          sha256: typeof res.currentSha256 === 'string' ? res.currentSha256 : null,
+          ...(typeof res.restoredFrom === 'string' && res.restoredFrom.trim() ? { restoredFrom: res.restoredFrom.trim() } : {}),
+          ...normalizeHostRefreshFields(res),
+        };
+      } catch (err) {
+        const rawReason = String(err?.code || err?.message || 'Host Config Bridge backup restore failed.').trim();
+        return {
+          ok: false,
+          code: mapHostBridgeReasonToErrorCode(rawReason),
+          error: redactErrorMessage(rawReason),
+          actualSha256: null,
+        };
+      }
+    }
+
+    const store = {
       readGlobalConfig,
       writeGlobalConfig,
       readPluginConfigs,
       readLegacyConfig,
       supportsHostRefresh,
       refreshGlobalConfig,
-    });
+    };
+    if (backupsEnabled && typeof bridge.listBackups === 'function') {
+      store.listBackups = listBackups;
+    }
+    if (backupsEnabled && typeof bridge.restoreBackup === 'function') {
+      store.restoreLastBackup = restoreLastBackup;
+    }
+    return Object.freeze(store);
   }
 
   function normalizeHostRefreshFields(res) {
@@ -2294,7 +2429,11 @@
 
   function createHostBridgeRuntimeInspector(ctx) {
     const bridge = resolveHostConfigBridge(ctx);
-    if (!bridge || typeof bridge.invokeAction !== 'function') {
+    if (
+      !bridge ||
+      typeof bridge.invokeAction !== 'function' ||
+      !scopeSupportsAction(bridge, HOST_CONFIG_SCOPES.GLOBAL_MCP, HOST_MCP_ACTIONS.GET_STATES)
+    ) {
       return null;
     }
 
@@ -2333,7 +2472,11 @@
 
   function createHostBridgeOAuthPort(ctx) {
     const bridge = resolveHostConfigBridge(ctx);
-    if (!bridge || typeof bridge.invokeAction !== 'function') {
+    if (
+      !bridge ||
+      typeof bridge.invokeAction !== 'function' ||
+      !scopeSupportsAction(bridge, HOST_CONFIG_SCOPES.GLOBAL_MCP, HOST_MCP_ACTIONS.START_OAUTH)
+    ) {
       return null;
     }
 
@@ -2623,15 +2766,22 @@
     const v3 = assertAddonContextV3(ctx);
     const pluginId = String(v3.meta.pluginId || 'antigravity-mcp-manager');
     const displayName = String(v3.meta.displayName || 'Antigravity MCP Manager');
-    const version = String(v3.meta.version || '4.4.1');
+    const version = String(v3.meta.version || '4.5.0');
     const trustLevel = String(v3.meta.trustLevel || 'restricted');
     const surface = v3.env.surface === 'remote-web' ? 'remote-web' : 'desktop';
+    const hostVersion =
+      typeof v3.env.hostVersion === 'string' && v3.env.hostVersion.trim() ? v3.env.hostVersion.trim() : null;
 
     let savedLang = '';
 
     function detectDefaultLang() {
       try {
-        const locale = typeof v3.i18n.getLocale === 'function' ? v3.i18n.getLocale() : 'en';
+        const locale =
+          typeof v3.i18n.getLanguage === 'function'
+            ? v3.i18n.getLanguage()
+            : typeof v3.i18n.getLocale === 'function'
+              ? v3.i18n.getLocale()
+              : 'en';
         return normalizeLangCode(locale) || 'en';
       } catch {
         return 'en';
@@ -2681,8 +2831,31 @@
       return Boolean(resolveHostConfigBridge(v3));
     }
 
+    function getRemoteBridgeState() {
+      if (typeof v3.env.getRemoteBridgeState === 'function') {
+        try {
+          const st = v3.env.getRemoteBridgeState();
+          if (st && typeof st === 'object') {
+            return {
+              available: Boolean(st.available),
+              connected: Boolean(st.connected),
+              baseUrl: typeof st.baseUrl === 'string' && st.baseUrl.trim() ? st.baseUrl.trim() : null,
+            };
+          }
+        } catch {
+          // Fall back to capability flags
+        }
+      }
+      const connected = Boolean(v3.env?.capabilities?.hasRemoteHostBridge === true);
+      return {
+        available: surface === 'remote-web' && hasConfigBridge(),
+        connected,
+        baseUrl: null,
+      };
+    }
+
     function hasRemoteHostBridge() {
-      return Boolean(v3.env?.capabilities?.hasRemoteHostBridge === true);
+      return getRemoteBridgeState().connected;
     }
 
     function getConfigStoreMode() {
@@ -2696,12 +2869,111 @@
     }
 
     function onRemoteBridgeChange(cb) {
-      if (typeof cb !== 'function' || !v3.events || typeof v3.events.on !== 'function') {
+      if (typeof cb !== 'function') return () => {};
+      if (typeof v3.env.onRemoteBridgeChange === 'function') {
+        return v3.env.onRemoteBridgeChange((state) => {
+          cb(state && typeof state === 'object' ? state : {});
+        });
+      }
+      if (!v3.events || typeof v3.events.on !== 'function') {
         return () => {};
       }
       return v3.events.on(REMOTE_BRIDGE_CHANGED_EVENT, (payload) => {
         cb(payload && typeof payload === 'object' ? payload : {});
       });
+    }
+
+    function redactText(text) {
+      const coreRedacted = redactErrorMessage(text);
+      if (typeof v3.security?.redactText === 'function') {
+        try {
+          const hostRedacted = v3.security.redactText(coreRedacted);
+          if (typeof hostRedacted === 'string') return hostRedacted;
+        } catch {
+          // Keep core redaction result on host helper failure
+        }
+      }
+      return coreRedacted;
+    }
+
+    function openHostBridgeDialog() {
+      if (typeof v3.ui.openHostBridgeDialog !== 'function') {
+        return { ok: false, reason: 'ERR_HOST_BRIDGE_DIALOG_UNSUPPORTED' };
+      }
+      try {
+        const res = v3.ui.openHostBridgeDialog();
+        return { ok: Boolean(res?.ok), reason: res?.reason || null };
+      } catch (err) {
+        return { ok: false, reason: redactText(err?.message || 'ERR_HOST_BRIDGE_DIALOG_FAILED') };
+      }
+    }
+
+    async function openExternal(url) {
+      if (typeof v3.env.openExternal !== 'function') {
+        return { ok: false, reason: 'ERR_OPEN_EXTERNAL_UNSUPPORTED' };
+      }
+      try {
+        const res = await v3.env.openExternal(String(url || ''));
+        return { ok: Boolean(res?.ok), reason: res?.reason || null };
+      } catch (err) {
+        return { ok: false, reason: redactText(err?.message || 'ERR_OPEN_EXTERNAL_FAILED') };
+      }
+    }
+
+    async function writeClipboardText(text) {
+      if (typeof v3.clipboard?.writeText !== 'function') {
+        return { ok: false, reason: 'ERR_CLIPBOARD_UNSUPPORTED' };
+      }
+      try {
+        const res = await v3.clipboard.writeText(String(text ?? ''));
+        return { ok: Boolean(res?.ok), reason: res?.reason || null };
+      } catch (err) {
+        return { ok: false, reason: redactText(err?.message || 'ERR_CLIPBOARD_WRITE_FAILED') };
+      }
+    }
+
+    async function exportText(opts) {
+      if (typeof v3.files?.exportText !== 'function') {
+        return { ok: false, reason: 'ERR_FILES_EXPORT_UNSUPPORTED' };
+      }
+      try {
+        const res = await v3.files.exportText(opts);
+        return {
+          ok: Boolean(res?.ok),
+          ...(typeof res?.filename === 'string' ? { filename: res.filename } : {}),
+          reason: res?.reason || null,
+        };
+      } catch (err) {
+        return { ok: false, reason: redactText(err?.message || 'ERR_FILES_EXPORT_FAILED') };
+      }
+    }
+
+    async function importText(opts) {
+      if (typeof v3.files?.importText !== 'function') {
+        return { ok: false, reason: 'ERR_FILES_IMPORT_UNSUPPORTED' };
+      }
+      try {
+        const res = await v3.files.importText(opts);
+        return {
+          ok: Boolean(res?.ok),
+          cancelled: Boolean(res?.cancelled),
+          ...(typeof res?.name === 'string' ? { name: res.name } : {}),
+          ...(typeof res?.size === 'number' ? { size: res.size } : {}),
+          ...(typeof res?.text === 'string' ? { text: res.text } : {}),
+          reason: res?.reason || null,
+        };
+      } catch (err) {
+        return { ok: false, reason: redactText(err?.message || 'ERR_FILES_IMPORT_FAILED') };
+      }
+    }
+
+    function hasSectionTarget(targetId) {
+      if (typeof v3.ui.hasSectionTarget !== 'function') return true;
+      try {
+        return Boolean(v3.ui.hasSectionTarget(targetId));
+      } catch {
+        return false;
+      }
     }
 
     function createConfigService() {
@@ -2783,10 +3055,12 @@
       displayName,
       version,
       trustLevel,
+      hostVersion,
       getSurface,
       getLayoutMode,
       hasConfigBridge,
       hasRemoteHostBridge,
+      getRemoteBridgeState,
       getConfigStoreMode,
       createConfigService,
       readSavedLang,
@@ -2795,9 +3069,21 @@
       resolveEffectiveLang,
       showToast,
       confirm,
+      openHostBridgeDialog,
+      canOpenHostBridgeDialog: () => typeof v3.ui.openHostBridgeDialog === 'function',
+      openExternal,
+      canOpenExternal: () => typeof v3.env.openExternal === 'function',
+      writeClipboardText,
+      hasClipboardWrite: () => typeof v3.clipboard?.writeText === 'function',
+      exportText,
+      hasFilesExport: () => typeof v3.files?.exportText === 'function',
+      importText,
+      hasFilesImport: () => typeof v3.files?.importText === 'function',
+      redactText,
       registerCommand: (commandId, spec) => v3.ui.registerCommand(commandId, spec),
       registerStatusItem: (spec) => v3.ui.registerStatusItem(spec),
       registerSectionAction,
+      hasSectionTarget,
       registerSettingsPage: (spec) => v3.ui.registerSettingsPage(spec),
       openPanel: (opts) => v3.ui.openPanel(opts),
       openModal: (opts) => v3.ui.openModal(opts),
@@ -2810,6 +3096,26 @@
       onRemoteBridgeChange,
       signal: v3.lifecycle.signal || null,
       onDispose: (fn) => v3.lifecycle.onDispose(fn),
+      whenDomReady: () =>
+        typeof v3.lifecycle.whenDomReady === 'function'
+          ? Promise.resolve(v3.lifecycle.whenDomReady())
+          : Promise.resolve(true),
+      setTimeout: (fn, delayMs) =>
+        typeof v3.lifecycle.setTimeout === 'function'
+          ? v3.lifecycle.setTimeout(fn, delayMs)
+          : globalThis.setTimeout(fn, delayMs),
+      clearTimeout: (id) =>
+        typeof v3.lifecycle.clearTimeout === 'function'
+          ? v3.lifecycle.clearTimeout(id)
+          : globalThis.clearTimeout(id),
+      setInterval: (fn, intervalMs) =>
+        typeof v3.lifecycle.setInterval === 'function'
+          ? v3.lifecycle.setInterval(fn, intervalMs)
+          : globalThis.setInterval(fn, intervalMs),
+      clearInterval: (id) =>
+        typeof v3.lifecycle.clearInterval === 'function'
+          ? v3.lifecycle.clearInterval(id)
+          : globalThis.clearInterval(id),
       addManagedListener: (target, type, listener, opts) =>
         typeof v3.lifecycle.addManagedListener === 'function'
           ? v3.lifecycle.addManagedListener(target, type, listener, opts)
@@ -2858,6 +3164,7 @@
       'Connect your Desktop host in the bottom-right Addons → Host Bridge tab on Remote Web.',
       '원격 웹 우측 하단 Addons → Host Bridge 탭에서 데스크톱 호스트를 연결하세요.',
     ],
+    openHostBridgeSettings: ['Open Host Bridge', '호스트 브리지 연결'],
     remoteDraftBadge: ['Remote Draft (Browser)', '원격 초안 (브라우저 저장)'],
     refresh: ['Reload Config', '설정 다시 읽기'],
     refreshTitle: [
@@ -3039,6 +3346,10 @@
     oauthDisconnectConfirmMessage: [
       (name) => `Disconnect the saved OAuth session for "${name}"?`,
       (name) => `"${name}" MCP 서버의 저장된 OAuth 인증을 해제할까요?`,
+    ],
+    oauthDisconnectConfirmDetail: [
+      'You will need to sign in again before this MCP server can access authenticated tools.',
+      '인증이 필요한 도구를 다시 사용하려면 재인증해야 합니다.',
     ],
     oauthDisconnectedNotice: [(name) => `Signed out of "${name}".`, (name) => `"${name}" MCP 인증을 해제했습니다.`],
     oauthDisconnectFailed: [
@@ -3422,9 +3733,25 @@
     shell.appendChild(mainRegion);
     root.appendChild(shell);
 
+    function scheduleTimeout(fn, delayMs) {
+      return typeof runtime.setTimeout === 'function' ? runtime.setTimeout(fn, delayMs) : setTimeout(fn, delayMs);
+    }
+
+    function cancelTimeout(id) {
+      if (typeof runtime.clearTimeout === 'function') {
+        runtime.clearTimeout(id);
+      } else {
+        clearTimeout(id);
+      }
+    }
+
+    function redactText(text) {
+      return typeof runtime.redactText === 'function' ? runtime.redactText(text) : redactErrorMessage(text);
+    }
+
     function stopOAuthPoll() {
       if (oauthPollTimer !== null) {
-        clearTimeout(oauthPollTimer);
+        cancelTimeout(oauthPollTimer);
         oauthPollTimer = null;
       }
       oauthPollServer = null;
@@ -3477,7 +3804,7 @@
 
       const scheduleNext = () => {
         if (disposed || oauthPollServer !== serverName) return;
-        oauthPollTimer = setTimeout(async () => {
+        oauthPollTimer = scheduleTimeout(async () => {
           oauthPollTimer = null;
           if (disposed || oauthPollServer !== serverName) return;
           oauthPollAttempts += 1;
@@ -3517,7 +3844,7 @@
     }
 
     function formatOAuthFailureReason(res) {
-      return redactErrorMessage((res?.errors || []).join(' ').trim() || res?.code || '');
+      return redactText((res?.errors || []).join(' ').trim() || res?.code || '');
     }
 
     async function runOAuthRequest(serverName, failureKey, { toastOnFailure = false } = {}, task) {
@@ -3544,7 +3871,7 @@
           return null;
         }
         const rawReason = err?.code || err?.message || '';
-        setBanner('error', t(failureKey, serverName, redactErrorMessage(rawReason)));
+        setBanner('error', t(failureKey, serverName, redactText(rawReason)));
         return null;
       } finally {
         if (!disposed) {
@@ -3642,6 +3969,9 @@
       const confirmed = await runtime.confirm({
         title: t('oauthDisconnectConfirmTitle', serverName),
         message: t('oauthDisconnectConfirmMessage', serverName),
+        details: [t('oauthDisconnectConfirmDetail')],
+        variant: 'danger',
+        destructive: true,
         confirmLabel: t('signOut'),
         cancelLabel: t('cancel'),
       });
@@ -3693,6 +4023,19 @@
                   rel: 'noopener noreferrer',
                   className: 'mcp-btn mcp-btn-primary mcp-btn-sm mcp-btn-link',
                   dataset: { testid: 'link-oauth-url' },
+                  onClick: (ev) => {
+                    const canExternal =
+                      typeof runtime.canOpenExternal === 'function'
+                        ? runtime.canOpenExternal()
+                        : typeof runtime.openExternal === 'function';
+                    if (!canExternal || !flow.authUrl.startsWith('https://')) return;
+                    ev.preventDefault();
+                    void Promise.resolve(runtime.openExternal(flow.authUrl)).then((res) => {
+                      if (!res?.ok && win && typeof win.open === 'function') {
+                        win.open(flow.authUrl, '_blank', 'noopener,noreferrer');
+                      }
+                    });
+                  },
                 },
                 t('oauthOpenPage')
               )
@@ -3854,7 +4197,7 @@
           syncStaticLabels();
           renderAll();
         } else {
-          const msg = t('hostRefreshFailedNotice', redactErrorMessage(err?.code || err?.message || ''));
+          const msg = t('hostRefreshFailedNotice', redactText(err?.code || err?.message || ''));
           setBanner('warn', msg, buildRetryHostRefreshActions());
         }
       } finally {
@@ -4046,7 +4389,7 @@
           renderAll();
           return;
         }
-        setBanner('error', redactErrorMessage(err?.message || '') || t('loadFailed'));
+        setBanner('error', redactText(err?.message || '') || t('loadFailed'));
         syncStaticLabels();
       }
     }
@@ -4074,7 +4417,7 @@
           syncStaticLabels();
           renderAll();
         } else {
-          setBanner('error', redactErrorMessage(err?.message || '') || t(fallbackErrorKey));
+          setBanner('error', redactText(err?.message || '') || t(fallbackErrorKey));
         }
       } finally {
         mutating = false;
@@ -4271,6 +4614,20 @@
       if (disposed) return;
       try {
         const text = await resolveExportRawText();
+        const canHostClipboard =
+          typeof runtime.hasClipboardWrite === 'function'
+            ? runtime.hasClipboardWrite()
+            : typeof runtime.writeClipboardText === 'function';
+        if (canHostClipboard) {
+          const hostRes = await runtime.writeClipboardText(text);
+          if (hostRes?.ok) {
+            if (!disposed) {
+              setBanner('info', t('copiedJsonNotice'));
+              runtime.showToast?.({ message: t('copiedJsonNotice'), variant: 'success' });
+            }
+            return;
+          }
+        }
         const clipboard = win?.navigator?.clipboard;
         if (!clipboard || typeof clipboard.writeText !== 'function') {
           setBanner('warn', t('copyJsonFailed'));
@@ -4279,9 +4636,7 @@
         await clipboard.writeText(text);
         if (!disposed) {
           setBanner('info', t('copiedJsonNotice'));
-          if (typeof runtime.showToast === 'function') {
-            runtime.showToast({ message: t('copiedJsonNotice'), variant: 'success' });
-          }
+          runtime.showToast?.({ message: t('copiedJsonNotice'), variant: 'success' });
         }
       } catch {
         if (!disposed) setBanner('warn', t('copyJsonFailed'));
@@ -4292,6 +4647,24 @@
       if (disposed) return;
       try {
         const text = await resolveExportRawText();
+        const canHostExport =
+          typeof runtime.hasFilesExport === 'function'
+            ? runtime.hasFilesExport()
+            : typeof runtime.exportText === 'function';
+        if (canHostExport) {
+          const hostRes = await runtime.exportText({
+            filename: 'mcp_config.json',
+            content: text,
+            mimeType: 'application/json;charset=utf-8',
+          });
+          if (hostRes?.ok) {
+            if (!disposed) {
+              setBanner('info', t('downloadedJsonNotice'));
+              runtime.showToast?.({ message: t('downloadedJsonNotice'), variant: 'success' });
+            }
+            return;
+          }
+        }
         const BlobCtor = win?.Blob || (typeof Blob !== 'undefined' ? Blob : null);
         const UrlApi = win?.URL || (typeof URL !== 'undefined' ? URL : null);
         if (!BlobCtor || !UrlApi || typeof UrlApi.createObjectURL !== 'function') {
@@ -4316,12 +4689,37 @@
         }
         if (!disposed) {
           setBanner('info', t('downloadedJsonNotice'));
-          if (typeof runtime.showToast === 'function') {
-            runtime.showToast({ message: t('downloadedJsonNotice'), variant: 'success' });
-          }
+          runtime.showToast?.({ message: t('downloadedJsonNotice'), variant: 'success' });
         }
       } catch {
         if (!disposed) setBanner('error', t('downloadJsonFailed'));
+      }
+    }
+
+    async function handleImportButtonClick(fileInput) {
+      if (disposed) return;
+      const canHostImport =
+        typeof runtime.hasFilesImport === 'function'
+          ? runtime.hasFilesImport()
+          : typeof runtime.importText === 'function';
+      if (!canHostImport) {
+        fileInput.click();
+        return;
+      }
+      try {
+        const res = await runtime.importText({ accept: '.json,application/json', maxBytes: 262144 });
+        if (disposed || res?.cancelled) return;
+        if (res?.ok && typeof res.text === 'string') {
+          await handleImportJsonText(res.text);
+          return;
+        }
+        if (res?.reason === 'ERR_FILES_IMPORT_UNSUPPORTED') {
+          fileInput.click();
+          return;
+        }
+        setBanner('error', t('importJsonFailed'));
+      } catch {
+        if (!disposed) setBanner('error', t('importJsonFailed'));
       }
     }
 
@@ -4374,7 +4772,7 @@
               type: 'button',
               className: 'mcp-btn mcp-btn-sm',
               dataset: { testid: 'btn-import-json-file' },
-              onClick: () => fileInput.click(),
+              onClick: () => void handleImportButtonClick(fileInput),
             },
             t('importJsonFile')
           ),
@@ -4925,6 +5323,25 @@
     }
 
     function renderRemoteBridgeDisconnectedNotice({ card = false } = {}) {
+      const canOpenBridgeDialog =
+        typeof runtime.canOpenHostBridgeDialog === 'function'
+          ? runtime.canOpenHostBridgeDialog()
+          : typeof runtime.openHostBridgeDialog === 'function';
+      const openBridgeBtn = canOpenBridgeDialog
+        ? el(
+            'button',
+            {
+              type: 'button',
+              className: 'mcp-btn mcp-btn-primary mcp-btn-sm',
+              dataset: { testid: 'btn-open-host-bridge' },
+              onClick: () => {
+                runtime.openHostBridgeDialog?.();
+              },
+            },
+            t('openHostBridgeSettings')
+          )
+        : null;
+
       if (card) {
         return el(
           'section',
@@ -4934,6 +5351,7 @@
           el(
             'div',
             { className: 'mcp-row-actions' },
+            openBridgeBtn,
             el(
               'button',
               {
@@ -4950,7 +5368,8 @@
       return el(
         'div',
         { className: 'mcp-banner mcp-banner-info', dataset: { testid: 'remote-bridge-disconnected-notice' } },
-        el('span', null, t('remoteBridgeDisconnectedNotice'))
+        el('span', null, t('remoteBridgeDisconnectedNotice')),
+        openBridgeBtn
       );
     }
 
@@ -5856,8 +6275,10 @@
       oauthStartFailedToast: (name) => `Failed to start OAuth sign-in for "${name}".`,
       languageLabel: 'Language',
       openEditorBtn: 'Open Full Editor',
+      openEditorTooltip: 'Open the full MCP Manager editor to add, edit, import, or repair servers',
       openSettingsBtn: 'Settings Page',
       refreshBtn: 'Reload Config',
+      refreshTooltip: 'Reload mcp_config.json and sync Antigravity MCP servers',
       reloadedToast: (count) => `Reloaded MCP config (${count} global server${count === 1 ? '' : 's'}).`,
       reloadedAndHostRefreshedToast: (count) =>
         `Reloaded MCP config (${count} global server${count === 1 ? '' : 's'}) and refreshed Antigravity MCP servers.`,
@@ -5911,8 +6332,10 @@
       oauthStartFailedToast: (name) => `"${name}" OAuth 인증을 시작하지 못했습니다.`,
       languageLabel: '언어',
       openEditorBtn: '전체 편집기 열기',
+      openEditorTooltip: '전체 MCP 매니저 편집기를 열어 서버 추가·편집·가져오기·복구를 수행합니다',
       openSettingsBtn: '설정 페이지',
       refreshBtn: '설정 다시 읽기',
+      refreshTooltip: 'mcp_config.json을 다시 읽고 Antigravity MCP 서버 목록을 갱신합니다',
       reloadedToast: (count) => `설정을 다시 불러왔습니다 (전역 서버 ${count}개).`,
       reloadedAndHostRefreshedToast: (count) =>
         `설정을 다시 불러오고 Antigravity MCP 서버 목록을 갱신했습니다 (전역 서버 ${count}개).`,
@@ -5972,10 +6395,38 @@
                   : s.transport === 'stdio'
                     ? 'Stdio'
                     : 'HTTP';
+            const transportLabel = s.transport === 'stdio' ? 'Stdio' : 'Streamable HTTP';
+            const toolCount = Number(s.runtime?.toolCount || 0);
+            const subtitle = toolCount > 0 ? `${transportLabel} · ${toolCount} tools` : transportLabel;
+            const statusBadgeVariant = s.disabled
+              ? 'default'
+              : needsAuth
+                ? 'warning'
+                : isAuthenticated
+                  ? 'success'
+                  : 'default';
+            const badges = [{ label: statusSuffix, variant: statusBadgeVariant }];
+            const toggleAction = {
+              actionId: 'toggle-server',
+              label: s.disabled ? dict.enableAction : dict.disableAction,
+              variant: s.disabled ? 'primary' : 'default',
+              payload: { name: s.name, disabled: !s.disabled },
+            };
             if (needsAuth && supportsOAuth) {
               return {
                 id: `srv-${s.name}`,
                 label: `${s.name} · ${statusSuffix}`,
+                subtitle,
+                badges,
+                actions: [
+                  {
+                    actionId: 'start-oauth',
+                    label: dict.authenticateAction,
+                    variant: 'primary',
+                    payload: { name: s.name },
+                  },
+                  toggleAction,
+                ],
                 actionId: 'start-oauth',
                 actionLabel: dict.authenticateAction,
                 payload: { name: s.name },
@@ -5984,9 +6435,12 @@
             return {
               id: `srv-${s.name}`,
               label: `${s.name} · ${statusSuffix}`,
+              subtitle,
+              badges,
+              actions: [toggleAction],
               actionId: 'toggle-server',
-              actionLabel: s.disabled ? dict.enableAction : dict.disableAction,
-              payload: { name: s.name, disabled: !s.disabled },
+              actionLabel: toggleAction.label,
+              payload: toggleAction.payload,
             };
           })
         : [{ id: 'empty-global', label: dict.noServersItem }];
@@ -6062,6 +6516,7 @@
               type: 'button',
               id: 'mcp-btn-open-editor',
               label: dict.openEditorBtn,
+              tooltip: dict.openEditorTooltip,
               variant: 'primary',
               actionId: 'open-full-editor',
             },
@@ -6069,6 +6524,7 @@
               type: 'button',
               id: 'mcp-btn-refresh',
               label: dict.refreshBtn,
+              tooltip: dict.refreshTooltip,
               actionId: 'refresh',
             },
           ],
@@ -6194,11 +6650,22 @@
       }
     }
 
+    function redactText(text) {
+      return typeof runtime.redactText === 'function' ? runtime.redactText(text) : redactErrorMessage(text);
+    }
+
     function syncAllUi() {
       if (disposed) return;
       const d = dict();
       syncStatusItem();
       syncQuickPanel();
+      for (const entry of commandHandles) {
+        if (entry?.handle && typeof entry.handle.update === 'function') {
+          try {
+            entry.handle.update({ label: d[entry.labelKey] });
+          } catch {}
+        }
+      }
       if (quickPanelHandle && typeof quickPanelHandle.setTitle === 'function') {
         try {
           quickPanelHandle.setTitle(d.panelTitle);
@@ -6252,7 +6719,7 @@
           latestSnapshot = null;
           latestError = '';
         } else {
-          latestError = redactErrorMessage(err?.message || '') || dict().loadErrorAlert;
+          latestError = redactText(err?.message || '') || dict().loadErrorAlert;
         }
       }
       syncStatusItem();
@@ -6379,7 +6846,7 @@
           if (isRemoteBridgeDisconnectedReason(err)) {
             markQuickRemoteDisconnected();
           } else {
-            runtime.showToast({ message: redactErrorMessage(err?.message || '') || dict().toggleFailedToast, variant: 'error' });
+            runtime.showToast({ message: redactText(err?.message || '') || dict().toggleFailedToast, variant: 'error' });
           }
         }
       }
@@ -6396,7 +6863,7 @@
         service,
         mode: null,
         surface: panelSurface,
-        inline: overlayHandle?.kind === 'inline-settings',
+        inline: (overlayHandle?.surfaceMode || overlayHandle?.kind) === 'inline-settings',
         showLangSwitch: false,
         doc,
         win,
@@ -6529,10 +6996,11 @@
           unsub();
         } catch {}
       }
-      for (const cmd of commandHandles.splice(0)) {
+      for (const entry of commandHandles.splice(0)) {
+        const cmd = entry?.handle || entry;
         try {
-          if (typeof cmd.dispose === 'function') cmd.dispose();
-          else if (typeof cmd.unregister === 'function') cmd.unregister();
+          if (typeof cmd?.dispose === 'function') cmd.dispose();
+          else if (typeof cmd?.unregister === 'function') cmd.unregister();
         } catch {}
       }
       if (quickPanelHandle) {
@@ -6587,6 +7055,8 @@
         statusItemHandle = runtime.registerStatusItem({
           id: V3_IDS.STATUS_ITEM,
           label: d.statusLabel,
+          getLabel: () => dict().statusLabel,
+          surfaces: ['remote-web'],
           tooltip: d.statusTooltip(getMode(), 0),
           align: 'right',
           priority: 60,
@@ -6596,14 +7066,19 @@
         });
       }
 
-      // Extenra v3.3.1 Tier-1 Declarative Section Action:
+      // Extenra v3.3.1+ Tier-1 Declarative Section Action:
       // Mounts a host-styled action button on the Customizations -> MCP Servers section header
       // (Desktop & Remote Web) with zero plugin-side DOM scraping.
-      if (typeof runtime.registerSectionAction === 'function') {
+      const canMountSectionAction =
+        typeof runtime.registerSectionAction === 'function' &&
+        (typeof runtime.hasSectionTarget === 'function' ? runtime.hasSectionTarget(V3_IDS.SECTION_TARGET) : true);
+      if (canMountSectionAction) {
         sectionActionHandle = runtime.registerSectionAction({
           id: V3_IDS.SECTION_ACTION,
           target: V3_IDS.SECTION_TARGET,
           label: d.title,
+          getLabel: () => dict().title,
+          surfaces: ['desktop', 'remote-web'],
           tooltip: d.statusTooltip(getMode(), 0),
           order: 60,
           onClick: () => {
@@ -6637,18 +7112,30 @@
       });
 
       commandHandles.push(
-        runtime.registerCommand(V3_IDS.CMD_OPEN_MANAGER, {
-          label: d.cmdOpenManager,
-          run: () => openFullModal(),
-        }),
-        runtime.registerCommand(V3_IDS.CMD_OPEN_PANEL, {
-          label: d.cmdOpenPanel,
-          run: () => openQuickPanel(),
-        }),
-        runtime.registerCommand(V3_IDS.CMD_OPEN_SETTINGS, {
-          label: d.cmdOpenSettings,
-          run: () => openSettingsPage(),
-        })
+        {
+          labelKey: 'cmdOpenManager',
+          handle: runtime.registerCommand(V3_IDS.CMD_OPEN_MANAGER, {
+            label: d.cmdOpenManager,
+            getLabel: () => dict().cmdOpenManager,
+            run: () => openFullModal(),
+          }),
+        },
+        {
+          labelKey: 'cmdOpenPanel',
+          handle: runtime.registerCommand(V3_IDS.CMD_OPEN_PANEL, {
+            label: d.cmdOpenPanel,
+            getLabel: () => dict().cmdOpenPanel,
+            run: () => openQuickPanel(),
+          }),
+        },
+        {
+          labelKey: 'cmdOpenSettings',
+          handle: runtime.registerCommand(V3_IDS.CMD_OPEN_SETTINGS, {
+            label: d.cmdOpenSettings,
+            getLabel: () => dict().cmdOpenSettings,
+            run: () => openSettingsPage(),
+          }),
+        }
       );
 
       unsubscribers.push(
@@ -6715,5 +7202,14 @@
   const win = typeof window !== "undefined" ? window : null;
   const runtime = createHostRuntime({ ctx: addonHost, doc });
   const shell = createMcpV3Shell({ runtime, doc, win });
-  shell.start();
+  const startShell = () => {
+    if (!addonHost.lifecycle?.signal?.aborted) {
+      shell.start();
+    }
+  };
+  if (doc && doc.readyState === "loading" && typeof addonHost.lifecycle?.whenDomReady === "function") {
+    void addonHost.lifecycle.whenDomReady().then(startShell);
+  } else {
+    startShell();
+  }
 })(typeof addonHost !== "undefined" ? addonHost : undefined);

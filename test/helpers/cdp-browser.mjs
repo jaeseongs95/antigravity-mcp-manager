@@ -63,7 +63,11 @@ export function buildExtenraKernelBootScript(
     hostToken = 'extenra-cdp-host-token-v335',
     hasConfigBridge = surface === 'desktop',
     hasRemoteHostBridge = false,
-    uiSectionTargets = {},
+    uiSectionTargets = {
+      'customizations.mcp-servers.header': {
+        headingTexts: ['MCP Servers', 'MCP 서버'],
+      },
+    },
   } = {}
 ) {
   const isRemote = surface === 'remote-web';

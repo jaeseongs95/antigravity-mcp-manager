@@ -32,9 +32,9 @@ export const ROOT_DIR = path.resolve(__dirname, '..');
 export const DEFAULT_OUT_DIR = path.join(ROOT_DIR, 'dist', 'userscript');
 export const DEFAULT_NAMESPACE = 'https://github.com/jaeseongs95/extenra';
 export const DEFAULT_HOST_LIB_SHA256 =
-  'f673d92d3a5e40a16dc1388225e92e859c9e729fa0a8d4f860fc7ab8669d0882';
+  '4d573ab8969dfc86730cb019b25708db79b7f7acebec0c929a39c84a3b0e8db0';
 export const DEFAULT_HOST_LIB_BASE_URL =
-  'https://github.com/jaeseongs95/extenra/releases/download/v3.3.12/antigravity-remote-host.lib.js';
+  'https://github.com/jaeseongs95/extenra/releases/download/v3.5.0/antigravity-remote-host.lib.js';
 export const DEFAULT_HOST_LIB_URL = `${DEFAULT_HOST_LIB_BASE_URL}#sha256=${DEFAULT_HOST_LIB_SHA256}`;
 export const DEFAULT_UPDATE_BASE_URL =
   'https://github.com/jaeseongs95/antigravity-mcp-manager/releases/latest/download';

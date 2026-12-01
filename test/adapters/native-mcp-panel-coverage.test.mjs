@@ -1490,3 +1490,201 @@ test('NMCP-TC-061 (Native Panel Wave 6 Security UI Regression): redacts OAuth 2.
   panel.dispose();
   assert.equal(panel.element.children.length, 0);
 });
+
+test('NMCP-TC-065 (Native Panel Extenra v3.5.0 Integration Unit): covers openHostBridgeDialog button, https openExternal vs loopback link, danger OAuth disconnect confirm, lifecycle timers, and host clipboard/files I/O', async () => {
+  const doc = createFakeDoc();
+  let bridgeDialogCalls = 0;
+  const openExternalCalls = [];
+  const winOpenCalls = [];
+  const confirmCalls = [];
+  const clipCalls = [];
+  const exportCalls = [];
+  const timerClears = [];
+  const importResultQueue = [];
+  let externalReturn = { ok: true, reason: null };
+  let mode = 'remote-bridge-disconnected';
+
+  const runtime = {
+    getSurface: () => 'remote-web',
+    getConfigStoreMode: () => mode,
+    hasRemoteHostBridge: () => false,
+    resolveEffectiveLang: () => 'en',
+    writeSavedLang: () => true,
+    showToast: () => {},
+    confirm: async (opts) => {
+      confirmCalls.push(opts);
+      return true;
+    },
+    canOpenHostBridgeDialog: () => true,
+    openHostBridgeDialog: () => {
+      bridgeDialogCalls += 1;
+      return { ok: true, reason: null };
+    },
+    canOpenExternal: () => true,
+    openExternal: async (url) => {
+      openExternalCalls.push(url);
+      return externalReturn;
+    },
+    hasClipboardWrite: () => true,
+    writeClipboardText: async (text) => {
+      clipCalls.push(text);
+      return { ok: true, reason: null };
+    },
+    hasFilesExport: () => true,
+    exportText: async (opts) => {
+      exportCalls.push(opts);
+      return { ok: true, filename: opts.filename, reason: null };
+    },
+    hasFilesImport: () => true,
+    importText: async () => importResultQueue.shift(),
+    setTimeout: (fn, ms) => setTimeout(fn, ms),
+    clearTimeout: (id) => {
+      timerClears.push(id);
+      clearTimeout(id);
+    },
+    redactText: (t) => String(t).replace(/HOST_TOK/g, '[HOST_REDACTED]'),
+  };
+
+  let authUrlToReturn = 'https://oauth.example.com/authorize';
+  let saveRawCalls = 0;
+  const service = {
+    getSnapshot: async () => ({
+      ok: true,
+      globalConfig: {
+        exists: true,
+        sha256: 'sha-1',
+        displayPath: '~/.gemini/config/mcp_config.json',
+        rawText: '{"mcpServers":{"srv":{"url":"https://srv.example/mcp"}}}\n',
+        malformed: false,
+        servers: [
+          {
+            name: 'srv',
+            transport: 'streamable_http',
+            disabled: false,
+            spec: { url: 'https://srv.example/mcp' },
+            runtime: { status: 'MCP_SERVER_STATUS_ERROR', toolCount: 0, hasAuthToken: false, needsAuth: true, error: null },
+          },
+          {
+            name: 'authed_srv',
+            transport: 'streamable_http',
+            disabled: false,
+            spec: { url: 'https://authed.example/mcp' },
+            runtime: { status: 'MCP_SERVER_STATUS_READY', toolCount: 3, hasAuthToken: true, needsAuth: false, error: null },
+          },
+        ],
+      },
+      pluginServers: [],
+      collisions: { pluginCollisions: [] },
+      legacyImport: { exists: false, servers: [] },
+    }),
+    saveRawJson: async () => {
+      saveRawCalls += 1;
+      return { ok: true, sha256: 'sha-2' };
+    },
+    supportsOAuth: () => true,
+    startServerOAuth: async ({ serverName }) => ({
+      ok: true,
+      serverName,
+      mode: 'PLUGIN_AUTH_SIGN_IN_MODE_REDIRECT',
+      authUrl: authUrlToReturn,
+      opened: false,
+    }),
+    disconnectServerOAuth: async ({ serverName }) => ({ ok: true, serverName }),
+  };
+
+  const win = {
+    open: (...args) => winOpenCalls.push(args),
+  };
+
+  // 1. Disconnected card shows btn-open-host-bridge alongside btn-retry-remote-bridge
+  const cardPanel = createNativeMcpPanel({ runtime, service, doc, win });
+  await flushAsync();
+  assert.ok(byTestId(cardPanel.element, 'btn-retry-remote-bridge'));
+  const openBtn = byTestId(cardPanel.element, 'btn-open-host-bridge');
+  assert.ok(openBtn);
+  openBtn.click();
+  assert.equal(bridgeDialogCalls, 1);
+  cardPanel.dispose();
+
+  // 2. Remote draft mode: banner openHostBridgeDialog + host clipboard/files export/import (ok, cancelled, unsupported fallback, error)
+  mode = 'remote-draft';
+  const draftPanel = createNativeMcpPanel({ runtime, service, doc, win });
+  await flushAsync();
+  byTestId(draftPanel.element, 'btn-open-host-bridge').click();
+  assert.equal(bridgeDialogCalls, 2);
+
+  byTestId(draftPanel.element, 'btn-copy-json').click();
+  await flushAsync();
+  assert.equal(clipCalls.length, 1);
+
+  byTestId(draftPanel.element, 'btn-download-json').click();
+  await flushAsync();
+  assert.equal(exportCalls.length, 1);
+  assert.equal(exportCalls[0].filename, 'mcp_config.json');
+
+  importResultQueue.push(
+    { ok: false, cancelled: true, reason: null },
+    { ok: true, cancelled: false, text: '{"mcpServers":{"imp":{"url":"https://imp.example/mcp"}}}' },
+    { ok: false, cancelled: false, reason: 'ERR_FILES_IMPORT_UNSUPPORTED' },
+    { ok: false, cancelled: false, reason: 'ERR_TOO_LARGE' }
+  );
+  byTestId(draftPanel.element, 'btn-import-json-file').click();
+  await flushAsync();
+  assert.equal(saveRawCalls, 0);
+
+  byTestId(draftPanel.element, 'btn-import-json-file').click();
+  await flushAsync();
+  assert.equal(saveRawCalls, 1);
+
+  byTestId(draftPanel.element, 'btn-import-json-file').click();
+  await flushAsync();
+
+  byTestId(draftPanel.element, 'btn-import-json-file').click();
+  await flushAsync();
+  assert.ok(draftPanel.element.textContent.includes('Failed to import JSON file'));
+  draftPanel.dispose();
+
+  // 3. Host-bridge mode: OAuth https openExternal (+ win.open fallback), loopback skip, danger confirm, lifecycle timer clear
+  mode = 'host-bridge';
+  const bridgePanel = createNativeMcpPanel({ runtime, service, doc, win, oauthPollIntervalMs: 5000, oauthPollMaxAttempts: 2 });
+  await flushAsync();
+
+  // OAuth disconnect confirm passes danger/destructive/details
+  byTestId(bridgePanel.element, 'btn-logout-authed_srv').click();
+  await flushAsync();
+  assert.equal(confirmCalls.length, 1);
+  assert.equal(confirmCalls[0].variant, 'danger');
+  assert.equal(confirmCalls[0].destructive, true);
+  assert.ok(Array.isArray(confirmCalls[0].details) && confirmCalls[0].details.length === 1);
+
+  // Start OAuth with https URL -> openExternal called; when openExternal returns ok:false -> win.open fallback
+  byTestId(bridgePanel.element, 'btn-auth-srv').click();
+  await flushAsync();
+  const linkEl = byTestId(bridgePanel.element, 'link-oauth-url');
+  assert.ok(linkEl);
+  let prevented = false;
+  linkEl.dispatch('click', { preventDefault: () => { prevented = true; } });
+  await flushAsync();
+  assert.equal(prevented, true);
+  assert.deepEqual(openExternalCalls, ['https://oauth.example.com/authorize']);
+
+  externalReturn = { ok: false, reason: 'ERR_BLOCKED' };
+  linkEl.dispatch('click', { preventDefault: () => {} });
+  await flushAsync();
+  assert.equal(winOpenCalls.length, 1);
+
+  // Start OAuth with http://127.0.0.1 loopback URL -> must NOT call openExternal or preventDefault
+  authUrlToReturn = 'http://127.0.0.1:8765/callback';
+  byTestId(bridgePanel.element, 'btn-auth-srv').click();
+  await flushAsync();
+  const loopbackLink = byTestId(bridgePanel.element, 'link-oauth-url');
+  let loopbackPrevented = false;
+  loopbackLink.dispatch('click', { preventDefault: () => { loopbackPrevented = true; } });
+  await flushAsync();
+  assert.equal(loopbackPrevented, false);
+  assert.equal(openExternalCalls.length, 2);
+
+  // Dispose clears managed lifecycle timer
+  bridgePanel.dispose();
+  assert.ok(timerClears.length >= 1);
+});

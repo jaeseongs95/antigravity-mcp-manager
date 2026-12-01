@@ -4,6 +4,17 @@ All notable changes to **Antigravity MCP Manager** are documented in this file.
 This changelog follows [Keep a Changelog 1.1.0](https://keepachangelog.com/en/1.1.0/) and [Semantic Versioning](https://semver.org/).
 For the Korean edition, see [CHANGELOG.ko.md](./CHANGELOG.ko.md).
 
+## [4.5.0] - 2026-12-01
+
+### Added
+- Enabled host-bridge configuration backup listing and one-click last-good backup restore on Extenra `v3.5.0+` (Desktop and Remote Web), while preserving graceful degradation on earlier hosts.
+- Added an **Open Host Bridge** shortcut button directly inside Remote Bridge disconnected notices and banners when supported by Extenra `v3.5.0+`.
+- Adopted Extenra `v3.5.0` host capabilities with automatic fallbacks: plugin display-name/version metadata (`item.meta`), live remote bridge state subscriptions, HTTPS external OAuth launch (`openExternal`), native clipboard/file import-export helpers, rich Quick Panel server list items (`subtitle`, `badges`, `actions`, button tooltips), dynamic command labels, `hasSectionTarget` pre-check, managed lifecycle timers, `whenDomReady` startup deferral, and chained host secret redaction.
+
+### Changed
+- Updated pinned Extenra remote host library URL/SRI hash and CI parity checkout to Extenra `v3.5.0`.
+- Upgraded OAuth sign-out confirmation dialogs to use danger-styled confirmation with clear detail text and switched inline settings detection to `surfaceMode`.
+
 ## [4.4.4] - 2026-12-01
 
 ### Changed

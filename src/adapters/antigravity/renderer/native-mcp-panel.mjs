@@ -39,6 +39,7 @@ export const NATIVE_PANEL_I18N = Object.freeze(buildBilingualI18n({
     'Connect your Desktop host in the bottom-right Addons → Host Bridge tab on Remote Web.',
     '원격 웹 우측 하단 Addons → Host Bridge 탭에서 데스크톱 호스트를 연결하세요.',
   ],
+  openHostBridgeSettings: ['Open Host Bridge', '호스트 브리지 연결'],
   remoteDraftBadge: ['Remote Draft (Browser)', '원격 초안 (브라우저 저장)'],
   refresh: ['Reload Config', '설정 다시 읽기'],
   refreshTitle: [
@@ -220,6 +221,10 @@ export const NATIVE_PANEL_I18N = Object.freeze(buildBilingualI18n({
   oauthDisconnectConfirmMessage: [
     (name) => `Disconnect the saved OAuth session for "${name}"?`,
     (name) => `"${name}" MCP 서버의 저장된 OAuth 인증을 해제할까요?`,
+  ],
+  oauthDisconnectConfirmDetail: [
+    'You will need to sign in again before this MCP server can access authenticated tools.',
+    '인증이 필요한 도구를 다시 사용하려면 재인증해야 합니다.',
   ],
   oauthDisconnectedNotice: [(name) => `Signed out of "${name}".`, (name) => `"${name}" MCP 인증을 해제했습니다.`],
   oauthDisconnectFailed: [
@@ -603,9 +608,25 @@ export function createNativeMcpPanel({
   shell.appendChild(mainRegion);
   root.appendChild(shell);
 
+  function scheduleTimeout(fn, delayMs) {
+    return typeof runtime.setTimeout === 'function' ? runtime.setTimeout(fn, delayMs) : setTimeout(fn, delayMs);
+  }
+
+  function cancelTimeout(id) {
+    if (typeof runtime.clearTimeout === 'function') {
+      runtime.clearTimeout(id);
+    } else {
+      clearTimeout(id);
+    }
+  }
+
+  function redactText(text) {
+    return typeof runtime.redactText === 'function' ? runtime.redactText(text) : redactErrorMessage(text);
+  }
+
   function stopOAuthPoll() {
     if (oauthPollTimer !== null) {
-      clearTimeout(oauthPollTimer);
+      cancelTimeout(oauthPollTimer);
       oauthPollTimer = null;
     }
     oauthPollServer = null;
@@ -658,7 +679,7 @@ export function createNativeMcpPanel({
 
     const scheduleNext = () => {
       if (disposed || oauthPollServer !== serverName) return;
-      oauthPollTimer = setTimeout(async () => {
+      oauthPollTimer = scheduleTimeout(async () => {
         oauthPollTimer = null;
         if (disposed || oauthPollServer !== serverName) return;
         oauthPollAttempts += 1;
@@ -698,7 +719,7 @@ export function createNativeMcpPanel({
   }
 
   function formatOAuthFailureReason(res) {
-    return redactErrorMessage((res?.errors || []).join(' ').trim() || res?.code || '');
+    return redactText((res?.errors || []).join(' ').trim() || res?.code || '');
   }
 
   async function runOAuthRequest(serverName, failureKey, { toastOnFailure = false } = {}, task) {
@@ -725,7 +746,7 @@ export function createNativeMcpPanel({
         return null;
       }
       const rawReason = err?.code || err?.message || '';
-      setBanner('error', t(failureKey, serverName, redactErrorMessage(rawReason)));
+      setBanner('error', t(failureKey, serverName, redactText(rawReason)));
       return null;
     } finally {
       if (!disposed) {
@@ -823,6 +844,9 @@ export function createNativeMcpPanel({
     const confirmed = await runtime.confirm({
       title: t('oauthDisconnectConfirmTitle', serverName),
       message: t('oauthDisconnectConfirmMessage', serverName),
+      details: [t('oauthDisconnectConfirmDetail')],
+      variant: 'danger',
+      destructive: true,
       confirmLabel: t('signOut'),
       cancelLabel: t('cancel'),
     });
@@ -874,6 +898,19 @@ export function createNativeMcpPanel({
                 rel: 'noopener noreferrer',
                 className: 'mcp-btn mcp-btn-primary mcp-btn-sm mcp-btn-link',
                 dataset: { testid: 'link-oauth-url' },
+                onClick: (ev) => {
+                  const canExternal =
+                    typeof runtime.canOpenExternal === 'function'
+                      ? runtime.canOpenExternal()
+                      : typeof runtime.openExternal === 'function';
+                  if (!canExternal || !flow.authUrl.startsWith('https://')) return;
+                  ev.preventDefault();
+                  void Promise.resolve(runtime.openExternal(flow.authUrl)).then((res) => {
+                    if (!res?.ok && win && typeof win.open === 'function') {
+                      win.open(flow.authUrl, '_blank', 'noopener,noreferrer');
+                    }
+                  });
+                },
               },
               t('oauthOpenPage')
             )
@@ -1035,7 +1072,7 @@ export function createNativeMcpPanel({
         syncStaticLabels();
         renderAll();
       } else {
-        const msg = t('hostRefreshFailedNotice', redactErrorMessage(err?.code || err?.message || ''));
+        const msg = t('hostRefreshFailedNotice', redactText(err?.code || err?.message || ''));
         setBanner('warn', msg, buildRetryHostRefreshActions());
       }
     } finally {
@@ -1227,7 +1264,7 @@ export function createNativeMcpPanel({
         renderAll();
         return;
       }
-      setBanner('error', redactErrorMessage(err?.message || '') || t('loadFailed'));
+      setBanner('error', redactText(err?.message || '') || t('loadFailed'));
       syncStaticLabels();
     }
   }
@@ -1255,7 +1292,7 @@ export function createNativeMcpPanel({
         syncStaticLabels();
         renderAll();
       } else {
-        setBanner('error', redactErrorMessage(err?.message || '') || t(fallbackErrorKey));
+        setBanner('error', redactText(err?.message || '') || t(fallbackErrorKey));
       }
     } finally {
       mutating = false;
@@ -1452,6 +1489,20 @@ export function createNativeMcpPanel({
     if (disposed) return;
     try {
       const text = await resolveExportRawText();
+      const canHostClipboard =
+        typeof runtime.hasClipboardWrite === 'function'
+          ? runtime.hasClipboardWrite()
+          : typeof runtime.writeClipboardText === 'function';
+      if (canHostClipboard) {
+        const hostRes = await runtime.writeClipboardText(text);
+        if (hostRes?.ok) {
+          if (!disposed) {
+            setBanner('info', t('copiedJsonNotice'));
+            runtime.showToast?.({ message: t('copiedJsonNotice'), variant: 'success' });
+          }
+          return;
+        }
+      }
       const clipboard = win?.navigator?.clipboard;
       if (!clipboard || typeof clipboard.writeText !== 'function') {
         setBanner('warn', t('copyJsonFailed'));
@@ -1460,9 +1511,7 @@ export function createNativeMcpPanel({
       await clipboard.writeText(text);
       if (!disposed) {
         setBanner('info', t('copiedJsonNotice'));
-        if (typeof runtime.showToast === 'function') {
-          runtime.showToast({ message: t('copiedJsonNotice'), variant: 'success' });
-        }
+        runtime.showToast?.({ message: t('copiedJsonNotice'), variant: 'success' });
       }
     } catch {
       if (!disposed) setBanner('warn', t('copyJsonFailed'));
@@ -1473,6 +1522,24 @@ export function createNativeMcpPanel({
     if (disposed) return;
     try {
       const text = await resolveExportRawText();
+      const canHostExport =
+        typeof runtime.hasFilesExport === 'function'
+          ? runtime.hasFilesExport()
+          : typeof runtime.exportText === 'function';
+      if (canHostExport) {
+        const hostRes = await runtime.exportText({
+          filename: 'mcp_config.json',
+          content: text,
+          mimeType: 'application/json;charset=utf-8',
+        });
+        if (hostRes?.ok) {
+          if (!disposed) {
+            setBanner('info', t('downloadedJsonNotice'));
+            runtime.showToast?.({ message: t('downloadedJsonNotice'), variant: 'success' });
+          }
+          return;
+        }
+      }
       const BlobCtor = win?.Blob || (typeof Blob !== 'undefined' ? Blob : null);
       const UrlApi = win?.URL || (typeof URL !== 'undefined' ? URL : null);
       if (!BlobCtor || !UrlApi || typeof UrlApi.createObjectURL !== 'function') {
@@ -1497,12 +1564,37 @@ export function createNativeMcpPanel({
       }
       if (!disposed) {
         setBanner('info', t('downloadedJsonNotice'));
-        if (typeof runtime.showToast === 'function') {
-          runtime.showToast({ message: t('downloadedJsonNotice'), variant: 'success' });
-        }
+        runtime.showToast?.({ message: t('downloadedJsonNotice'), variant: 'success' });
       }
     } catch {
       if (!disposed) setBanner('error', t('downloadJsonFailed'));
+    }
+  }
+
+  async function handleImportButtonClick(fileInput) {
+    if (disposed) return;
+    const canHostImport =
+      typeof runtime.hasFilesImport === 'function'
+        ? runtime.hasFilesImport()
+        : typeof runtime.importText === 'function';
+    if (!canHostImport) {
+      fileInput.click();
+      return;
+    }
+    try {
+      const res = await runtime.importText({ accept: '.json,application/json', maxBytes: 262144 });
+      if (disposed || res?.cancelled) return;
+      if (res?.ok && typeof res.text === 'string') {
+        await handleImportJsonText(res.text);
+        return;
+      }
+      if (res?.reason === 'ERR_FILES_IMPORT_UNSUPPORTED') {
+        fileInput.click();
+        return;
+      }
+      setBanner('error', t('importJsonFailed'));
+    } catch {
+      if (!disposed) setBanner('error', t('importJsonFailed'));
     }
   }
 
@@ -1555,7 +1647,7 @@ export function createNativeMcpPanel({
             type: 'button',
             className: 'mcp-btn mcp-btn-sm',
             dataset: { testid: 'btn-import-json-file' },
-            onClick: () => fileInput.click(),
+            onClick: () => void handleImportButtonClick(fileInput),
           },
           t('importJsonFile')
         ),
@@ -2106,6 +2198,25 @@ export function createNativeMcpPanel({
   }
 
   function renderRemoteBridgeDisconnectedNotice({ card = false } = {}) {
+    const canOpenBridgeDialog =
+      typeof runtime.canOpenHostBridgeDialog === 'function'
+        ? runtime.canOpenHostBridgeDialog()
+        : typeof runtime.openHostBridgeDialog === 'function';
+    const openBridgeBtn = canOpenBridgeDialog
+      ? el(
+          'button',
+          {
+            type: 'button',
+            className: 'mcp-btn mcp-btn-primary mcp-btn-sm',
+            dataset: { testid: 'btn-open-host-bridge' },
+            onClick: () => {
+              runtime.openHostBridgeDialog?.();
+            },
+          },
+          t('openHostBridgeSettings')
+        )
+      : null;
+
     if (card) {
       return el(
         'section',
@@ -2115,6 +2226,7 @@ export function createNativeMcpPanel({
         el(
           'div',
           { className: 'mcp-row-actions' },
+          openBridgeBtn,
           el(
             'button',
             {
@@ -2131,7 +2243,8 @@ export function createNativeMcpPanel({
     return el(
       'div',
       { className: 'mcp-banner mcp-banner-info', dataset: { testid: 'remote-bridge-disconnected-notice' } },
-      el('span', null, t('remoteBridgeDisconnectedNotice'))
+      el('span', null, t('remoteBridgeDisconnectedNotice')),
+      openBridgeBtn
     );
   }
 

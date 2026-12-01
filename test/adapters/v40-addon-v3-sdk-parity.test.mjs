@@ -1539,3 +1539,150 @@ test('NMCP-TC-058 (@extenra/sdk v3.3.12 Scope Actions OAuth Parity): assembled a
   assert.equal(host.kernel.getErrors().length, 0, 'Real Extenra v3.3.12 SDK host must record 0 plugin errors');
   assert.equal(host.disposePlugin(manifest.pluginId), true);
 });
+
+test('NMCP-TC-063 (@extenra/sdk v3.5.0 Full-Stack Parity): assembled addon-renderer.js uses configBridge backups, item.meta, hasSectionTarget, openHostBridgeDialog, openExternal, clipboard, security.redactText, rich Quick Panel list items, and whenDomReady deferred boot', async (t) => {
+  const sdk = loadAddonHostSdk();
+  if (!sdk || typeof sdk.createTestHost !== 'function') {
+    if (IS_CI) {
+      assert.fail('@extenra/sdk must be available in CI (set EXTENRA_ROOT / EXTENRA_SDK_PATH) — zero skips allowed');
+    }
+    t.skip('@extenra/sdk sibling repository is not present in this checkout');
+    return;
+  }
+
+  const manifest = JSON.parse(fs.readFileSync(MANIFEST_PATH, 'utf8'));
+
+  let hostBridgeDialogOpened = 0;
+  const clipboardWrites = [];
+  const externalOpens = [];
+
+  // 1. Desktop v3.5.0 host WITH section target & backup support
+  const desktopHost = sdk.createTestHost({
+    surface: 'desktop',
+    hostVersion: '3.5.0',
+    locale: 'en',
+    uiSectionTargets: {
+      'customizations.mcp-servers.header': { headingTexts: ['MCP Servers', 'MCP 서버'] },
+    },
+    onOpenHostBridgeDialog: () => {
+      hostBridgeDialogOpened += 1;
+      return { ok: true, reason: null };
+    },
+    onClipboardWrite: (text) => {
+      clipboardWrites.push(text);
+      return { ok: true, reason: null };
+    },
+    onOpenExternal: (url) => {
+      externalOpens.push(url);
+      return { ok: true, reason: null };
+    },
+    configScopes: {
+      'antigravity:mcp-config': {
+        data: { mcpServers: { initial_srv: { url: 'https://initial.example/mcp' } } },
+        sha256: 'sha-v1',
+      },
+      'antigravity:plugin-mcp-configs': { data: { items: [] }, sha256: 'sha-p1' },
+      'antigravity:mcp-config-legacy': { data: { mcpServers: {} }, sha256: 'sha-l1' },
+    },
+  });
+
+  const desktopCtx = await desktopHost.mountPlugin(manifest, (ctx) => {
+    runAssembledRendererInSdkHost(desktopHost, ctx);
+  });
+  await flushMicrotasks(40);
+
+  // Section Action registered because hasSectionTarget('customizations.mcp-servers.header') === true
+  assert.deepEqual(
+    desktopHost.getSectionActions().map((a) => a.id),
+    ['mcp-manager']
+  );
+
+  // Real v3.5.0 configBridge backup list + restore round-trip through our HostBridgeConfigStore
+  const { createHostRuntime } = await import('../../src/adapters/antigravity/renderer/host-runtime.mjs');
+  const runtime = createHostRuntime({ ctx: desktopCtx, doc: desktopHost.doc });
+  assert.equal(runtime.hostVersion, '3.5.0');
+  const svc = runtime.createConfigService();
+  assert.equal(typeof svc.configStore.listBackups, 'function');
+  assert.equal(typeof svc.configStore.restoreLastBackup, 'function');
+
+  // Write a second config so Extenra test-host records a backup of initial_srv
+  const snap1 = await svc.getSnapshot({ includeRawText: true });
+  const write2 = await svc.upsertServer({
+    name: 'second_srv',
+    spec: { url: 'https://second.example/mcp' },
+    expectedSha256: snap1.globalConfig.sha256,
+  });
+  assert.equal(write2.ok, true);
+
+  const backups = await svc.configStore.listBackups();
+  assert.equal(backups.ok, true);
+  assert.ok(backups.backups.length >= 1, 'v3.5.0 listBackups must list the backup created on write');
+
+  const restored = await svc.restoreBackup({
+    expectedSha256: write2.sha256,
+    backupFileName: backups.backups[0].fileName,
+  });
+  assert.equal(restored.ok, true);
+  assert.equal(restored.restoredFrom, backups.backups[0].fileName);
+
+  const snapAfterRestore = await svc.getSnapshot();
+  assert.deepEqual(
+    snapAfterRestore.globalConfig.servers.map((s) => s.name),
+    ['initial_srv']
+  );
+
+  // v3.5.0 runtime facades delegate to real Extenra host callbacks
+  assert.equal(runtime.openHostBridgeDialog().ok, true);
+  assert.equal(hostBridgeDialogOpened, 1);
+  assert.equal((await runtime.writeClipboardText('hello-v350')).ok, true);
+  assert.deepEqual(clipboardWrites, ['hello-v350']);
+  assert.equal((await runtime.openExternal('https://auth.example.com/login')).ok, true);
+  assert.deepEqual(externalOpens, ['https://auth.example.com/login']);
+  assert.equal(runtime.hasSectionTarget('customizations.mcp-servers.header'), true);
+  assert.equal(runtime.hasSectionTarget('nonexistent.target'), false);
+
+  // Locale switch updates registered command labels via getLabel/update()
+  desktopHost.setLocale('ko');
+  await flushMicrotasks(20);
+  const koCmds = desktopCtx.ui.listCommands().map((c) => c.label);
+  assert.ok(koCmds.some((l) => l.includes('MCP 매니저')), `Expected Korean command label, got: ${JSON.stringify(koCmds)}`);
+
+  assert.equal(desktopHost.kernel.getErrors().length, 0);
+  assert.equal(desktopHost.disposePlugin(manifest.pluginId), true);
+
+  // 2. Host WITHOUT customizations.mcp-servers.header target skips registerSectionAction cleanly
+  const noTargetHost = sdk.createTestHost({
+    surface: 'remote-web',
+    hostVersion: '3.5.0',
+    remoteBridgeConnected: false,
+    uiSectionTargets: {},
+  });
+  await noTargetHost.mountPlugin(manifest, (ctx) => {
+    runAssembledRendererInSdkHost(noTargetHost, ctx);
+  });
+  await flushMicrotasks(40);
+  assert.deepEqual(noTargetHost.getSectionActions(), [], 'Must not register section action when hasSectionTarget is false');
+  assert.equal(noTargetHost.getStatusItems().length, 1, 'Remote Web must still register status item');
+  assert.equal(noTargetHost.kernel.getErrors().length, 0);
+  assert.equal(noTargetHost.disposePlugin(manifest.pluginId), true);
+
+  // 3. Deferred start via lifecycle.whenDomReady() when doc.readyState === 'loading'
+  const loadingHost = sdk.createTestHost({
+    surface: 'desktop',
+    hostVersion: '3.5.0',
+    uiSectionTargets: {
+      'customizations.mcp-servers.header': { headingTexts: ['MCP Servers'] },
+    },
+  });
+  loadingHost.doc.readyState = 'loading';
+  await loadingHost.mountPlugin(manifest, (ctx) => {
+    runAssembledRendererInSdkHost(loadingHost, ctx);
+  });
+  assert.equal(loadingHost.getSettingsPages().length, 0, 'Must defer shell.start() while doc.readyState === loading');
+  loadingHost.doc.readyState = 'interactive';
+  loadingHost.doc.dispatchEvent({ type: 'DOMContentLoaded' });
+  await flushMicrotasks(30);
+  assert.equal(loadingHost.getSettingsPages().length, 1, 'Must start shell once DOMContentLoaded resolves whenDomReady()');
+  assert.equal(loadingHost.kernel.getErrors().length, 0);
+  assert.equal(loadingHost.disposePlugin(manifest.pluginId), true);
+});
