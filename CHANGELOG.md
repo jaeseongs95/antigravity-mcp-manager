@@ -4,6 +4,12 @@ All notable changes to **Antigravity MCP Manager** are documented in this file.
 This changelog follows [Keep a Changelog 1.1.0](https://keepachangelog.com/en/1.1.0/) and [Semantic Versioning](https://semver.org/).
 For the Korean edition, see [CHANGELOG.ko.md](./CHANGELOG.ko.md).
 
+## [4.4.4] - 2026-12-01
+
+### Changed
+- Consolidated shared CAS configuration read/write handling, smart-paste preview assembly, standalone loopback read-route response handling, and paired English/Korean UI translation catalogs to reduce internal code duplication while preserving existing behavior.
+- Rebuilt the deterministic renderer bundle and userscript artifacts with synchronized `v4.4.4` manifest metadata.
+
 ## [4.4.3] - 2026-12-01
 
 ### Security
