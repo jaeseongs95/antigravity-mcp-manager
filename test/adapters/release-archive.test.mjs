@@ -174,6 +174,7 @@ test('NMCP-TC-068 (Release Archive & Extenra v3.7.0 Trusted Asset Parity): deter
   assert.throws(() => packDeterministicTarGz([{ path: '/abs/evil.js', data: Buffer.from('x') }]), /ERR_RELEASE_UNSAFE_PATH/);
   assert.throws(() => packDeterministicTarGz([{ path: 'pkg/../evil.js', data: Buffer.from('x') }]), /ERR_RELEASE_UNSAFE_PATH/);
   assert.throws(() => packDeterministicTarGz([{ path: 'pkg/CON.txt', data: Buffer.from('x') }]), /ERR_RELEASE_UNSAFE_PATH/);
+  assert.throws(() => packDeterministicTarGz([{ path: 'pkg/file.txt:$DATA', data: Buffer.from('x') }]), /ERR_RELEASE_UNSAFE_PATH/);
 
   // CLI argument parsing & execution (--check and --out-dir)
   const tmpCliOut = fs.mkdtempSync(path.join(os.tmpdir(), 'nmcp-tc068-cli-'));
@@ -195,9 +196,58 @@ test('NMCP-TC-068 (Release Archive & Extenra v3.7.0 Trusted Asset Parity): deter
   // Symlink/junction rejection + missing file/dir & version mismatch errors
   const tmpRepo = fs.mkdtempSync(path.join(os.tmpdir(), 'nmcp-tc068-sym-'));
   const tmpOutside = fs.mkdtempSync(path.join(os.tmpdir(), 'nmcp-tc068-outside-'));
+  const tmpJail = fs.mkdtempSync(path.join(os.tmpdir(), 'nmcp-tc068-jail-'));
   try {
+    // Reject UNC, mixed-slash, ADS, non-existent rootDir, and file-as-outDir before any FS read/write
+    for (const badPath of [
+      '\\\\attacker.example\\share\\rel',
+      '\\/attacker.example/share/rel',
+      '/\\attacker.example/share/rel',
+      'C:\\temp\\rel:ads',
+    ]) {
+      assert.throws(() => collectReleaseFilePaths(badPath), /ERR_RELEASE_UNSAFE_ROOT_DIR/);
+      assert.throws(
+        () => buildReleaseArtifacts({ rootDir: ROOT_DIR, outDir: badPath, includeUserscript: false }),
+        /ERR_RELEASE_UNSAFE_OUT_DIR/
+      );
+    }
+    assert.throws(() => collectReleaseFilePaths(path.join(tmpJail, 'does-not-exist')), /ERR_RELEASE_UNSAFE_ROOT_DIR/);
+    const fileAsOutDir = path.join(tmpJail, 'regular-file');
+    fs.writeFileSync(fileAsOutDir, 'not-a-dir', 'utf8');
+    assert.throws(
+      () => buildReleaseArtifacts({ rootDir: ROOT_DIR, outDir: fileAsOutDir, includeUserscript: false }),
+      /ERR_RELEASE_UNSAFE_OUT_DIR/
+    );
+
+    // Reject outDir NTFS junction / symlink (direct and nested) and verify zero files written outside
+    const linkType = process.platform === 'win32' ? 'junction' : 'dir';
+    const junctionOutDir = path.join(tmpJail, 'out-junction');
+    fs.symlinkSync(tmpOutside, junctionOutDir, linkType);
+    assert.throws(
+      () => buildReleaseArtifacts({ rootDir: ROOT_DIR, outDir: junctionOutDir, includeUserscript: false }),
+      /ERR_RELEASE_SYMLINK_FORBIDDEN/
+    );
+    assert.throws(
+      () => buildReleaseArtifacts({ rootDir: ROOT_DIR, outDir: path.join(junctionOutDir, 'nested', 'out'), includeUserscript: false }),
+      /ERR_RELEASE_SYMLINK_FORBIDDEN/
+    );
+    assert.deepEqual(fs.readdirSync(tmpOutside), [], 'Junction outDir must not write any files into outside target');
+
+    // Reject rootDir NTFS junction / symlink
+    const junctionRootDir = path.join(tmpJail, 'root-junction');
+    fs.symlinkSync(ROOT_DIR, junctionRootDir, linkType);
+    assert.throws(() => collectReleaseFilePaths(junctionRootDir), /ERR_RELEASE_SYMLINK_FORBIDDEN/);
+
+    // Reject pre-existing directory/junction at output target file inside a real outDir
+    const hostileOutDir = path.join(tmpJail, 'hostile-out');
+    fs.mkdirSync(path.join(hostileOutDir, 'addon-renderer.js'), { recursive: true });
+    assert.throws(
+      () => buildReleaseArtifacts({ rootDir: ROOT_DIR, outDir: hostileOutDir, includeUserscript: false }),
+      /ERR_RELEASE_SYMLINK_FORBIDDEN/
+    );
+
     fs.mkdirSync(path.join(tmpRepo, 'bundle'), { recursive: true });
-    assert.throws(() => collectReleaseFilePaths(tmpRepo), /ERR_RELEASE_REQUIRED_FILE_MISSING/);
+    assert.throws(() => collectReleaseFilePaths(tmpRepo), /ERR_RELEASE_MISSING_ENTRY/);
     for (const rel of [
       'addon-manifest.json',
       'plugin.json',
@@ -220,8 +270,19 @@ test('NMCP-TC-068 (Release Archive & Extenra v3.7.0 Trusted Asset Parity): deter
     fs.writeFileSync(path.join(tmpRepo, 'addon-manifest.json'), JSON.stringify({ pluginId: 'demo', version: '2.0.0' }), 'utf8');
     assert.throws(() => buildReleaseArtifacts({ rootDir: tmpRepo, outDir: tmpOutside, includeUserscript: false }), /ERR_RELEASE_VERSION_MISMATCH/);
 
+    // Junction at bundle/ must be rejected BEFORE reading bundle/addon-renderer.js
+    fs.rmSync(path.join(tmpRepo, 'bundle'), { recursive: true, force: true });
+    fs.writeFileSync(path.join(tmpOutside, 'addon-renderer.js'), '// outside', 'utf8');
+    fs.symlinkSync(tmpOutside, path.join(tmpRepo, 'bundle'), linkType);
+    assert.throws(
+      () => buildReleaseArtifacts({ rootDir: tmpRepo, outDir: path.join(tmpJail, 'safe-out'), includeUserscript: false }),
+      /ERR_RELEASE_SYMLINK_FORBIDDEN/
+    );
+    fs.rmSync(path.join(tmpRepo, 'bundle'), { force: true });
+    fs.mkdirSync(path.join(tmpRepo, 'bundle'), { recursive: true });
+    fs.writeFileSync(path.join(tmpRepo, 'bundle', 'addon-renderer.js'), '{}', 'utf8');
+
     fs.writeFileSync(path.join(tmpOutside, 'secret.txt'), 'outside', 'utf8');
-    const linkType = process.platform === 'win32' ? 'junction' : 'dir';
     fs.symlinkSync(tmpOutside, path.join(tmpRepo, 'src', 'linked-outside'), linkType);
     assert.throws(() => collectReleaseFilePaths(tmpRepo), /ERR_RELEASE_SYMLINK_FORBIDDEN/);
 
@@ -232,5 +293,6 @@ test('NMCP-TC-068 (Release Archive & Extenra v3.7.0 Trusted Asset Parity): deter
   } finally {
     fs.rmSync(tmpRepo, { recursive: true, force: true });
     fs.rmSync(tmpOutside, { recursive: true, force: true });
+    fs.rmSync(tmpJail, { recursive: true, force: true });
   }
 });

@@ -4,6 +4,12 @@
 이 문서는 [Keep a Changelog 1.1.0](https://keepachangelog.com/ko/1.1.0/) 및 [유의적 버전(Semantic Versioning)](https://semver.org/lang/ko/) 기준을 따릅니다.
 영문 변경 이력은 [CHANGELOG.md](./CHANGELOG.md)를 참조하세요.
 
+## [4.6.3] - 2026-12-01
+
+### 보안 강화
+- 릴리즈 아카이브 패키징 스크립트(`scripts/build-release-archive.mjs`)가 소스 파일을 읽거나 산출물을 기록하기 전에 입력·출력 디렉터리 전반의 UNC·혼합 슬래시 경로, 대체 데이터 스트림(`:`) 및 심볼릭 링크·정션 우회를 사전 차단하도록 강화했습니다.
+- 로컬 경로 검증에서 드라이브 접두사 이후의 콜론 구분 대체 데이터 스트림 표기를 차단하도록 보강했습니다.
+
 ## [4.6.2] - 2026-12-01
 
 ### 수정
@@ -186,6 +192,7 @@
 ### 제거
 - 구 v1.x 바이너리 패치 및 DOM 스크래핑 코드를 제거했습니다.
 
+[4.6.3]: https://github.com/jaeseongs95/antigravity-mcp-manager/compare/v4.6.2...v4.6.3
 [4.6.2]: https://github.com/jaeseongs95/antigravity-mcp-manager/compare/v4.6.1...v4.6.2
 [4.6.1]: https://github.com/jaeseongs95/antigravity-mcp-manager/compare/v4.6.0...v4.6.1
 [4.6.0]: https://github.com/jaeseongs95/antigravity-mcp-manager/compare/v4.5.0...v4.6.0
