@@ -33,7 +33,15 @@ test('NMCP-TC-022 (Contract & SOLID Parity): addon-manifest.json satisfies Addon
   assert.equal(manifest.schemaVersion, 3);
   assert.equal(manifest.apiVersion, 3);
   assert.equal(manifest.pluginId, 'antigravity-mcp-manager');
-  assert.equal(manifest.version, '4.6.3');
+  assert.equal(manifest.version, '4.6.4');
+  const hostRuntimeSrc = fs.readFileSync(
+    path.join(ROOT_DIR, 'src', 'adapters', 'antigravity', 'renderer', 'host-runtime.mjs'),
+    'utf8'
+  );
+  assert.ok(
+    hostRuntimeSrc.includes(`v3.meta.version || '${manifest.version}'`),
+    `host-runtime.mjs fallback version must match manifest.version (${manifest.version})`
+  );
   assert.equal(manifest.version, pkg.version);
   assert.equal(pluginJson.version, pkg.version);
   assert.equal(manifest.trustLevel, 'trusted');

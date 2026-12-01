@@ -4,6 +4,15 @@
 이 문서는 [Keep a Changelog 1.1.0](https://keepachangelog.com/ko/1.1.0/) 및 [유의적 버전(Semantic Versioning)](https://semver.org/lang/ko/) 기준을 따릅니다.
 영문 변경 이력은 [CHANGELOG.md](./CHANGELOG.md)를 참조하세요.
 
+## [4.6.4] - 2026-12-01
+
+### 수정
+- `host-runtime.mjs`의 런타임 폴백 버전을 매니페스트 버전과 동기화하고 버전 드리프트를 방지하는 자동 매니페스트 정합 검사를 추가했습니다.
+- 비-CI 로컬 환경에서 `EXTENRA_ROOT`가 없을 때 릴리즈 아카이브 호스트 패리티 검증을 조용히 생략하지 않고 명시적으로 `t.skip()` 보고하도록 테스트를 보강했습니다.
+
+### 문서
+- 설치·설정·튜토리얼·아키텍처·릴리즈 템플릿 영문/한글 문서 전반의 Extenra 최소 호스트 버전(`v3.7.0+`)과 `AddonManifest.v3.update` 메타데이터 명세를 최신 상태로 동기화했습니다.
+
 ## [4.6.3] - 2026-12-01
 
 ### 보안 강화
@@ -192,6 +201,7 @@
 ### 제거
 - 구 v1.x 바이너리 패치 및 DOM 스크래핑 코드를 제거했습니다.
 
+[4.6.4]: https://github.com/jaeseongs95/antigravity-mcp-manager/compare/v4.6.3...v4.6.4
 [4.6.3]: https://github.com/jaeseongs95/antigravity-mcp-manager/compare/v4.6.2...v4.6.3
 [4.6.2]: https://github.com/jaeseongs95/antigravity-mcp-manager/compare/v4.6.1...v4.6.2
 [4.6.1]: https://github.com/jaeseongs95/antigravity-mcp-manager/compare/v4.6.0...v4.6.1
