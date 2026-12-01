@@ -33,15 +33,36 @@ test('NMCP-TC-022 (Contract & SOLID Parity): addon-manifest.json satisfies Addon
   assert.equal(manifest.schemaVersion, 3);
   assert.equal(manifest.apiVersion, 3);
   assert.equal(manifest.pluginId, 'antigravity-mcp-manager');
-  assert.equal(manifest.version, '4.6.4');
-  const hostRuntimeSrc = fs.readFileSync(
-    path.join(ROOT_DIR, 'src', 'adapters', 'antigravity', 'renderer', 'host-runtime.mjs'),
-    'utf8'
+  assert.equal(manifest.version, '4.6.5');
+  const fallbackRt = createHostRuntime({
+    ctx: {
+      apiVersion: 3,
+      meta: {},
+      env: { surface: 'desktop', layoutMode: 'desktop', capabilities: {} },
+      i18n: { getLocale: () => 'en-US', t: (k) => k },
+      theme: { getMode: () => 'dark' },
+      ui: {
+        showToast: () => ({ id: 't', dismiss() {} }),
+        confirm: async () => true,
+        registerCommand: () => ({ dispose() {} }),
+        registerStatusItem: () => ({ dispose() {} }),
+        registerSettingsPage: () => ({ dispose() {} }),
+        openPanel: () => ({}),
+        openModal: () => ({}),
+      },
+      storage: { get: async () => undefined, set: async () => true, onDidChange: () => () => {} },
+      lifecycle: { onDispose: () => {} },
+    },
+    doc: null,
+  });
+  assert.equal(
+    fallbackRt.version,
+    manifest.version,
+    `createHostRuntime fallback version must execute and match manifest.version (${manifest.version})`
   );
-  assert.ok(
-    hostRuntimeSrc.includes(`v3.meta.version || '${manifest.version}'`),
-    `host-runtime.mjs fallback version must match manifest.version (${manifest.version})`
-  );
+  assert.equal(fallbackRt.pluginId, manifest.pluginId);
+  assert.equal(fallbackRt.displayName, manifest.displayName);
+  assert.equal(fallbackRt.trustLevel, 'restricted');
   assert.equal(manifest.version, pkg.version);
   assert.equal(pluginJson.version, pkg.version);
   assert.equal(manifest.trustLevel, 'trusted');
