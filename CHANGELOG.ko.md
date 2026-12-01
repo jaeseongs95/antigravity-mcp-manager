@@ -4,6 +4,17 @@
 이 문서는 [Keep a Changelog 1.1.0](https://keepachangelog.com/ko/1.1.0/) 및 [유의적 버전(Semantic Versioning)](https://semver.org/lang/ko/) 기준을 따릅니다.
 영문 변경 이력은 [CHANGELOG.md](./CHANGELOG.md)를 참조하세요.
 
+## [4.6.0] - 2026-12-01
+
+### 신규 기능
+- Antigravity Desktop 환경에서 Extenra `v3.7.0`의 자기 자신 전용 `ctx.updates` API(`getStatus`, `check`, `requestUpdate`, `onStatusChange`)를 연동했습니다: 헤더 **업데이트 확인** 버튼, 새 버전 감지 배너(HTTPS 릴리즈 노트 링크 및 확인 대화상자 기반 **지금 업데이트** 버튼), 업데이트 후 신뢰 승인 안내 및 버전별 1회 토스트 알림을 제공합니다(원격 웹에서는 자동 숨김).
+- Extenra 신뢰 소스 기반 GitHub 설치 및 자동 업데이트 확인을 위해 `addon-manifest.json`에 최상위 `update` 메타데이터(`github: "jaeseongs95/antigravity-mcp-manager"`, `checksumAsset: "SHA256SUMS.txt"`, `channel: "stable"`)를 추가했습니다.
+- Extenra `v3.7.0` 신뢰 자산 검증과 호환되는 `antigravity-mcp-manager-v<version>.tar.gz` 및 `SHA256SUMS.txt`를 생성·검증하는 무의존성 결정적 릴리즈 패키징 스크립트(`npm run build:release`, `npm run check:release`)를 추가했습니다.
+
+### 개선 및 변경
+- `AddonManifest.v3.update` 스키마 및 `ctx.updates` API 지원에 맞춰 `addon-manifest.json`의 `compatibility.minHostVersion`을 `3.7.0`으로 상향했습니다.
+- 원격 유저스크립트 호스트 라이브러리 URL·SRI 해시 및 CI 패리티 테스트 기준을 Extenra `v3.7.0`으로 갱신했습니다.
+
 ## [4.5.0] - 2026-12-01
 
 ### 신규 기능

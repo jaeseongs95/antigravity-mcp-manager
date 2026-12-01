@@ -1615,3 +1615,116 @@ test('NMCP-TC-064 (Extenra v3.5.0 Store, Runtime & Shell Unit): covers scope met
   assert.ok(quickActions[0].tooltip);
   assert.ok(quickActions[1].tooltip);
 });
+
+test('NMCP-TC-067A (Extenra v3.7.0 host-runtime updates facade coverage): supported, unsupported, error redaction, and status subscription', async () => {
+  // 1. Unsupported pre-v3.7.0 host (ctx.updates absent)
+  const { ctx: legacyCtx } = makeBaseCtx();
+  const legacyRt = createHostRuntime({ ctx: legacyCtx, doc: null });
+  assert.equal(legacyRt.hasUpdates(), false);
+  assert.equal((await legacyRt.getUpdateStatus()).reason, 'ERR_UPDATES_UNSUPPORTED');
+  assert.equal((await legacyRt.checkForUpdates()).reason, 'ERR_UPDATES_UNSUPPORTED');
+  const legacyReq = await legacyRt.requestSelfUpdate();
+  assert.equal(legacyReq.ok, false);
+  assert.equal(legacyReq.supported, false);
+  assert.equal(legacyReq.reason, 'ERR_UPDATES_UNSUPPORTED');
+  const noopUnsub = legacyRt.onUpdateStatusChange(() => {});
+  assert.equal(typeof noopUnsub, 'function');
+  noopUnsub();
+
+  // 2. Desktop v3.7.0 host with ctx.updates + live subscription
+  let statusCb = null;
+  const { ctx: v370Ctx } = makeBaseCtx({
+    env: { surface: 'desktop', hostVersion: '3.7.0', layoutMode: 'desktop', capabilities: { hasConfigBridge: true } },
+    updates: {
+      getStatus: async () => ({
+        ok: true,
+        supported: true,
+        pluginId: 'antigravity-mcp-manager',
+        currentVersion: '4.6.0',
+        latestVersion: '4.7.0',
+        updateAvailable: true,
+        releaseTag: 'v4.7.0',
+        releaseUrl: 'https://github.com/jaeseongs95/antigravity-mcp-manager/releases/tag/v4.7.0',
+        publishedAt: '2026-12-01T00:00:00Z',
+        source: 'jaeseongs95/antigravity-mcp-manager',
+        trustedSource: true,
+        reason: null,
+        checkedAt: '2026-12-01T01:00:00Z',
+        host: { currentVersion: '3.7.0', latestVersion: '3.7.0', updateAvailable: false, restartRequired: false, stagedVersion: null },
+      }),
+      check: async () => ({
+        ok: true,
+        supported: true,
+        currentVersion: '4.6.0',
+        latestVersion: '4.6.0',
+        updateAvailable: false,
+      }),
+      requestUpdate: async () => ({
+        ok: true,
+        supported: true,
+        applied: true,
+        pluginId: 'antigravity-mcp-manager',
+        version: '4.7.0',
+        requiresTrustApproval: true,
+        liveRendererSha256: 'b'.repeat(64),
+        verifiedTier: 'release-checksum-verified',
+        signatureVerified: false,
+        reason: null,
+      }),
+      onStatusChange: (cb) => {
+        statusCb = cb;
+        return () => {
+          statusCb = null;
+        };
+      },
+    },
+  });
+  const rt = createHostRuntime({ ctx: v370Ctx, doc: null });
+  assert.equal(rt.hasUpdates(), true);
+  const st = await rt.getUpdateStatus();
+  assert.equal(st.ok, true);
+  assert.equal(st.updateAvailable, true);
+  assert.equal(st.host.currentVersion, '3.7.0');
+  const chk = await rt.checkForUpdates();
+  assert.equal(chk.updateAvailable, false);
+  const req = await rt.requestSelfUpdate();
+  assert.equal(req.applied, true);
+  assert.equal(req.requiresTrustApproval, true);
+  assert.equal(req.liveRendererSha256, 'b'.repeat(64));
+
+  const seen = [];
+  const unsub = rt.onUpdateStatusChange((s) => seen.push(s));
+  statusCb({ ok: true, supported: true, updateAvailable: true, latestVersion: '4.9.0' });
+  assert.equal(seen.length, 1);
+  assert.equal(seen[0].latestVersion, '4.9.0');
+  unsub();
+  assert.equal(statusCb, null);
+
+  // 3. Throwing updates methods redact secrets in error reasons
+  const { ctx: throwCtx } = makeBaseCtx({
+    env: { surface: 'desktop', hostVersion: '3.7.0', layoutMode: 'desktop', capabilities: { hasConfigBridge: true } },
+    updates: {
+      getStatus: async () => {
+        throw new Error('fail Authorization: Bearer secret_token_123456');
+      },
+      check: async () => {
+        throw new Error('check fail access_token=tok_abcdef123456');
+      },
+      requestUpdate: async () => {
+        throw new Error('apply fail x-api-key: secret_api_key_987654');
+      },
+      onStatusChange: () => () => {},
+    },
+  });
+  const throwRt = createHostRuntime({ ctx: throwCtx, doc: null });
+  const badSt = await throwRt.getUpdateStatus();
+  assert.equal(badSt.ok, false);
+  assert.equal(badSt.reason.includes('secret_token_123456'), false);
+  const badChk = await throwRt.checkForUpdates();
+  assert.equal(badChk.ok, false);
+  assert.equal(badChk.reason.includes('tok_abcdef123456'), false);
+  const badReq = await throwRt.requestSelfUpdate();
+  assert.equal(badReq.ok, false);
+  assert.equal(badReq.applied, false);
+  assert.equal(badReq.reason.includes('secret_api_key_987654'), false);
+});

@@ -1,6 +1,6 @@
 {
   "name": "antigravity-mcp-manager",
-  "version": "4.5.0",
+  "version": "4.6.0",
   "type": "module",
   "description": "Vendor-independent MCP Server Manager built on Extenra (AddonManifest.v3 + AddonContextV3 API-First) for Antigravity Desktop and Remote Web.",
   "license": "MIT",
@@ -11,6 +11,8 @@
     "build:renderer": "node scripts/build-renderer.mjs",
     "build:userscript": "node scripts/build-userscript.mjs",
     "check:userscript": "node scripts/build-userscript.mjs --check",
+    "build:release": "node scripts/build-release-archive.mjs",
+    "check:release": "node scripts/build-release-archive.mjs --check",
     "test": "node scripts/run-tests.mjs"
   },
   "exports": {

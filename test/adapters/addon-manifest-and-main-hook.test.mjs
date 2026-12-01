@@ -33,14 +33,19 @@ test('NMCP-TC-022 (Contract & SOLID Parity): addon-manifest.json satisfies Addon
   assert.equal(manifest.schemaVersion, 3);
   assert.equal(manifest.apiVersion, 3);
   assert.equal(manifest.pluginId, 'antigravity-mcp-manager');
-  assert.equal(manifest.version, '4.5.0');
+  assert.equal(manifest.version, '4.6.0');
   assert.equal(manifest.version, pkg.version);
   assert.equal(pluginJson.version, pkg.version);
   assert.equal(manifest.trustLevel, 'trusted');
   assert.deepEqual(manifest.compatibility, {
     surfaces: ['desktop', 'remote-web'],
     hostProfiles: ['antigravity-desktop', 'antigravity-remote-web'],
-    minHostVersion: '3.3.5',
+    minHostVersion: '3.7.0',
+  });
+  assert.deepEqual(manifest.update, {
+    github: 'jaeseongs95/antigravity-mcp-manager',
+    checksumAsset: 'SHA256SUMS.txt',
+    channel: 'stable',
   });
   assert.deepEqual(manifest.capabilities, ['renderer']);
   assert.equal(manifest.entry.rendererScript, 'bundle/addon-renderer.js');

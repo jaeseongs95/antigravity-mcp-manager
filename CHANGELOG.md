@@ -4,6 +4,17 @@ All notable changes to **Antigravity MCP Manager** are documented in this file.
 This changelog follows [Keep a Changelog 1.1.0](https://keepachangelog.com/en/1.1.0/) and [Semantic Versioning](https://semver.org/).
 For the Korean edition, see [CHANGELOG.ko.md](./CHANGELOG.ko.md).
 
+## [4.6.0] - 2026-12-01
+
+### Added
+- Added self-scoped update integration via Extenra `v3.7.0` `ctx.updates` (`getStatus`, `check`, `requestUpdate`, `onStatusChange`) on Antigravity Desktop: a **Check Updates** header action, live update-available banner with HTTPS release-notes link and confirmation-gated **Update Now** action, trust-approval guidance after updates, and one-time toast notifications (automatically hidden on Remote Web where desktop-only updates are unsupported).
+- Added top-level `update` metadata (`github: "jaeseongs95/antigravity-mcp-manager"`, `checksumAsset: "SHA256SUMS.txt"`, `channel: "stable"`) to `addon-manifest.json` for trusted GitHub installation and automatic update resolution.
+- Added a zero-dependency deterministic release archive builder (`npm run build:release` / `npm run check:release`) producing `antigravity-mcp-manager-v<version>.tar.gz` and `SHA256SUMS.txt` compatible with Extenra `v3.7.0` trusted-asset verification.
+
+### Changed
+- Raised `compatibility.minHostVersion` in `addon-manifest.json` to `3.7.0` to match the `AddonManifest.v3.update` schema and `ctx.updates` API.
+- Updated pinned Extenra remote host library URL/SRI hash and CI parity checkout to Extenra `v3.7.0`.
+
 ## [4.5.0] - 2026-12-01
 
 ### Added
