@@ -2144,3 +2144,225 @@ test('NMCP-TC-070B (Native Panel Extenra SDK v4.9.0 UX Unit): renders Remote Dra
   panel.dispose();
   assert.equal(visUnsubscribed, true, 'Dispose must unsubscribe from onVisibilityChange');
 });
+
+test('NMCP-TC-071B (Native Panel Extenra SDK v4.10.0 UX Unit): renders storage persistence badge (memory warn vs durable), pendingTrustApproval banner, backup history list & selective restore with danger+codeBlock confirm, delete danger+codeBlock confirm cancel/accept, and layered handleEscape()', async () => {
+  const doc = createFakeDoc();
+
+  // 1. Remote Draft storage persistence badge (memory warning -> gm-storage durable)
+  let persistMode = 'memory';
+  const draftPanel = createNativeMcpPanel({
+    mode: 'remote-draft',
+    runtime: {
+      getSurface: () => 'remote-web',
+      getConfigStoreMode: () => 'remote-draft',
+      hasRemoteHostBridge: () => false,
+      getStoragePersistenceMode: () => persistMode,
+      readSavedLang: () => 'en',
+      resolveEffectiveLang: () => 'en',
+      writeSavedLang: () => {},
+      showToast: () => {},
+      confirm: async () => true,
+    },
+    service: {
+      getSnapshot: async () => ({
+        ok: true,
+        globalConfig: { exists: true, sha256: 's0', malformed: false, rawText: '{}', servers: [] },
+        pluginServers: [],
+        collisions: { globalCollisions: [], pluginCollisions: [] },
+        legacyImport: { exists: false, servers: [] },
+      }),
+    },
+    doc,
+  });
+  await flushAsync();
+  const volatileBadge = byTestId(draftPanel.element, 'remote-storage-persistence');
+  assert.ok(volatileBadge && volatileBadge.className.includes('mcp-badge-warn'));
+  assert.ok(volatileBadge.textContent.includes('Temporary memory'));
+
+  persistMode = 'gm-storage';
+  draftPanel.syncLang();
+  const durableBadge = byTestId(draftPanel.element, 'remote-storage-persistence');
+  assert.ok(durableBadge && durableBadge.className.includes('mcp-badge-muted'));
+  assert.ok(durableBadge.textContent.includes('gm-storage'));
+  draftPanel.dispose();
+
+  // 2. Desktop panel: pendingTrustApproval banner, delete confirm cancel/accept with codeBlock, backup history list & selective restore, and layered handleEscape()
+  const confirmCalls = [];
+  let confirmAnswer = false;
+  let deleteCalls = 0;
+  const restoreCalls = [];
+  let listBackupsImpl = async () => ({
+    ok: true,
+    backups: [
+      { fileName: 'mcp_config.20261202.bak', sizeBytes: 2048, modifiedAt: '2026-12-02T09:00:00Z' },
+      { fileName: 'mcp_config.older.bak', sizeBytes: 1024, modifiedAt: '' },
+    ],
+  });
+
+  const panel = createNativeMcpPanel({
+    runtime: {
+      version: '4.10.0',
+      getSurface: () => 'desktop',
+      getConfigStoreMode: () => 'host-bridge',
+      hasUpdates: () => true,
+      getUpdateStatus: async () => ({
+        ok: true,
+        supported: true,
+        currentVersion: '4.10.0',
+        latestVersion: '4.10.0',
+        updateAvailable: false,
+        pendingTrustApproval: true,
+      }),
+      readSavedLang: () => 'en',
+      resolveEffectiveLang: () => 'en',
+      writeSavedLang: () => {},
+      showToast: () => {},
+      confirm: async (opts) => {
+        confirmCalls.push(opts);
+        return confirmAnswer;
+      },
+    },
+    service: {
+      supportsOAuth: () => true,
+      listBackups: async () => listBackupsImpl(),
+      restoreBackup: async (args) => {
+        restoreCalls.push(args);
+        return { ok: true, sha256: 'sha-restored' };
+      },
+      deleteServer: async () => {
+        deleteCalls += 1;
+        return { ok: true, sha256: 'sha-deleted' };
+      },
+      upsertServer: async () => ({
+        ok: false,
+        code: 'CONFIRMATION_REQUIRED',
+        confirmationPreview: { name: 'stdioOne', command: 'npx', args: ['-y', 'demo'], envKeys: [], warnings: [] },
+      }),
+      startServerOAuth: async () => ({ ok: true, mode: 'PLUGIN_AUTH_SIGN_IN_MODE_PASTE', authUrl: 'https://auth.example/o' }),
+      getSnapshot: async () => ({
+        ok: true,
+        globalConfig: {
+          exists: true,
+          sha256: 'sha-init',
+          malformed: false,
+          rawText: '{}',
+          servers: [
+            {
+              name: 'stdioDel',
+              transport: 'stdio',
+              command: 'npx',
+              args: ['-y', 'demo-tool'],
+              disabled: false,
+              runtime: { status: 'MCP_SERVER_STATUS_NEEDS_AUTH', needsAuth: true, hasAuthToken: false },
+            },
+            {
+              name: 'httpDel',
+              transport: 'streamable_http',
+              serverUrl: 'https://user:secret_pw_77@api.example/mcp',
+              disabled: false,
+            },
+          ],
+        },
+        pluginServers: [],
+        collisions: { globalCollisions: [], pluginCollisions: [] },
+        legacyImport: { exists: false, servers: [] },
+      }),
+    },
+    doc,
+  });
+  await flushAsync();
+
+  // pendingTrustApproval persistent banner
+  const trustBanner = byTestId(panel.element, 'pending-trust-banner');
+  assert.ok(trustBanner && trustBanner.className.includes('mcp-banner-warn'));
+  assert.ok(trustBanner.textContent.includes('Trust approval pending'));
+
+  // Delete confirm: cancel blocks delete, accept passes redacted codeBlock & danger/destructive flags
+  confirmAnswer = false;
+  byTestId(panel.element, 'btn-delete-stdioDel').click();
+  await flushAsync();
+  assert.equal(deleteCalls, 0, 'Canceling delete confirm must abort deletion');
+  assert.equal(confirmCalls.at(-1).variant, 'danger');
+  assert.equal(confirmCalls.at(-1).destructive, true);
+  assert.equal(confirmCalls.at(-1).codeBlock, 'npx -y demo-tool');
+
+  confirmAnswer = true;
+  byTestId(panel.element, 'btn-delete-httpDel').click();
+  await flushAsync();
+  assert.equal(deleteCalls, 1);
+  assert.equal(confirmCalls.at(-1).codeBlock.includes('secret_pw_77'), false, 'Delete codeBlock must redact URL secrets');
+
+  // Backup history card: open, list, cancel restore, accept selective restore, empty/error/throw states, close
+  byTestId(panel.element, 'btn-toggle-backups').click();
+  await flushAsync();
+  assert.ok(byTestId(panel.element, 'backups-card'));
+  assert.ok(byTestId(panel.element, 'backup-item-mcp_config.20261202.bak'));
+  confirmAnswer = false;
+  byTestId(panel.element, 'btn-restore-backup-mcp_config.20261202.bak').click();
+  await flushAsync();
+  assert.equal(restoreCalls.length, 0, 'Canceling backup restore confirm must abort restore');
+  assert.equal(confirmCalls.at(-1).codeBlock, 'mcp_config.20261202.bak');
+
+  confirmAnswer = true;
+  byTestId(panel.element, 'btn-restore-backup-mcp_config.20261202.bak').click();
+  await flushAsync();
+  assert.deepEqual(restoreCalls.at(-1), { expectedSha256: 'sha-init', backupFileName: 'mcp_config.20261202.bak' });
+  assert.equal(byTestId(panel.element, 'backups-card'), null, 'Successful backup restore must close backups card');
+
+  // Empty, failed, and throwing backup list states
+  listBackupsImpl = async () => ({ ok: true, backups: [] });
+  byTestId(panel.element, 'btn-toggle-backups').click();
+  await flushAsync();
+  assert.ok(byTestId(panel.element, 'backups-card').textContent.includes('No backups available'));
+  byTestId(panel.element, 'btn-close-backups').click();
+  assert.equal(byTestId(panel.element, 'backups-card'), null);
+
+  listBackupsImpl = async () => ({ ok: false, errors: ['ERR_BACKUP_LIST'] });
+  byTestId(panel.element, 'btn-toggle-backups').click();
+  await flushAsync();
+  assert.ok(byTestId(panel.element, 'backups-card').textContent.includes('ERR_BACKUP_LIST'));
+  byTestId(panel.element, 'btn-toggle-backups').click(); // toggle off
+  assert.equal(byTestId(panel.element, 'backups-card'), null);
+
+  listBackupsImpl = async () => {
+    throw new Error('backup_err_boom');
+  };
+  byTestId(panel.element, 'btn-toggle-backups').click();
+  await flushAsync();
+  assert.ok(byTestId(panel.element, 'backups-card').textContent.includes('backup_err_boom'));
+
+  // Layered handleEscape(): backups -> smartPaste -> editor -> oauth -> stdioConfirm -> false
+  assert.equal(panel.handleEscape(), true, 'handleEscape must close open backups card');
+  assert.equal(byTestId(panel.element, 'backups-card'), null);
+
+  byTestId(panel.element, 'btn-toggle-smart-paste').click();
+  assert.ok(byTestId(panel.element, 'smart-paste-card'));
+  assert.equal(panel.handleEscape(), true, 'handleEscape must close open smart paste card');
+  assert.equal(byTestId(panel.element, 'smart-paste-card'), null);
+
+  byTestId(panel.element, 'btn-add-server').click();
+  assert.ok(byTestId(panel.element, 'server-editor-card'));
+  assert.equal(panel.handleEscape(), true, 'handleEscape must close open server editor');
+  assert.equal(byTestId(panel.element, 'server-editor-card'), null);
+
+  byTestId(panel.element, 'btn-auth-stdioDel').click();
+  await flushAsync();
+  assert.ok(byTestId(panel.element, 'oauth-flow-panel'));
+  assert.equal(panel.handleEscape(), true, 'handleEscape must close open OAuth flow');
+  assert.equal(byTestId(panel.element, 'oauth-flow-panel'), null);
+
+  byTestId(panel.element, 'btn-add-server').click();
+  const stdioNameIn = byTestId(panel.element, 'input-server-name');
+  stdioNameIn.value = 'stdioOne';
+  stdioNameIn.dispatch('input');
+  byTestId(panel.element, 'btn-save-server').click();
+  await flushAsync();
+  assert.ok(byTestId(panel.element, 'stdio-confirm-panel'));
+  assert.equal(panel.handleEscape(), true, 'handleEscape must close pending Stdio confirm first');
+  assert.equal(byTestId(panel.element, 'stdio-confirm-panel'), null);
+  assert.equal(panel.handleEscape(), true, 'Second handleEscape closes underlying editor');
+  assert.equal(panel.handleEscape(), false, 'When nothing is open, handleEscape returns false');
+
+  panel.dispose();
+  assert.equal(panel.handleEscape(), false, 'Disposed panel handleEscape returns false');
+});

@@ -259,7 +259,42 @@ test('NMCP-TC-049 (Manager Service Unit): covers error branches across upsert, t
   assert.equal((await svc.toggleServerDisabled({ name: 's1', disabled: true, expectedSha256: 'x' })).code, ERROR_CODES.MALFORMED_JSON);
   assert.equal((await svc.deleteServer({ name: 's1', expectedSha256: 'x' })).code, ERROR_CODES.MALFORMED_JSON);
 
-  // restoreBackup edge cases: missing sha, failure result, unsupported store
+  // restoreBackup & listBackups edge cases: missing sha, failure result, unsupported store
+  assert.equal((await svc.listBackups()).code, 'ERR_BACKUPS_UNSUPPORTED');
+  const svcListOk = new McpManagerService({
+    configStore: {
+      ...store,
+      listBackups: async () => ({
+        ok: true,
+        backups: [
+          { fileName: 'mcp_config.2026.bak', sizeBytes: 1024, modifiedAt: '2026-12-02T00:00:00Z' },
+          { fileName: 'bad-size.bak', sizeBytes: 'NaN' },
+          { fileName: '' },
+        ],
+      }),
+    },
+  });
+  const listRes = await svcListOk.listBackups();
+  assert.equal(listRes.ok, true);
+  assert.equal(listRes.backups.length, 2);
+  assert.equal(listRes.backups[1].sizeBytes, 0);
+  const svcListFail = new McpManagerService({
+    configStore: { ...store, listBackups: async () => ({ ok: false, code: 'ERR_IO', error: 'token=secret_bk_1' }) },
+  });
+  const listFailRes = await svcListFail.listBackups();
+  assert.equal(listFailRes.ok, false);
+  assert.equal(listFailRes.errors[0].includes('secret_bk_1'), false);
+  const svcListThrow = new McpManagerService({
+    configStore: {
+      ...store,
+      listBackups: async () => {
+        throw new Error('api_key=secret_bk_2');
+      },
+    },
+  });
+  const listThrowRes = await svcListThrow.listBackups();
+  assert.equal(listThrowRes.ok, false);
+  assert.equal(listThrowRes.errors[0].includes('secret_bk_2'), false);
   assert.equal((await svc.restoreBackup({})).code, ERROR_CODES.VALIDATION_ERROR);
   assert.equal((await svc.restoreBackup({ expectedSha256: 'x' })).code, ERROR_CODES.NOT_FOUND);
   hasRestoreFn = false;

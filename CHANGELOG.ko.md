@@ -4,6 +4,16 @@
 이 문서는 [Keep a Changelog 1.1.0](https://keepachangelog.com/ko/1.1.0/) 및 [유의적 버전(Semantic Versioning)](https://semver.org/lang/ko/) 기준을 따릅니다.
 영문 변경 이력은 [CHANGELOG.md](./CHANGELOG.md)를 참조하세요.
 
+## [4.10.0] - 2026-12-02
+
+### 신규 기능
+- 전체 모달·설정 오버레이에 `OverlayHandle.pushEscapeHandler()`를 연결해 `Esc` 키를 누르면 모달 전체가 닫히기 전에 열린 내부 패널(Stdio 확인·OAuth 흐름·서버 편집기·백업 목록·스마트 붙여넣기)부터 계층적으로 닫히도록 개선했습니다.
+- **백업 목록** 패널(`ctx.configBridge.listBackups`)을 추가해 정상 상태에서도 백업 이력(파일명·수정 시각·크기)을 조회하고 원하는 스냅샷을 선택 복원(`restoreBackup({ backupFileName })`)할 수 있습니다.
+- 전역 MCP 서버 삭제(마스킹된 명령/URL `codeBlock` 미리보기 포함)와 백업 복원에 위험 확인 다이얼로그(`ctx.ui.confirm({ variant: 'danger', destructive: true, codeBlock })`)를 적용했습니다.
+- Remote Web 원격 초안 바에 저장소 영속성 배지(`ctx.storage.getPersistenceMode()`)를 추가해 임시 메모리(`memory`) 환경일 때 새로고침 유실 경고를 표시합니다.
+- Desktop 패널에 `ctx.updates`의 `pendingTrustApproval` 지속 안내 배너를 추가해 패널을 다시 열었을 때도 신뢰 승인 대기 상태를 바로 확인할 수 있도록 했습니다.
+- `Alt+Shift+M` 전역 단축키(`ctx.ui.registerCommand(..., { shortcut })`)로 MCP 매니저를 즉시 열 수 있도록 등록했습니다.
+
 ## [4.9.0] - 2026-12-02
 
 ### 신규 기능
@@ -256,6 +266,7 @@
 ### 제거
 - 구 v1.x 바이너리 패치 및 DOM 스크래핑 코드를 제거했습니다.
 
+[4.10.0]: https://github.com/jaeseongs95/antigravity-mcp-manager/compare/v4.9.0...v4.10.0
 [4.9.0]: https://github.com/jaeseongs95/antigravity-mcp-manager/compare/v4.8.2...v4.9.0
 [4.8.2]: https://github.com/jaeseongs95/antigravity-mcp-manager/compare/v4.8.1...v4.8.2
 [4.8.1]: https://github.com/jaeseongs95/antigravity-mcp-manager/compare/v4.8.0...v4.8.1

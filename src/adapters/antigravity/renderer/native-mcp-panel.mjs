@@ -91,6 +91,14 @@ export const NATIVE_PANEL_I18N = Object.freeze(buildBilingualI18n({
     (usedKb = '0', maxKb = '0', pct = 0) => `Storage: ${usedKb} / ${maxKb} KB (${pct}%)`,
     (usedKb = '0', maxKb = '0', pct = 0) => `저장소: ${usedKb} / ${maxKb} KB (${pct}%)`,
   ],
+  storagePersistenceVolatile: [
+    'Temporary memory (clears on reload — download JSON to keep)',
+    '임시 메모리 저장(새로고침 시 초기화 — JSON 다운로드 권장)',
+  ],
+  storagePersistenceDurable: [
+    (mode = 'storage') => `Persistent (${mode})`,
+    (mode = 'storage') => `영구 저장 (${mode})`,
+  ],
   importJsonFile: ['Import JSON', 'JSON 가져오기'],
   copyJson: ['Copy JSON', 'JSON 복사'],
   downloadJson: ['Download JSON', 'JSON 다운로드'],
@@ -313,6 +321,38 @@ export const NATIVE_PANEL_I18N = Object.freeze(buildBilingualI18n({
     (latest, current) =>
       `Extenra 호스트 업데이트 있음: v${latest} (현재 v${current || '?'}). Extenra 설정에서 호스트를 업그레이드할 수 있습니다.`,
   ],
+  pendingTrustApprovalBanner: [
+    (ver) =>
+      `Trust approval pending${ver ? ` for v${ver}` : ''}. Confirm SHA-256 trust in Extenra Settings -> Native Host Addons to activate.`,
+    (ver) =>
+      `${ver ? `v${ver}의 ` : ''}SHA-256 신뢰 승인이 대기 중입니다. Extenra 설정 → 네이티브 호스트 애드온 목록에서 승인해 활성화하세요.`,
+  ],
+  deleteConfirmTitle: ['Delete MCP Server', 'MCP 서버 삭제'],
+  deleteConfirmMessage: [
+    (name = '') => `Delete global MCP server "${name}" from mcp_config.json?`,
+    (name = '') => `전역 mcp_config.json에서 "${name}" 서버를 삭제할까요?`,
+  ],
+  deleteConfirmDetail: [
+    'A backup snapshot is kept automatically before modifying mcp_config.json.',
+    'mcp_config.json을 수정하기 전에 자동으로 백업 스냅샷이 보관됩니다.',
+  ],
+  restoreConfirmTitle: ['Restore Configuration Backup', '설정 백업 복원'],
+  restoreConfirmMessage: [
+    'Overwrite current mcp_config.json with the selected backup snapshot?',
+    '선택한 백업 스냅샷으로 현재 mcp_config.json을 덮어쓸까요?',
+  ],
+  restoreConfirmDetail: [
+    'Current unsaved changes will be replaced using CAS conflict protection.',
+    '현재 설정은 CAS 충돌 보호를 거쳐 선택한 백업 내용으로 복원됩니다.',
+  ],
+  latestBackupLabel: ['Latest backup snapshot', '가장 최근 백업 스냅샷'],
+  backupsBtn: ['Backups', '백업 목록'],
+  backupsTitle: ['Configuration Backups', '설정 백업 이력'],
+  backupsLoading: ['Loading backups…', '백업 목록 불러오는 중…'],
+  backupsEmpty: ['No backups available yet.', '저장된 백업이 아직 없습니다.'],
+  backupsLoadFailed: ['Failed to load backup list.', '백업 목록을 불러오지 못했습니다.'],
+  restoreSelectedBackup: ['Restore', '복원'],
+  closeBtn: ['Close', '닫기'],
 }));
 
 export function resolveRuntimeStatusPresentation(server, t) {
@@ -456,6 +496,10 @@ export function createNativeMcpPanel({
   let oauthPollInFlight = false;
   let storageQuota = null;
   let storageQuotaSeq = 0;
+  let backupsPanelOpen = false;
+  let backupsLoading = false;
+  let backupsList = [];
+  let backupsError = '';
   let updateStatus = null;
   let updateChecking = false;
   let updateApplying = false;
@@ -1758,6 +1802,21 @@ export function createNativeMcpPanel({
     );
   }
 
+  function renderStoragePersistenceBadge() {
+    if (typeof runtime.getStoragePersistenceMode !== 'function') return null;
+    const mode = runtime.getStoragePersistenceMode();
+    if (!mode) return null;
+    const isVolatile = mode === 'memory';
+    return el(
+      'span',
+      {
+        className: isVolatile ? 'mcp-badge mcp-badge-warn' : 'mcp-badge mcp-badge-muted',
+        dataset: { testid: 'remote-storage-persistence' },
+      },
+      isVolatile ? t('storagePersistenceVolatile') : t('storagePersistenceDurable', mode)
+    );
+  }
+
   function renderRemoteIoBar() {
     const fileInput = el('input', {
       type: 'file',
@@ -1798,6 +1857,7 @@ export function createNativeMcpPanel({
       { className: 'mcp-remote-io-bar', dataset: { testid: 'remote-io-bar' } },
       el('span', { className: 'mcp-remote-io-hint' }, t('remoteDraftHint')),
       renderStorageQuotaBadge(),
+      renderStoragePersistenceBadge(),
       fileInput,
       el(
         'div',
@@ -1879,8 +1939,66 @@ export function createNativeMcpPanel({
     });
   }
 
+  function canListBackups() {
+    if (isRemoteDraftMode()) return false;
+    return typeof service.listBackups === 'function' || typeof service.configStore?.listBackups === 'function';
+  }
+
+  async function loadBackupsList() {
+    if (disposed || !canListBackups()) return;
+    backupsLoading = true;
+    backupsError = '';
+    renderAll();
+    try {
+      const res =
+        typeof service.listBackups === 'function'
+          ? await service.listBackups()
+          : await service.configStore.listBackups();
+      if (disposed) return;
+      if (!res?.ok) {
+        backupsList = [];
+        backupsError = redactText((res?.errors || [res?.error]).filter(Boolean).join(' ') || t('backupsLoadFailed'));
+      } else {
+        backupsList = Array.isArray(res.backups) ? res.backups : [];
+        backupsError = '';
+      }
+    } catch (err) {
+      if (!disposed) {
+        backupsList = [];
+        backupsError = redactText(err?.message || '') || t('backupsLoadFailed');
+      }
+    } finally {
+      if (!disposed) {
+        backupsLoading = false;
+        renderAll();
+      }
+    }
+  }
+
+  function formatServerCodePreview(server) {
+    if (!server) return '';
+    if (server.transport === 'stdio' || server.command) {
+      return redactText([server.command || '', ...(Array.isArray(server.args) ? server.args : [])].join(' ').trim());
+    }
+    return redactText(server.serverUrl || '');
+  }
+
   async function handleDelete(server) {
     if (!snapshot || disposed) return;
+    if (typeof runtime.confirm === 'function') {
+      const codeBlock = formatServerCodePreview(server);
+      const ok = await runtime.confirm({
+        title: t('deleteConfirmTitle'),
+        message: t('deleteConfirmMessage', server.name),
+        details: [t('deleteConfirmDetail')],
+        ...(codeBlock ? { codeBlock } : {}),
+        variant: 'danger',
+        destructive: true,
+        confirmLabel: t('delete'),
+        cancelLabel: t('cancel'),
+      });
+      if (!ok || disposed) return;
+    }
     await runMutation('deleteFailed', async () => {
       const data = await service.deleteServer({
         name: server.name,
@@ -1900,11 +2018,25 @@ export function createNativeMcpPanel({
     });
   }
 
-  async function handleRestoreBackup() {
+  async function handleRestoreBackup(backupFileName = null) {
     if (!snapshot || disposed) return;
+    if (typeof runtime.confirm === 'function') {
+      const ok = await runtime.confirm({
+        title: t('restoreConfirmTitle'),
+        message: t('restoreConfirmMessage'),
+        details: [t('restoreConfirmDetail')],
+        codeBlock: backupFileName || t('latestBackupLabel'),
+        variant: 'danger',
+        destructive: true,
+        confirmLabel: t('restoreSelectedBackup'),
+        cancelLabel: t('cancel'),
+      });
+      if (!ok || disposed) return;
+    }
     await runMutation('restoreFailed', async () => {
       const data = await service.restoreBackup({
         expectedSha256: snapshot.globalConfig.sha256,
+        ...(backupFileName ? { backupFileName } : {}),
       });
       if (disposed) return false;
       if (data.code === 'CONFLICT') {
@@ -1915,9 +2047,71 @@ export function createNativeMcpPanel({
         setBanner('error', (data.errors || [t('restoreFailed')]).join(' '));
         return false;
       }
+      backupsPanelOpen = false;
       applyPostMutationSyncFeedback(data);
-      return 'raw';
+      return backupFileName ? 'list' : 'raw';
     });
+  }
+
+  function renderBackupsCard() {
+    const bodyNodes = [];
+    if (backupsLoading) {
+      bodyNodes.push(el('div', { className: 'mcp-empty' }, t('backupsLoading')));
+    } else if (backupsError) {
+      bodyNodes.push(el('div', { className: 'mcp-banner mcp-banner-error' }, backupsError));
+    } else if (backupsList.length === 0) {
+      bodyNodes.push(el('div', { className: 'mcp-empty' }, t('backupsEmpty')));
+    } else {
+      for (const b of backupsList) {
+        const kb = (Math.max(0, Number(b.sizeBytes) || 0) / 1024).toFixed(1);
+        const meta = b.modifiedAt ? `${b.modifiedAt} · ${kb} KB` : `${kb} KB`;
+        bodyNodes.push(
+          el(
+            'div',
+            { className: 'mcp-server-header', dataset: { testid: `backup-item-${b.fileName}` } },
+            el(
+              'div',
+              null,
+              el('span', { className: 'mcp-server-name' }, b.fileName),
+              el('div', { className: 'mcp-subtitle' }, meta)
+            ),
+            el(
+              'button',
+              {
+                type: 'button',
+                className: 'mcp-btn mcp-btn-sm',
+                dataset: { testid: `btn-restore-backup-${b.fileName}` },
+                onClick: () => void handleRestoreBackup(b.fileName),
+              },
+              t('restoreSelectedBackup')
+            )
+          )
+        );
+      }
+    }
+    return el(
+      'div',
+      { className: 'mcp-card', dataset: { testid: 'backups-card' } },
+      el(
+        'div',
+        { className: 'mcp-server-header' },
+        el('strong', null, t('backupsTitle')),
+        el(
+          'button',
+          {
+            type: 'button',
+            className: 'mcp-btn mcp-btn-sm',
+            dataset: { testid: 'btn-close-backups' },
+            onClick: () => {
+              backupsPanelOpen = false;
+              renderAll();
+            },
+          },
+          t('closeBtn')
+        )
+      ),
+      ...bodyNodes
+    );
   }
 
   function renderStdioConfirmPanel() {
@@ -2125,6 +2319,19 @@ export function createNativeMcpPanel({
                 )
               : null
           )
+        )
+      );
+    }
+    if (canUseUpdates() && updateStatus?.supported && updateStatus?.pendingTrustApproval && !updateStatus?.updateAvailable) {
+      bannerRegion.appendChild(
+        el(
+          'div',
+          {
+            className: 'mcp-banner mcp-banner-warn',
+            role: 'status',
+            dataset: { testid: 'pending-trust-banner' },
+          },
+          el('div', null, t('pendingTrustApprovalBanner', updateStatus.latestVersion || ''))
         )
       );
     }
@@ -2650,23 +2857,50 @@ export function createNativeMcpPanel({
             { className: 'mcp-toolbar-row' },
             el('span', { className: 'mcp-subtitle' }, t('settingsSubtitle')),
             el(
-              'button',
-              {
-                type: 'button',
-                className: 'mcp-btn mcp-btn-sm',
-                dataset: { testid: 'btn-toggle-smart-paste' },
-                onClick: () => {
-                  smartPasteOpen = true;
-                  renderAll();
+              'div',
+              { className: 'mcp-row-actions' },
+              canListBackups()
+                ? el(
+                    'button',
+                    {
+                      type: 'button',
+                      className: 'mcp-btn mcp-btn-sm',
+                      dataset: { testid: 'btn-toggle-backups' },
+                      onClick: () => {
+                        backupsPanelOpen = !backupsPanelOpen;
+                        if (backupsPanelOpen) {
+                          void loadBackupsList();
+                        } else {
+                          renderAll();
+                        }
+                      },
+                    },
+                    t('backupsBtn')
+                  )
+                : null,
+              el(
+                'button',
+                {
+                  type: 'button',
+                  className: 'mcp-btn mcp-btn-sm',
+                  dataset: { testid: 'btn-toggle-smart-paste' },
+                  onClick: () => {
+                    smartPasteOpen = true;
+                    renderAll();
+                  },
                 },
-              },
-              t('quickPasteBtn')
+                t('quickPasteBtn')
+              )
             )
           )
         );
       } else {
         nodes.push(renderSmartPasteCard());
       }
+    }
+
+    if (backupsPanelOpen && canListBackups()) {
+      nodes.push(renderBackupsCard());
     }
 
     if (oauthFlowState) {
@@ -3009,10 +3243,43 @@ export function createNativeMcpPanel({
   void loadSnapshot(false);
   void loadInitialUpdateStatus();
 
+  function handleEscape() {
+    if (disposed) return false;
+    if (pendingStdioConfirm) {
+      pendingStdioConfirm = null;
+      renderAll();
+      return true;
+    }
+    if (oauthFlowState) {
+      stopOAuthPoll();
+      scrubOAuthFlowState();
+      renderAll();
+      return true;
+    }
+    if (editorState) {
+      editorState = null;
+      renderAll();
+      return true;
+    }
+    if (backupsPanelOpen) {
+      backupsPanelOpen = false;
+      renderAll();
+      return true;
+    }
+    if (smartPasteOpen) {
+      smartPasteOpen = false;
+      pastePreview = null;
+      renderAll();
+      return true;
+    }
+    return false;
+  }
+
   return Object.freeze({
     element: root,
     syncLang,
     refresh: () => loadSnapshot(activeTab === 'raw'),
+    handleEscape,
     dispose,
   });
 }

@@ -2030,3 +2030,127 @@ test('NMCP-TC-070A (Extenra SDK v4.9.0 Runtime, Atomic CAS Storage, Visibility &
   fallbackShell.dispose();
   assert.ok(disposedFlags.includes('cmd') && disposedFlags.includes('settings') && disposedFlags.includes('storage'));
 });
+
+test('NMCP-TC-071A (Extenra SDK v4.10.0 PersistenceMode, Shortcut & Overlay pushEscapeHandler Unit): host-runtime exposes getStoragePersistenceMode safely, shell registers Alt+Shift+M shortcut, and modal/settings overlays wire and dispose pushEscapeHandler', async () => {
+  // 1. host-runtime.getStoragePersistenceMode (normal, empty, throwing, unsupported)
+  let persistMode = 'gm-storage';
+  let persistThrows = false;
+  const { ctx } = makeBaseCtx({
+    storage: {
+      get: async () => undefined,
+      set: async () => true,
+      onDidChange: () => () => {},
+      getPersistenceMode: () => {
+        if (persistThrows) throw new Error('mode err');
+        return persistMode;
+      },
+    },
+  });
+  const rt = createHostRuntime({ ctx, doc: null });
+  assert.equal(rt.getStoragePersistenceMode(), 'gm-storage');
+  persistMode = '   ';
+  assert.equal(rt.getStoragePersistenceMode(), null);
+  persistThrows = true;
+  assert.equal(rt.getStoragePersistenceMode(), null);
+  const { ctx: legacyCtx } = makeBaseCtx();
+  assert.equal(createHostRuntime({ ctx: legacyCtx, doc: null }).getStoragePersistenceMode(), null);
+
+  // 2. Shell registers shortcut Alt+Shift+M and wires pushEscapeHandler on openModal with clean removal on close
+  const registeredCmdSpecs = new Map();
+  let pushedEscapeFn = null;
+  let escapeRemoved = false;
+  let modalOnClose = null;
+  const bodyEl = { appendChild() {}, firstChild: null, removeChild() {} };
+  const fakeDoc = {
+    createElement: (tag) => {
+      const node = {
+        tagName: String(tag).toUpperCase(),
+        children: [],
+        attributes: {},
+        style: {},
+        textContent: '',
+        className: '',
+        firstChild: null,
+        parentNode: null,
+        setAttribute(k, v) {
+          this.attributes[k] = String(v);
+        },
+        getAttribute(k) {
+          return this.attributes[k] ?? null;
+        },
+        appendChild(c) {
+          c.parentNode = this;
+          this.children.push(c);
+          this.firstChild = this.children[0] || null;
+          return c;
+        },
+        removeChild(c) {
+          const i = this.children.indexOf(c);
+          if (i >= 0) this.children.splice(i, 1);
+          c.parentNode = null;
+          this.firstChild = this.children[0] || null;
+          return c;
+        },
+        addEventListener() {},
+      };
+      return node;
+    },
+    createTextNode: (t) => ({ nodeType: 3, textContent: String(t), parentNode: null }),
+  };
+
+  const { ctx: shellCtx } = makeBaseCtx({
+    ui: {
+      registerCommand: (id, spec) => {
+        registeredCmdSpecs.set(id, spec);
+        return { dispose() {} };
+      },
+      registerSettingsPage: () => ({ dispose() {} }),
+      registerSectionAction: () => ({ dispose() {} }),
+      registerStatusItem: () => ({ update() {}, dispose() {} }),
+      openPanel: () => ({ update() {}, close() {} }),
+      openModal: (opts) => {
+        modalOnClose = opts.onClose;
+        return {
+          kind: 'modal',
+          surfaceMode: 'modal',
+          bodyEl,
+          pushEscapeHandler: (fn) => {
+            pushedEscapeFn = fn;
+            return () => {
+              escapeRemoved = true;
+            };
+          },
+          setTitle() {},
+          close() {
+            if (modalOnClose) modalOnClose();
+          },
+        };
+      },
+      showToast: () => ({ id: 't', dismiss() {} }),
+      confirm: async () => true,
+    },
+  });
+  const shellRt = createHostRuntime({ ctx: shellCtx, doc: fakeDoc });
+  const shell = createMcpV3Shell({
+    runtime: shellRt,
+    doc: fakeDoc,
+    service: {
+      getSnapshot: async () => ({
+        ok: true,
+        globalConfig: { exists: true, sha256: 's0', malformed: false, rawText: '{}', servers: [] },
+        pluginServers: [],
+        collisions: { globalCollisions: [], pluginCollisions: [] },
+        legacyImport: { exists: false, servers: [] },
+      }),
+    },
+  });
+  shell.start();
+  assert.equal(registeredCmdSpecs.get('open-mcp-manager')?.shortcut, 'Alt+Shift+M');
+  const modal = shell.openFullModal();
+  assert.ok(modal);
+  assert.equal(typeof pushedEscapeFn, 'function', 'openFullModal must register panel handleEscape via pushEscapeHandler');
+  assert.equal(pushedEscapeFn(), false, 'When no sub-panel is open, handleEscape must return false so host closes modal');
+  modal.close();
+  assert.equal(escapeRemoved, true, 'Closing modal must remove registered pushEscapeHandler');
+  shell.dispose();
+});
