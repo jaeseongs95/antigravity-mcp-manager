@@ -1912,3 +1912,235 @@ test('NMCP-TC-067B (Native Panel Extenra v3.7.0 ctx.updates UI Unit): check upda
   assert.equal(byTestId(remotePanel.element, 'btn-check-updates'), null, 'Remote Web must hide desktop-only update button');
   remotePanel.dispose();
 });
+
+test('NMCP-TC-070B (Native Panel Extenra SDK v4.9.0 UX Unit): renders Remote Draft storage quota badge (normal & >=85% warning), attaches Retry action to host-refresh failure toast, renders host update & restartRequired banners, and pauses/immediately resumes OAuth polling on visibilitychange', async () => {
+  const doc = createFakeDoc();
+
+  // 1. Remote Draft storage quota badge (normal -> warning >=85%)
+  let quotaState = { usedBytes: 2560, maxBytes: 262144, remainingBytes: 259584, keyCount: 2 };
+  const draftPanel = createNativeMcpPanel({
+    mode: 'remote-draft',
+    runtime: {
+      getSurface: () => 'remote-web',
+      getConfigStoreMode: () => 'remote-draft',
+      hasRemoteHostBridge: () => false,
+      readSavedLang: () => 'en',
+      resolveEffectiveLang: () => 'en',
+      writeSavedLang: () => {},
+      getStorageQuota: async () => quotaState,
+      showToast: () => {},
+      confirm: async () => true,
+    },
+    service: {
+      getSnapshot: async () => ({
+        ok: true,
+        globalConfig: { exists: true, sha256: 's0', malformed: false, rawText: '{}', servers: [] },
+        pluginServers: [],
+        collisions: { globalCollisions: [], pluginCollisions: [] },
+        legacyImport: { exists: false, servers: [] },
+      }),
+    },
+    doc,
+  });
+  await flushAsync();
+  const quotaNormal = byTestId(draftPanel.element, 'remote-storage-quota');
+  assert.ok(quotaNormal, 'Remote draft mode must render storage quota badge');
+  assert.ok(quotaNormal.textContent.includes('2.5 / 256 KB'));
+  assert.ok(quotaNormal.className.includes('mcp-badge-muted'));
+
+  quotaState = { usedBytes: 230400, maxBytes: 262144, remainingBytes: 31744, keyCount: 2 };
+  await draftPanel.refresh();
+  await flushAsync();
+  const quotaWarn = byTestId(draftPanel.element, 'remote-storage-quota');
+  assert.ok(quotaWarn.className.includes('mcp-badge-warn'), 'Quota >= 85% must switch to warning badge');
+  draftPanel.dispose();
+
+  // 2. Host update/restart banners, host-refresh failure toast action, and visibility-aware OAuth polling
+  const toasts = [];
+  let retryCalls = 0;
+  let visible = true;
+  let visListener = null;
+  let visUnsubscribed = false;
+  let updateCb = null;
+  let snapshotLoadCount = 0;
+  let authCompleted = false;
+  const timers = new Map();
+  let nextTimerId = 1;
+
+  const panel = createNativeMcpPanel({
+    runtime: {
+      version: '4.9.0',
+      getSurface: () => 'desktop',
+      getConfigStoreMode: () => 'host-bridge',
+      hasUpdates: () => true,
+      getUpdateStatus: async () => ({
+        ok: true,
+        supported: true,
+        currentVersion: '4.9.0',
+        latestVersion: '4.9.0',
+        updateAvailable: false,
+        host: {
+          currentVersion: '3.9.2',
+          latestVersion: '3.9.3',
+          updateAvailable: true,
+          restartRequired: false,
+          stagedVersion: null,
+        },
+      }),
+      onUpdateStatusChange: (cb) => {
+        updateCb = cb;
+        return () => {};
+      },
+      isVisible: () => visible,
+      onVisibilityChange: (cb) => {
+        visListener = cb;
+        return () => {
+          visUnsubscribed = true;
+          visListener = null;
+        };
+      },
+      setTimeout: (fn) => {
+        const id = nextTimerId++;
+        timers.set(id, fn);
+        return id;
+      },
+      clearTimeout: (id) => {
+        timers.delete(id);
+      },
+      readSavedLang: () => 'en',
+      resolveEffectiveLang: () => 'en',
+      writeSavedLang: () => {},
+      showToast: (t) => toasts.push(t),
+      confirm: async () => true,
+    },
+    service: {
+      supportsHostRefresh: () => true,
+      supportsOAuth: () => true,
+      refreshHostMcpServers: async () => {
+        retryCalls += 1;
+        return { ok: true, hostRefreshed: true };
+      },
+      toggleServerDisabled: async () => ({ ok: true, sha256: 's1', hostRefreshed: false, hostRefreshReason: 'LS_BUSY' }),
+      startServerOAuth: async () => ({ ok: true, mode: 'REDIRECT', authUrl: 'https://auth.example/login' }),
+      getSnapshot: async () => {
+        snapshotLoadCount += 1;
+        return {
+          ok: true,
+          globalConfig: {
+            exists: true,
+            sha256: 's0',
+            malformed: false,
+            rawText: '{}',
+            servers: [
+              {
+                name: 'oauthSrv',
+                transport: 'http',
+                disabled: false,
+                serverUrl: 'https://oauth.example/mcp',
+                runtime: {
+                  status: authCompleted ? 'MCP_SERVER_STATUS_READY' : 'MCP_SERVER_STATUS_NEEDS_AUTH',
+                  needsAuth: !authCompleted,
+                  hasAuthToken: authCompleted,
+                },
+              },
+            ],
+          },
+          pluginServers: [],
+          collisions: { globalCollisions: [], pluginCollisions: [] },
+          legacyImport: { exists: false, servers: [] },
+        };
+      },
+    },
+    doc,
+    oauthPollIntervalMs: 500,
+    oauthPollMaxAttempts: 5,
+  });
+  await flushAsync();
+
+  // Host updateAvailable banner
+  const hostBanner1 = byTestId(panel.element, 'host-update-banner');
+  assert.ok(hostBanner1, 'Host update available banner must render');
+  assert.ok(hostBanner1.textContent.includes('3.9.3'));
+  assert.ok(hostBanner1.className.includes('mcp-banner-info'));
+
+  // Host restartRequired banner takes precedence with warn styling
+  updateCb({
+    ok: true,
+    supported: true,
+    currentVersion: '4.9.0',
+    latestVersion: '4.9.0',
+    updateAvailable: false,
+    host: {
+      currentVersion: '3.9.2',
+      latestVersion: '3.9.3',
+      updateAvailable: true,
+      restartRequired: true,
+      stagedVersion: '3.9.3',
+    },
+  });
+  await flushAsync();
+  const hostBanner2 = byTestId(panel.element, 'host-update-banner');
+  assert.ok(hostBanner2.className.includes('mcp-banner-warn'));
+  assert.ok(hostBanner2.textContent.includes('Restart Antigravity Desktop'));
+
+  // Host refresh failure toast includes clickable Retry action
+  byTestId(panel.element, 'btn-toggle-oauthSrv').click();
+  await flushAsync();
+  const warnToast = toasts.find((t) => t.variant === 'warning' && t.action);
+  assert.ok(warnToast, 'Host refresh failure toast must include Retry action');
+  assert.equal(warnToast.action.label, 'Retry Host Refresh');
+  warnToast.action.onClick();
+  await flushAsync();
+  assert.equal(retryCalls, 1, 'Clicking toast Retry action must invoke refreshHostMcpServers');
+
+  // OAuth polling pauses when hidden and immediately checks on visible=true return
+  byTestId(panel.element, 'btn-auth-oauthSrv').click();
+  await flushAsync();
+  assert.equal(timers.size, 1, 'OAuth poll timer must be scheduled while visible');
+  const loadsBeforeHide = snapshotLoadCount;
+
+  // Focus event while timer is still pending cancels pending timer and checks immediately
+  visListener({ visible: true, reason: 'focus' });
+  await flushAsync();
+  assert.ok(snapshotLoadCount > loadsBeforeHide, 'Focus event with pending timer must check immediately');
+  assert.equal(timers.size, 1, 'Unresolved OAuth must re-schedule next timer');
+
+  // Timer callback firing after tab becomes hidden must pause instead of polling in background
+  const loadsBeforeTickHidden = snapshotLoadCount;
+  visible = false;
+  const pendingCb = [...timers.values()][0];
+  timers.clear();
+  pendingCb();
+  await flushAsync();
+  assert.equal(snapshotLoadCount, loadsBeforeTickHidden, 'Hidden timer tick must pause without polling');
+
+  // Visibility hidden event while active cancels pending timer; returning visible resolves OAuth immediately
+  visible = true;
+  visListener({ visible: true, reason: 'visibilitychange' });
+  await flushAsync();
+  assert.equal(timers.size, 1);
+  visible = false;
+  visListener({ visible: false, reason: 'visibilitychange' });
+  assert.equal(timers.size, 0, 'OAuth poll timer must cancel while hidden');
+
+  authCompleted = true;
+  const loadsBeforeReturn = snapshotLoadCount;
+  visible = true;
+  visListener({ visible: true, reason: 'focus' });
+  await flushAsync();
+  assert.ok(snapshotLoadCount > loadsBeforeReturn, 'Returning to visible tab must immediately poll OAuth status');
+  assert.equal(timers.size, 0, 'Resolved OAuth must stop polling cleanly');
+  assert.ok(toasts.some((t) => t.variant === 'success' && String(t.message).includes('oauthSrv')));
+
+  // Starting OAuth while already hidden pauses immediately without scheduling timer
+  authCompleted = false;
+  await panel.refresh();
+  await flushAsync();
+  visible = false;
+  byTestId(panel.element, 'btn-auth-oauthSrv').click();
+  await flushAsync();
+  assert.equal(timers.size, 0, 'Starting OAuth while hidden must defer timer until visible');
+
+  panel.dispose();
+  assert.equal(visUnsubscribed, true, 'Dispose must unsubscribe from onVisibilityChange');
+});

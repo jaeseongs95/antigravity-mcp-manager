@@ -1816,9 +1816,217 @@ test('NMCP-TC-067A (Extenra v3.7.0 host-runtime updates facade coverage): suppor
   assert.equal(shellToasts.length, 1, 'Duplicate update-available status for same version must toast only once');
   shellUpdateCb({ kind: 'plugin', pluginId: 'antigravity-mcp-manager', plugin: { ok: true, supported: true, updateAvailable: true, latestVersion: '4.9.1' } });
   assert.equal(shellToasts.length, 2, 'Newer latestVersion must trigger a new toast');
+  assert.equal(typeof shellToasts[0].action?.onClick, 'function', 'Update toast must expose clickable Open action');
+  assert.equal(shellToasts[0].action.label, 'Open');
+  shellToasts[0].action.onClick();
   if (shellLocaleCb) shellLocaleCb('ko');
   await flushAsync();
   assert.ok(cmdUpdates.length >= 1, 'Locale change must update registered command labels');
   shell.dispose();
   assert.equal(shellUpdateCb, null);
+});
+
+test('NMCP-TC-070A (Extenra SDK v4.9.0 Runtime, Atomic CAS Storage, Visibility & DisposableStore Unit): storage-draft-config-store uses native ctx.storage.compareAndSet with conflict recovery, host-runtime exposes getStorageQuota/isVisible/onVisibilityChange/createDisposableStore and redacts host update summaries, and shell cleans up with and without host DisposableStore', async () => {
+  // 1. storage-draft-config-store with native compareAndSet (success, ERR_STORAGE_CONFLICT throw, false return)
+  let stored = undefined;
+  let casCalls = 0;
+  let forceConflictThrow = false;
+  let forceConflictFalse = false;
+  const casStorage = {
+    async get() {
+      return stored;
+    },
+    async set(_k, val) {
+      stored = val;
+      return true;
+    },
+    async compareAndSet(_k, expected, next) {
+      casCalls += 1;
+      if (forceConflictThrow) {
+        stored = { schemaVersion: 1, rawText: '{"mcpServers":{"concurrent":{"url":"https://c.example/mcp"}}}\n' };
+        const err = new Error('ERR_STORAGE_CONFLICT');
+        err.code = 'ERR_STORAGE_CONFLICT';
+        throw err;
+      }
+      if (forceConflictFalse) {
+        stored = { schemaVersion: 1, rawText: '{"mcpServers":{"other":{"url":"https://o.example/mcp"}}}\n' };
+        return false;
+      }
+      assert.deepEqual(expected, stored);
+      stored = next;
+      return true;
+    },
+  };
+  const draftStore = createStorageDraftConfigStore(casStorage);
+  const w1 = await draftStore.writeGlobalConfig({ rawText: '{"mcpServers":{}}\n', expectedSha256: null });
+  assert.equal(w1.ok, true);
+  assert.equal(casCalls, 1);
+
+  forceConflictThrow = true;
+  const wThrow = await draftStore.writeGlobalConfig({ rawText: '{"mcpServers":{"a":{"url":"https://a.example/mcp"}}}\n', expectedSha256: w1.sha256 });
+  assert.equal(wThrow.ok, false);
+  assert.equal(wThrow.code, 'CONFLICT');
+  assert.ok(wThrow.actualSha256 && wThrow.actualSha256 !== w1.sha256);
+
+  forceConflictThrow = false;
+  forceConflictFalse = true;
+  const latestAfterThrow = await draftStore.readGlobalConfig();
+  const wFalse = await draftStore.writeGlobalConfig({ rawText: '{"mcpServers":{"b":{"url":"https://b.example/mcp"}}}\n', expectedSha256: latestAfterThrow.sha256 });
+  assert.equal(wFalse.ok, false);
+  assert.equal(wFalse.code, 'CONFLICT');
+  assert.ok(wFalse.actualSha256 && wFalse.actualSha256 !== latestAfterThrow.sha256);
+
+  // 2. host-runtime getStorageQuota (normal, derived remainingBytes, invalid, error, unsupported)
+  let quotaResult = { usedBytes: 2048, maxBytes: 262144, remainingBytes: 260096, keyCount: 2 };
+  let quotaThrows = false;
+  let visibleFlag = true;
+  let visCb = null;
+  const hostStoreCalls = [];
+  const { ctx } = makeBaseCtx({
+    storage: {
+      get: async () => undefined,
+      set: async () => true,
+      onDidChange: () => () => {},
+      getQuota: async () => {
+        if (quotaThrows) throw new Error('quota err');
+        return quotaResult;
+      },
+    },
+    lifecycle: {
+      onDispose: () => {},
+      get isVisible() {
+        return visibleFlag;
+      },
+      onVisibilityChange: (cb) => {
+        visCb = cb;
+        return () => {
+          visCb = null;
+        };
+      },
+      createDisposableStore: () => ({
+        isDisposed: false,
+        add(d) {
+          hostStoreCalls.push(d);
+          return d;
+        },
+        dispose() {
+          hostStoreCalls.push('DISPOSED');
+        },
+      }),
+    },
+    updates: {
+      getStatus: async () => ({
+        ok: true,
+        supported: true,
+        updateAvailable: false,
+        host: {
+          currentVersion: '3.9.2',
+          latestVersion: '3.9.3',
+          updateAvailable: true,
+          restartRequired: true,
+          stagedVersion: '3.9.3 token=secret_host_99',
+        },
+      }),
+      check: async () => ({ ok: true, supported: true, host: {} }),
+      requestUpdate: async () => ({ ok: false, supported: true, applied: false }),
+      onStatusChange: () => () => {},
+    },
+  });
+  const rt = createHostRuntime({ ctx, doc: null });
+  assert.deepEqual(await rt.getStorageQuota(), { usedBytes: 2048, maxBytes: 262144, remainingBytes: 260096, keyCount: 2 });
+  quotaResult = { usedBytes: 1024, maxBytes: 4096 };
+  assert.deepEqual(await rt.getStorageQuota(), { usedBytes: 1024, maxBytes: 4096, remainingBytes: 3072, keyCount: 0 });
+  quotaResult = { usedBytes: 0, maxBytes: 0 };
+  assert.equal(await rt.getStorageQuota(), null);
+  quotaResult = null;
+  assert.equal(await rt.getStorageQuota(), null);
+  quotaThrows = true;
+  assert.equal(await rt.getStorageQuota(), null);
+
+  assert.equal(rt.isVisible(), true);
+  visibleFlag = false;
+  assert.equal(rt.isVisible(), false);
+  const visEvents = [];
+  const unsubVis = rt.onVisibilityChange((ev) => visEvents.push(ev));
+  visCb({ visible: false, reason: 'blur' });
+  visCb({});
+  assert.deepEqual(visEvents, [
+    { visible: false, reason: 'blur' },
+    { visible: false, reason: 'visibilitychange' },
+  ]);
+  unsubVis();
+  assert.equal(visCb, null);
+
+  const st = await rt.getUpdateStatus();
+  assert.equal(st.host.restartRequired, true);
+  assert.equal(st.host.updateAvailable, true);
+  assert.equal(st.host.currentVersion, '3.9.2');
+  assert.equal(st.host.latestVersion, '3.9.3');
+  assert.equal(st.host.stagedVersion.includes('secret_host_99'), false);
+  const stEmptyHost = await rt.checkForUpdates();
+  assert.deepEqual(stEmptyHost.host, {
+    currentVersion: null,
+    latestVersion: null,
+    updateAvailable: false,
+    restartRequired: false,
+    stagedVersion: null,
+  });
+
+  const delegatedStore = rt.createDisposableStore();
+  delegatedStore.add(() => {});
+  delegatedStore.dispose();
+  assert.equal(hostStoreCalls.at(-1), 'DISPOSED');
+
+  // 3. Fallback createDisposableStore & fallback isVisible/onVisibilityChange/getStorageQuota when host omits them
+  const { ctx: legacyCtx } = makeBaseCtx();
+  const legacyRt = createHostRuntime({ ctx: legacyCtx, doc: null });
+  assert.equal(await legacyRt.getStorageQuota(), null);
+  assert.equal(legacyRt.isVisible(), true);
+  assert.equal(typeof legacyRt.onVisibilityChange(() => {}), 'function');
+  const order = [];
+  const fbStore = legacyRt.createDisposableStore();
+  assert.equal(fbStore.isDisposed, false);
+  fbStore.add(null);
+  fbStore.add(() => order.push('fn'));
+  fbStore.add({ dispose: () => order.push('dispose') });
+  fbStore.add({ unregister: () => order.push('unregister') });
+  fbStore.add(() => {
+    throw new Error('ignore teardown err');
+  });
+  fbStore.dispose();
+  fbStore.dispose(); // idempotent
+  assert.equal(fbStore.isDisposed, true);
+  assert.deepEqual(order, ['unregister', 'dispose', 'fn']);
+  let lateDisposed = false;
+  fbStore.add(() => {
+    lateDisposed = true;
+  });
+  assert.equal(lateDisposed, true, 'Adding to an already-disposed store must dispose immediately');
+
+  // 4. Shell fallback disposal without runtime.createDisposableStore
+  const disposedFlags = [];
+  const fallbackShell = createMcpV3Shell({
+    runtime: {
+      ...legacyRt,
+      createDisposableStore: undefined,
+      registerCommand: () => ({ unregister: () => disposedFlags.push('cmd') }),
+      registerSettingsPage: () => ({ dispose: () => disposedFlags.push('settings') }),
+      registerSectionAction: () => ({ dispose: () => disposedFlags.push('section') }),
+      onStorageChange: () => () => disposedFlags.push('storage'),
+      onThemeChange: () => () => disposedFlags.push('theme'),
+      onLocaleChange: () => () => disposedFlags.push('locale'),
+      onRemoteBridgeChange: () => () => disposedFlags.push('bridge'),
+    },
+    service: {
+      getSnapshot: async () => ({
+        globalConfig: { exists: true, sha256: 's0', malformed: false, rawText: '{}', servers: [] },
+        pluginServers: [],
+        collisions: { globalCollisions: [], pluginCollisions: [] },
+        legacyImport: { exists: false, servers: [] },
+      }),
+    },
+  });
+  fallbackShell.start();
+  fallbackShell.dispose();
+  assert.ok(disposedFlags.includes('cmd') && disposedFlags.includes('settings') && disposedFlags.includes('storage'));
 });
