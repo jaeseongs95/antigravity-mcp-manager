@@ -879,6 +879,8 @@ export function createNativeMcpPanel({
   function markRemoteBridgeDisconnected() {
     stopOAuthPoll();
     scrubOAuthFlowState();
+    backupsPanelOpen = false;
+    backupsLoading = false;
     remoteBridgeDisconnected = true;
     snapshot = null;
     bannerState = null;
@@ -1452,6 +1454,20 @@ export function createNativeMcpPanel({
     return { ...base, warnings: base.warnings || data?.warnings || [] };
   }
 
+  function handleMutationFailure(data, fallbackErrorKey) {
+    if (data?.code === 'CONFLICT') {
+      handleConflictBanner();
+      return false;
+    }
+    const joinedErr = (data?.errors || [data?.error || t(fallbackErrorKey)]).filter(Boolean).join(' ');
+    if (isRemoteBridgeDisconnectedReason(data?.code || joinedErr)) {
+      markRemoteBridgeDisconnected();
+      return false;
+    }
+    setBanner('error', joinedErr || t(fallbackErrorKey));
+    return false;
+  }
+
   async function runMutation(fallbackErrorKey, task) {
     if (mutating || disposed) return;
     mutating = true;
@@ -1464,11 +1480,7 @@ export function createNativeMcpPanel({
     } catch (err) {
       if (disposed) return;
       if (isRemoteBridgeDisconnectedReason(err)) {
-        remoteBridgeDisconnected = true;
-        snapshot = null;
-        bannerState = null;
-        syncStaticLabels();
-        renderAll();
+        markRemoteBridgeDisconnected();
       } else {
         setBanner('error', redactText(err?.message || '') || t(fallbackErrorKey));
       }
@@ -1504,13 +1516,8 @@ export function createNativeMcpPanel({
         renderAll();
         return false;
       }
-      if (data.code === 'CONFLICT') {
-        handleConflictBanner();
-        return false;
-      }
       if (!data.ok) {
-        setBanner('error', (data.errors || [t('saveFailed')]).join(' '));
-        return false;
+        return handleMutationFailure(data, 'saveFailed');
       }
       scrubSensitiveState({ keepRawIfMalformed: true });
       applyPostMutationSyncFeedback(data);
@@ -1546,13 +1553,8 @@ export function createNativeMcpPanel({
         renderAll();
         return false;
       }
-      if (data.code === 'CONFLICT') {
-        handleConflictBanner();
-        return false;
-      }
       if (!data.ok) {
-        setBanner('error', (data.errors || [t('cloneFailed')]).join(' '));
-        return false;
+        return handleMutationFailure(data, 'cloneFailed');
       }
       pendingStdioConfirm = null;
       applyPostMutationSyncFeedback(data);
@@ -1584,13 +1586,8 @@ export function createNativeMcpPanel({
         renderAll();
         return false;
       }
-      if (data.code === 'CONFLICT') {
-        handleConflictBanner();
-        return false;
-      }
       if (!data.ok) {
-        setBanner('error', (data.errors || [t('importFailed')]).join(' '));
-        return false;
+        return handleMutationFailure(data, 'importFailed');
       }
       pendingStdioConfirm = null;
       applyPostMutationSyncFeedback(data);
@@ -1624,13 +1621,8 @@ export function createNativeMcpPanel({
         renderAll();
         return false;
       }
-      if (data.code === 'CONFLICT') {
-        handleConflictBanner();
-        return false;
-      }
       if (!data.ok) {
-        setBanner('error', (data.errors || [t('rawSaveFailed')]).join(' '));
-        return false;
+        return handleMutationFailure(data, 'rawSaveFailed');
       }
       pendingStdioConfirm = null;
       applyPostMutationSyncFeedback(data, { successNoticeKey });
@@ -1926,13 +1918,8 @@ export function createNativeMcpPanel({
         expectedSha256: snapshot.globalConfig.sha256,
       });
       if (disposed) return false;
-      if (data.code === 'CONFLICT') {
-        handleConflictBanner();
-        return false;
-      }
       if (!data.ok) {
-        setBanner('error', (data.errors || [t('toggleFailed')]).join(' '));
-        return false;
+        return handleMutationFailure(data, 'toggleFailed');
       }
       applyPostMutationSyncFeedback(data);
       return 'list';
@@ -1956,14 +1943,25 @@ export function createNativeMcpPanel({
           : await service.configStore.listBackups();
       if (disposed) return;
       if (!res?.ok) {
+        const joinedErr = (res?.errors || [res?.error]).filter(Boolean).join(' ');
+        if (isRemoteBridgeDisconnectedReason(res?.code || joinedErr)) {
+          backupsLoading = false;
+          markRemoteBridgeDisconnected();
+          return;
+        }
         backupsList = [];
-        backupsError = redactText((res?.errors || [res?.error]).filter(Boolean).join(' ') || t('backupsLoadFailed'));
+        backupsError = redactText(joinedErr || t('backupsLoadFailed'));
       } else {
         backupsList = Array.isArray(res.backups) ? res.backups : [];
         backupsError = '';
       }
     } catch (err) {
       if (!disposed) {
+        if (isRemoteBridgeDisconnectedReason(err)) {
+          backupsLoading = false;
+          markRemoteBridgeDisconnected();
+          return;
+        }
         backupsList = [];
         backupsError = redactText(err?.message || '') || t('backupsLoadFailed');
       }
@@ -2005,13 +2003,8 @@ export function createNativeMcpPanel({
         expectedSha256: snapshot.globalConfig.sha256,
       });
       if (disposed) return false;
-      if (data.code === 'CONFLICT') {
-        handleConflictBanner();
-        return false;
-      }
       if (!data.ok) {
-        setBanner('error', (data.errors || [t('deleteFailed')]).join(' '));
-        return false;
+        return handleMutationFailure(data, 'deleteFailed');
       }
       applyPostMutationSyncFeedback(data);
       return 'list';
@@ -2039,13 +2032,8 @@ export function createNativeMcpPanel({
         ...(backupFileName ? { backupFileName } : {}),
       });
       if (disposed) return false;
-      if (data.code === 'CONFLICT') {
-        handleConflictBanner();
-        return false;
-      }
       if (!data.ok) {
-        setBanner('error', (data.errors || [t('restoreFailed')]).join(' '));
-        return false;
+        return handleMutationFailure(data, 'restoreFailed');
       }
       backupsPanelOpen = false;
       applyPostMutationSyncFeedback(data);

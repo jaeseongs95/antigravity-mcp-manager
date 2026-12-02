@@ -2366,3 +2366,150 @@ test('NMCP-TC-071B (Native Panel Extenra SDK v4.10.0 UX Unit): renders storage p
   panel.dispose();
   assert.equal(panel.handleEscape(), false, 'Disposed panel handleEscape returns false');
 });
+
+test('NMCP-TC-072 (Native Panel Remote Bridge Mutation Disconnect Unit): all 7 mutation handlers and backup listing transition to disconnected state when returning ERR_REMOTE_HOST_NOT_CONNECTED', async () => {
+  const disconnectedResult = {
+    ok: false,
+    code: 'ERR_REMOTE_HOST_NOT_CONNECTED',
+    errors: ['ERR_REMOTE_HOST_NOT_CONNECTED'],
+  };
+
+  function makeConnectedSnap() {
+    return makeSnapshot({
+      globalConfig: {
+        exists: true,
+        malformed: false,
+        parseError: null,
+        sha256: 'sha-connected',
+        rawText: '{"mcpServers":{"srv1":{"url":"https://srv1.example/mcp"}}}\n',
+        servers: [
+          {
+            name: 'srv1',
+            transport: 'streamable_http',
+            disabled: false,
+            serverUrl: 'https://srv1.example/mcp',
+            spec: { url: 'https://srv1.example/mcp' },
+          },
+        ],
+      },
+      pluginServers: [
+        {
+          pluginId: 'global:plug1',
+          pluginDir: 'plug1',
+          pluginName: 'Plug1',
+          name: 'psrv',
+          transport: 'streamable_http',
+          spec: { url: 'https://plug.example/mcp' },
+        },
+      ],
+      legacyImport: {
+        exists: true,
+        displayPath: '/home/.gemini/antigravity/mcp_config.json',
+        servers: [
+          {
+            name: 'lsrv',
+            transport: 'streamable_http',
+            spec: { url: 'https://legacy.example/mcp' },
+          },
+        ],
+      },
+    });
+  }
+
+  const cases = [
+    {
+      name: 'upsertServer (submitEditor)',
+      trigger: async (panel) => {
+        byTestId(panel.element, 'btn-add-server').click();
+        const nameIn = byTestId(panel.element, 'input-server-name');
+        nameIn.value = 'newSrv';
+        nameIn.dispatch('input');
+        const urlIn = byTestId(panel.element, 'input-http-url');
+        urlIn.value = 'https://new.example/mcp';
+        urlIn.dispatch('input');
+        byTestId(panel.element, 'btn-save-server').click();
+      },
+    },
+    {
+      name: 'clonePluginServer (submitClonePlugin)',
+      trigger: async (panel) => {
+        byTestId(panel.element, 'btn-clone-global-plug1-psrv').click();
+      },
+    },
+    {
+      name: 'importLegacyServer (submitImportLegacy)',
+      trigger: async (panel) => {
+        byTestId(panel.element, 'btn-import-legacy-lsrv').click();
+      },
+    },
+    {
+      name: 'saveRawJson (submitRawJson)',
+      trigger: async (panel) => {
+        byTestId(panel.element, 'tab-raw').click();
+        await flushAsync();
+        byTestId(panel.element, 'btn-save-raw').click();
+      },
+    },
+    {
+      name: 'toggleServerDisabled (handleToggleDisabled)',
+      trigger: async (panel) => {
+        byTestId(panel.element, 'btn-toggle-srv1').click();
+      },
+    },
+    {
+      name: 'deleteServer (handleDelete)',
+      trigger: async (panel) => {
+        byTestId(panel.element, 'btn-delete-srv1').click();
+      },
+    },
+    {
+      name: 'restoreBackup (handleRestoreBackup)',
+      listBackupsImpl: async () => ({ ok: true, backups: [{ fileName: 'bak1.json', sizeBytes: 128 }] }),
+      trigger: async (panel) => {
+        byTestId(panel.element, 'btn-toggle-backups').click();
+        await flushAsync();
+        byTestId(panel.element, 'btn-restore-backup-bak1.json').click();
+      },
+    },
+    {
+      name: 'listBackups (loadBackupsList)',
+      trigger: async (panel) => {
+        byTestId(panel.element, 'btn-toggle-backups').click();
+      },
+    },
+  ];
+
+  for (const c of cases) {
+    const doc = createFakeDoc();
+    const runtime = {
+      readSavedLang: () => 'en',
+      writeSavedLang: () => {},
+      getSurface: () => 'remote-web',
+      getConfigStoreMode: () => 'host-bridge',
+      hasRemoteHostBridge: () => true,
+      showToast: () => {},
+      confirm: async () => true,
+    };
+    const service = {
+      getSnapshot: async () => makeConnectedSnap(),
+      upsertServer: async () => disconnectedResult,
+      clonePluginServer: async () => disconnectedResult,
+      importLegacyServer: async () => disconnectedResult,
+      saveRawJson: async () => disconnectedResult,
+      toggleServerDisabled: async () => disconnectedResult,
+      deleteServer: async () => disconnectedResult,
+      restoreBackup: async () => disconnectedResult,
+      listBackups: c.listBackupsImpl || (async () => disconnectedResult),
+    };
+    const panel = createNativeMcpPanel({ runtime, service, doc });
+    await flushAsync();
+    assert.equal(byTestId(panel.element, 'remote-bridge-disconnected-notice'), null, `${c.name}: should start connected`);
+    await c.trigger(panel);
+    await flushAsync();
+    assert.ok(
+      byTestId(panel.element, 'remote-bridge-disconnected-notice'),
+      `${c.name}: returning ERR_REMOTE_HOST_NOT_CONNECTED must transition panel to disconnected state`
+    );
+    panel.dispose();
+  }
+});
