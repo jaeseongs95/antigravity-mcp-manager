@@ -15,7 +15,7 @@
 | `trustLevel` | `trusted` | Desktop에서 SHA-256 신뢰 핀 승인 필요 |
 | `compatibility.surfaces` | `["desktop", "remote-web"]` | 지원 호스트 표면 |
 | `compatibility.hostProfiles` | `["antigravity-desktop", "antigravity-remote-web"]` | 지원 Extenra 호스트 프로파일 |
-| `compatibility.minHostVersion` | `"3.9.0"` | 최소 Extenra 호스트 버전 |
+| `compatibility.minHostVersion` | `"3.9.2"` | 최소 Extenra 호스트 버전 |
 | `update` | `{ github: "jaeseongs95/antigravity-mcp-manager", checksumAsset: "SHA256SUMS.txt", channel: "stable" }` | 신뢰 소스 GitHub 릴리즈 업데이트 메타데이터 (`ctx.updates`) |
 | `entry.rendererScript` | `"bundle/addon-renderer.js"` | 조립된 렌더러 진입 파일 |
 | `loadOrder` | `60` | 호스트 로드 우선순위 |
