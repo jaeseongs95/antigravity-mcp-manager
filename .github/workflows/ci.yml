@@ -16,7 +16,7 @@ permissions:
 
 jobs:
   test:
-    timeout-minutes: 15
+    timeout-minutes: 60
     strategy:
       fail-fast: false
       matrix:
@@ -51,6 +51,7 @@ jobs:
         run: node "${RUNNER_TEMP}/extenra/packages/sdk/bin/ag-addon.js" check -- .
 
       - name: Run full test suite (Core Purity, Security, FS Store, Antigravity Adapter, Sidecar HTTP, UI Safety, Extenra v3.9.3 SDK/CDP Parity & Release Archive)
+        timeout-minutes: 10
         env:
           EXTENRA_ROOT: ${{ runner.temp }}/extenra
           EXTENRA_SDK_PATH: ${{ runner.temp }}/extenra/packages/sdk/src/index.js
