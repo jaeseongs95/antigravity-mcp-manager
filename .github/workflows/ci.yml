@@ -34,20 +34,24 @@ jobs:
         with:
           node-version: '22'
 
-      - name: Checkout Extenra v3.7.0 (pinned commit SHA for 0-skip parity tests)
+      - name: Checkout Extenra v3.8.3 (pinned commit SHA for 0-skip parity tests)
         shell: bash
         run: |
           rm -rf "${RUNNER_TEMP}/extenra"
           mkdir -p "${RUNNER_TEMP}/extenra"
           git -C "${RUNNER_TEMP}/extenra" init
           git -C "${RUNNER_TEMP}/extenra" remote add origin https://github.com/jaeseongs95/extenra.git
-          git -C "${RUNNER_TEMP}/extenra" fetch --depth 1 origin 84c569c564498630d1e263a639edf7eaabbfc821
+          git -C "${RUNNER_TEMP}/extenra" fetch --depth 1 origin 4995f1097d50e4e07c9839e3383455a1280e75a2
           git -C "${RUNNER_TEMP}/extenra" checkout --detach FETCH_HEAD
 
       - name: Install dependencies
         run: npm ci
 
-      - name: Run full test suite (Core Purity, Security, FS Store, Antigravity Adapter, Sidecar HTTP, UI Safety, Extenra v3.7.0 SDK/CDP Parity & Release Archive)
+      - name: Run Extenra v3.8.3 SDK static safety check (ag-addon check)
+        shell: bash
+        run: node "${RUNNER_TEMP}/extenra/packages/sdk/bin/ag-addon.js" check -- .
+
+      - name: Run full test suite (Core Purity, Security, FS Store, Antigravity Adapter, Sidecar HTTP, UI Safety, Extenra v3.8.3 SDK/CDP Parity & Release Archive)
         env:
           EXTENRA_ROOT: ${{ runner.temp }}/extenra
           EXTENRA_SDK_PATH: ${{ runner.temp }}/extenra/packages/sdk/src/index.js

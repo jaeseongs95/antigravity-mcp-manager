@@ -1690,7 +1690,35 @@ test('NMCP-TC-067A (Extenra v3.7.0 host-runtime updates facade coverage): suppor
   const req = await rt.requestSelfUpdate();
   assert.equal(req.applied, true);
   assert.equal(req.requiresTrustApproval, true);
+  assert.equal(req.requiresHostApproval, false);
+  assert.deepEqual(req.expandedPermissions, []);
   assert.equal(req.liveRendererSha256, 'b'.repeat(64));
+
+  // Extenra v3.8.2+ requiresHostApproval & expandedPermissions preservation + redaction
+  const { ctx: hostApproveCtx } = makeBaseCtx({
+    env: { surface: 'desktop', hostVersion: '3.8.3', layoutMode: 'desktop', capabilities: { hasConfigBridge: true } },
+    updates: {
+      getStatus: async () => ({ ok: true, supported: true, updateAvailable: true }),
+      check: async () => ({ ok: true, supported: true, updateAvailable: true }),
+      requestUpdate: async () => ({
+        ok: false,
+        supported: true,
+        applied: false,
+        requiresHostApproval: true,
+        expandedPermissions: ['net.httpsHosts', 'token=secret_perm_9988'],
+        reason: 'ERR_TRUSTED_PLUGIN_REQUIRES_HOST_APPROVAL',
+      }),
+      onStatusChange: () => () => {},
+    },
+  });
+  const hostApproveRt = createHostRuntime({ ctx: hostApproveCtx, doc: null });
+  const hostApproveRes = await hostApproveRt.requestSelfUpdate();
+  assert.equal(hostApproveRes.ok, false);
+  assert.equal(hostApproveRes.applied, false);
+  assert.equal(hostApproveRes.requiresHostApproval, true);
+  assert.equal(hostApproveRes.reason, 'ERR_TRUSTED_PLUGIN_REQUIRES_HOST_APPROVAL');
+  assert.equal(hostApproveRes.expandedPermissions[0], 'net.httpsHosts');
+  assert.equal(hostApproveRes.expandedPermissions[1].includes('secret_perm_9988'), false);
 
   const seen = [];
   const unsub = rt.onUpdateStatusChange((s) => seen.push(s));

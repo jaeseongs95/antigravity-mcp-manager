@@ -1819,6 +1819,41 @@ test('NMCP-TC-067B (Native Panel Extenra v3.7.0 ctx.updates UI Unit): check upda
   await flushAsync();
   assert.ok(panel.element.textContent.includes('ERR_ASSET_CHECKSUM_MISMATCH'));
 
+  // Extenra v3.8.2+/v3.8.3 requiresHostApproval (with and without expandedPermissions) & user gesture guidance
+  applyReturn = {
+    ok: false,
+    supported: true,
+    applied: false,
+    requiresHostApproval: true,
+    expandedPermissions: ['compatibility.surfaces'],
+    reason: 'ERR_TRUSTED_PLUGIN_REQUIRES_HOST_APPROVAL',
+  };
+  byTestId(panel.element, 'btn-apply-update').click();
+  await flushAsync();
+  assert.ok(panel.element.textContent.includes('Extenra Settings -> Addon Manager'));
+  assert.ok(panel.element.textContent.includes('compatibility.surfaces'));
+
+  applyReturn = {
+    ok: false,
+    supported: true,
+    applied: false,
+    requiresHostApproval: false,
+    reason: 'ERR_TRUSTED_PLUGIN_REQUIRES_HOST_APPROVAL',
+  };
+  byTestId(panel.element, 'btn-apply-update').click();
+  await flushAsync();
+  assert.ok(panel.element.textContent.includes('Extenra Settings -> Addon Manager'));
+
+  applyReturn = {
+    ok: false,
+    supported: true,
+    applied: false,
+    reason: 'ERR_UPDATE_USER_GESTURE_REQUIRED',
+  };
+  byTestId(panel.element, 'btn-apply-update').click();
+  await flushAsync();
+  assert.ok(panel.element.textContent.includes('click Update Now directly'));
+
   // Confirm + success with requiresTrustApproval shows SHA prefix & trust approval instructions
   applyReturn = {
     ok: true,

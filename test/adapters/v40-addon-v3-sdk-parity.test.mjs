@@ -1687,7 +1687,7 @@ test('NMCP-TC-063 (@extenra/sdk v3.5.0 Full-Stack Parity): assembled addon-rende
   assert.equal(loadingHost.disposePlugin(manifest.pluginId), true);
 });
 
-test('NMCP-TC-066 (@extenra/sdk v3.7.0 Updates & Manifest Validation Parity): addon-manifest.json passes real Extenra v3.7.0 manifest-validator with update metadata, Desktop ctx.updates check/requestUpdate/emitUpdateStatus work end-to-end, and Remote Web guards ERR_UPDATE_DESKTOP_ONLY', async (t) => {
+test('NMCP-TC-066 (@extenra/sdk v3.8.3 Updates, Static Check & Manifest Validation Parity): addon-manifest.json passes real Extenra v3.8.3 manifest-validator and ag-addon check, Desktop ctx.updates check/requestUpdate/requiresHostApproval/emitUpdateStatus work end-to-end, and Remote Web guards ERR_UPDATE_DESKTOP_ONLY', async (t) => {
   const sdk = loadAddonHostSdk();
   if (!sdk) {
     if (process.env.CI === 'true') {
@@ -1699,7 +1699,7 @@ test('NMCP-TC-066 (@extenra/sdk v3.7.0 Updates & Manifest Validation Parity): ad
 
   const manifest = JSON.parse(fs.readFileSync(MANIFEST_PATH, 'utf8'));
 
-  // 1. Validate addon-manifest.json against real Extenra v3.7.0 manifest-validator.js
+  // 1. Validate addon-manifest.json against real Extenra v3.8.3 manifest-validator.js & ag-addon check
   const extenraRoot = resolveExtenraRoot();
   if (extenraRoot) {
     const validatorPath = path.join(extenraRoot, 'src', 'core', 'manifest-validator.js');
@@ -1708,7 +1708,7 @@ test('NMCP-TC-066 (@extenra/sdk v3.7.0 Updates & Manifest Validation Parity): ad
       const { createManifestValidator } = require(validatorPath);
       const validator = createManifestValidator();
       const validation = validator.validate(manifest, {
-        hostVersion: '3.7.0',
+        hostVersion: '3.8.3',
         hostProfileId: 'antigravity-desktop',
         compatibleHostProfiles: ['antigravity-desktop', 'antigravity-remote-web'],
         checkFilesExist: false,
@@ -1716,26 +1716,38 @@ test('NMCP-TC-066 (@extenra/sdk v3.7.0 Updates & Manifest Validation Parity): ad
       assert.equal(
         validation.ok,
         true,
-        `addon-manifest.json must pass Extenra v3.7.0 validator: ${JSON.stringify(validation)}`
+        `addon-manifest.json must pass Extenra v3.8.3 validator: ${JSON.stringify(validation)}`
       );
+    }
+    const agAddonBin = path.join(extenraRoot, 'packages', 'sdk', 'bin', 'ag-addon.js');
+    if (fs.existsSync(agAddonBin)) {
+      const { spawnSync } = await import('node:child_process');
+      const checkRes = spawnSync(process.execPath, [agAddonBin, 'check', '--', ROOT_DIR], {
+        encoding: 'utf8',
+        windowsHide: true,
+      });
+      assert.equal(checkRes.status, 0, `ag-addon check failed: ${checkRes.stdout}\n${checkRes.stderr}`);
+      const parsed = JSON.parse(checkRes.stdout);
+      assert.equal(parsed.ok, true);
+      assert.deepEqual(parsed.errors, []);
     }
   }
 
-  // 2. Desktop v3.7.0 host with ctx.updates + emitUpdateStatus + requestUpdate
+  // 2. Desktop v3.8.3 host with ctx.updates + emitUpdateStatus + requestUpdate (including requiresHostApproval)
   const updateRequests = [];
   const desktopHost = sdk.createTestHost({
     surface: 'desktop',
-    hostVersion: '3.7.0',
+    hostVersion: '3.8.3',
     uiSectionTargets: {
       'customizations.mcp-servers.header': { headingTexts: ['MCP Servers'] },
     },
     updateState: {
       [manifest.pluginId]: {
         currentVersion: manifest.version,
-        latestVersion: '4.7.0',
+        latestVersion: '4.8.0',
         updateAvailable: true,
-        releaseTag: 'v4.7.0',
-        releaseUrl: 'https://github.com/jaeseongs95/antigravity-mcp-manager/releases/tag/v4.7.0',
+        releaseTag: 'v4.8.0',
+        releaseUrl: 'https://github.com/jaeseongs95/antigravity-mcp-manager/releases/tag/v4.8.0',
         source: 'jaeseongs95/antigravity-mcp-manager',
         trustedSource: true,
       },
@@ -1743,16 +1755,17 @@ test('NMCP-TC-066 (@extenra/sdk v3.7.0 Updates & Manifest Validation Parity): ad
     onPluginUpdateRequest: async (pid) => {
       updateRequests.push(pid);
       return {
-        ok: true,
+        ok: false,
         supported: true,
-        applied: true,
+        applied: false,
+        requiresHostApproval: true,
         pluginId: pid,
-        version: '4.7.0',
-        requiresTrustApproval: true,
-        liveRendererSha256: 'a'.repeat(64),
-        verifiedTier: 'release-checksum-verified',
+        version: '4.8.0',
+        requiresTrustApproval: false,
+        liveRendererSha256: null,
+        verifiedTier: null,
         signatureVerified: false,
-        reason: null,
+        reason: 'ERR_TRUSTED_PLUGIN_REQUIRES_HOST_APPROVAL',
       };
     },
   });
@@ -1765,21 +1778,22 @@ test('NMCP-TC-066 (@extenra/sdk v3.7.0 Updates & Manifest Validation Parity): ad
   await flushMicrotasks(40);
 
   const rtDesktop = createHostRuntime({ ctx: mountedCtx, doc: desktopHost.doc });
-  assert.equal(rtDesktop.hasUpdates(), true, 'Desktop v3.7.0 host must expose ctx.updates');
+  assert.equal(rtDesktop.hasUpdates(), true, 'Desktop v3.8.3 host must expose ctx.updates');
   const st = await rtDesktop.getUpdateStatus();
   assert.equal(st.ok, true);
   assert.equal(st.supported, true);
   assert.equal(st.updateAvailable, true);
-  assert.equal(st.latestVersion, '4.7.0');
+  assert.equal(st.latestVersion, '4.8.0');
 
   const checked = await rtDesktop.checkForUpdates();
   assert.equal(checked.ok, true);
-  assert.equal(checked.latestVersion, '4.7.0');
+  assert.equal(checked.latestVersion, '4.8.0');
 
   const applied = await rtDesktop.requestSelfUpdate();
-  assert.equal(applied.ok, true);
-  assert.equal(applied.applied, true);
-  assert.equal(applied.requiresTrustApproval, true);
+  assert.equal(applied.ok, false);
+  assert.equal(applied.applied, false);
+  assert.equal(applied.requiresHostApproval, true);
+  assert.equal(applied.reason, 'ERR_TRUSTED_PLUGIN_REQUIRES_HOST_APPROVAL');
   assert.deepEqual(updateRequests, [manifest.pluginId]);
 
   // Shell live notification on emitUpdateStatus (deduplicated per latestVersion)
@@ -1787,28 +1801,28 @@ test('NMCP-TC-066 (@extenra/sdk v3.7.0 Updates & Manifest Validation Parity): ad
     ok: true,
     supported: true,
     currentVersion: manifest.version,
-    latestVersion: '4.8.0',
+    latestVersion: '4.9.0',
     updateAvailable: true,
   });
   desktopHost.emitUpdateStatus(manifest.pluginId, {
     ok: true,
     supported: true,
     currentVersion: manifest.version,
-    latestVersion: '4.8.0',
+    latestVersion: '4.9.0',
     updateAvailable: true,
   });
   await flushMicrotasks(20);
   const toastRoot = desktopHost.doc.body.querySelector('[data-addon-host-toast-root="1"]');
   const toastText = toastRoot?.shadowRoot?.textContent || toastRoot?.textContent || '';
-  const toastHits = toastText.split('4.8.0').length - 1;
+  const toastHits = toastText.split('4.9.0').length - 1;
   assert.equal(toastHits, 1, `Shell must emit exactly one toast per newly available version, got: ${toastText}`);
   assert.equal(desktopHost.kernel.getErrors().length, 0);
   assert.equal(desktopHost.disposePlugin(manifest.pluginId), true);
 
-  // 3. Remote Web v3.7.0 host must report supported: false / ERR_UPDATE_DESKTOP_ONLY
+  // 3. Remote Web v3.8.3 host must report supported: false / ERR_UPDATE_DESKTOP_ONLY
   const remoteHost = sdk.createTestHost({
     surface: 'remote-web',
-    hostVersion: '3.7.0',
+    hostVersion: '3.8.3',
     uiSectionTargets: {
       'customizations.mcp-servers.header': { headingTexts: ['MCP Servers'] },
     },
