@@ -4,6 +4,15 @@
 이 문서는 [Keep a Changelog 1.1.0](https://keepachangelog.com/ko/1.1.0/) 및 [유의적 버전(Semantic Versioning)](https://semver.org/lang/ko/) 기준을 따릅니다.
 영문 변경 이력은 [CHANGELOG.md](./CHANGELOG.md)를 참조하세요.
 
+## [4.8.0] - 2026-12-02
+
+### 개선 및 변경
+- **Extenra `v3.9.0`** 호스트 호환성으로 업그레이드하여 `compatibility.minHostVersion`을 `3.9.0`으로 상향하고, 원격 유저스크립트 호스트 라이브러리 URL·SHA-256 SRI 해시 및 3-OS CI 검증(`@extenra/sdk` `v3.9.0` 정적 안전성 검사 및 매니페스트·런타임 패리티)을 최신 기준으로 갱신했습니다.
+- Extenra `v3.9.0` 데스크톱 및 원격 웹 호스트 전반의 호환성을 검증하면서 기존 최소 권한 매니페스트 경계(`permissions.net` 미선언, 런타임 `ctx.net` 미노출)를 그대로 유지했습니다.
+
+### 문서
+- `README`, 설치 가이드, 설정 레퍼런스, 튜토리얼, 아키텍처 문서 및 릴리즈 노트 템플릿을 Extenra `v3.9.0+` 기준으로 동기화했습니다.
+
 ## [4.7.0] - 2026-12-02
 
 ### 보안 강화
@@ -217,6 +226,7 @@
 ### 제거
 - 구 v1.x 바이너리 패치 및 DOM 스크래핑 코드를 제거했습니다.
 
+[4.8.0]: https://github.com/jaeseongs95/antigravity-mcp-manager/compare/v4.7.0...v4.8.0
 [4.7.0]: https://github.com/jaeseongs95/antigravity-mcp-manager/compare/v4.6.4...v4.7.0
 [4.6.4]: https://github.com/jaeseongs95/antigravity-mcp-manager/compare/v4.6.3...v4.6.4
 [4.6.3]: https://github.com/jaeseongs95/antigravity-mcp-manager/compare/v4.6.2...v4.6.3
