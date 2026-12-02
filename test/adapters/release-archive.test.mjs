@@ -123,7 +123,7 @@ test('NMCP-TC-068 (Release Archive & Extenra v3.7.0 Trusted Asset Parity): deter
         repoUrl: 'https://github.com/jaeseongs95/antigravity-mcp-manager',
         addonsDir,
         pluginsRootDir,
-        hostVersion: '3.7.0',
+        hostVersion: '3.8.3',
         profile: {
           id: 'antigravity-desktop',
           compatibleHostProfiles: ['antigravity-desktop', 'antigravity-remote-web'],
@@ -266,12 +266,35 @@ test('NMCP-TC-068 (Release Archive & Extenra v3.7.0 Trusted Asset Parity): deter
     }
     assert.throws(() => collectReleaseFilePaths(tmpRepo), /ERR_RELEASE_REQUIRED_DIR_MISSING/);
 
-    // Invalid manifest meta & version mismatch
+    // Invalid manifest meta, slash-in-pluginId junction escape, Windows reserved pluginId & invalid version
     fs.mkdirSync(path.join(tmpRepo, 'src'), { recursive: true });
     assert.throws(() => buildReleaseArtifacts({ rootDir: tmpRepo, outDir: tmpOutside, includeUserscript: false }), /ERR_RELEASE_INVALID_MANIFEST_META/);
     fs.writeFileSync(path.join(tmpRepo, 'package.json'), JSON.stringify({ version: '1.0.0' }), 'utf8');
     fs.writeFileSync(path.join(tmpRepo, 'addon-manifest.json'), JSON.stringify({ pluginId: 'demo', version: '2.0.0' }), 'utf8');
     assert.throws(() => buildReleaseArtifacts({ rootDir: tmpRepo, outDir: tmpOutside, includeUserscript: false }), /ERR_RELEASE_VERSION_MISMATCH/);
+
+    // pluginId with slash ("sub/pwn") targeting an outDir/sub junction must be rejected with zero outside writes
+    const slashOutDir = path.join(tmpJail, 'slash-out');
+    fs.mkdirSync(slashOutDir, { recursive: true });
+    fs.symlinkSync(tmpOutside, path.join(slashOutDir, 'sub'), linkType);
+    for (const badId of ['sub/pwn', 'CON', 'NUL', 'prn.app', 'COM1', 'LPT9', 'demo.']) {
+      fs.writeFileSync(path.join(tmpRepo, 'addon-manifest.json'), JSON.stringify({ pluginId: badId, version: '1.0.0' }), 'utf8');
+      assert.throws(
+        () => buildReleaseArtifacts({ rootDir: tmpRepo, outDir: slashOutDir, includeUserscript: false }),
+        /ERR_INVALID_PLUGIN_ID/,
+        `Unsafe pluginId must be rejected: ${badId}`
+      );
+    }
+    assert.deepEqual(fs.readdirSync(tmpOutside), [], 'Slash pluginId junction escape must write zero files outside');
+
+    fs.writeFileSync(path.join(tmpRepo, 'package.json'), JSON.stringify({ version: '1.0.0/../../evil' }), 'utf8');
+    fs.writeFileSync(path.join(tmpRepo, 'addon-manifest.json'), JSON.stringify({ pluginId: 'demo', version: '1.0.0/../../evil' }), 'utf8');
+    assert.throws(
+      () => buildReleaseArtifacts({ rootDir: tmpRepo, outDir: slashOutDir, includeUserscript: false }),
+      /ERR_RELEASE_INVALID_VERSION/
+    );
+    fs.writeFileSync(path.join(tmpRepo, 'package.json'), JSON.stringify({ version: '1.0.0' }), 'utf8');
+    fs.writeFileSync(path.join(tmpRepo, 'addon-manifest.json'), JSON.stringify({ pluginId: 'demo', version: '1.0.0' }), 'utf8');
 
     // Junction at bundle/ must be rejected BEFORE reading bundle/addon-renderer.js
     fs.rmSync(path.join(tmpRepo, 'bundle'), { recursive: true, force: true });

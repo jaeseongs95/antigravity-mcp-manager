@@ -279,6 +279,16 @@ export const NATIVE_PANEL_I18N = Object.freeze(buildBilingualI18n({
     (ver, shaPrefix) =>
       `v${ver}(으)로 업데이트되었습니다${shaPrefix ? ` (SHA-256 ${shaPrefix}…)` : ''}. Extenra 설정 → 네이티브 호스트 애드온 목록에서 신뢰 승인을 확정해 활성화하세요.`,
   ],
+  updateHostApprovalNotice: [
+    (ver, expandedText) =>
+      `v${ver || 'latest'} requires explicit host approval${expandedText ? ` (permission changes: ${expandedText})` : ''}. Apply the update in Extenra Settings -> Addon Manager.`,
+    (ver, expandedText) =>
+      `v${ver || '최신'} 업데이트는 보안 정책상 호스트의 명시적 승인이 필요합니다${expandedText ? ` (권한 변경: ${expandedText})` : ''}. Extenra 설정 → 애드온 관리에서 업데이트를 승인·적용하세요.`,
+  ],
+  updateUserGestureNotice: [
+    'Please click Update Now directly to authorize the update request.',
+    '업데이트를 요청하려면 지금 업데이트 버튼을 직접 다시 클릭해 주세요.',
+  ],
   updateCheckFailedNotice: [
     (reason) => `Update check failed${reason ? ` (${reason})` : ''}.`,
     (reason) => `업데이트 확인에 실패했습니다${reason ? ` (${reason})` : ''}.`,
@@ -1944,7 +1954,28 @@ export function createNativeMcpPanel({
       const res = await runtime.requestSelfUpdate();
       if (disposed) return;
       if (!res?.ok || !res?.applied) {
-        const msg = t('updateApplyFailedNotice', res?.reason || '');
+        const reason = res?.reason || '';
+        const needsHostApproval =
+          Boolean(res?.requiresHostApproval) ||
+          reason === 'ERR_TRUSTED_PLUGIN_REQUIRES_HOST_APPROVAL' ||
+          reason === 'ERR_AUTO_UPDATE_DISABLED_BY_POLICY' ||
+          reason === 'ERR_SELF_UPDATE_POLICY_DISABLED';
+        if (needsHostApproval) {
+          const expandedText = Array.isArray(res?.expandedPermissions)
+            ? res.expandedPermissions.filter(Boolean).join(', ')
+            : '';
+          const msg = t('updateHostApprovalNotice', targetVer, expandedText);
+          setBanner('info', msg);
+          runtime.showToast?.({ message: msg, variant: 'info' });
+          return;
+        }
+        if (reason === 'ERR_UPDATE_USER_GESTURE_REQUIRED') {
+          const msg = t('updateUserGestureNotice');
+          setBanner('warn', msg);
+          runtime.showToast?.({ message: msg, variant: 'warning' });
+          return;
+        }
+        const msg = t('updateApplyFailedNotice', reason);
         setBanner('error', msg);
         runtime.showToast?.({ message: msg, variant: 'error' });
         return;

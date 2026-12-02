@@ -21,6 +21,12 @@ import {
   buildRendererFile,
 } from '../../scripts/build-renderer.mjs';
 import { collectTestFiles, runAllTests } from '../../scripts/run-tests.mjs';
+import {
+  assertSafeLocalFilePath,
+  assertSafeOutputTarget,
+  assertSafeSingleFileName,
+  readRegularFileNoFollow,
+} from '../../scripts/fs-safety.mjs';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const ROOT_DIR = path.resolve(__dirname, '../..');
@@ -77,6 +83,167 @@ test('NMCP-TC-051 (Scripts Unit): covers build-userscript.mjs validation, SRI fi
       () => buildUserscriptArtifacts({ manifestPath: badIdManifest, pluginDir: badIdDir, outDir: tmpDir }),
       /ERR_INVALID_PLUGIN_ID/
     );
+
+    // Reject Windows reserved device names & trailing-dot pluginIds
+    for (const reservedId of ['CON', 'PRN', 'AUX', 'NUL', 'COM1', 'LPT9', 'con.addon', 'demo.']) {
+      fs.writeFileSync(
+        badIdManifest,
+        JSON.stringify({ schemaVersion: 3, pluginId: reservedId, version: '1.0.0', entry: { rendererScript: 'r.js' } }),
+        'utf8'
+      );
+      assert.throws(
+        () => buildUserscriptArtifacts({ manifestPath: badIdManifest, pluginDir: badIdDir, outDir: tmpDir }),
+        /ERR_INVALID_PLUGIN_ID/,
+        `Reserved or unsafe pluginId must be rejected: ${reservedId}`
+      );
+    }
+
+    // Reject namespace newline / metadata injection, invalid displayName, and invalid version
+    const validMetaManifest = path.join(badIdDir, 'valid-meta.json');
+    fs.writeFileSync(
+      validMetaManifest,
+      JSON.stringify({ schemaVersion: 3, pluginId: 'safe-id', displayName: 'Safe Addon', version: '1.0.0', entry: { rendererScript: 'r.js' } }),
+      'utf8'
+    );
+    for (const badNs of [
+      null,
+      '',
+      'https://example.com\n// @grant unsafeWindow',
+      'https://example.com\r\n// @match *://*/*',
+      'https://example.com\u2028// @grant GM_xmlhttpRequest',
+      'https://example.com ==/UserScript==',
+      'https://example.com with-space',
+    ]) {
+      assert.throws(
+        () =>
+          buildUserscriptArtifacts({
+            manifestPath: validMetaManifest,
+            pluginDir: badIdDir,
+            outDir: path.join(tmpDir, 'ns-out'),
+            namespace: badNs,
+          }),
+        /ERR_UNSAFE_NAMESPACE/,
+        `Unsafe namespace must be rejected: ${JSON.stringify(badNs)}`
+      );
+    }
+    const badDisplayManifest = path.join(badIdDir, 'bad-display.json');
+    for (const badDisp of ['Evil\n// @grant unsafeWindow', '   ']) {
+      fs.writeFileSync(
+        badDisplayManifest,
+        JSON.stringify({ schemaVersion: 3, pluginId: 'safe-id', displayName: badDisp, version: '1.0.0', entry: { rendererScript: 'r.js' } }),
+        'utf8'
+      );
+      assert.throws(
+        () => buildUserscriptArtifacts({ manifestPath: badDisplayManifest, pluginDir: badIdDir, outDir: path.join(tmpDir, 'disp-out') }),
+        /ERR_INVALID_DISPLAY_NAME/
+      );
+    }
+    // Renderer script pointing to a directory must fail closed with ERR_RENDERER_NOT_FOUND
+    fs.mkdirSync(path.join(badIdDir, 'renderer-as-dir'), { recursive: true });
+    const dirRendererManifest = path.join(badIdDir, 'dir-renderer.json');
+    fs.writeFileSync(
+      dirRendererManifest,
+      JSON.stringify({ schemaVersion: 3, pluginId: 'safe-id', version: '1.0.0', entry: { rendererScript: 'renderer-as-dir' } }),
+      'utf8'
+    );
+    assert.throws(
+      () => buildUserscriptArtifacts({ manifestPath: dirRendererManifest, pluginDir: badIdDir, outDir: path.join(tmpDir, 'ok-out') }),
+      /ERR_RENDERER_NOT_FOUND/
+    );
+    const badVerManifest = path.join(badIdDir, 'bad-ver.json');
+    fs.writeFileSync(
+      badVerManifest,
+      JSON.stringify({ schemaVersion: 3, pluginId: 'safe-id', displayName: 'Safe', version: '1.0.0\n// @grant unsafeWindow', entry: { rendererScript: 'r.js' } }),
+      'utf8'
+    );
+    assert.throws(
+      () => buildUserscriptArtifacts({ manifestPath: badVerManifest, pluginDir: badIdDir, outDir: path.join(tmpDir, 'ver-out') }),
+      /ERR_INVALID_VERSION/
+    );
+
+    // Reject outDir NTFS junction/symlink escape, UNC/mixed-slash/ADS paths, symlink inputs & hostile outputs
+    const linkType = process.platform === 'win32' ? 'junction' : 'dir';
+    const outsideTarget = path.join(tmpDir, 'us-outside');
+    fs.mkdirSync(outsideTarget, { recursive: true });
+    const junctionOut = path.join(tmpDir, 'us-out-junction');
+    fs.symlinkSync(outsideTarget, junctionOut, linkType);
+    assert.throws(
+      () => buildUserscriptArtifacts({ manifestPath: validMetaManifest, pluginDir: badIdDir, outDir: junctionOut }),
+      /ERR_USERSCRIPT_SYMLINK_FORBIDDEN/
+    );
+    assert.throws(
+      () => buildUserscriptArtifacts({ manifestPath: validMetaManifest, pluginDir: badIdDir, outDir: path.join(junctionOut, 'nested') }),
+      /ERR_USERSCRIPT_SYMLINK_FORBIDDEN/
+    );
+    assert.deepEqual(fs.readdirSync(outsideTarget), [], 'Userscript junction outDir must write zero files outside');
+
+    const junctionPluginDir = path.join(tmpDir, 'us-plugin-junction');
+    fs.symlinkSync(badIdDir, junctionPluginDir, linkType);
+    assert.throws(
+      () => buildUserscriptArtifacts({ manifestPath: validMetaManifest, pluginDir: junctionPluginDir, outDir: path.join(tmpDir, 'ok-out') }),
+      /ERR_USERSCRIPT_SYMLINK_FORBIDDEN/
+    );
+    assert.throws(
+      () => buildUserscriptArtifacts({ manifestPath: path.join(junctionPluginDir, 'valid-meta.json'), pluginDir: badIdDir, outDir: path.join(tmpDir, 'ok-out') }),
+      /ERR_USERSCRIPT_SYMLINK_FORBIDDEN/
+    );
+    const linkedSubDir = path.join(badIdDir, 'linked-sub');
+    fs.writeFileSync(path.join(outsideTarget, 'outside.js'), 'const leaked = 1;\n', 'utf8');
+    fs.symlinkSync(outsideTarget, linkedSubDir, linkType);
+    const symRendererManifest = path.join(badIdDir, 'sym-renderer.json');
+    fs.writeFileSync(
+      symRendererManifest,
+      JSON.stringify({ schemaVersion: 3, pluginId: 'safe-id', version: '1.0.0', entry: { rendererScript: 'linked-sub/outside.js' } }),
+      'utf8'
+    );
+    assert.throws(
+      () => buildUserscriptArtifacts({ manifestPath: symRendererManifest, pluginDir: badIdDir, outDir: path.join(tmpDir, 'ok-out') }),
+      /ERR_RENDERER_SYMLINK_ESCAPE/
+    );
+    const adsRendererManifest = path.join(badIdDir, 'ads-renderer.json');
+    fs.writeFileSync(
+      adsRendererManifest,
+      JSON.stringify({ schemaVersion: 3, pluginId: 'safe-id', version: '1.0.0', entry: { rendererScript: 'r.js:$DATA' } }),
+      'utf8'
+    );
+    assert.throws(
+      () => buildUserscriptArtifacts({ manifestPath: adsRendererManifest, pluginDir: badIdDir, outDir: path.join(tmpDir, 'ok-out') }),
+      /ERR_RENDERER_UNSAFE_PATH/
+    );
+
+    for (const badPath of ['\\\\attacker.example\\share\\x', '\\/attacker.example/share/x', 'C:\\temp\\x:ads']) {
+      assert.throws(
+        () => buildUserscriptArtifacts({ manifestPath: validMetaManifest, pluginDir: badIdDir, outDir: badPath }),
+        /ERR_USERSCRIPT_UNSAFE_OUT_DIR/
+      );
+      assert.throws(
+        () => buildUserscriptArtifacts({ manifestPath: badPath, pluginDir: badIdDir, outDir: path.join(tmpDir, 'ok-out') }),
+        /ERR_USERSCRIPT_UNSAFE_MANIFEST_PATH/
+      );
+      assert.throws(
+        () => normalizeHostLibUrl(DEFAULT_HOST_LIB_BASE_URL, { hostLibFile: badPath }),
+        /ERR_HOST_LIB_UNSAFE_FILE/
+      );
+    }
+    assert.throws(
+      () => normalizeHostLibUrl(DEFAULT_HOST_LIB_BASE_URL, { hostLibFile: path.join(junctionPluginDir, 'r.js') }),
+      /ERR_USERSCRIPT_SYMLINK_FORBIDDEN/
+    );
+    const hostileUsOut = path.join(tmpDir, 'hostile-us-out');
+    fs.mkdirSync(path.join(hostileUsOut, 'safe-id.user.js'), { recursive: true });
+    assert.throws(
+      () => buildUserscriptArtifacts({ manifestPath: validMetaManifest, pluginDir: badIdDir, outDir: hostileUsOut }),
+      /ERR_USERSCRIPT_SYMLINK_FORBIDDEN/
+    );
+
+    // Direct fs-safety.mjs helper boundary checks
+    assert.throws(() => assertSafeSingleFileName('sub/file.js'), /ERR_UNSAFE_FILE_NAME/);
+    assert.throws(() => assertSafeSingleFileName('CON.js'), /ERR_UNSAFE_FILE_NAME/);
+    assert.throws(() => assertSafeLocalFilePath(path.parse(tmpDir).root), /ERR_UNSAFE_FILE/);
+    assert.throws(() => assertSafeLocalFilePath(badIdDir), /ERR_UNSAFE_FILE/);
+    assert.throws(() => assertSafeLocalFilePath(path.join(fakeLib, 'child.js')), /ERR_UNSAFE_FILE/);
+    assert.throws(() => assertSafeOutputTarget(tmpDir, 'a/b'), /ERR_UNSAFE_OUTPUT_TARGET/);
+    assert.equal(readRegularFileNoFollow(fakeLib).toString('utf8'), 'console.log("host");\n');
 
     const missingRendererManifest = path.join(badIdDir, 'missing-renderer.json');
     fs.writeFileSync(

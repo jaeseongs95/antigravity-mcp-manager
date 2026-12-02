@@ -6,7 +6,7 @@ Antigravity Desktop과 Remote Web에 Antigravity MCP Manager를 설치하고, �
 
 ## 사전 요구사항
 
-- [Extenra](https://github.com/jaeseongs95/extenra) `v3.7.0+` (`extenra --upgrade`로 먼저 업그레이드; `AddonManifest.v3.update` 메타데이터·신뢰 GitHub 설치/업데이트·백업 복원·실시간 갱신·OAuth 지원 필수)
+- [Extenra](https://github.com/jaeseongs95/extenra) `v3.8.3+` (`extenra --upgrade`로 먼저 업그레이드; `AddonManifest.v3.update` 메타데이터·신뢰 GitHub 설치/업데이트·모바일 우선 Remote Web 및 워크스페이스 iframe·백업 복원·실시간 갱신·OAuth 지원 필수)
 - 소스 빌드 시: Node.js `>= 22.0.0`
 
 ## Antigravity Desktop 설치
@@ -45,7 +45,7 @@ extenra --doctor
 
 1. Violentmonkey 또는 Tampermonkey(데스크톱 브라우저)나 Userscripts(iOS/iPadOS Safari)를 설치합니다.
 2. [최신 GitHub 릴리즈](https://github.com/jaeseongs95/antigravity-mcp-manager/releases/latest)에서 `antigravity-mcp-manager.user.js`를 내려받아 설치합니다.
-3. 같은 릴리즈에 첨부된 `antigravity-mcp-manager-v<version>.sha256.txt`로 파일 체크섬을 대조합니다.
+3. 같은 릴리즈에 첨부된 `SHA256SUMS.txt`로 파일 체크섬을 대조합니다.
 4. `https://antigravity.google.com/`에 접속합니다.
 
 ### 방법 B: 로컬에서 Userscript 직접 빌드

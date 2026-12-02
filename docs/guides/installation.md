@@ -6,7 +6,7 @@ This guide covers installing Antigravity MCP Manager on Antigravity Desktop and 
 
 ## Prerequisites
 
-- [Extenra](https://github.com/jaeseongs95/extenra) `v3.7.0+` (upgrade first via `extenra --upgrade`; required for `AddonManifest.v3.update` metadata, trusted GitHub installation/updates, backup restore, live refresh, and OAuth)
+- [Extenra](https://github.com/jaeseongs95/extenra) `v3.8.3+` (upgrade first via `extenra --upgrade`; required for `AddonManifest.v3.update` metadata, trusted GitHub installation/updates, mobile-first Remote Web & workspace iframe support, backup restore, live refresh, and OAuth)
 - For source builds: Node.js `>= 22.0.0`
 
 ## Install on Antigravity Desktop
@@ -45,7 +45,7 @@ Confirm `antigravity-mcp-manager` is active and approved, `unapprovedTrustedAddo
 
 1. Install Violentmonkey or Tampermonkey (Desktop browser) or Userscripts (iOS/iPadOS Safari).
 2. Download and install `antigravity-mcp-manager.user.js` from the [latest GitHub Release](https://github.com/jaeseongs95/antigravity-mcp-manager/releases/latest).
-3. Verify the file checksum against `antigravity-mcp-manager-v<version>.sha256.txt` in the same release.
+3. Verify the file checksum against `SHA256SUMS.txt` in the same release.
 4. Open `https://antigravity.google.com/`.
 
 ### Option B: Build the Userscript locally

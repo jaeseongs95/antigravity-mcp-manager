@@ -2,7 +2,7 @@
  * AUTO-GENERATED AddonManifest.v3 Renderer Entry (`bundle/addon-renderer.js`).
  * Source of truth: `src/adapters/antigravity/renderer/*.mjs` (run `npm run build:renderer`).
  *
- * Executed by Extenra (`extenra`, v3.3.5+, Desktop & Remote Web) as
+ * Executed by Extenra (`extenra`, v3.8.3+, Desktop & Remote Web) as
  * `(function(addonHost){ ... })(__addonHandle)` with `AddonContextV3` (`apiVersion: 3`).
  * ZERO unsafe DOM sinks, ZERO direct DOM scraping, 100% 3-Tier API-First.
  */
@@ -210,9 +210,12 @@
     /token|api_?key|api-key|secret|passwd|password|private_?key|code_verifier|client_assertion|credential|jwt|authorization|cookie|session|^code$|auth_?code|authorization_code|signature/i;
   const SAFE_CODE_CONSTANT_RE = /^(?:ERR_[A-Z0-9_]{1,60}|\d{3})$/;
   const URL_KV_RE = /([?&#])([A-Za-z0-9._-]{1,128})=([^&#\s"'<>]+)/g;
-  const BARE_KV_RE = /(\b([A-Za-z0-9._-]{1,128})\s*(?:=|:(?!\/\/))\s*)([^\s&"'<>},;]+)/g;
+  const BARE_KV_RE =
+    /((?:(["'])([A-Za-z0-9._-]{1,128})\2|\b([A-Za-z0-9._-]{1,128}))\s*(?:=|:(?!\/\/))\s*)([^\s&"'<>},;]+)/g;
   const URL_EMBEDDED_CREDS_RE = /([a-z][a-z0-9+.-]{0,24}:\/\/)([^@/\s?#]{1,512})@/gi;
   const ENCODED_SCHEME_RE = /[a-z][a-z0-9+.-]{0,24}%(?:25){0,4}3a%(?:25){0,4}2f%(?:25){0,4}2f/gi;
+  const ENCODED_SCHEME_TEST_RE = /[a-z][a-z0-9+.-]{0,24}%(?:25){0,4}3a%(?:25){0,4}2f%(?:25){0,4}2f/i;
+  const ENCODED_COLON_RE = /%(?:25){0,4}3a/i;
   const RAW_JWT_RE = /\bey[IJ][A-Za-z0-9_-]{4,}\.[A-Za-z0-9_-]{6,}\.[A-Za-z0-9_-]{6,}\b/g;
   const RAW_SECRET_PREFIX_RE =
     /\b(?:sk_(?:live|test)_[A-Za-z0-9_-]{8,}|gh[pousr]_[A-Za-z0-9_]{16,}|github_pat_[A-Za-z0-9_]{16,}|xox[baprs]-[A-Za-z0-9-]{10,}|AKIA[0-9A-Z]{16})\b/g;
@@ -221,7 +224,10 @@
   const APIKEY_HEADER_RE = /\b((?:x-api-key|api-key|x-auth-token|x-access-token|x-session-token|x-secret-key)\s*:\s*)([^\s\r\n"',;<>]+)/gi;
   const PCT_PARAM_START_RE = /%(?:25){0,4}(?:3[fF]|26|23)([A-Za-z0-9._-]{1,128})%(?:25){0,4}3[dD]/g;
   const QUOTED_KV_PREFIX_RE =
-    /(?:(\\{0,2}")([A-Za-z0-9._-]{1,128})\1\s*:\s*|\b([A-Za-z0-9._-]{1,128})\s*(?:=|:(?!\/\/))\s*)(\\{0,2}["'])/g;
+    /(?:(\\{0,2}["'])([A-Za-z0-9._-]{1,128})\1\s*(?:=|:(?!\/\/))\s*|\b([A-Za-z0-9._-]{1,128})\s*(?:=|:(?!\/\/))\s*)(\\{0,2}["'])/g;
+  const HEX_PAIR_RE = /^[0-9A-F]{2}$/;
+  const UNEXPECTED_QUOTED_TOKEN_RE = /\bUnexpected token\s+(?:'[^']{0,32}'|"[^"]{0,32}")/gi;
+  const UNEXPECTED_BARE_TOKEN_RE = /\bUnexpected token\s+\S{1,64}\s+in JSON/gi;
 
   function isSensitiveKeyValue(key, value, { isUrlParam = false } = {}) {
     const re = isUrlParam ? SENSITIVE_PARAM_NAME_RE : SENSITIVE_BODY_KEY_RE;
@@ -230,6 +236,20 @@
       return false;
     }
     return true;
+  }
+
+  function readPercentEncodedByte(text, idx) {
+    if (text[idx] !== '%') return null;
+    let p = idx + 1;
+    let depth = 0;
+    while (depth < 4 && p + 1 < text.length && text[p] === '2' && text[p + 1] === '5') {
+      p += 2;
+      depth += 1;
+    }
+    if (p + 1 >= text.length) return null;
+    const hex = text.slice(p, p + 2).toUpperCase();
+    if (!HEX_PAIR_RE.test(hex)) return null;
+    return { hex, length: p + 2 - idx, prefix: text.slice(idx, p) };
   }
 
   function redactEncodedEmbeddedCredentials(text) {
@@ -241,30 +261,37 @@
       const schemeEnd = match.index + match[0].length;
       let i = schemeEnd;
       let foundAt = -1;
+      let foundAtLen = 0;
+      let atPrefix = '%';
       while (i < text.length) {
         const ch = text[i];
         if (ch === '/' || ch === '?' || ch === '#' || ch === '@' || ch === '"' || ch === "'" || /\s/.test(ch)) {
           break;
         }
-        if (ch === '%' && i + 2 < text.length) {
-          const hex = text.slice(i + 1, i + 3).toUpperCase();
-          if (hex === '40') {
-            foundAt = i;
-            break;
+        if (ch === '%') {
+          const tok = readPercentEncodedByte(text, i);
+          if (tok) {
+            if (tok.hex === '40') {
+              foundAt = i;
+              foundAtLen = tok.length;
+              atPrefix = tok.prefix;
+              break;
+            }
+            if (tok.hex === '2F' || tok.hex === '3F' || tok.hex === '23' || tok.hex === '20') {
+              break;
+            }
+            i += tok.length;
+            continue;
           }
-          if (hex === '2F' || hex === '3F' || hex === '23' || hex === '20') {
-            break;
-          }
-          i += 3;
-          continue;
         }
         i += 1;
       }
       if (foundAt > schemeEnd) {
         const userinfo = text.slice(schemeEnd, foundAt);
+        const hasColon = userinfo.includes(':') || ENCODED_COLON_RE.test(userinfo);
         out += text.slice(lastIdx, schemeEnd);
-        out += /%3a/i.test(userinfo) ? 'REDACTED%3AREDACTED%40' : 'REDACTED%40';
-        lastIdx = foundAt + 3;
+        out += hasColon ? `REDACTED${atPrefix}3AREDACTED${atPrefix}40` : `REDACTED${atPrefix}40`;
+        lastIdx = foundAt + foundAtLen;
         ENCODED_SCHEME_RE.lastIndex = lastIdx;
       }
     }
@@ -280,13 +307,9 @@
   }
 
   function isPercentEncodedDelimiter(text, idx) {
-    if (text[idx] !== '%') return false;
-    let p = idx + 1;
-    while (p + 1 < text.length && text[p] === '2' && text[p + 1] === '5') {
-      p += 2;
-    }
-    if (p + 1 >= text.length) return false;
-    const hex = text.slice(p, p + 2).toUpperCase();
+    const tok = readPercentEncodedByte(text, idx);
+    if (!tok) return false;
+    const { hex } = tok;
     return hex === '26' || hex === '23' || hex === '20' || hex === '22' || hex === '27' || hex === '0A' || hex === '0D';
   }
 
@@ -320,6 +343,46 @@
     return out;
   }
 
+  function findQuotedValueEnd(text, valStart, openQuote) {
+    const quoteChar = openQuote[openQuote.length - 1];
+    const bsCount = openQuote.length - 1;
+    let i = valStart;
+    while (i < text.length) {
+      const ch = text[i];
+      if (ch === '\r' || ch === '\n') {
+        return { valueEnd: i, matchedClose: '' };
+      }
+      if (ch === '\\') {
+        let j = i;
+        while (j < text.length && text[j] === '\\') j += 1;
+        const bsRun = j - i;
+        if (j < text.length && text[j] === quoteChar) {
+          const isEscapedQuote =
+            (bsCount === 0 && bsRun % 2 === 1) ||
+            (bsCount === 1 && bsRun % 4 === 3) ||
+            (bsCount >= 2 && bsRun > bsCount);
+          if (isEscapedQuote) {
+            i = j + 1;
+            continue;
+          }
+          const closeWithOpenQuote =
+            (bsCount === 1 && bsRun % 4 === 1) || (bsCount >= 2 && bsRun === bsCount);
+          if (closeWithOpenQuote) {
+            return { valueEnd: j - bsCount, matchedClose: openQuote };
+          }
+          return { valueEnd: j, matchedClose: quoteChar };
+        }
+        i = j;
+        continue;
+      }
+      if (ch === quoteChar) {
+        return { valueEnd: i, matchedClose: quoteChar };
+      }
+      i += 1;
+    }
+    return { valueEnd: i, matchedClose: '' };
+  }
+
   function redactQuotedKeyValues(text) {
     let out = '';
     let lastIdx = 0;
@@ -330,36 +393,10 @@
       if (start < lastIdx) continue;
       const key = match[2] || match[3];
       const openQuote = match[4];
-      const quoteChar = openQuote[openQuote.length - 1];
       const valStart = start + match[0].length;
-      let i = valStart;
-      let matchedClose = '';
-      while (i < text.length) {
-        const ch = text[i];
-        if (ch === '\r' || ch === '\n') {
-          break;
-        }
-        if (openQuote.length > 1 && text.startsWith(openQuote, i)) {
-          matchedClose = openQuote;
-          break;
-        }
-        if (openQuote.length === 1) {
-          if (ch === '\\' && i + 1 < text.length) {
-            i += 2;
-            continue;
-          }
-          if (ch === quoteChar) {
-            matchedClose = quoteChar;
-            break;
-          }
-        } else if (ch === quoteChar) {
-          matchedClose = quoteChar;
-          break;
-        }
-        i += 1;
-      }
-      const rawVal = text.slice(valStart, i);
-      const endIdx = matchedClose ? i + matchedClose.length : i;
+      const { valueEnd, matchedClose } = findQuotedValueEnd(text, valStart, openQuote);
+      const rawVal = text.slice(valStart, valueEnd);
+      const endIdx = matchedClose ? valueEnd + matchedClose.length : valueEnd;
       if (isSensitiveKeyValue(key, rawVal, { isUrlParam: false })) {
         out += text.slice(lastIdx, valStart);
         out += 'REDACTED';
@@ -401,7 +438,10 @@
       for (const [key, val] of [...parsed.searchParams.entries()]) {
         if (isSensitiveKeyValue(key, val, { isUrlParam: true })) {
           parsed.searchParams.set(key, 'REDACTED');
-        } else if (val && (/^[a-z][a-z0-9+.-]*:\/\//i.test(val) || /%(?:25)*3[dD]|=/.test(val))) {
+        } else if (
+          val &&
+          (/^[a-z][a-z0-9+.-]*:\/\//i.test(val) || /%(?:25)*3[dD]|=/.test(val) || ENCODED_SCHEME_TEST_RE.test(val))
+        ) {
           const nextVal = /^[a-z][a-z0-9+.-]*:\/\//i.test(val)
             ? redactUrlInternal(val, depth + 1)
             : redactEmbeddedCredentials(redactUrlParams(redactPercentEncodedParams(val)));
@@ -455,8 +495,8 @@
     while ((match = BARE_KV_RE.exec(text)) !== null) {
       const start = match.index;
       const prefix = match[1];
-      const key = match[2];
-      const rawVal = match[3];
+      const key = match[3] || match[4];
+      const rawVal = match[5];
       let valEnd = rawVal.length;
       while (valEnd > 0 && rawVal.charCodeAt(valEnd - 1) === 44) valEnd -= 1;
       const cleanVal = rawVal.slice(0, valEnd);
@@ -495,17 +535,40 @@
     return text;
   }
 
+  function stripJsonSyntaxExcerpt(raw) {
+    let text = raw
+      .replace(UNEXPECTED_QUOTED_TOKEN_RE, 'Unexpected token')
+      .replace(UNEXPECTED_BARE_TOKEN_RE, 'Unexpected token in JSON');
+
+    const suffix = ' is not valid json';
+    const suffixIdx = text.toLowerCase().lastIndexOf(suffix);
+    if (suffixIdx !== -1) {
+      const before = text.slice(0, suffixIdx);
+      const firstQuote = before.indexOf('"');
+      if (firstQuote !== -1) {
+        let cutStart = firstQuote;
+        while (cutStart > 0 && /\s/.test(before[cutStart - 1])) {
+          cutStart -= 1;
+        }
+        if (cutStart > 0 && before[cutStart - 1] === ',') {
+          cutStart -= 1;
+        }
+        const head = before.slice(0, cutStart).trimEnd();
+        const tail = text.slice(suffixIdx);
+        text = head ? `${head}${tail}` : `Input${tail}`;
+      }
+    }
+    return text;
+  }
+
   /**
    * Strips raw document excerpts from V8 `JSON.parse` `SyntaxError` messages
-   * (e.g. `Unexpected token 's', "...secret..." is not valid JSON`) and redacts
-   * any remaining sensitive fragments so malformed JSON never leaks secrets.
+   * (including truncated `"..."... is not valid JSON` prefixes) in linear time
+   * and redacts any remaining sensitive fragments so malformed JSON never leaks secrets.
    */
   function sanitizeJsonParseErrorMessage(err) {
     const raw = String(err?.message || err || 'Invalid JSON');
-    const withoutExcerpt = raw
-      .replace(/,\s*"[\s\S]*"(?=\s+is not valid JSON)/gi, '')
-      .replace(/\bUnexpected token\s+['"][^'"]{0,32}['"]/gi, 'Unexpected token')
-      .replace(/\bUnexpected token\s+\S+\s+in JSON/gi, 'Unexpected token in JSON');
+    const withoutExcerpt = stripJsonSyntaxExcerpt(raw);
     return redactErrorMessage(withoutExcerpt).trim() || 'Invalid JSON';
   }
 
@@ -2006,7 +2069,7 @@
    * Host Named-Scope Config Bridge Store Adapter (`src/adapters/antigravity/renderer/host-config-store.mjs`).
    *
    * SOLID Boundaries:
-   * - SRP: Translates Extenra (`extenra`, v3.3.5+) `AddonContextV3` Named-Scope Config Bridge
+   * - SRP: Translates Extenra (`extenra`, v3.8.3+) `AddonContextV3` Named-Scope Config Bridge
    *   (`ctx.env.capabilities.hasConfigBridge`, `ctx.configBridge.scopes`, `ctx.configBridge.read`,
    *   `ctx.configBridge.write`) into the vendor-independent `ConfigStorePort` contract consumed by
    *   `src/core/manager-service.mjs`.
@@ -2824,7 +2887,7 @@
     const v3 = assertAddonContextV3(ctx);
     const pluginId = String(v3.meta.pluginId || 'antigravity-mcp-manager');
     const displayName = String(v3.meta.displayName || 'Antigravity MCP Manager');
-    const version = String(v3.meta.version || '4.6.4');
+    const version = String(v3.meta.version || '4.7.0');
     const trustLevel = String(v3.meta.trustLevel || 'restricted');
     const surface = v3.env.surface === 'remote-web' ? 'remote-web' : 'desktop';
     const hostVersion =
@@ -3097,6 +3160,8 @@
           pluginId,
           version,
           requiresTrustApproval: false,
+          requiresHostApproval: false,
+          expandedPermissions: [],
           liveRendererSha256: null,
           verifiedTier: null,
           signatureVerified: false,
@@ -3113,6 +3178,10 @@
           pluginId: typeof raw.pluginId === 'string' && raw.pluginId ? raw.pluginId : pluginId,
           version: typeof raw.version === 'string' ? raw.version : null,
           requiresTrustApproval: Boolean(raw.requiresTrustApproval),
+          requiresHostApproval: Boolean(raw.requiresHostApproval),
+          expandedPermissions: Array.isArray(raw.expandedPermissions)
+            ? raw.expandedPermissions.map((item) => redactText(item))
+            : [],
           liveRendererSha256: typeof raw.liveRendererSha256 === 'string' ? raw.liveRendererSha256 : null,
           verifiedTier: typeof raw.verifiedTier === 'string' ? raw.verifiedTier : null,
           signatureVerified: Boolean(raw.signatureVerified),
@@ -3126,6 +3195,8 @@
           pluginId,
           version: null,
           requiresTrustApproval: false,
+          requiresHostApproval: false,
+          expandedPermissions: [],
           liveRendererSha256: null,
           verifiedTier: null,
           signatureVerified: false,
@@ -3575,6 +3646,16 @@
         `Updated to v${ver}${shaPrefix ? ` (SHA-256 ${shaPrefix}…)` : ''}. Confirm trust approval in Extenra Settings -> Native Host Addons to activate.`,
       (ver, shaPrefix) =>
         `v${ver}(으)로 업데이트되었습니다${shaPrefix ? ` (SHA-256 ${shaPrefix}…)` : ''}. Extenra 설정 → 네이티브 호스트 애드온 목록에서 신뢰 승인을 확정해 활성화하세요.`,
+    ],
+    updateHostApprovalNotice: [
+      (ver, expandedText) =>
+        `v${ver || 'latest'} requires explicit host approval${expandedText ? ` (permission changes: ${expandedText})` : ''}. Apply the update in Extenra Settings -> Addon Manager.`,
+      (ver, expandedText) =>
+        `v${ver || '최신'} 업데이트는 보안 정책상 호스트의 명시적 승인이 필요합니다${expandedText ? ` (권한 변경: ${expandedText})` : ''}. Extenra 설정 → 애드온 관리에서 업데이트를 승인·적용하세요.`,
+    ],
+    updateUserGestureNotice: [
+      'Please click Update Now directly to authorize the update request.',
+      '업데이트를 요청하려면 지금 업데이트 버튼을 직접 다시 클릭해 주세요.',
     ],
     updateCheckFailedNotice: [
       (reason) => `Update check failed${reason ? ` (${reason})` : ''}.`,
@@ -5241,7 +5322,28 @@
         const res = await runtime.requestSelfUpdate();
         if (disposed) return;
         if (!res?.ok || !res?.applied) {
-          const msg = t('updateApplyFailedNotice', res?.reason || '');
+          const reason = res?.reason || '';
+          const needsHostApproval =
+            Boolean(res?.requiresHostApproval) ||
+            reason === 'ERR_TRUSTED_PLUGIN_REQUIRES_HOST_APPROVAL' ||
+            reason === 'ERR_AUTO_UPDATE_DISABLED_BY_POLICY' ||
+            reason === 'ERR_SELF_UPDATE_POLICY_DISABLED';
+          if (needsHostApproval) {
+            const expandedText = Array.isArray(res?.expandedPermissions)
+              ? res.expandedPermissions.filter(Boolean).join(', ')
+              : '';
+            const msg = t('updateHostApprovalNotice', targetVer, expandedText);
+            setBanner('info', msg);
+            runtime.showToast?.({ message: msg, variant: 'info' });
+            return;
+          }
+          if (reason === 'ERR_UPDATE_USER_GESTURE_REQUIRED') {
+            const msg = t('updateUserGestureNotice');
+            setBanner('warn', msg);
+            runtime.showToast?.({ message: msg, variant: 'warning' });
+            return;
+          }
+          const msg = t('updateApplyFailedNotice', reason);
           setBanner('error', msg);
           runtime.showToast?.({ message: msg, variant: 'error' });
           return;

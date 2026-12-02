@@ -1425,11 +1425,43 @@ test('NMCP-TC-069 (Path Safety, JSON Parse Error Redaction & Nested Secret Redac
   assert.equal(sanitizedMsg.includes('sk_live_EXCERPT_7766'), false);
   assert.equal(sanitizedMsg.includes('access_token'), false);
 
-  // 3. Single, double (%253F/%253D/%2526), and triple (%25253F/%25253D/%252526) percent-encoded nested URL secrets
+  // V8 truncated JSON error ("..."... is not valid JSON) & real JSON.parse truncation + linear-time 60KB guard
+  let realV8TruncErr = null;
+  try {
+    JSON.parse('sk_live_1234567890_secret_xyz');
+  } catch (e) {
+    realV8TruncErr = e;
+  }
+  const redRealV8 = sanitizeJsonParseErrorMessage(realV8TruncErr);
+  assert.equal(redRealV8.includes('sk_live_12'), false, `V8 truncated 10-char secret prefix leaked: ${redRealV8}`);
+  const truncCases = [
+    'Unexpected token \'s\', "sk_live_12"... is not valid JSON',
+    'Unexpected token \'"\', "{\\"api_key\\":\\""... is not valid JSON',
+    '"secret1234"... is not valid JSON',
+    'Unexpected token x in JSON at position 0',
+  ];
+  for (const tc of truncCases) {
+    const out = sanitizeJsonParseErrorMessage(new SyntaxError(tc));
+    assert.equal(out.includes('sk_live_12'), false, `Truncated excerpt leaked in: ${out}`);
+    assert.equal(out.includes('api_key'), false, `Truncated JSON key leaked in: ${out}`);
+    assert.equal(out.includes('secret1234'), false, `Leading truncated excerpt leaked in: ${out}`);
+  }
+  const redosInput60k = `Unexpected token 'a', "${'"a'.repeat(30000)}`;
+  const tJson0 = Date.now();
+  const redosOut = sanitizeJsonParseErrorMessage(new SyntaxError(redosInput60k));
+  const jsonElapsedMs = Date.now() - tJson0;
+  assert.ok(jsonElapsedMs < 500, `sanitizeJsonParseErrorMessage must run in O(N) on 60KB input, took ${jsonElapsedMs}ms`);
+  assert.ok(redosOut.length > 0);
+
+  // 3. Single, double (%253F/%253D/%2526/%2540), and triple (%25253F/%25253D/%252526/%252540) percent-encoded nested URL secrets & credentials
   const doubleEncodedNested =
     'https://proxy.example/go?next=https%3A%2F%2Fauth.example%2Fcb%253Faccess_token%253DDoubleTok9988%2526code%253DDoubleCode7766%2526state%253Dok_state';
   const tripleEncodedNested =
     'redirect=https%25253A%25252F%25252Fauth.example%25252Fcb%25253Fclient_secret%25253DTripleSec4433%252526state%25253Dfine';
+  const encodedCredsDouble =
+    'upstream=https%253A%252F%252Falice%253AdoublePass99%2540api.example.com%252Fv1 ' +
+    'userOnly=https%253A%252F%252FtokOnly88%2540api.example.com ' +
+    'triple=https%25253A%25252F%25252Fbob%25253AtriplePass77%252540internal.example%25252Fapi';
   const redDoubleMsg = redactErrorMessage(doubleEncodedNested);
   assert.equal(redDoubleMsg.includes('DoubleTok9988'), false, `Double-encoded access_token leaked: ${redDoubleMsg}`);
   assert.equal(redDoubleMsg.includes('DoubleCode7766'), false, `Double-encoded code leaked: ${redDoubleMsg}`);
@@ -1443,18 +1475,57 @@ test('NMCP-TC-069 (Path Safety, JSON Parse Error Redaction & Nested Secret Redac
   assert.equal(redTripleMsg.includes('TripleSec4433'), false, `Triple-encoded client_secret leaked: ${redTripleMsg}`);
   assert.ok(redTripleMsg.includes('fine'), `Non-secret triple-encoded param must remain intact: ${redTripleMsg}`);
 
-  // 4. Escaped JSON (\"key\":\"val\", \\"key\\":\\"val\\") & colon-delimited KV (key: val) redaction
+  const redEncodedCreds = redactErrorMessage(encodedCredsDouble);
+  for (const leaked of ['alice', 'doublePass99', 'tokOnly88', 'bob', 'triplePass77']) {
+    assert.equal(redEncodedCreds.includes(leaked), false, `Multi-encoded URL credential leaked ${leaked}: ${redEncodedCreds}`);
+  }
+  const redNestedCredUrl = redactUrl('https://proxy.example/?next=https%253A%252F%252Fu1%253Apass99%2540internal.local');
+  assert.equal(redNestedCredUrl.includes('pass99'), false, `redactUrl leaked double-encoded embedded password: ${redNestedCredUrl}`);
+
+  // 4. Escaped JSON (including nested escaped quotes), single-quoted KV, & colon-delimited KV redaction
   const escapedJsonErr =
     'upstream body: {\\"access_token\\":\\"sk_live_ESCAPED_112233\\",\\"client_secret\\":\\"ESC_SEC_4455\\",\\"status\\":\\"ok\\"} ' +
-    'nested: {\\\\"refresh_token\\\\":\\\\"RT_DOUBLE_ESC_6677\\\\"} ' +
+    'nestedEsc: {\\"token\\":\\"prefix\\\\\\"NESTED_ESC_SECRET_9911\\",\\"ok\\":\\"yes\\"} ' +
+    'trailingBs: {\\"password\\":\\"endbs\\\\\\\\\\" , \\"keep\\":\\"visible\\"} ' +
+    'plainEsc: {"secret":"pre\\"PLAIN_ESC_4455"} ' +
+    'nested: {\\\\"refresh_token\\\\":\\\\"RT_DOUBLE_ESC_6677\\\\",\\\\"api_key\\\\":\\\\"a\\\\\\\\\\\\"DEEP_DBL_8811\\\\"} ' +
+    "singleQuoted: {'api_key': 'SQ_SECRET_1122', 'status': 'ok'} \\'client_secret\\': \\'SQ_ESC_3344\\' 'password'='SQ_EQ_5566' 'token': SQ_BARE_7788 " +
     'log: access_token: COLON_TOK_8899, client_secret:COLON_SEC_0011 password: COLON_PASS_2233 ' +
     'safe: https://api.example.com/mcp code: ERR_TIMEOUT';
   const redEsc = redactErrorMessage(escapedJsonErr);
-  for (const leaked of ['sk_live_ESCAPED_112233', 'ESC_SEC_4455', 'RT_DOUBLE_ESC_6677', 'COLON_TOK_8899', 'COLON_SEC_0011', 'COLON_PASS_2233']) {
+  for (const leaked of [
+    'sk_live_ESCAPED_112233',
+    'ESC_SEC_4455',
+    'NESTED_ESC_SECRET_9911',
+    'endbs',
+    'PLAIN_ESC_4455',
+    'RT_DOUBLE_ESC_6677',
+    'DEEP_DBL_8811',
+    'SQ_SECRET_1122',
+    'SQ_ESC_3344',
+    'SQ_EQ_5566',
+    'SQ_BARE_7788',
+    'COLON_TOK_8899',
+    'COLON_SEC_0011',
+    'COLON_PASS_2233',
+  ]) {
     assert.equal(redEsc.includes(leaked), false, `redactErrorMessage must redact ${leaked}, got: ${redEsc}`);
   }
+  assert.ok(redEsc.includes('\\"ok\\":\\"yes\\"'), `Adjacent non-secret field after nested escaped quote must remain intact: ${redEsc}`);
+  assert.ok(redEsc.includes("'status': 'ok'"), `Non-secret single-quoted field must remain intact: ${redEsc}`);
   assert.ok(redEsc.includes('https://api.example.com/mcp'), `Safe HTTPS URL must remain intact: ${redEsc}`);
   assert.ok(redEsc.includes('code: ERR_TIMEOUT'), `Safe error constant must remain intact: ${redEsc}`);
+
+  // Unterminated quoted secrets (newline-terminated, EOF-terminated) & non-quote backslash escapes inside secret values
+  const edgeQuoted = redactErrorMessage(
+    'token="UNCLOSED_NL_9911\nsafe=ok {\\"password\\":\\"dir\\\\SECRET_BS_2233\\"} broken=\\"UNCLOSED_BS_3344\\" api_key="UNCLOSED_EOF_4455'
+  );
+  for (const leaked of ['UNCLOSED_NL_9911', 'SECRET_BS_2233', 'UNCLOSED_EOF_4455']) {
+    assert.equal(edgeQuoted.includes(leaked), false, `Unterminated or backslash-escaped secret leaked ${leaked}: ${edgeQuoted}`);
+  }
+  assert.ok(edgeQuoted.includes('safe=ok'), `Text after newline-terminated secret must remain intact: ${edgeQuoted}`);
+  const outerClosedEsc = redactErrorMessage('{\\"token\\":\\"OUTER_CLOSE_5566\\\\" next=ok');
+  assert.equal(outerClosedEsc.includes('OUTER_CLOSE_5566'), false, `Outer-closed escaped secret leaked: ${outerClosedEsc}`);
 
   // 5. Linear-time redaction guard against pathological scheme prefixes and trailing comma runs
   const longPathological = `${'a'.repeat(5000)} access_token=LINEAR_SECRET_9900${','.repeat(5000)}`;

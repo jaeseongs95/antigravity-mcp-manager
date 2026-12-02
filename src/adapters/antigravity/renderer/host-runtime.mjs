@@ -62,7 +62,7 @@ export function createHostRuntime({ ctx, doc = typeof document !== 'undefined' ?
   const v3 = assertAddonContextV3(ctx);
   const pluginId = String(v3.meta.pluginId || 'antigravity-mcp-manager');
   const displayName = String(v3.meta.displayName || 'Antigravity MCP Manager');
-  const version = String(v3.meta.version || '4.6.4');
+  const version = String(v3.meta.version || '4.7.0');
   const trustLevel = String(v3.meta.trustLevel || 'restricted');
   const surface = v3.env.surface === 'remote-web' ? 'remote-web' : 'desktop';
   const hostVersion =
@@ -335,6 +335,8 @@ export function createHostRuntime({ ctx, doc = typeof document !== 'undefined' ?
         pluginId,
         version,
         requiresTrustApproval: false,
+        requiresHostApproval: false,
+        expandedPermissions: [],
         liveRendererSha256: null,
         verifiedTier: null,
         signatureVerified: false,
@@ -351,6 +353,10 @@ export function createHostRuntime({ ctx, doc = typeof document !== 'undefined' ?
         pluginId: typeof raw.pluginId === 'string' && raw.pluginId ? raw.pluginId : pluginId,
         version: typeof raw.version === 'string' ? raw.version : null,
         requiresTrustApproval: Boolean(raw.requiresTrustApproval),
+        requiresHostApproval: Boolean(raw.requiresHostApproval),
+        expandedPermissions: Array.isArray(raw.expandedPermissions)
+          ? raw.expandedPermissions.map((item) => redactText(item))
+          : [],
         liveRendererSha256: typeof raw.liveRendererSha256 === 'string' ? raw.liveRendererSha256 : null,
         verifiedTier: typeof raw.verifiedTier === 'string' ? raw.verifiedTier : null,
         signatureVerified: Boolean(raw.signatureVerified),
@@ -364,6 +370,8 @@ export function createHostRuntime({ ctx, doc = typeof document !== 'undefined' ?
         pluginId,
         version: null,
         requiresTrustApproval: false,
+        requiresHostApproval: false,
+        expandedPermissions: [],
         liveRendererSha256: null,
         verifiedTier: null,
         signatureVerified: false,

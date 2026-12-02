@@ -55,7 +55,7 @@ flowchart TB
    - 저장소·런타임 상태 조회·OAuth 동작은 추상 포트(`src/core/ports.mjs`)를 통해서만 상호작용합니다.
 2. **Extenra `AddonContextV3` 렌더러 어댑터 (`src/adapters/antigravity/renderer/*.mjs`)**
    - 외부 런타임 의존성 없이 결정적으로 `bundle/addon-renderer.js`로 조립됩니다.
-   - 호스트 기능 플래그(`ctx.env.capabilities.hasConfigBridge`, `ctx.env.surface`, `configBridge.refresh`, `configBridge.invokeAction`, `ctx.updates`)에 따라 분기하므로 단일 번들로 Antigravity Desktop(`v3.7.0+`)과 Remote Web(페어링·오프라인 초안)을 모두 지원합니다.
+   - 호스트 기능 플래그(`ctx.env.capabilities.hasConfigBridge`, `ctx.env.surface`, `configBridge.refresh`, `configBridge.invokeAction`, `ctx.updates`)에 따라 분기하므로 단일 번들로 Antigravity Desktop(`v3.8.3+`)과 Remote Web(페어링·오프라인 초안)을 모두 지원합니다.
 3. **3-Tier 호스트 관리 UI**
    - **Tier 1 (Zero-DOM 호스트 표면)**: 섹션 액션(`customizations.mcp-servers.header`), 인라인 설정 페이지, Remote Web 전용 상태바 항목, 명령 팔레트, 호스트 관리 토스트·확인 대화상자.
    - **Tier 2 (선언형 패널)**: ID 기반 인플레이스 패치, 호스트 헤더 `[ 한국어 | EN ]` 언어 전환, `<= 640px` 모바일 바텀시트 자동 전환을 지원하는 빠른 패널.

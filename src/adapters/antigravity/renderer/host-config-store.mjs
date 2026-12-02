@@ -2,7 +2,7 @@
  * Host Named-Scope Config Bridge Store Adapter (`src/adapters/antigravity/renderer/host-config-store.mjs`).
  *
  * SOLID Boundaries:
- * - SRP: Translates Extenra (`extenra`, v3.3.5+) `AddonContextV3` Named-Scope Config Bridge
+ * - SRP: Translates Extenra (`extenra`, v3.8.3+) `AddonContextV3` Named-Scope Config Bridge
  *   (`ctx.env.capabilities.hasConfigBridge`, `ctx.configBridge.scopes`, `ctx.configBridge.read`,
  *   `ctx.configBridge.write`) into the vendor-independent `ConfigStorePort` contract consumed by
  *   `src/core/manager-service.mjs`.

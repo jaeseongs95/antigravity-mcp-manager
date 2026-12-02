@@ -154,6 +154,7 @@ test('NMCP-TC-035 (Unit): build-userscript.mjs produces deterministic AddonManif
     assert.match(DEFAULT_HOST_LIB_URL, /\/releases\/download\/v\d+\.\d+\.\d+\/antigravity-remote-host\.lib\.js#sha256=[a-f0-9]{64}$/);
     assert.ok(metaJs.includes(`// @namespace    ${DEFAULT_NAMESPACE}`));
     assert.ok(metaJs.includes('// @match        https://antigravity.google.com/*'));
+    assert.ok(metaJs.includes('// @match        https://antigravity.static.usercontent.goog/*'));
     assert.ok(metaJs.includes('// @inject-into  content'));
     assert.ok(metaJs.includes(`// @require      ${DEFAULT_HOST_LIB_URL}`));
     assert.ok(metaJs.includes('// @grant        GM_getValue'));
