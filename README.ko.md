@@ -98,7 +98,7 @@ extenra --doctor
 - **로컬 실행 명시적 확인 게이트**: 로컬 Stdio 서버를 추가하거나 가져올 때는 실행 명령, 인자, 환경 변수 키 및 주의 경고를 표시하는 확인 대화상자를 통과해야 저장됩니다.
 - **안전한 렌더링 및 무결성 검증 배포**: 모든 UI는 안전하지 않은 HTML 삽입이나 동적 코드 평가 없이 DOM API로 구성되며, 원격 웹 유저스크립트 빌드는 릴리즈 고정 무결성 검증(SRI)을 강제합니다.
 
-전체 아키텍처와 신뢰 경계는 [아키텍처 및 신뢰 경계](docs/architecture/overview.ko.md)를 참조하세요.
+전체 아키텍처와 신뢰 경계는 [아키텍처 및 신뢰 경계](docs/architecture/overview.ko.md)를 참조하세요. 보안 취약점 비공개 제보 절차는 [보안 정책](SECURITY.ko.md)에서 확인할 수 있습니다.
 
 ## 문서 안내
 
@@ -112,6 +112,7 @@ extenra --doctor
 | [설정 레퍼런스](docs/reference/configuration.ko.md) | 매니페스트 권한, 스코프, 전송 스키마, 명령 ID 및 빌드 옵션 |
 | [오류 코드 및 API 레퍼런스](docs/reference/errors-and-api.ko.md) | 코어·호스트 브리지 오류 코드, 스코프 액션 및 단독 루프백 HTTP API |
 | [아키텍처 및 신뢰 경계](docs/architecture/overview.ko.md) | 계층 구조, 3-Tier UI 설계 및 보안 불변식 |
+| [보안 정책](SECURITY.ko.md) | 지원 버전 및 비공개 취약점 제보 절차(CVD) |
 | [변경 이력](CHANGELOG.ko.md) · [릴리즈 노트](https://github.com/jaeseongs95/antigravity-mcp-manager/releases) | 버전별 변경 사항 및 배포 자산 |
 
 ## 개발 및 테스트

@@ -26,5 +26,6 @@ This index organizes Antigravity MCP Manager documentation by purpose using the 
 
 ## Additional Project Documents
 
+- [Security Policy](../SECURITY.md) — Supported versions and private vulnerability reporting policy.
 - [Changelog](../CHANGELOG.md) — Release history in Keep a Changelog format.
 - [Test Case Specification](TEST_CASES.md) — Automated verification catalog for contributors.
