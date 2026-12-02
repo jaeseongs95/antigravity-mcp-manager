@@ -4,6 +4,16 @@ All notable changes to **Antigravity MCP Manager** are documented in this file.
 This changelog follows [Keep a Changelog 1.1.0](https://keepachangelog.com/en/1.1.0/) and [Semantic Versioning](https://semver.org/).
 For the Korean edition, see [CHANGELOG.ko.md](./CHANGELOG.ko.md).
 
+## [4.10.0] - 2026-12-02
+
+### Added
+- Wired `OverlayHandle.pushEscapeHandler()` on the full modal and settings overlays so pressing `Esc` closes nested sub-panels first (Stdio confirmation, OAuth flow, server editor, backup history, Smart Paste) before dismissing the outer modal.
+- Added an interactive **Backups** panel (`ctx.configBridge.listBackups`) allowing users to browse backup snapshots (filename, timestamp, size) and selectively restore any snapshot (`restoreBackup({ backupFileName })`) even outside malformed-JSON recovery.
+- Added danger confirmation dialogs (`ctx.ui.confirm({ variant: 'danger', destructive: true, codeBlock })`) for server deletion (with redacted command/URL preview) and configuration backup restoration.
+- Added a Remote Web storage persistence indicator (`ctx.storage.getPersistenceMode()`) in the Remote Draft bar that warns when storage is volatile in-memory (`memory`) versus persistent (`gm-storage`, `host-file`, etc.).
+- Added a persistent **Trust Approval Pending** banner (`ctx.updates` `pendingTrustApproval`) so Desktop users see pending SHA-256 trust confirmation status whenever they reopen the panel.
+- Registered the `Alt+Shift+M` global shortcut (`ctx.ui.registerCommand(..., { shortcut })`) to open Antigravity MCP Manager directly.
+
 ## [4.9.0] - 2026-12-02
 
 ### Added
@@ -256,6 +266,7 @@ For the Korean edition, see [CHANGELOG.ko.md](./CHANGELOG.ko.md).
 ### Removed
 - Removed legacy v1.x binary patching and DOM scraping code.
 
+[4.10.0]: https://github.com/jaeseongs95/antigravity-mcp-manager/compare/v4.9.0...v4.10.0
 [4.9.0]: https://github.com/jaeseongs95/antigravity-mcp-manager/compare/v4.8.2...v4.9.0
 [4.8.2]: https://github.com/jaeseongs95/antigravity-mcp-manager/compare/v4.8.1...v4.8.2
 [4.8.1]: https://github.com/jaeseongs95/antigravity-mcp-manager/compare/v4.8.0...v4.8.1

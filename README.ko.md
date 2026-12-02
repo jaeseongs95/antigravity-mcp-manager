@@ -33,7 +33,7 @@ flowchart LR
 - **운영체제**: Windows, macOS 또는 Linux
 - **Antigravity Desktop 호스트**: [Extenra](https://github.com/jaeseongs95/extenra) `v3.9.3+`
   - `v3.3.5+` ~ `v3.5.0+`: 기본 3-Tier UI, Config Bridge CRUD, 저장 직후 호스트 갱신, 실시간 OAuth 인증/로그아웃, 백업 복원, 호스트 클립보드·파일 I/O 및 확장 빠른 패널 목록
-  - `v3.7.0+` ~ `v3.9.3+`: `AddonManifest.v3.update` 메타데이터, 신뢰 릴리즈 아카이브(`.tar.gz` + `SHA256SUMS.txt`) 기반 설치, 앱 내 **업데이트 확인**(`ctx.updates`) 및 신뢰 애드온 호스트 승인·재시작 안내, 1클릭 토스트 액션, 가시성 기반 OAuth 폴링 최적화, 원자적 `ctx.storage.compareAndSet` 및 실시간 저장소 사용량 표시, `createDisposableStore` 수명 정리, 모바일 우선 Remote Web·워크스페이스 iframe(`antigravity.static.usercontent.goog`) 지원, 호스트 브리지 자동 업데이트 유저스크립트 배포(브라우저 확장 CORS/프리플라이트 포함), 대화 뷰 DOM 옵저버 격리 및 Extenra `v3.9.3` 런타임 최소 권한 격리 호환
+  - `v3.7.0+` ~ `v3.9.3+`: `AddonManifest.v3.update` 메타데이터, 신뢰 릴리즈 아카이브(`.tar.gz` + `SHA256SUMS.txt`) 기반 설치, 앱 내 **업데이트 확인**(`ctx.updates`) 및 호스트 승인·신뢰 대기·호스트 재시작 안내, 1클릭 토스트 액션, 가시성 기반 OAuth 폴링 최적화, 원자적 `ctx.storage.compareAndSet` 및 실시간 저장소 용량·영속성 배지, 백업 이력 조회·선택 복원, 삭제·복원 위험 확인(`codeBlock`) 다이얼로그, 계층형 `Esc` 처리(`pushEscapeHandler`), `Alt+Shift+M` 단축키, `createDisposableStore` 수명 정리, 모바일 우선 Remote Web·워크스페이스 iframe(`antigravity.static.usercontent.goog`) 지원, 호스트 브리지 자동 업데이트 유저스크립트 배포, 대화 뷰 DOM 옵저버 격리 및 Extenra `v3.9.3` 런타임 최소 권한 격리 호환
 - **Antigravity Remote Web**: Violentmonkey / Tampermonkey(데스크톱) 또는 Userscripts(iOS/iPadOS Safari), 또는 Extenra 호스트 브리지 자동 업데이트 URL
 - **소스 빌드 및 개발**: Node.js `>= 22.0.0`
 
