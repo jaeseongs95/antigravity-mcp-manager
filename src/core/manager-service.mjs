@@ -524,6 +524,48 @@ export class McpManagerService {
     return this._writeCasGlobalConfig(normalizedRaw, currentSha256, 'Failed to save raw JSON');
   }
 
+  async listBackups() {
+    if (typeof this.configStore?.listBackups !== 'function') {
+      return {
+        ok: false,
+        supported: false,
+        backups: [],
+        code: 'ERR_BACKUPS_UNSUPPORTED',
+        errors: ['Backup listing is not supported by this config store.'],
+      };
+    }
+    try {
+      const res = await this.configStore.listBackups();
+      if (!res?.ok) {
+        return {
+          ok: false,
+          supported: res?.supported !== false,
+          backups: [],
+          code: sanitizeErrorCode(res?.code, ERROR_CODES.IO_ERROR),
+          errors: [redactErrorMessage(res?.error || 'Failed to list config backups.')],
+        };
+      }
+      const backups = Array.isArray(res.backups)
+        ? res.backups
+            .filter((b) => b && typeof b.fileName === 'string' && b.fileName.trim())
+            .map((b) => ({
+              fileName: b.fileName.trim(),
+              sizeBytes: Number.isFinite(Number(b.sizeBytes)) ? Math.max(0, Number(b.sizeBytes)) : 0,
+              modifiedAt: typeof b.modifiedAt === 'string' ? b.modifiedAt : '',
+            }))
+        : [];
+      return { ok: true, supported: true, backups };
+    } catch (err) {
+      return {
+        ok: false,
+        supported: true,
+        backups: [],
+        code: sanitizeErrorCode(err?.code, ERROR_CODES.IO_ERROR),
+        errors: [redactErrorMessage(err?.message || 'Failed to list config backups.')],
+      };
+    }
+  }
+
   async restoreBackup({ expectedSha256, backupFileName = null } = {}) {
     if (expectedSha256 === undefined) {
       return { ok: false, code: ERROR_CODES.VALIDATION_ERROR, errors: ['expectedSha256 is required for CAS-protected backup restore.'] };

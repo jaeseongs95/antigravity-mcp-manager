@@ -679,7 +679,25 @@ export function createMcpV3Shell({
       },
     });
     canvasRoot.appendChild(panel.element);
-    return panel;
+    let removeEscape = null;
+    if (typeof overlayHandle?.pushEscapeHandler === 'function' && typeof panel.handleEscape === 'function') {
+      removeEscape = overlayHandle.pushEscapeHandler(() => panel.handleEscape());
+    }
+    return Object.freeze({
+      element: panel.element,
+      syncLang: panel.syncLang,
+      refresh: panel.refresh,
+      handleEscape: panel.handleEscape,
+      dispose: () => {
+        if (typeof removeEscape === 'function') {
+          try {
+            removeEscape();
+          } catch {}
+          removeEscape = null;
+        }
+        panel.dispose();
+      },
+    });
   }
 
   function openFullModal() {
@@ -914,6 +932,7 @@ export function createMcpV3Shell({
           runtime.registerCommand(V3_IDS.CMD_OPEN_MANAGER, {
             label: d.cmdOpenManager,
             getLabel: () => dict().cmdOpenManager,
+            shortcut: 'Alt+Shift+M',
             run: () => openFullModal(),
           })
         ),
