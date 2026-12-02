@@ -26,7 +26,11 @@ export function isUnsafeWindowsSegment(seg) {
   if (seg.endsWith(' ') || seg.endsWith('.')) return true;
   const dotIdx = seg.indexOf('.');
   const rawBase = dotIdx === -1 ? seg : seg.slice(0, dotIdx);
-  const base = rawBase.replace(/[ .]+$/, '');
+  let end = rawBase.length;
+  while (end > 0 && (rawBase[end - 1] === ' ' || rawBase[end - 1] === '.')) {
+    end -= 1;
+  }
+  const base = rawBase.slice(0, end);
   return WINDOWS_RESERVED_BASE_RE.test(base);
 }
 
