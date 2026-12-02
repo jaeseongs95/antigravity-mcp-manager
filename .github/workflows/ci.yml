@@ -4,20 +4,19 @@ on:
   push:
     branches:
       - main
-      - develop
-      - 'feature/**'
-      - 'fix/**'
-      - 'bugfix/**'
-      - 'release/**'
-      - 'hotfix/**'
   pull_request:
   workflow_dispatch:
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: ${{ github.ref != 'refs/heads/main' }}
 
 permissions:
   contents: read
 
 jobs:
   test:
+    timeout-minutes: 15
     strategy:
       fail-fast: false
       matrix:
