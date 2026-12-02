@@ -7,7 +7,7 @@ In this tutorial, you install Antigravity MCP Manager on Antigravity Desktop, ap
 ## Prerequisites
 
 - Antigravity Desktop installed on Windows, macOS, or Linux
-- [Extenra](https://github.com/jaeseongs95/extenra) `v3.9.2+` (enables trusted updates, mobile-first Remote Web, backup restore, OAuth, and immediate host refresh)
+- [Extenra](https://github.com/jaeseongs95/extenra) `v3.9.3+` (enables trusted updates, mobile-first Remote Web, backup restore, OAuth, and immediate host refresh)
 - Git installed to clone the repository
 
 ## Step 1: Clone and place the addon

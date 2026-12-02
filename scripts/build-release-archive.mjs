@@ -2,7 +2,7 @@
 /**
  * Zero-Dependency Deterministic Release Archive & SHA256SUMS Builder (`scripts/build-release-archive.mjs`).
  *
- * Emits Extenra v3.9.2+ trusted-asset-verifier / github-addon-installer compatible release assets:
+ * Emits Extenra v3.9.3+ trusted-asset-verifier / github-addon-installer compatible release assets:
  * - `antigravity-mcp-manager-v<version>.tar.gz` (deterministic POSIX USTAR tar + gzip)
  * - `SHA256SUMS.txt` (SHA-256 manifest for archive, renderer bundle, and userscript assets)
  *

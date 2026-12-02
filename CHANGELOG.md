@@ -4,6 +4,15 @@ All notable changes to **Antigravity MCP Manager** are documented in this file.
 This changelog follows [Keep a Changelog 1.1.0](https://keepachangelog.com/en/1.1.0/) and [Semantic Versioning](https://semver.org/).
 For the Korean edition, see [CHANGELOG.ko.md](./CHANGELOG.ko.md).
 
+## [4.8.2] - 2026-12-02
+
+### Changed
+- Upgraded host compatibility to **Extenra `v3.9.3`** (`compatibility.minHostVersion: "3.9.3"`), updating the pinned Remote Web host library URL and SHA-256 SRI hash (`v3.9.3`, which isolates host conversation views from Settings UI, section-action, and Remote Web chrome mutation observers) as well as 3-OS CI verification (`@extenra/sdk` `v3.9.3` static checks and manifest/runtime parity).
+- Preserved strict least-privilege manifest boundaries (`permissions.net` omitted; `ctx.net` unavailable at runtime) while enforcing the `v3.9.3` minimum host version across Desktop and Remote Web.
+
+### Documentation
+- Updated `README`, installation guides, configuration references, tutorials, architecture docs, and the release notes template to Extenra `v3.9.3+`.
+
 ## [4.8.1] - 2026-12-02
 
 ### Changed
@@ -235,6 +244,7 @@ For the Korean edition, see [CHANGELOG.ko.md](./CHANGELOG.ko.md).
 ### Removed
 - Removed legacy v1.x binary patching and DOM scraping code.
 
+[4.8.2]: https://github.com/jaeseongs95/antigravity-mcp-manager/compare/v4.8.1...v4.8.2
 [4.8.1]: https://github.com/jaeseongs95/antigravity-mcp-manager/compare/v4.8.0...v4.8.1
 [4.8.0]: https://github.com/jaeseongs95/antigravity-mcp-manager/compare/v4.7.0...v4.8.0
 [4.7.0]: https://github.com/jaeseongs95/antigravity-mcp-manager/compare/v4.6.4...v4.7.0
