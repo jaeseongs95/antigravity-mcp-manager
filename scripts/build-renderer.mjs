@@ -4,7 +4,7 @@
  *
  * Assembles the modular SOLID renderer sources (`src/adapters/antigravity/renderer/*.mjs`)
  * into the single browser-executable `AddonManifest.v3` entry script
- * (`bundle/addon-renderer.js`) executed by Extenra (`extenra`, v3.8.3+)
+ * (`bundle/addon-renderer.js`) executed by Extenra (`extenra`, v3.9.0+)
  * (Desktop & Remote Web) inside `(function(addonHost){ ... })(__addonHandle)`.
  */
 
@@ -129,7 +129,7 @@ export function assembleRendererSource() {
     ' * AUTO-GENERATED AddonManifest.v3 Renderer Entry (`bundle/addon-renderer.js`).',
     ' * Source of truth: `src/adapters/antigravity/renderer/*.mjs` (run `npm run build:renderer`).',
     ' *',
-    ' * Executed by Extenra (`extenra`, v3.8.3+, Desktop & Remote Web) as',
+    ' * Executed by Extenra (`extenra`, v3.9.0+, Desktop & Remote Web) as',
     ' * `(function(addonHost){ ... })(__addonHandle)` with `AddonContextV3` (`apiVersion: 3`).',
     ' * ZERO unsafe DOM sinks, ZERO direct DOM scraping, 100% 3-Tier API-First.',
     ' */',
