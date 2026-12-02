@@ -4,6 +4,18 @@ All notable changes to **Antigravity MCP Manager** are documented in this file.
 This changelog follows [Keep a Changelog 1.1.0](https://keepachangelog.com/en/1.1.0/) and [Semantic Versioning](https://semver.org/).
 For the Korean edition, see [CHANGELOG.ko.md](./CHANGELOG.ko.md).
 
+## [4.9.0] - 2026-12-02
+
+### Added
+- Adopted native atomic `ctx.storage.compareAndSet` for Remote Web offline draft writes to prevent cross-tab TOCTOU overwrites with automatic conflict recovery, and added a live storage quota badge (`ctx.storage.getQuota`, with a warning indicator at >= 85% usage) in the Remote Draft I/O bar.
+- Added clickable action buttons (`ctx.ui.showToast({ action })`) to background update notifications (**Open**) and host MCP refresh failure toasts (**Retry Host Refresh**).
+- Added host update and staged-restart status banners (`ctx.updates` `host.updateAvailable` / `host.restartRequired`) in the Desktop panel so users can see when an Extenra host restart or upgrade is pending alongside addon updates.
+- Added visibility-aware OAuth status polling (`ctx.lifecycle.onVisibilityChange` / `isVisible`) that pauses background polling while the window/tab is hidden and immediately checks OAuth completion when the user returns.
+
+### Changed
+- Unified addon shell resource and listener teardown onto Extenra's `ctx.lifecycle.createDisposableStore()` (with LIFO fallback for older hosts).
+- Stabilized headless browser locale-switcher interaction tests against initial dialog paint timing on macOS.
+
 ## [4.8.2] - 2026-12-02
 
 ### Changed
@@ -244,6 +256,7 @@ For the Korean edition, see [CHANGELOG.ko.md](./CHANGELOG.ko.md).
 ### Removed
 - Removed legacy v1.x binary patching and DOM scraping code.
 
+[4.9.0]: https://github.com/jaeseongs95/antigravity-mcp-manager/compare/v4.8.2...v4.9.0
 [4.8.2]: https://github.com/jaeseongs95/antigravity-mcp-manager/compare/v4.8.1...v4.8.2
 [4.8.1]: https://github.com/jaeseongs95/antigravity-mcp-manager/compare/v4.8.0...v4.8.1
 [4.8.0]: https://github.com/jaeseongs95/antigravity-mcp-manager/compare/v4.7.0...v4.8.0
