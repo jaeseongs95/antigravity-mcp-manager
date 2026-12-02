@@ -45,7 +45,7 @@ This reference defines the exact manifest contract, permission scopes, UI surfac
 | Section Action | `id: "mcp-manager"`, `target: "customizations.mcp-servers.header"` | Desktop & Remote Web | Opens Full Editor Modal from **Customizations → MCP Servers** |
 | Settings Page | `id: "mcp-manager"` | Desktop & Remote Web | Inline Desktop Settings page / Remote Web Settings page |
 | Status Item | `id: "mcp-manager"` | Remote Web only | Bottom-right entry point showing active count or `!` when disconnected |
-| Command | `open-mcp-manager` | Desktop & Remote Web | Opens Full Editor Modal |
+| Command | `open-mcp-manager` (`Alt+Shift+M`) | Desktop & Remote Web | Opens Full Editor Modal |
 | Command | `open-mcp-panel` | Desktop & Remote Web | Opens Tier-2 Quick Panel drawer (mobile sheet at `<= 640px`) |
 | Command | `open-mcp-settings` | Desktop & Remote Web | Opens Settings Page |
 
@@ -88,6 +88,8 @@ Entries containing any of the following environment variable keys are rejected w
 | `build:renderer` | `node scripts/build-renderer.mjs` | Assembles `src/adapters/antigravity/renderer/*.mjs` into `bundle/addon-renderer.js` |
 | `build:userscript` | `node scripts/build-userscript.mjs` | Emits deterministic `antigravity-mcp-manager.user.js`, `.meta.js`, and `build-manifest.json` |
 | `check:userscript` | `node scripts/build-userscript.mjs --check` | Verifies renderer sync, syntax, forbidden sinks, and byte-exact build determinism |
+| `build:release` | `node scripts/build-release-archive.mjs` | Emits deterministic release archive (`antigravity-mcp-manager-v<version>.tar.gz`), `addon-renderer.js`, userscript artifacts, and `SHA256SUMS.txt` |
+| `check:release` | `node scripts/build-release-archive.mjs --check` | Verifies byte-exact release archive and `SHA256SUMS.txt` build determinism in isolated temporary directories |
 | `test` | `node scripts/run-tests.mjs` | Runs the complete automated test suite on Node.js `>= 22.0.0` |
 
 ### Userscript Build CLI Options

@@ -98,7 +98,7 @@ The plugin reads its least-privilege contract from [`addon-manifest.json`](addon
 - **Explicit Local Execution Confirmation**: Creating or importing local Stdio servers requires an explicit confirmation prompt displaying the command, arguments, environment variable keys, and caution notices.
 - **Safe Rendering & Verified Distribution**: All UI surfaces construct DOM nodes programmatically without unsafe HTML or code-evaluation sinks, and Remote Web userscript builds enforce pinned release integrity verification (SRI).
 
-For full architectural trust boundaries, see [Architecture & Trust Boundaries](docs/architecture/overview.md).
+For full architectural trust boundaries, see [Architecture & Trust Boundaries](docs/architecture/overview.md). To report a security vulnerability privately, follow the [Security Policy](SECURITY.md).
 
 ## Documentation
 
@@ -112,6 +112,7 @@ For full architectural trust boundaries, see [Architecture & Trust Boundaries](d
 | [Configuration Reference](docs/reference/configuration.md) | Manifest permissions, scopes, transport schema, commands, and build flags |
 | [Errors & API Reference](docs/reference/errors-and-api.md) | Core and Host Bridge error codes, scope actions, and standalone HTTP API |
 | [Architecture & Trust Boundaries](docs/architecture/overview.md) | Layered architecture, 3-Tier UI design, and security invariants |
+| [Security Policy](SECURITY.md) | Supported versions and private vulnerability reporting (CVD) |
 | [Changelog](CHANGELOG.md) · [Releases](https://github.com/jaeseongs95/antigravity-mcp-manager/releases) | Version history and release artifacts |
 
 ## Development

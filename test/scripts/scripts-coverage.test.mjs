@@ -403,6 +403,53 @@ test('NMCP-TC-051 (Scripts Unit): covers build-userscript.mjs validation, SRI fi
     assert.equal(fs.readFileSync(isolatedRendererPath, 'utf8'), assembled);
     assert.equal(fs.statSync(trackedRendererPath).mtimeMs, trackedMtimeBefore, 'Tracked addon-renderer.js must not be touched by tests');
 
+    // 5b. build-renderer.mjs fs-safety: block NTFS junctions/symlinks on output & rootDir, unsafe paths, and trailing-space reserved names
+    const rendererOutside = fs.mkdtempSync(path.join(os.tmpdir(), 'agy-mcp-renderer-out-'));
+    try {
+      const linkType = process.platform === 'win32' ? 'junction' : 'dir';
+      const juncOut = path.join(tmpDir, 'renderer-junc-out');
+      fs.symlinkSync(rendererOutside, juncOut, linkType);
+      assert.throws(
+        () => buildRendererFile({ outputPath: path.join(juncOut, 'addon-renderer.js') }),
+        /ERR_RENDERER_SYMLINK_FORBIDDEN/
+      );
+      assert.throws(
+        () => buildRendererFile({ outputPath: path.join(juncOut, 'nested', 'addon-renderer.js') }),
+        /ERR_RENDERER_SYMLINK_FORBIDDEN/
+      );
+      assert.deepEqual(fs.readdirSync(rendererOutside), [], 'Junction outputPath must not write outside');
+
+      const hostileDirLeaf = path.join(tmpDir, 'renderer-hostile-leaf', 'addon-renderer.js');
+      fs.mkdirSync(hostileDirLeaf, { recursive: true });
+      assert.throws(
+        () => buildRendererFile({ outputPath: hostileDirLeaf }),
+        /ERR_RENDERER_SYMLINK_FORBIDDEN/
+      );
+
+      const juncRoot = path.join(tmpDir, 'renderer-junc-root');
+      fs.symlinkSync(ROOT_DIR, juncRoot, linkType);
+      assert.throws(() => assembleRendererSource({ rootDir: juncRoot }), /ERR_RENDERER_SYMLINK_FORBIDDEN/);
+
+      for (const badOut of [
+        '\\\\attacker.example\\share\\out.js',
+        '\\/attacker.example/share/out.js',
+        '/\\attacker.example/share/out.js',
+        'C:rel\\out.js',
+        'C:\\temp\\out.js:$DATA',
+        path.join(tmpDir, 'CON ', 'out.js'),
+        path.join(tmpDir, 'NUL .txt'),
+        path.join(tmpDir, 'trailing-space '),
+        `${path.join(tmpDir, 'dir-only')}${path.sep}`,
+      ]) {
+        assert.throws(() => buildRendererFile({ outputPath: badOut }), /ERR_RENDERER_UNSAFE_OUTPUT/);
+      }
+      for (const badName of ['CON ', 'NUL .txt', 'foo ', 'foo.', 'COM0', 'LPT0 .js']) {
+        assert.throws(() => assertSafeSingleFileName(badName), /ERR_UNSAFE_FILE_NAME/);
+      }
+    } finally {
+      fs.rmSync(rendererOutside, { recursive: true, force: true });
+    }
+
     // 6. run-tests.mjs collectTestFiles & runAllTests (F13: isolated temp fixture & stripped NODE_TEST_CONTEXT avoids recursive warning)
     const discovered = collectTestFiles(path.join(ROOT_DIR, 'test'));
     assert.ok(discovered.length >= 8);

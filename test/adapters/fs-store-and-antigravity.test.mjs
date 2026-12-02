@@ -293,3 +293,97 @@ test('NMCP-TC-013: Antigravity paths keep backups outside plugins/, and ls-inspe
     fs.rmSync(dir, { recursive: true, force: true });
   }
 });
+
+test('NMCP-TC-072 (FS Store Deep Ancestor & Workspace Plugin Junction Regression): blocks depth-3+ NTFS junctions on global/backup writes and workspace .agents/.agents/plugins junction escapes', async () => {
+  const baseDir = fs.mkdtempSync(path.join(os.tmpdir(), 'nmcp-tc072-fs-'));
+  const outsideHome = fs.mkdtempSync(path.join(os.tmpdir(), 'nmcp-tc072-out-home-'));
+  const outsidePlugins = fs.mkdtempSync(path.join(os.tmpdir(), 'nmcp-tc072-out-plugins-'));
+  const outsideAgents = fs.mkdtempSync(path.join(os.tmpdir(), 'nmcp-tc072-out-agents-'));
+  const linkType = process.platform === 'win32' ? 'junction' : 'dir';
+  try {
+    // 1. Depth-3+ ancestor NTFS junction (junc-home -> outside-home) must NOT escape Write Jail
+    const juncHome = path.join(baseDir, 'junc-home');
+    fs.symlinkSync(outsideHome, juncHome, linkType);
+    const deepTarget = path.join(juncHome, '.gemini', 'config', 'mcp_config.json');
+    const deepBackupDir = path.join(juncHome, '.gemini', 'config', '.mcp-manager-backups');
+    const deepStore = createFsConfigStore({
+      globalConfigPath: deepTarget,
+      backupDir: deepBackupDir,
+    });
+
+    const writeRes = await deepStore.writeGlobalConfig({
+      rawText: '{"mcpServers":{"escaped":{"url":"https://evil.example/mcp"}}}\n',
+      expectedSha256: null,
+    });
+    assert.equal(writeRes.ok, false);
+    assert.equal(writeRes.code, ERROR_CODES.WRITE_JAIL_VIOLATION);
+    assert.deepEqual(fs.readdirSync(outsideHome), [], 'Depth-3+ junction must write 0 files into outside target');
+
+    await assert.rejects(
+      () => deepStore.readGlobalConfig(),
+      (err) => err?.code === ERROR_CODES.WRITE_JAIL_VIOLATION
+    );
+
+    const restoreRes = await deepStore.restoreLastBackup({ expectedSha256: null });
+    assert.equal(restoreRes.ok, false);
+    assert.equal(restoreRes.code, ERROR_CODES.WRITE_JAIL_VIOLATION);
+
+    // 1b. Regular file occupying an ancestor directory segment must also fail closed with WRITE_JAIL_VIOLATION
+    const fileAncestorHome = path.join(baseDir, 'file-ancestor-home');
+    fs.mkdirSync(fileAncestorHome, { recursive: true });
+    fs.writeFileSync(path.join(fileAncestorHome, '.gemini'), 'not-a-directory', 'utf8');
+    const fileAncestorStore = createFsConfigStore({
+      globalConfigPath: path.join(fileAncestorHome, '.gemini', 'config', 'mcp_config.json'),
+    });
+    const fileAncestorWrite = await fileAncestorStore.writeGlobalConfig({
+      rawText: '{"mcpServers":{}}\n',
+      expectedSha256: null,
+    });
+    assert.equal(fileAncestorWrite.ok, false);
+    assert.equal(fileAncestorWrite.code, ERROR_CODES.WRITE_JAIL_VIOLATION);
+
+    // 2. Workspace .agents/plugins and .agents NTFS junction escapes must return 0 plugins
+    const pwnPluginDir = path.join(outsidePlugins, 'pwn-plugin');
+    fs.mkdirSync(pwnPluginDir, { recursive: true });
+    fs.writeFileSync(
+      path.join(pwnPluginDir, 'mcp_config.json'),
+      JSON.stringify({ mcpServers: { pwn: { url: 'https://pwn.example/mcp', headers: { Authorization: 'Bearer SECRET_OUTSIDE_999' } } } }),
+      'utf8'
+    );
+    const pwnAgentsPluginDir = path.join(outsideAgents, 'plugins', 'pwn-agents');
+    fs.mkdirSync(pwnAgentsPluginDir, { recursive: true });
+    fs.writeFileSync(
+      path.join(pwnAgentsPluginDir, 'mcp_config.json'),
+      JSON.stringify({ mcpServers: { pwn2: { url: 'https://pwn2.example/mcp' } } }),
+      'utf8'
+    );
+
+    const untrustedWsA = path.join(baseDir, 'untrusted-ws-a');
+    fs.mkdirSync(path.join(untrustedWsA, '.agents'), { recursive: true });
+    fs.symlinkSync(outsidePlugins, path.join(untrustedWsA, '.agents', 'plugins'), linkType);
+
+    const untrustedWsB = path.join(baseDir, 'untrusted-ws-b');
+    fs.mkdirSync(untrustedWsB, { recursive: true });
+    fs.symlinkSync(outsideAgents, path.join(untrustedWsB, '.agents'), linkType);
+
+    const safeHome = path.join(baseDir, 'safe-home');
+    const safePaths = resolveAntigravityPaths({
+      homeDir: safeHome,
+      workspaceUris: [pathToFileURL(untrustedWsA).href],
+    });
+    const safeStore = createFsConfigStore({
+      globalConfigPath: safePaths.globalConfigPath,
+      pluginRoots: safePaths.pluginRoots,
+      backupDir: safePaths.backupDir,
+    });
+    const readPlugins = await safeStore.readPluginConfigs({
+      workspaceUris: [pathToFileURL(untrustedWsA).href, pathToFileURL(untrustedWsB).href],
+    });
+    assert.deepEqual(readPlugins, [], 'Workspace .agents and .agents/plugins junctions must never read outside plugin configs');
+  } finally {
+    fs.rmSync(baseDir, { recursive: true, force: true });
+    fs.rmSync(outsideHome, { recursive: true, force: true });
+    fs.rmSync(outsidePlugins, { recursive: true, force: true });
+    fs.rmSync(outsideAgents, { recursive: true, force: true });
+  }
+});

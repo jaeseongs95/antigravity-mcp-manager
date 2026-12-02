@@ -13,8 +13,8 @@ This reference lists core domain error codes, Host Bridge and OAuth action error
 | `WRITE_JAIL_VIOLATION` | `403` | No | Target path, parent directory, or backup path escaped the canonical write boundary (or is read-only) |
 | `NOT_FOUND` | `404` | No | Requested server entry or backup file does not exist |
 | `CONFLICT` | `409` | Yes (after reload) | Provided `expectedSha256` does not match the current on-disk SHA-256 digest |
-| `COLLISION` | `409` | No | Server name collides with an existing entry (case-insensitive) |
-| `LOCK_BUSY` | `423` / `409` | Yes | Another writer holds the advisory file lock |
+| `COLLISION` | `400` | No | Server name collides with an existing entry (case-insensitive) |
+| `LOCK_BUSY` | `423` | Yes | Another writer holds the advisory file lock |
 | `CONFIRMATION_REQUIRED` | `428` | Yes (with confirm) | Local Stdio server mutation requires explicit user confirmation with preview acknowledgement |
 | `IO_ERROR` | `500` | Yes | Filesystem or host bridge I/O operation failed |
 
@@ -41,7 +41,7 @@ Available on Extenra `v3.3.12+` through `ctx.configBridge.invokeAction('antigrav
 | --- | --- | --- |
 | `get-states` | `{}` | Fetches redacted per-server runtime and authentication states (never exposes raw secrets) |
 | `start-oauth` | `{ serverName }` | Starts OAuth flow and returns redirect/paste metadata with validated canonical HTTPS `authUrl` |
-| `complete-oauth` | `{ serverName, code }` | Submits pasted authorization code to complete OAuth sign-in |
+| `complete-oauth` | `{ serverName, authorizationCode }` | Submits pasted authorization code to complete OAuth sign-in |
 | `disconnect-oauth` | `{ serverName }` | Signs out and clears OAuth session state for the target server |
 
 ## Standalone Loopback HTTP Reference Adapter (`src/adapters/sidecar/http-app.mjs`)
@@ -53,12 +53,12 @@ Separate from the primary Extenra `AddonManifest.v3` plugin, the repository reta
 
 | Route | Method | Request Body Fields | Purpose |
 | --- | :---: | --- | --- |
-| `/api/snapshot` | `POST` | `{ workspaceUris? }` | Returns redacted global servers, plugin inventory, legacy preview, runtime status, and `sha256` |
+| `/api/snapshot` | `POST` | `{ workspaceUris?, includeRawText? }` | Returns redacted global servers, plugin inventory, legacy preview, runtime status, and `sha256` |
 | `/api/preview-paste` | `POST` | `{ rawInput }` | Parses Smart Paste input into declarative preview without saving |
-| `/api/upsert` | `POST` | `{ name, spec, expectedSha256, confirmedStdio?, originalName? }` | Creates or updates a global MCP server with CAS and Stdio gate |
+| `/api/upsert` | `POST` | `{ name, spec, expectedSha256, confirmStdio?, originalName? }` | Creates or updates a global MCP server with CAS and Stdio gate |
 | `/api/toggle-disabled` | `POST` | `{ name, disabled, expectedSha256 }` | Enables or disables a global MCP server |
 | `/api/delete` | `POST` | `{ name, expectedSha256 }` | Deletes a global MCP server |
-| `/api/clone-plugin` | `POST` | `{ pluginId, serverName, targetName?, expectedSha256, confirmedStdio? }` | Clones a read-only plugin server into global config while preserving secrets |
-| `/api/import-legacy` | `POST` | `{ expectedSha256, confirmedStdio? }` | Imports entries from read-only legacy config |
-| `/api/save-raw` | `POST` | `{ rawText, expectedSha256, confirmedStdio? }` | Validates and writes raw JSON with CAS and Stdio confirmation preview |
+| `/api/clone-plugin` | `POST` | `{ pluginId?, pluginDir?, serverName, targetName?, workspaceUris?, expectedSha256, confirmStdio? }` | Clones a read-only plugin server into global config while preserving secrets |
+| `/api/import-legacy` | `POST` | `{ serverName, targetName?, expectedSha256, confirmStdio? }` | Imports an entry from read-only legacy config |
+| `/api/save-raw` | `POST` | `{ rawText, expectedSha256, confirmStdio? }` | Validates and writes raw JSON with CAS and Stdio confirmation preview |
 | `/api/restore-backup` | `POST` | `{ expectedSha256 }` | Restores the last known-good backup with CAS |

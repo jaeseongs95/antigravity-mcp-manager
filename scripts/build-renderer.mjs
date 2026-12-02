@@ -11,11 +11,18 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { isUnsafeLocalPath } from '../src/adapters/antigravity/paths.mjs';
+import {
+  assertSafeLocalFilePath,
+  assertSafeOutputTarget,
+  assertSafeSingleFileName,
+  prepareSafeOutputDir,
+  readRegularFileNoFollow,
+  resolveSafeLocalDir,
+} from './fs-safety.mjs';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const ROOT_DIR = path.resolve(__dirname, '..');
-const CORE_SRC_DIR = path.join(ROOT_DIR, 'src', 'core');
-const RENDERER_SRC_DIR = path.join(ROOT_DIR, 'src', 'adapters', 'antigravity', 'renderer');
 export const RENDERER_OUTPUT_PATH = path.join(ROOT_DIR, 'bundle', 'addon-renderer.js');
 
 export const CORE_MODULE_ORDER = Object.freeze([
@@ -109,9 +116,31 @@ function stripModuleSyntax(sourceText) {
   return out.join('\n').trim();
 }
 
-export function assembleRendererSource() {
-  const formatSection = (label, fullPath) => {
-    const raw = fs.readFileSync(fullPath, 'utf8');
+export function assembleRendererSource({ rootDir = ROOT_DIR } = {}) {
+  const realRoot = resolveSafeLocalDir(
+    rootDir,
+    'ERR_RENDERER_UNSAFE_ROOT',
+    'ERR_RENDERER_SYMLINK_FORBIDDEN'
+  );
+  const coreDir = resolveSafeLocalDir(
+    path.join(realRoot, 'src', 'core'),
+    'ERR_RENDERER_UNSAFE_SOURCE',
+    'ERR_RENDERER_SYMLINK_FORBIDDEN'
+  );
+  const rendererDir = resolveSafeLocalDir(
+    path.join(realRoot, 'src', 'adapters', 'antigravity', 'renderer'),
+    'ERR_RENDERER_UNSAFE_SOURCE',
+    'ERR_RENDERER_SYMLINK_FORBIDDEN'
+  );
+
+  const formatSection = (label, dirPath, fileName) => {
+    assertSafeSingleFileName(fileName, 'ERR_RENDERER_UNSAFE_SOURCE');
+    const safeFilePath = assertSafeLocalFilePath(path.join(dirPath, fileName), {
+      unsafeErrCode: 'ERR_RENDERER_UNSAFE_SOURCE',
+      notFoundErrCode: 'ERR_RENDERER_MISSING_SOURCE',
+      symlinkErrCode: 'ERR_RENDERER_SYMLINK_FORBIDDEN',
+    });
+    const raw = readRegularFileNoFollow(safeFilePath).toString('utf8');
     const body = stripModuleSyntax(raw);
     return `  // --- module: ${label} ---\n${body
       .split('\n')
@@ -120,8 +149,8 @@ export function assembleRendererSource() {
   };
 
   const sections = [
-    ...CORE_MODULE_ORDER.map((fileName) => formatSection(`core/${fileName}`, path.join(CORE_SRC_DIR, fileName))),
-    ...MODULE_ORDER.map((fileName) => formatSection(fileName, path.join(RENDERER_SRC_DIR, fileName))),
+    ...CORE_MODULE_ORDER.map((fileName) => formatSection(`core/${fileName}`, coreDir, fileName)),
+    ...MODULE_ORDER.map((fileName) => formatSection(fileName, rendererDir, fileName)),
   ];
 
   return [
@@ -163,12 +192,32 @@ export function assembleRendererSource() {
   ].join('\n');
 }
 
-export function buildRendererFile({ outputPath = RENDERER_OUTPUT_PATH } = {}) {
-  const resolvedPath = path.resolve(outputPath);
-  const source = assembleRendererSource();
-  fs.mkdirSync(path.dirname(resolvedPath), { recursive: true });
-  fs.writeFileSync(resolvedPath, source, 'utf8');
-  return { outputPath: resolvedPath, bytes: Buffer.byteLength(source, 'utf8') };
+export function buildRendererFile({ outputPath = RENDERER_OUTPUT_PATH, rootDir = ROOT_DIR } = {}) {
+  if (
+    typeof outputPath !== 'string' ||
+    isUnsafeLocalPath(outputPath) ||
+    outputPath.endsWith('/') ||
+    outputPath.endsWith('\\')
+  ) {
+    throw new Error(`ERR_RENDERER_UNSAFE_OUTPUT:${outputPath}`);
+  }
+  const fileName = path.basename(outputPath);
+  assertSafeSingleFileName(fileName, 'ERR_RENDERER_UNSAFE_OUTPUT');
+  const rawParentDir = path.dirname(outputPath);
+  const realOutDir = prepareSafeOutputDir(
+    rawParentDir,
+    'ERR_RENDERER_UNSAFE_OUTPUT',
+    'ERR_RENDERER_SYMLINK_FORBIDDEN'
+  );
+  const safeOutFile = assertSafeOutputTarget(
+    realOutDir,
+    fileName,
+    'ERR_RENDERER_UNSAFE_OUTPUT',
+    'ERR_RENDERER_SYMLINK_FORBIDDEN'
+  );
+  const source = assembleRendererSource({ rootDir });
+  fs.writeFileSync(safeOutFile, source, 'utf8');
+  return { outputPath: path.resolve(outputPath), bytes: Buffer.byteLength(source, 'utf8') };
 }
 
 if (process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {

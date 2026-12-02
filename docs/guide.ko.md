@@ -26,5 +26,6 @@ Antigravity MCP Manager의 기술 문서를 Diátaxis 4분면 기준에 따라 �
 
 ## 기타 프로젝트 문서
 
+- [보안 정책](../SECURITY.ko.md) — 지원 버전 및 비공개 취약점 제보 절차.
 - [변경 이력](../CHANGELOG.ko.md) — Keep a Changelog 기준 릴리즈 이력.
 - [테스트 케이스 명세](TEST_CASES.md) — 기여자용 자동화 검증 목록(영문).

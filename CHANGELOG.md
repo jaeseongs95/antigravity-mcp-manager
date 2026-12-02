@@ -4,6 +4,19 @@ All notable changes to **Antigravity MCP Manager** are documented in this file.
 This changelog follows [Keep a Changelog 1.1.0](https://keepachangelog.com/en/1.1.0/) and [Semantic Versioning](https://semver.org/).
 For the Korean edition, see [CHANGELOG.ko.md](./CHANGELOG.ko.md).
 
+## [4.10.1] - 2026-12-02
+
+### Security
+- Hardened filesystem path and link-chain validation across local configuration storage, plugin discovery, and build scripts so ancestor directory symlinks/junctions at any depth, workspace plugin boundary escapes, drive-relative CLI paths, and trailing-space or reserved Windows device names are consistently rejected.
+- Strengthened secret redaction across nested quoted error payloads, mixed literal/percent-encoded URL parameters and embedded credentials, and cross-engine JSON parse diagnostics (V8, Safari/JavaScriptCore, and SpiderMonkey).
+- Added a coordinated vulnerability disclosure policy ([SECURITY.md](./SECURITY.md) / [SECURITY.ko.md](./SECURITY.ko.md)) and removed internal scanner host metadata from repository configuration.
+
+### Fixed
+- Fixed Remote Web Host Bridge disconnect handling so configuration mutations and backup listing transition immediately to the disconnected guidance state when the host bridge returns a disconnected status.
+
+### Documentation
+- Synchronized API and error reference contracts, NPM script tables, test case specifications, and security policy links across English and Korean documentation.
+
 ## [4.10.0] - 2026-12-02
 
 ### Added

@@ -45,7 +45,7 @@
 | 섹션 액션 | `id: "mcp-manager"`, `target: "customizations.mcp-servers.header"` | Desktop 및 Remote Web | **맞춤 설정 → MCP 서버** 헤더에서 전체 편집기 모달 열기 |
 | 설정 페이지 | `id: "mcp-manager"` | Desktop 및 Remote Web | Desktop 인라인 설정 페이지 / Remote Web 설정 페이지 |
 | 상태바 항목 | `id: "mcp-manager"` | Remote Web 전용 | 우측 하단 진입점(활성 서버 수 또는 미연결 `!` 표시) |
-| 명령 | `open-mcp-manager` | Desktop 및 Remote Web | 전체 편집기 모달 열기 |
+| 명령 | `open-mcp-manager` (`Alt+Shift+M`) | Desktop 및 Remote Web | 전체 편집기 모달 열기 |
 | 명령 | `open-mcp-panel` | Desktop 및 Remote Web | Tier-2 빠른 패널 드로어 열기(`<= 640px` 모바일 바텀시트) |
 | 명령 | `open-mcp-settings` | Desktop 및 Remote Web | 설정 페이지 열기 |
 
@@ -88,6 +88,8 @@
 | `build:renderer` | `node scripts/build-renderer.mjs` | `src/adapters/antigravity/renderer/*.mjs`를 `bundle/addon-renderer.js`로 조립 |
 | `build:userscript` | `node scripts/build-userscript.mjs` | 결정적 `antigravity-mcp-manager.user.js`, `.meta.js`, `build-manifest.json` 생성 |
 | `check:userscript` | `node scripts/build-userscript.mjs --check` | 렌더러 동기화, 구문 검사, 금지 싱크 검사 및 바이트 단위 결정성 검증 |
+| `build:release` | `node scripts/build-release-archive.mjs` | 결정적 릴리즈 아카이브(`antigravity-mcp-manager-v<version>.tar.gz`), `addon-renderer.js`, 유저스크립트 및 `SHA256SUMS.txt` 생성 |
+| `check:release` | `node scripts/build-release-archive.mjs --check` | 격리 임시 디렉터리에서 릴리즈 아카이브 및 `SHA256SUMS.txt`의 바이트 단위 결정성 검증 |
 | `test` | `node scripts/run-tests.mjs` | Node.js `>= 22.0.0` 환경에서 전체 자동화 테스트 실행 |
 
 ### Userscript 빌드 CLI 옵션
