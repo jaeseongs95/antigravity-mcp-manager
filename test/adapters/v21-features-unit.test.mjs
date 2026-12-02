@@ -379,12 +379,25 @@ test('NMCP-TC-026 (Real Chromium + Real Extenra Kernel CDP): AddonContextV3 swit
 
     // 1. Switch EN -> KO live via real Extenra v3.3.5 host header locale switcher with zero reload & assert ctx.storage persistence
     await evalMain(`window.__NO_RELOAD_SENTINEL__ = 42`);
+    assert.equal(
+      await waitUntil(() =>
+        evalMain(`(() => {
+          const sr = document.querySelector('dialog[data-addon-host-v3-overlay="modal"]')?.firstElementChild?.shadowRoot;
+          const btn = sr?.querySelector('[data-addon-host-lang="ko"]');
+          if (!btn) return false;
+          const rect = btn.getBoundingClientRect();
+          return rect.width > 0 && rect.height > 0;
+        })()`)
+      ),
+      true
+    );
     const koBtnPos = await evalMain(`(() => {
       const sr = document.querySelector('dialog[data-addon-host-v3-overlay="modal"]').firstElementChild.shadowRoot;
       const btn = sr.querySelector('[data-addon-host-lang="ko"]');
       const rect = btn.getBoundingClientRect();
       return { x: rect.left + rect.width / 2, y: rect.top + rect.height / 2 };
     })()`);
+    await cdp('Input.dispatchMouseEvent', { type: 'mouseMoved', x: koBtnPos.x, y: koBtnPos.y, button: 'none' });
     await cdp('Input.dispatchMouseEvent', { type: 'mousePressed', x: koBtnPos.x, y: koBtnPos.y, button: 'left', clickCount: 1 });
     await cdp('Input.dispatchMouseEvent', { type: 'mouseReleased', x: koBtnPos.x, y: koBtnPos.y, button: 'left', clickCount: 1 });
     assert.equal(

@@ -1831,10 +1831,14 @@ test('NMCP-TC-066 (@extenra/sdk v3.9.3 Updates, Static Check, Least-Privilege Is
   const toastText = toastRoot?.shadowRoot?.textContent || toastRoot?.textContent || '';
   const toastHits = toastText.split('4.9.1').length - 1;
   assert.equal(toastHits, 1, `Shell must emit exactly one toast per newly available version, got: ${toastText}`);
+  assert.equal(typeof mountedCtx.lifecycle.createDisposableStore, 'function');
+  assert.equal(typeof mountedCtx.lifecycle.onVisibilityChange, 'function');
+  assert.equal(typeof mountedCtx.storage.compareAndSet, 'function');
+  assert.equal(typeof mountedCtx.storage.getQuota, 'function');
   assert.equal(desktopHost.kernel.getErrors().length, 0);
   assert.equal(desktopHost.disposePlugin(manifest.pluginId), true);
 
-  // 3. Remote Web v3.9.3 host must report supported: false / ERR_UPDATE_DESKTOP_ONLY & keep ctx.net undefined
+  // 3. Remote Web v3.9.3 host must report supported: false / ERR_UPDATE_DESKTOP_ONLY, keep ctx.net undefined, and expose real storage quota + atomic CAS
   const remoteHost = sdk.createTestHost({
     surface: 'remote-web',
     hostVersion: '3.9.3',
@@ -1850,6 +1854,16 @@ test('NMCP-TC-066 (@extenra/sdk v3.9.3 Updates, Static Check, Least-Privilege Is
   await flushMicrotasks(40);
   assert.equal(remoteCtx.net, undefined, 'Remote Web Extenra v3.9.3 must keep ctx.net undefined when permissions.net is omitted');
   const rtRemote = createHostRuntime({ ctx: remoteCtx, doc: remoteHost.doc });
+  const remoteQuota = await rtRemote.getStorageQuota();
+  assert.ok(remoteQuota && remoteQuota.maxBytes > 0, 'Real Extenra v3.9.3 remote host must return valid storage quota');
+  const remoteService = rtRemote.createConfigService();
+  const draftSnap = await remoteService.getSnapshot();
+  const draftSave = await remoteService.upsertServer({
+    name: 'v490CasSrv',
+    spec: { url: 'https://v490.example/mcp' },
+    expectedSha256: draftSnap.globalConfig.sha256,
+  });
+  assert.equal(draftSave.ok, true, `Remote draft write via real Extenra compareAndSet must succeed: ${JSON.stringify(draftSave)}`);
   const remoteStatus = await rtRemote.getUpdateStatus();
   assert.equal(remoteStatus.supported, false);
   assert.equal(remoteStatus.updateAvailable, false);

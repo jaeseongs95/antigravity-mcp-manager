@@ -4,6 +4,18 @@
 이 문서는 [Keep a Changelog 1.1.0](https://keepachangelog.com/ko/1.1.0/) 및 [유의적 버전(Semantic Versioning)](https://semver.org/lang/ko/) 기준을 따릅니다.
 영문 변경 이력은 [CHANGELOG.md](./CHANGELOG.md)를 참조하세요.
 
+## [4.9.0] - 2026-12-02
+
+### 신규 기능
+- Remote Web 오프라인 초안 저장에 호스트 네이티브 원자적 `ctx.storage.compareAndSet`를 도입해 다중 탭 동시 쓰기 덮어쓰기를 방지하고, 원격 초안 바에 실시간 저장소 사용량 배지(`ctx.storage.getQuota`, 85% 이상 경고 표시)를 추가했습니다.
+- 백그라운드 새 업데이트 알림 토스트(**열기**)와 호스트 MCP 자동 갱신 실패 토스트(**호스트 갱신 재시도**)에 1클릭 액션 버튼(`ctx.ui.showToast({ action })`)을 추가했습니다.
+- Desktop 패널에 Extenra 호스트 업데이트 및 재시작 대기 상태 배너(`ctx.updates` `host.updateAvailable` / `host.restartRequired`)를 추가해 애드온 업데이트와 함께 호스트 적용 상태를 바로 확인할 수 있도록 했습니다.
+- 탭 가시성 기반 OAuth 폴링(`ctx.lifecycle.onVisibilityChange` / `isVisible`)을 도입해 백그라운드에서는 불필요한 폴링을 일시중지하고, 사용자가 인증 후 창으로 복귀하면 즉시 OAuth 완료 상태를 재조회합니다.
+
+### 개선 및 변경
+- 애드온 셸의 리소스·리스너 정리를 Extenra 표준 `ctx.lifecycle.createDisposableStore()`(구형 호스트 LIFO 폴백 포함)로 일원화했습니다.
+- macOS 헤드리스 브라우저 테스트에서 모달 초기 페인트 직전 언어 전환 클릭 타이밍 안정성을 보강했습니다.
+
 ## [4.8.2] - 2026-12-02
 
 ### 개선 및 변경
@@ -244,6 +256,7 @@
 ### 제거
 - 구 v1.x 바이너리 패치 및 DOM 스크래핑 코드를 제거했습니다.
 
+[4.9.0]: https://github.com/jaeseongs95/antigravity-mcp-manager/compare/v4.8.2...v4.9.0
 [4.8.2]: https://github.com/jaeseongs95/antigravity-mcp-manager/compare/v4.8.1...v4.8.2
 [4.8.1]: https://github.com/jaeseongs95/antigravity-mcp-manager/compare/v4.8.0...v4.8.1
 [4.8.0]: https://github.com/jaeseongs95/antigravity-mcp-manager/compare/v4.7.0...v4.8.0

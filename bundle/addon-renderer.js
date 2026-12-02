@@ -2737,11 +2737,11 @@
       const rawText = extractDraftRawText(record);
       if (rawText === null) {
         cachedSha256 = null;
-        return { exists: false, rawText: '', sha256: null };
+        return { exists: false, rawText: '', sha256: null, record };
       }
       const sha256 = await sha256Hex(rawText);
       cachedSha256 = sha256;
-      return { exists: true, rawText, sha256 };
+      return { exists: true, rawText, sha256, record };
     }
 
     async function readGlobalConfig() {
@@ -2784,8 +2784,20 @@
       };
 
       try {
-        const saved = await storage.set(key, payload);
+        const useAtomicCas = typeof storage.compareAndSet === 'function';
+        const saved = useAtomicCas
+          ? await storage.compareAndSet(key, cur.record, payload)
+          : await storage.set(key, payload);
         if (saved === false) {
+          if (useAtomicCas) {
+            const latest = await readCurrentState();
+            return {
+              ok: false,
+              code: ERROR_CODES.CONFLICT,
+              error: 'MCP draft changed in another tab or session (CAS conflict). Reload latest before retrying.',
+              actualSha256: latest.sha256,
+            };
+          }
           return {
             ok: false,
             code: ERROR_CODES.IO_ERROR,
@@ -2801,6 +2813,15 @@
         };
       } catch (err) {
         const rawReason = String(err?.code || err?.message || '').trim();
+        if (rawReason.includes('ERR_STORAGE_CONFLICT')) {
+          const latest = await readCurrentState();
+          return {
+            ok: false,
+            code: ERROR_CODES.CONFLICT,
+            error: 'MCP draft changed in another tab or session (CAS conflict). Reload latest before retrying.',
+            actualSha256: latest.sha256,
+          };
+        }
         const isValidation =
           rawReason.includes('QUOTA') ||
           rawReason.includes('TOO_LARGE') ||
@@ -2887,7 +2908,7 @@
     const v3 = assertAddonContextV3(ctx);
     const pluginId = String(v3.meta.pluginId || 'antigravity-mcp-manager');
     const displayName = String(v3.meta.displayName || 'Antigravity MCP Manager');
-    const version = String(v3.meta.version || '4.8.2');
+    const version = String(v3.meta.version || '4.9.0');
     const trustLevel = String(v3.meta.trustLevel || 'restricted');
     const surface = v3.env.surface === 'remote-web' ? 'remote-web' : 'desktop';
     const hostVersion =
@@ -3101,13 +3122,25 @@
       return Boolean(v3.updates && typeof v3.updates.getStatus === 'function');
     }
 
+    function normalizeHostUpdateSummary(rawHost) {
+      if (!rawHost || typeof rawHost !== 'object') return null;
+      return {
+        currentVersion: typeof rawHost.currentVersion === 'string' ? redactText(rawHost.currentVersion) : null,
+        latestVersion: typeof rawHost.latestVersion === 'string' ? redactText(rawHost.latestVersion) : null,
+        updateAvailable: Boolean(rawHost.updateAvailable),
+        restartRequired: Boolean(rawHost.restartRequired),
+        stagedVersion: typeof rawHost.stagedVersion === 'string' ? redactText(rawHost.stagedVersion) : null,
+      };
+    }
+
     function normalizeUpdateStatus(res, fallbackReason = null) {
       const outer = res && typeof res === 'object' ? res : {};
       const inner = outer.plugin && typeof outer.plugin === 'object' ? outer.plugin : null;
       const raw = inner ? { ...outer, ...inner } : outer;
-      const hostSummary =
+      const hostSummary = normalizeHostUpdateSummary(
         (inner && inner.host && typeof inner.host === 'object' ? inner.host : null) ||
-        (outer.host && typeof outer.host === 'object' ? outer.host : null);
+          (outer.host && typeof outer.host === 'object' ? outer.host : null)
+      );
       const supported = raw.supported !== false && fallbackReason !== 'ERR_UPDATES_UNSUPPORTED';
       return {
         ok: raw.ok !== undefined ? Boolean(raw.ok) : Boolean(inner),
@@ -3282,6 +3315,77 @@
       });
     }
 
+    async function getStorageQuota() {
+      if (typeof v3.storage.getQuota !== 'function') return null;
+      try {
+        const q = await v3.storage.getQuota();
+        if (!q || typeof q !== 'object') return null;
+        const usedBytes = Number(q.usedBytes);
+        const maxBytes = Number(q.maxBytes);
+        if (!Number.isFinite(usedBytes) || !Number.isFinite(maxBytes) || maxBytes <= 0) return null;
+        const remainingBytes = Number.isFinite(Number(q.remainingBytes))
+          ? Math.max(0, Number(q.remainingBytes))
+          : Math.max(0, maxBytes - usedBytes);
+        const keyCount = Number.isFinite(Number(q.keyCount)) ? Math.max(0, Number(q.keyCount)) : 0;
+        return { usedBytes: Math.max(0, usedBytes), maxBytes, remainingBytes, keyCount };
+      } catch {
+        return null;
+      }
+    }
+
+    function isVisible() {
+      return typeof v3.lifecycle.isVisible === 'boolean' ? v3.lifecycle.isVisible : true;
+    }
+
+    function onVisibilityChange(cb) {
+      if (typeof cb !== 'function' || typeof v3.lifecycle.onVisibilityChange !== 'function') return () => {};
+      return v3.lifecycle.onVisibilityChange((ev) => {
+        cb({
+          visible: typeof ev?.visible === 'boolean' ? ev.visible : isVisible(),
+          reason: typeof ev?.reason === 'string' ? ev.reason : 'visibilitychange',
+        });
+      });
+    }
+
+    function createDisposableStore() {
+      if (typeof v3.lifecycle.createDisposableStore === 'function') {
+        return v3.lifecycle.createDisposableStore();
+      }
+      const entries = [];
+      let storeDisposed = false;
+      const disposeEntry = (d) => {
+        try {
+          if (typeof d === 'function') d();
+          else if (typeof d?.dispose === 'function') d.dispose();
+          else if (typeof d?.unregister === 'function') d.unregister();
+        } catch {
+          // Ignore teardown errors
+        }
+      };
+      return Object.freeze({
+        get isDisposed() {
+          return storeDisposed;
+        },
+        add(disposable) {
+          if (!disposable) return disposable;
+          if (storeDisposed) {
+            disposeEntry(disposable);
+            return disposable;
+          }
+          entries.push(disposable);
+          return disposable;
+        },
+        dispose() {
+          if (storeDisposed) return;
+          storeDisposed = true;
+          for (let i = entries.length - 1; i >= 0; i -= 1) {
+            disposeEntry(entries[i]);
+          }
+          entries.length = 0;
+        },
+      });
+    }
+
     function registerSectionAction(spec) {
       if (typeof v3.ui.registerSectionAction !== 'function') return null;
       return v3.ui.registerSectionAction(spec);
@@ -3301,6 +3405,7 @@
       getRemoteBridgeState,
       getConfigStoreMode,
       createConfigService,
+      getStorageQuota,
       readSavedLang,
       loadSavedLang,
       writeSavedLang,
@@ -3337,6 +3442,9 @@
       onLocaleChange,
       onStorageChange,
       onRemoteBridgeChange,
+      isVisible,
+      onVisibilityChange,
+      createDisposableStore,
       signal: v3.lifecycle.signal || null,
       onDispose: (fn) => v3.lifecycle.onDispose(fn),
       whenDomReady: () =>
@@ -3454,6 +3562,10 @@
     remoteDraftHint: [
       'Browser-local draft (ctx.storage). Import or export mcp_config.json to sync with Desktop.',
       '브라우저 저장소(ctx.storage) 기반 원격 초안입니다. PC와 동기화하려면 mcp_config.json을 가져오거나 내보내세요.',
+    ],
+    remoteStorageQuota: [
+      (usedKb = '0', maxKb = '0', pct = 0) => `Storage: ${usedKb} / ${maxKb} KB (${pct}%)`,
+      (usedKb = '0', maxKb = '0', pct = 0) => `저장소: ${usedKb} / ${maxKb} KB (${pct}%)`,
     ],
     importJsonFile: ['Import JSON', 'JSON 가져오기'],
     copyJson: ['Copy JSON', 'JSON 복사'],
@@ -3665,6 +3777,18 @@
       (reason) => `Update failed${reason ? ` (${reason})` : ''}.`,
       (reason) => `업데이트 적용에 실패했습니다${reason ? ` (${reason})` : ''}.`,
     ],
+    hostRestartRequiredBanner: [
+      (ver) =>
+        `Extenra${ver ? ` v${ver}` : ''} host update is staged. Restart Antigravity Desktop to apply it.`,
+      (ver) =>
+        `Extenra${ver ? ` v${ver}` : ''} 호스트 업데이트가 준비되었습니다. Antigravity Desktop을 재시작해 적용하세요.`,
+    ],
+    hostUpdateAvailableBanner: [
+      (latest, current) =>
+        `Extenra host update available: v${latest} (current v${current || '?'}). Upgrade via Extenra Settings.`,
+      (latest, current) =>
+        `Extenra 호스트 업데이트 있음: v${latest} (현재 v${current || '?'}). Extenra 설정에서 호스트를 업그레이드할 수 있습니다.`,
+    ],
   }));
 
   function resolveRuntimeStatusPresentation(server, t) {
@@ -3804,10 +3928,15 @@
     let oauthPollTimer = null;
     let oauthPollServer = null;
     let oauthPollAttempts = 0;
+    let oauthPollPausedForVisibility = false;
+    let oauthPollInFlight = false;
+    let storageQuota = null;
+    let storageQuotaSeq = 0;
     let updateStatus = null;
     let updateChecking = false;
     let updateApplying = false;
     let unsubscribeUpdates = null;
+    let unsubscribeVisibility = null;
 
     function canUseUpdates() {
       const isRemoteSurface = typeof runtime.getSurface === 'function' && runtime.getSurface() === 'remote-web';
@@ -4080,6 +4209,7 @@
       }
       oauthPollServer = null;
       oauthPollAttempts = 0;
+      oauthPollPausedForVisibility = false;
     }
 
     function scrubOAuthFlowState() {
@@ -4120,41 +4250,62 @@
       return entry.runtime.status === 'MCP_SERVER_STATUS_READY' && !entry.runtime.needsAuth;
     }
 
+    function isHostVisible() {
+      return typeof runtime.isVisible === 'function' ? runtime.isVisible() !== false : true;
+    }
+
+    function scheduleOAuthPollNext(serverName) {
+      if (disposed || oauthPollServer !== serverName) return;
+      if (!isHostVisible()) {
+        oauthPollPausedForVisibility = true;
+        return;
+      }
+      oauthPollPausedForVisibility = false;
+      oauthPollTimer = scheduleTimeout(() => {
+        oauthPollTimer = null;
+        void runOAuthPollTick(serverName);
+      }, Math.max(10, Number(oauthPollIntervalMs) || 2000));
+    }
+
+    async function runOAuthPollTick(serverName) {
+      if (disposed || oauthPollServer !== serverName || oauthPollInFlight) return;
+      if (!isHostVisible()) {
+        oauthPollPausedForVisibility = true;
+        return;
+      }
+      oauthPollInFlight = true;
+      try {
+        oauthPollAttempts += 1;
+        if (!mutating) {
+          await loadSnapshot(false);
+        }
+        if (disposed || oauthPollServer !== serverName) return;
+        if (isServerAuthResolved(snapshot, serverName)) {
+          stopOAuthPoll();
+          scrubOAuthFlowState();
+          const msg = t('oauthCompletedNotice', serverName);
+          setBanner('info', msg);
+          runtime.showToast?.({ message: msg, variant: 'success' });
+          renderAll();
+          return;
+        }
+        if (oauthPollAttempts >= oauthPollMaxAttempts) {
+          stopOAuthPoll();
+          setBanner('info', t('oauthPollTimeoutNotice', serverName));
+          return;
+        }
+        scheduleOAuthPollNext(serverName);
+      } finally {
+        oauthPollInFlight = false;
+      }
+    }
+
     function startOAuthPoll(serverName) {
       stopOAuthPoll();
       if (disposed || oauthPollMaxAttempts <= 0) return;
       oauthPollServer = serverName;
       oauthPollAttempts = 0;
-
-      const scheduleNext = () => {
-        if (disposed || oauthPollServer !== serverName) return;
-        oauthPollTimer = scheduleTimeout(async () => {
-          oauthPollTimer = null;
-          if (disposed || oauthPollServer !== serverName) return;
-          oauthPollAttempts += 1;
-          if (!mutating) {
-            await loadSnapshot(false);
-          }
-          if (disposed || oauthPollServer !== serverName) return;
-          if (isServerAuthResolved(snapshot, serverName)) {
-            stopOAuthPoll();
-            scrubOAuthFlowState();
-            const msg = t('oauthCompletedNotice', serverName);
-            setBanner('info', msg);
-            runtime.showToast?.({ message: msg, variant: 'success' });
-            renderAll();
-            return;
-          }
-          if (oauthPollAttempts >= oauthPollMaxAttempts) {
-            stopOAuthPoll();
-            setBanner('info', t('oauthPollTimeoutNotice', serverName));
-            return;
-          }
-          scheduleNext();
-        }, Math.max(10, Number(oauthPollIntervalMs) || 2000));
-      };
-
-      scheduleNext();
+      scheduleOAuthPollNext(serverName);
     }
 
     function markRemoteBridgeDisconnected() {
@@ -4476,9 +4627,16 @@
       }
       if (data?.hostRefreshed === false) {
         const msg = t('savedHostRefreshFailedNotice', data.hostRefreshReason || '');
-        setBanner('warn', msg, buildRetryHostRefreshActions());
+        const retryActions = buildRetryHostRefreshActions();
+        setBanner('warn', msg, retryActions);
         if (typeof runtime.showToast === 'function') {
-          runtime.showToast({ message: msg, variant: 'warning' });
+          runtime.showToast({
+            message: msg,
+            variant: 'warning',
+            ...(retryActions.length > 0
+              ? { action: { label: t('retryHostRefresh'), onClick: () => void handleRetryHostRefresh() } }
+              : {}),
+          });
         }
         return;
       }
@@ -4699,6 +4857,9 @@
           const count = Array.isArray(data.globalConfig?.servers) ? data.globalConfig.servers.length : 0;
           const stillCurrent = await applyReloadNotifyBanner(count, seq);
           if (!stillCurrent) return;
+        }
+        if (isRemoteDraftMode()) {
+          void refreshStorageQuota();
         }
         syncStaticLabels();
         renderAll();
@@ -5047,6 +5208,32 @@
       }
     }
 
+    async function refreshStorageQuota() {
+      if (disposed || typeof runtime.getStorageQuota !== 'function') return;
+      const seq = ++storageQuotaSeq;
+      const next = await runtime.getStorageQuota();
+      if (disposed || seq !== storageQuotaSeq) return;
+      storageQuota = next;
+      if (isRemoteDraftMode()) {
+        renderAll();
+      }
+    }
+
+    function renderStorageQuotaBadge() {
+      if (!storageQuota || !storageQuota.maxBytes) return null;
+      const usedKb = (storageQuota.usedBytes / 1024).toFixed(1);
+      const maxKb = Math.round(storageQuota.maxBytes / 1024);
+      const pct = Math.min(100, Math.round((storageQuota.usedBytes / storageQuota.maxBytes) * 100));
+      return el(
+        'span',
+        {
+          className: pct >= 85 ? 'mcp-badge mcp-badge-warn' : 'mcp-badge mcp-badge-muted',
+          dataset: { testid: 'remote-storage-quota' },
+        },
+        t('remoteStorageQuota', usedKb, maxKb, pct)
+      );
+    }
+
     function renderRemoteIoBar() {
       const fileInput = el('input', {
         type: 'file',
@@ -5086,6 +5273,7 @@
         'div',
         { className: 'mcp-remote-io-bar', dataset: { testid: 'remote-io-bar' } },
         el('span', { className: 'mcp-remote-io-hint' }, t('remoteDraftHint')),
+        renderStorageQuotaBadge(),
         fileInput,
         el(
           'div',
@@ -5413,6 +5601,23 @@
                   )
                 : null
             )
+          )
+        );
+      }
+      const hostInfo = canUseUpdates() && updateStatus?.supported ? updateStatus.host : null;
+      if (hostInfo && (hostInfo.restartRequired || hostInfo.updateAvailable)) {
+        const hostMsg = hostInfo.restartRequired
+          ? t('hostRestartRequiredBanner', hostInfo.stagedVersion || hostInfo.latestVersion || '')
+          : t('hostUpdateAvailableBanner', hostInfo.latestVersion || '', hostInfo.currentVersion || '');
+        bannerRegion.appendChild(
+          el(
+            'div',
+            {
+              className: hostInfo.restartRequired ? 'mcp-banner mcp-banner-warn' : 'mcp-banner mcp-banner-info',
+              role: 'status',
+              dataset: { testid: 'host-update-banner' },
+            },
+            el('div', null, hostMsg)
           )
         );
       }
@@ -6234,6 +6439,12 @@
         } catch {}
         unsubscribeUpdates = null;
       }
+      if (typeof unsubscribeVisibility === 'function') {
+        try {
+          unsubscribeVisibility();
+        } catch {}
+        unsubscribeVisibility = null;
+      }
       scrubSensitiveState({ keepRawIfMalformed: false });
       clearNode(root);
     }
@@ -6244,6 +6455,28 @@
         updateStatus = nextStatus;
         syncStaticLabels();
         renderBanners();
+      });
+    }
+
+    if (typeof runtime.onVisibilityChange === 'function') {
+      unsubscribeVisibility = runtime.onVisibilityChange((ev) => {
+        if (disposed || !oauthPollServer) return;
+        if (ev?.visible === false) {
+          if (oauthPollTimer !== null) {
+            cancelTimeout(oauthPollTimer);
+            oauthPollTimer = null;
+          }
+          oauthPollPausedForVisibility = true;
+          return;
+        }
+        if (ev?.visible === true && (oauthPollPausedForVisibility || oauthPollTimer !== null)) {
+          if (oauthPollTimer !== null) {
+            cancelTimeout(oauthPollTimer);
+            oauthPollTimer = null;
+          }
+          oauthPollPausedForVisibility = false;
+          void runOAuthPollTick(oauthPollServer);
+        }
       });
     }
 
@@ -6806,6 +7039,7 @@
       conflictToast: 'Config changed externally (CAS conflict). Reloaded latest snapshot.',
       toggleFailedToast: 'Failed to toggle MCP server.',
       updateAvailableToast: (latest) => `Antigravity MCP Manager v${latest} update is available.`,
+      updateToastAction: 'Open',
     }),
     ko: Object.freeze({
       title: 'MCP 매니저',
@@ -6864,6 +7098,7 @@
       conflictToast: '외부에서 설정이 변경되었습니다(CAS 충돌). 최신 상태를 다시 불러왔습니다.',
       toggleFailedToast: 'MCP 서버 상태 변경에 실패했습니다.',
       updateAvailableToast: (latest) => `Antigravity MCP 매니저 v${latest} 업데이트가 있습니다.`,
+      updateToastAction: '열기',
     }),
   });
 
@@ -7080,7 +7315,16 @@
     let fullModalPanel = null;
     let settingsCanvasPanel = null;
     const commandHandles = [];
-    const unsubscribers = [];
+    const disposableStore =
+      typeof runtime.createDisposableStore === 'function' ? runtime.createDisposableStore() : null;
+    const fallbackDisposables = [];
+
+    function trackDisposable(entry) {
+      if (!entry) return entry;
+      if (disposableStore) return disposableStore.add(entry);
+      fallbackDisposables.push(entry);
+      return entry;
+    }
 
     function isRemoteBridgeConnected() {
       return typeof runtime.hasRemoteHostBridge === 'function' ? runtime.hasRemoteHostBridge() : false;
@@ -7502,18 +7746,21 @@
     function dispose() {
       if (disposed) return;
       disposed = true;
-      for (const unsub of unsubscribers.splice(0)) {
+      if (disposableStore) {
         try {
-          unsub();
+          disposableStore.dispose();
         } catch {}
       }
-      for (const entry of commandHandles.splice(0)) {
-        const cmd = entry?.handle || entry;
+      for (let i = fallbackDisposables.length - 1; i >= 0; i -= 1) {
+        const entry = fallbackDisposables[i];
         try {
-          if (typeof cmd?.dispose === 'function') cmd.dispose();
-          else if (typeof cmd?.unregister === 'function') cmd.unregister();
+          if (typeof entry === 'function') entry();
+          else if (typeof entry?.dispose === 'function') entry.dispose();
+          else if (typeof entry?.unregister === 'function') entry.unregister();
         } catch {}
       }
+      fallbackDisposables.length = 0;
+      commandHandles.length = 0;
       if (quickPanelHandle) {
         try {
           quickPanelHandle.close();
@@ -7535,24 +7782,9 @@
         settingsCanvasPanel = null;
       }
       settingsOverlayHandle = null;
-      if (statusItemHandle) {
-        try {
-          statusItemHandle.dispose();
-        } catch {}
-        statusItemHandle = null;
-      }
-      if (sectionActionHandle) {
-        try {
-          sectionActionHandle.dispose();
-        } catch {}
-        sectionActionHandle = null;
-      }
-      if (settingsPageHandle) {
-        try {
-          settingsPageHandle.dispose();
-        } catch {}
-        settingsPageHandle = null;
-      }
+      statusItemHandle = null;
+      sectionActionHandle = null;
+      settingsPageHandle = null;
     }
 
     function start() {
@@ -7563,18 +7795,20 @@
       // - Desktop renders inline inside Settings via registerSettingsPage() only (no status item).
       // - Remote Web registers registerStatusItem() for the bottom-right entry point.
       if (surface === 'remote-web') {
-        statusItemHandle = runtime.registerStatusItem({
-          id: V3_IDS.STATUS_ITEM,
-          label: d.statusLabel,
-          getLabel: () => dict().statusLabel,
-          surfaces: ['remote-web'],
-          tooltip: d.statusTooltip(getMode(), 0),
-          align: 'right',
-          priority: 60,
-          onClick: (ev) => {
-            openQuickPanel(ev?.anchorEl || null);
-          },
-        });
+        statusItemHandle = trackDisposable(
+          runtime.registerStatusItem({
+            id: V3_IDS.STATUS_ITEM,
+            label: d.statusLabel,
+            getLabel: () => dict().statusLabel,
+            surfaces: ['remote-web'],
+            tooltip: d.statusTooltip(getMode(), 0),
+            align: 'right',
+            priority: 60,
+            onClick: (ev) => {
+              openQuickPanel(ev?.anchorEl || null);
+            },
+          })
+        );
       }
 
       // Extenra v3.3.1+ Tier-1 Declarative Section Action:
@@ -7584,72 +7818,83 @@
         typeof runtime.registerSectionAction === 'function' &&
         (typeof runtime.hasSectionTarget === 'function' ? runtime.hasSectionTarget(V3_IDS.SECTION_TARGET) : true);
       if (canMountSectionAction) {
-        sectionActionHandle = runtime.registerSectionAction({
-          id: V3_IDS.SECTION_ACTION,
-          target: V3_IDS.SECTION_TARGET,
-          label: d.title,
-          getLabel: () => dict().title,
-          surfaces: ['desktop', 'remote-web'],
-          tooltip: d.statusTooltip(getMode(), 0),
-          order: 60,
-          onClick: () => {
-            openFullModal();
-          },
-        });
+        sectionActionHandle = trackDisposable(
+          runtime.registerSectionAction({
+            id: V3_IDS.SECTION_ACTION,
+            target: V3_IDS.SECTION_TARGET,
+            label: d.title,
+            getLabel: () => dict().title,
+            surfaces: ['desktop', 'remote-web'],
+            tooltip: d.statusTooltip(getMode(), 0),
+            order: 60,
+            onClick: () => {
+              openFullModal();
+            },
+          })
+        );
       }
 
-      settingsPageHandle = runtime.registerSettingsPage({
-        id: V3_IDS.SETTINGS_PAGE,
-        title: d.title,
-        getTitle: () => dict().title,
-        showLocaleSwitch: true,
-        order: 60,
-        width: 820,
-        render: (canvasRoot, handle) => {
-          if (settingsCanvasPanel) {
-            settingsCanvasPanel.dispose();
-            settingsCanvasPanel = null;
-          }
-          settingsOverlayHandle = handle || null;
-          settingsCanvasPanel = mountNativePanelInCanvas(canvasRoot, handle, 'settings');
-        },
-        onClose: () => {
-          settingsOverlayHandle = null;
-          if (settingsCanvasPanel) {
-            settingsCanvasPanel.dispose();
-            settingsCanvasPanel = null;
-          }
-        },
-      });
+      settingsPageHandle = trackDisposable(
+        runtime.registerSettingsPage({
+          id: V3_IDS.SETTINGS_PAGE,
+          title: d.title,
+          getTitle: () => dict().title,
+          showLocaleSwitch: true,
+          order: 60,
+          width: 820,
+          render: (canvasRoot, handle) => {
+            if (settingsCanvasPanel) {
+              settingsCanvasPanel.dispose();
+              settingsCanvasPanel = null;
+            }
+            settingsOverlayHandle = handle || null;
+            settingsCanvasPanel = mountNativePanelInCanvas(canvasRoot, handle, 'settings');
+          },
+          onClose: () => {
+            settingsOverlayHandle = null;
+            if (settingsCanvasPanel) {
+              settingsCanvasPanel.dispose();
+              settingsCanvasPanel = null;
+            }
+          },
+        })
+      );
 
-      commandHandles.push(
+      const registeredCommands = [
         {
           labelKey: 'cmdOpenManager',
-          handle: runtime.registerCommand(V3_IDS.CMD_OPEN_MANAGER, {
-            label: d.cmdOpenManager,
-            getLabel: () => dict().cmdOpenManager,
-            run: () => openFullModal(),
-          }),
+          handle: trackDisposable(
+            runtime.registerCommand(V3_IDS.CMD_OPEN_MANAGER, {
+              label: d.cmdOpenManager,
+              getLabel: () => dict().cmdOpenManager,
+              run: () => openFullModal(),
+            })
+          ),
         },
         {
           labelKey: 'cmdOpenPanel',
-          handle: runtime.registerCommand(V3_IDS.CMD_OPEN_PANEL, {
-            label: d.cmdOpenPanel,
-            getLabel: () => dict().cmdOpenPanel,
-            run: () => openQuickPanel(),
-          }),
+          handle: trackDisposable(
+            runtime.registerCommand(V3_IDS.CMD_OPEN_PANEL, {
+              label: d.cmdOpenPanel,
+              getLabel: () => dict().cmdOpenPanel,
+              run: () => openQuickPanel(),
+            })
+          ),
         },
         {
           labelKey: 'cmdOpenSettings',
-          handle: runtime.registerCommand(V3_IDS.CMD_OPEN_SETTINGS, {
-            label: d.cmdOpenSettings,
-            getLabel: () => dict().cmdOpenSettings,
-            run: () => openSettingsPage(),
-          }),
-        }
-      );
+          handle: trackDisposable(
+            runtime.registerCommand(V3_IDS.CMD_OPEN_SETTINGS, {
+              label: d.cmdOpenSettings,
+              getLabel: () => dict().cmdOpenSettings,
+              run: () => openSettingsPage(),
+            })
+          ),
+        },
+      ];
+      commandHandles.push(...registeredCommands);
 
-      unsubscribers.push(
+      trackDisposable(
         runtime.onStorageChange((ev) => {
           if (!ev || disposed) return;
           if (ev.key === LANG_STORAGE_KEY) {
@@ -7657,43 +7902,57 @@
           } else if (ev.key === STORAGE_DRAFT_KEY) {
             void refreshSnapshot();
           }
-        }),
+        })
+      );
+      trackDisposable(
         runtime.onThemeChange(() => {
           syncQuickPanel();
-        }),
-        typeof runtime.onLocaleChange === 'function'
-          ? runtime.onLocaleChange(() => {
-              if (!disposed) syncAllUi();
-            })
-          : () => {},
-        typeof runtime.onRemoteBridgeChange === 'function'
-          ? runtime.onRemoteBridgeChange(() => {
-              if (disposed) return;
-              remoteBridgeDisconnected = false;
-              latestError = '';
-              void refreshSnapshot();
-              if (fullModalPanel) void fullModalPanel.refresh();
-              if (settingsCanvasPanel) void settingsCanvasPanel.refresh();
-              syncAllUi();
-            })
-          : () => {},
-        typeof runtime.onUpdateStatusChange === 'function'
-          ? (() => {
-              let notifiedVersion = null;
-              return runtime.onUpdateStatusChange((status) => {
-                if (disposed || !status?.supported || !status?.updateAvailable || !status?.latestVersion) return;
-                if (notifiedVersion === status.latestVersion) return;
-                notifiedVersion = status.latestVersion;
-                runtime.showToast({ message: dict().updateAvailableToast(status.latestVersion), variant: 'info' });
-              });
-            })()
-          : () => {}
+        })
       );
+      if (typeof runtime.onLocaleChange === 'function') {
+        trackDisposable(
+          runtime.onLocaleChange(() => {
+            if (!disposed) syncAllUi();
+          })
+        );
+      }
+      if (typeof runtime.onRemoteBridgeChange === 'function') {
+        trackDisposable(
+          runtime.onRemoteBridgeChange(() => {
+            if (disposed) return;
+            remoteBridgeDisconnected = false;
+            latestError = '';
+            void refreshSnapshot();
+            if (fullModalPanel) void fullModalPanel.refresh();
+            if (settingsCanvasPanel) void settingsCanvasPanel.refresh();
+            syncAllUi();
+          })
+        );
+      }
+      if (typeof runtime.onUpdateStatusChange === 'function') {
+        let notifiedVersion = null;
+        trackDisposable(
+          runtime.onUpdateStatusChange((status) => {
+            if (disposed || !status?.supported || !status?.updateAvailable || !status?.latestVersion) return;
+            if (notifiedVersion === status.latestVersion) return;
+            notifiedVersion = status.latestVersion;
+            const currentDict = dict();
+            runtime.showToast({
+              message: currentDict.updateAvailableToast(status.latestVersion),
+              variant: 'info',
+              action: {
+                label: currentDict.updateToastAction,
+                onClick: () => openFullModal(),
+              },
+            });
+          })
+        );
+      }
 
       if (runtime.signal && typeof runtime.signal.addEventListener === 'function') {
         const onAbort = () => dispose();
         runtime.signal.addEventListener('abort', onAbort, { once: true });
-        unsubscribers.push(() => {
+        trackDisposable(() => {
           try {
             runtime.signal.removeEventListener('abort', onAbort);
           } catch {}

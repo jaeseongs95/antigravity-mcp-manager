@@ -46,11 +46,11 @@ export function createStorageDraftConfigStore(storage, { key = STORAGE_DRAFT_KEY
     const rawText = extractDraftRawText(record);
     if (rawText === null) {
       cachedSha256 = null;
-      return { exists: false, rawText: '', sha256: null };
+      return { exists: false, rawText: '', sha256: null, record };
     }
     const sha256 = await sha256Hex(rawText);
     cachedSha256 = sha256;
-    return { exists: true, rawText, sha256 };
+    return { exists: true, rawText, sha256, record };
   }
 
   async function readGlobalConfig() {
@@ -93,8 +93,20 @@ export function createStorageDraftConfigStore(storage, { key = STORAGE_DRAFT_KEY
     };
 
     try {
-      const saved = await storage.set(key, payload);
+      const useAtomicCas = typeof storage.compareAndSet === 'function';
+      const saved = useAtomicCas
+        ? await storage.compareAndSet(key, cur.record, payload)
+        : await storage.set(key, payload);
       if (saved === false) {
+        if (useAtomicCas) {
+          const latest = await readCurrentState();
+          return {
+            ok: false,
+            code: ERROR_CODES.CONFLICT,
+            error: 'MCP draft changed in another tab or session (CAS conflict). Reload latest before retrying.',
+            actualSha256: latest.sha256,
+          };
+        }
         return {
           ok: false,
           code: ERROR_CODES.IO_ERROR,
@@ -110,6 +122,15 @@ export function createStorageDraftConfigStore(storage, { key = STORAGE_DRAFT_KEY
       };
     } catch (err) {
       const rawReason = String(err?.code || err?.message || '').trim();
+      if (rawReason.includes('ERR_STORAGE_CONFLICT')) {
+        const latest = await readCurrentState();
+        return {
+          ok: false,
+          code: ERROR_CODES.CONFLICT,
+          error: 'MCP draft changed in another tab or session (CAS conflict). Reload latest before retrying.',
+          actualSha256: latest.sha256,
+        };
+      }
       const isValidation =
         rawReason.includes('QUOTA') ||
         rawReason.includes('TOO_LARGE') ||
