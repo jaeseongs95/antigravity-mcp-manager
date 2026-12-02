@@ -1696,7 +1696,7 @@ test('NMCP-TC-067A (Extenra v3.7.0 host-runtime updates facade coverage): suppor
 
   // Extenra v3.8.2+ requiresHostApproval & expandedPermissions preservation + redaction
   const { ctx: hostApproveCtx } = makeBaseCtx({
-    env: { surface: 'desktop', hostVersion: '3.9.2', layoutMode: 'desktop', capabilities: { hasConfigBridge: true } },
+    env: { surface: 'desktop', hostVersion: '3.9.3', layoutMode: 'desktop', capabilities: { hasConfigBridge: true } },
     updates: {
       getStatus: async () => ({ ok: true, supported: true, updateAvailable: true }),
       check: async () => ({ ok: true, supported: true, updateAvailable: true }),
