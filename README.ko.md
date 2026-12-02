@@ -31,9 +31,9 @@ flowchart LR
 ## 사전 요구사항
 
 - **운영체제**: Windows, macOS 또는 Linux
-- **Antigravity Desktop 호스트**: [Extenra](https://github.com/jaeseongs95/extenra) `v3.9.0+`
+- **Antigravity Desktop 호스트**: [Extenra](https://github.com/jaeseongs95/extenra) `v3.9.2+`
   - `v3.3.5+` ~ `v3.5.0+`: 기본 3-Tier UI, Config Bridge CRUD, 저장 직후 호스트 갱신, 실시간 OAuth 인증/로그아웃, 백업 복원, 호스트 클립보드·파일 I/O 및 확장 빠른 패널 목록
-  - `v3.7.0+` ~ `v3.9.0+`: `AddonManifest.v3.update` 메타데이터, 신뢰 릴리즈 아카이브(`.tar.gz` + `SHA256SUMS.txt`) 기반 설치, 앱 내 **업데이트 확인**(`ctx.updates`) 및 신뢰 애드온 호스트 승인 안내, 모바일 우선 Remote Web·워크스페이스 iframe(`antigravity.static.usercontent.goog`) 지원, 호스트 브리지 자동 업데이트 유저스크립트 배포 및 Extenra `v3.9.0` 런타임 최소 권한 격리 호환
+  - `v3.7.0+` ~ `v3.9.2+`: `AddonManifest.v3.update` 메타데이터, 신뢰 릴리즈 아카이브(`.tar.gz` + `SHA256SUMS.txt`) 기반 설치, 앱 내 **업데이트 확인**(`ctx.updates`) 및 신뢰 애드온 호스트 승인 안내, 모바일 우선 Remote Web·워크스페이스 iframe(`antigravity.static.usercontent.goog`) 지원, 호스트 브리지 자동 업데이트 유저스크립트 배포(브라우저 확장 CORS/프리플라이트 포함) 및 Extenra `v3.9.2` 런타임 최소 권한 격리 호환
 - **Antigravity Remote Web**: Violentmonkey / Tampermonkey(데스크톱) 또는 Userscripts(iOS/iPadOS Safari), 또는 Extenra 호스트 브리지 자동 업데이트 URL
 - **소스 빌드 및 개발**: Node.js `>= 22.0.0`
 
@@ -41,7 +41,7 @@ flowchart LR
 
 ### Antigravity Desktop (Extenra 경유)
 
-1. Extenra를 `v3.9.0+`로 업그레이드합니다:
+1. Extenra를 `v3.9.2+`로 업그레이드합니다:
 
 ```bash
 extenra --upgrade

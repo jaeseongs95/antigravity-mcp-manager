@@ -6,7 +6,7 @@ Antigravity Desktop과 Remote Web에 Antigravity MCP Manager를 설치하고, �
 
 ## 사전 요구사항
 
-- [Extenra](https://github.com/jaeseongs95/extenra) `v3.9.0+` (`extenra --upgrade`로 먼저 업그레이드; `AddonManifest.v3.update` 메타데이터·신뢰 GitHub 설치/업데이트·모바일 우선 Remote Web 및 워크스페이스 iframe·백업 복원·실시간 갱신·OAuth 지원 필수)
+- [Extenra](https://github.com/jaeseongs95/extenra) `v3.9.2+` (`extenra --upgrade`로 먼저 업그레이드; `AddonManifest.v3.update` 메타데이터·신뢰 GitHub 설치/업데이트·모바일 우선 Remote Web 및 워크스페이스 iframe·백업 복원·실시간 갱신·OAuth 지원 필수)
 - 소스 빌드 시: Node.js `>= 22.0.0`
 
 ## Antigravity Desktop 설치
