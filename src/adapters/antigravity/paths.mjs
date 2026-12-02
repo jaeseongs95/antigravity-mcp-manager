@@ -15,17 +15,30 @@ const CONTROL_CHAR_RE = /[\x00-\x1f\x7f]/;
 const LOCAL_FILE_URI_PREFIX_RE = /^file:\/\/\/(?![\\/])/i;
 const MIXED_UNC_OR_DEVICE_PREFIX_RE = /^(?:\\\\|\/\/|\\\/|\/\\)/;
 const DRIVE_RELATIVE_RE = /^[A-Za-z]:(?![\\/])/;
-const WINDOWS_RESERVED_NAME_RE = /^(?:con|prn|aux|nul|com[1-9]|lpt[1-9])(?:\.|$)/i;
+const WINDOWS_RESERVED_BASE_RE = /^(?:con|prn|aux|nul|com[0-9]|lpt[0-9])$/i;
+
+/**
+ * Rejects Windows trailing spaces/dots and Windows reserved DOS device names
+ * (including space/dot-padded bases before the first dot, e.g. `CON `, `NUL .txt`, `COM0`).
+ */
+export function isUnsafeWindowsSegment(seg) {
+  if (typeof seg !== 'string' || !seg) return true;
+  if (seg.endsWith(' ') || seg.endsWith('.')) return true;
+  const dotIdx = seg.indexOf('.');
+  const rawBase = dotIdx === -1 ? seg : seg.slice(0, dotIdx);
+  const base = rawBase.replace(/[ .]+$/, '');
+  return WINDOWS_RESERVED_BASE_RE.test(base);
+}
 
 /**
  * Rejects UNC shares (including mixed-slash `\/host/share`, `/\host/share`),
  * Win32 device namespaces (`\\?\`, `\\.\`), drive-relative paths (`C:foo`),
- * control characters, and Windows reserved DOS device names.
+ * control characters, trailing spaces/dots, and Windows reserved DOS device names.
  */
 export function isUnsafeLocalPath(rawPath) {
   if (typeof rawPath !== 'string') return true;
   const trimmed = rawPath.trim();
-  if (!trimmed || CONTROL_CHAR_RE.test(trimmed)) return true;
+  if (!trimmed || rawPath.endsWith(' ') || CONTROL_CHAR_RE.test(rawPath)) return true;
   if (MIXED_UNC_OR_DEVICE_PREFIX_RE.test(trimmed)) return true;
   if (DRIVE_RELATIVE_RE.test(trimmed)) return true;
   const withoutDrive = /^[A-Za-z]:[\\/]/.test(trimmed) ? trimmed.slice(2) : trimmed;
@@ -36,9 +49,10 @@ export function isUnsafeLocalPath(rawPath) {
   const winNorm = path.win32.normalize(trimmed);
   if (winNorm.startsWith('\\\\')) return true;
 
-  const segs = trimmed.split(/[\\/]+/).filter(Boolean);
+  const segs = rawPath.split(/[\\/]+/).filter(Boolean);
   for (const seg of segs) {
-    if (WINDOWS_RESERVED_NAME_RE.test(seg)) return true;
+    if (seg === '.' || seg === '..') continue;
+    if (isUnsafeWindowsSegment(seg)) return true;
   }
   return false;
 }

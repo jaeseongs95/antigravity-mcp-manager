@@ -4,6 +4,7 @@
  */
 
 import fs from 'node:fs';
+import os from 'node:os';
 import path from 'node:path';
 import crypto from 'node:crypto';
 import { ERROR_CODES } from '../core/model.mjs';
@@ -50,26 +51,30 @@ function assertCanonicalWriteTarget(globalConfigPath) {
   return resolved;
 }
 
-/**
- * Checks that NEITHER the target file NOR its immediate config/parent directories
- * (up to `parentLevels`, default 2: e.g. `.gemini`, `.gemini/config`, `mcp_config.json`)
- * are symbolic links or Windows junctions (including dangling symlinks), without
- * false-positiving on OS-level root symlinks such as macOS `/var -> /private/var`.
- */
-function verifyNoSymlinkInChain(targetPath, { createParent = false, parentLevels = 2 } = {}) {
-  const resolved = path.resolve(targetPath);
-  const chain = [];
-  let cursor = resolved;
-  for (let depth = 0; depth <= parentLevels; depth += 1) {
-    chain.unshift(cursor);
-    const parent = path.dirname(cursor);
-    if (parent === cursor) break;
-    cursor = parent;
+function normalizeOsTempAlias(absPath) {
+  const tmpPrefix = path.resolve(os.tmpdir());
+  const realTmp = fs.realpathSync(tmpPrefix);
+  const rel = path.relative(tmpPrefix, absPath);
+  if (rel && !rel.startsWith('..') && !path.isAbsolute(rel)) {
+    return path.join(realTmp, rel);
   }
+  return absPath;
+}
 
-  for (let i = 0; i < chain.length; i += 1) {
-    const current = chain[i];
-    const isLeaf = i === chain.length - 1;
+/**
+ * Walks EVERY ancestor and leaf segment from filesystem root to `targetPath` via `lstatSync`
+ * (normalizing OS temp aliases such as macOS `/var -> /private/var`) to block symlinks and
+ * Windows NTFS junctions at any depth, including dangling symlinks.
+ */
+function verifyNoSymlinkInChain(targetPath, { createParent = false } = {}) {
+  const resolved = normalizeOsTempAlias(path.resolve(targetPath));
+  const parsed = path.parse(resolved);
+  const segs = resolved.slice(parsed.root.length).split(path.sep).filter(Boolean);
+  let current = parsed.root;
+
+  for (let i = 0; i < segs.length; i += 1) {
+    current = path.join(current, segs[i]);
+    const isLeaf = i === segs.length - 1;
     let lst;
     try {
       lst = fs.lstatSync(current);
@@ -77,8 +82,9 @@ function verifyNoSymlinkInChain(targetPath, { createParent = false, parentLevels
       if (err && err.code === 'ENOENT') {
         if (!isLeaf && createParent) {
           fs.mkdirSync(current, { recursive: true });
+          continue;
         }
-        continue;
+        break;
       }
       throw err;
     }
@@ -88,9 +94,16 @@ function verifyNoSymlinkInChain(targetPath, { createParent = false, parentLevels
         { code: ERROR_CODES.WRITE_JAIL_VIOLATION }
       );
     }
-    if (isLeaf && !lst.isFile()) {
+    if (isLeaf) {
+      if (!lst.isFile()) {
+        throw Object.assign(
+          new Error('Write jail violation: target path is not a regular file.'),
+          { code: ERROR_CODES.WRITE_JAIL_VIOLATION }
+        );
+      }
+    } else if (!lst.isDirectory()) {
       throw Object.assign(
-        new Error('Write jail violation: target path is not a regular file.'),
+        new Error(`Write jail violation: ancestor path is not a directory at "${current}".`),
         { code: ERROR_CODES.WRITE_JAIL_VIOLATION }
       );
     }
@@ -215,7 +228,7 @@ function writePrivateBackup(backupDir, rawText) {
     );
   }
   const backupPath = path.join(resolvedBackupDir, 'mcp_config.last-good.json');
-  verifyNoSymlinkInChain(backupPath, { createParent: true, parentLevels: 2 });
+  verifyNoSymlinkInChain(backupPath, { createParent: true });
   try {
     fs.chmodSync(resolvedBackupDir, 0o700);
   } catch {
@@ -233,6 +246,60 @@ function writePrivateBackup(backupDir, rawText) {
 function isPathInsideDir(childReal, parentReal) {
   const rel = path.relative(parentReal, childReal);
   return rel !== '' && !rel.startsWith('..') && !path.isAbsolute(rel);
+}
+
+function lstatSafe(targetPath) {
+  try {
+    return fs.lstatSync(targetPath);
+  } catch {
+    return null;
+  }
+}
+
+function isNonSymlinkDirChain(rawDirPath) {
+  const resolved = normalizeOsTempAlias(path.resolve(rawDirPath));
+  const parsed = path.parse(resolved);
+  const segs = resolved.slice(parsed.root.length).split(path.sep).filter(Boolean);
+  let current = parsed.root;
+  for (const seg of segs) {
+    current = path.join(current, seg);
+    const st = lstatSafe(current);
+    if (!st || st.isSymbolicLink() || !st.isDirectory()) return null;
+  }
+  return resolved;
+}
+
+function resolveConfinedChildDir(parentReal, childName) {
+  const childPath = path.join(parentReal, childName);
+  const st = lstatSafe(childPath);
+  if (!st || st.isSymbolicLink() || !st.isDirectory()) return null;
+  const childReal = fs.realpathSync(childPath);
+  return isPathInsideDir(childReal, parentReal) ? childReal : null;
+}
+
+function resolveSafePluginRoot(root, pluginScope, explicitWsPath = null) {
+  if (!root || isUnsafeLocalPath(root)) return null;
+  if (pluginScope === 'workspace') {
+    const inferredWs =
+      explicitWsPath ||
+      (path.basename(root) === 'plugins' && path.basename(path.dirname(root)) === '.agents'
+        ? path.dirname(path.dirname(root))
+        : null);
+    if (inferredWs) {
+      if (isUnsafeLocalPath(inferredWs)) return null;
+      const safeWs = isNonSymlinkDirChain(inferredWs);
+      if (!safeWs) return null;
+      const wsReal = fs.realpathSync(safeWs);
+      const agentsReal = resolveConfinedChildDir(wsReal, '.agents');
+      if (!agentsReal) return null;
+      const pluginsReal = resolveConfinedChildDir(agentsReal, 'plugins');
+      if (!pluginsReal || !isPathInsideDir(pluginsReal, wsReal)) return null;
+      return pluginsReal;
+    }
+  }
+  const safeRoot = isNonSymlinkDirChain(root);
+  if (!safeRoot) return null;
+  return fs.realpathSync(safeRoot);
 }
 
 export function createFsConfigStore({
@@ -354,6 +421,7 @@ export function createFsConfigStore({
       root,
       pluginScope: idx === 0 ? 'global' : 'workspace',
       scopePrefix: idx === 0 ? 'global' : `workspace:${idx - 1}`,
+      wsPath: null,
     }));
     let wsCounter = Math.max(0, pluginRoots.length - 1);
     for (const uri of Array.isArray(workspaceUris) ? workspaceUris : []) {
@@ -363,27 +431,31 @@ export function createFsConfigStore({
         root: path.join(wsPath, '.agents', 'plugins'),
         pluginScope: 'workspace',
         scopePrefix: `workspace:${wsCounter}`,
+        wsPath,
       });
       wsCounter += 1;
     }
 
-    for (const { root, pluginScope, scopePrefix } of effectiveRoots) {
-      if (!root || isUnsafeLocalPath(root) || !fs.existsSync(root)) continue;
+    for (const { root, pluginScope, scopePrefix, wsPath } of effectiveRoots) {
       let rootReal;
       let entries;
       try {
-        rootReal = fs.realpathSync(root);
+        rootReal = resolveSafePluginRoot(root, pluginScope, wsPath);
+        if (!rootReal) continue;
         entries = fs.readdirSync(rootReal, { withFileTypes: true });
       } catch {
         continue;
       }
       for (const entry of entries) {
-        if (!entry.isDirectory()) continue;
+        if (entry.isSymbolicLink() || !entry.isDirectory()) continue;
         const pluginDir = entry.name;
         const pluginId = `${scopePrefix}:${pluginDir}`;
         const pluginPath = path.join(rootReal, pluginDir);
+        const pluginStat = lstatSafe(pluginPath);
+        if (!pluginStat || pluginStat.isSymbolicLink() || !pluginStat.isDirectory()) continue;
         const mcpPath = path.join(pluginPath, 'mcp_config.json');
-        if (!fs.existsSync(mcpPath)) continue;
+        const mcpStat = lstatSafe(mcpPath);
+        if (!mcpStat || mcpStat.isSymbolicLink() || !mcpStat.isFile()) continue;
         try {
           const pluginReal = fs.realpathSync(pluginPath);
           if (!isPathInsideDir(pluginReal, rootReal)) continue;
@@ -394,7 +466,8 @@ export function createFsConfigStore({
 
           let pluginName = pluginDir;
           const manifestPath = path.join(pluginReal, 'plugin.json');
-          if (fs.existsSync(manifestPath)) {
+          const manifestStat = lstatSafe(manifestPath);
+          if (manifestStat && !manifestStat.isSymbolicLink() && manifestStat.isFile()) {
             try {
               const realManifest = fs.realpathSync(manifestPath);
               if (isPathInsideDir(realManifest, pluginReal)) {
@@ -451,7 +524,7 @@ export function createFsConfigStore({
     }
     const backupPath = path.join(path.resolve(backupDir), 'mcp_config.last-good.json');
     try {
-      verifyNoSymlinkInChain(backupPath, { createParent: false, parentLevels: 2 });
+      verifyNoSymlinkInChain(backupPath, { createParent: false });
     } catch (err) {
       return { ok: false, code: err?.code || ERROR_CODES.WRITE_JAIL_VIOLATION, error: err?.message || String(err) };
     }

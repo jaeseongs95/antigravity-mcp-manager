@@ -177,13 +177,22 @@ test('NMCP-TC-068 (Release Archive & Extenra v3.7.0 Trusted Asset Parity): deter
   assert.throws(() => packDeterministicTarGz([{ path: '/abs/evil.js', data: Buffer.from('x') }]), /ERR_RELEASE_UNSAFE_PATH/);
   assert.throws(() => packDeterministicTarGz([{ path: 'pkg/../evil.js', data: Buffer.from('x') }]), /ERR_RELEASE_UNSAFE_PATH/);
   assert.throws(() => packDeterministicTarGz([{ path: 'pkg/CON.txt', data: Buffer.from('x') }]), /ERR_RELEASE_UNSAFE_PATH/);
+  assert.throws(() => packDeterministicTarGz([{ path: 'pkg/CON .txt', data: Buffer.from('x') }]), /ERR_RELEASE_UNSAFE_PATH/);
+  assert.throws(() => packDeterministicTarGz([{ path: 'pkg/NUL .log', data: Buffer.from('x') }]), /ERR_RELEASE_UNSAFE_PATH/);
+  assert.throws(() => packDeterministicTarGz([{ path: 'pkg/foo ', data: Buffer.from('x') }]), /ERR_RELEASE_UNSAFE_PATH/);
+  assert.throws(() => packDeterministicTarGz([{ path: 'pkg/COM0', data: Buffer.from('x') }]), /ERR_RELEASE_UNSAFE_PATH/);
   assert.throws(() => packDeterministicTarGz([{ path: 'pkg/file.txt:$DATA', data: Buffer.from('x') }]), /ERR_RELEASE_UNSAFE_PATH/);
 
-  // CLI argument parsing & execution (--check and --out-dir)
+  // CLI argument parsing & execution (--check, --out-dir, and raw drive-relative rejection)
+  assert.equal(parseCliArgs(['--out-dir', 'C:rel-bypass']).outDir, 'C:rel-bypass');
+  assert.equal(parseCliArgs(['--out-dir=C:rel-bypass']).outDir, 'C:rel-bypass');
+  assert.throws(() => runReleaseArchiveCli(['--out-dir', 'C:rel-bypass']), /ERR_RELEASE_UNSAFE_OUT_DIR/);
+  assert.throws(() => runReleaseArchiveCli(['--out-dir=C:rel-bypass']), /ERR_RELEASE_UNSAFE_OUT_DIR/);
+
   const tmpCliOut = fs.mkdtempSync(path.join(os.tmpdir(), 'nmcp-tc068-cli-'));
   try {
     const parsedSpace = parseCliArgs(['--out-dir', tmpCliOut]);
-    assert.equal(parsedSpace.outDir, path.resolve(tmpCliOut));
+    assert.equal(parsedSpace.outDir, tmpCliOut);
     assert.equal(parsedSpace.check, false);
     const logs = [];
     const cliCheck = runReleaseArchiveCli(['--check'], { log: (s) => logs.push(s) });

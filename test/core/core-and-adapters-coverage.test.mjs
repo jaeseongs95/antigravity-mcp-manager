@@ -1360,6 +1360,12 @@ test('NMCP-TC-069 (Path Safety, JSON Parse Error Redaction & Nested Secret Redac
     '\\\\.\\pipe\\mcp_config.json',
     'C:relative\\mcp_config.json',
     'C:\\safe\\CON\\mcp_config.json',
+    'C:\\safe\\CON \\child\\mcp_config.json',
+    'C:\\safe\\NUL .txt',
+    'C:\\safe\\foo ',
+    'C:\\safe\\foo.',
+    'C:\\safe\\COM0\\mcp_config.json',
+    'C:\\safe\\LPT0 .log',
     'C:\\safe\\nul.json',
     'C:\\safe\\mcp_config.json:$DATA',
     '/tmp/safe/mcp_config.json:ads',
@@ -1569,4 +1575,59 @@ test('NMCP-TC-069 (Path Safety, JSON Parse Error Redaction & Nested Secret Redac
   assert.ok(Date.now() - t0 < 2000, 'Redaction must finish in linear time on pathological inputs');
   assert.equal(redLinear.includes('LINEAR_SECRET_9900'), false);
   assert.ok(redLinear.includes('access_token=REDACTED'));
+
+  // 6. Non-sensitive quoted fields containing :// or = must STILL redact nested quoted/escaped KV secrets
+  const nestedQuotedCases = [
+    { input: `{"message": "see https://example.com and 'api_key': 'MY_SECRET_123'"}`, secret: 'MY_SECRET_123' },
+    { input: `{"error": "x=1, \\"api_key\\": \\"SUPER_SECRET_456\\""}`, secret: 'SUPER_SECRET_456' },
+    { input: `{"detail": "https://a.test/cb?foo=1 token='SUPER_SECRET_789'"}`, secret: 'SUPER_SECRET_789' },
+  ];
+  for (const c of nestedQuotedCases) {
+    const out = redactErrorMessage(c.input);
+    assert.equal(out.includes(c.secret), false, `Nested quoted secret leaked (${c.secret}): ${out}`);
+  }
+
+  // 7. Mixed literal & percent-encoded URL params and mixed scheme/@ embedded credentials
+  const mixedUrlCases = [
+    { input: 'https://example.com/cb?token%3DMIX_SEC_1&safe=ok', secrets: ['MIX_SEC_1'], keep: 'safe=ok' },
+    { input: 'https://example.com/cb%3Fcode=MIX_SEC_2', secrets: ['MIX_SEC_2'] },
+    { input: 'https://example.com/cb?a=1%26api_key=MIX_SEC_3#secret%3DMIX_SEC_4', secrets: ['MIX_SEC_3', 'MIX_SEC_4'] },
+    { input: 'https%3A%2F%2Falice%3AMIX_PASS_5@evil.com/path', secrets: ['alice', 'MIX_PASS_5'] },
+    { input: 'https://alice%3AMIX_PASS_6%40evil.com/path', secrets: ['alice', 'MIX_PASS_6'] },
+    { input: 'https://alice:pa%40ss_7@evil.com/path', secrets: ['alice', 'pa%40ss_7'] },
+    { input: 'https://example.com/cb?token%3DMIX_SPACE%20SECRET_8', secrets: ['MIX_SPACE', 'SECRET_8'], urlOnly: true },
+  ];
+  for (const c of mixedUrlCases) {
+    const redU = redactUrl(c.input);
+    for (const s of c.secrets) {
+      assert.equal(redU.includes(s), false, `redactUrl leaked ${s} in: ${redU}`);
+    }
+    if (c.keep) assert.ok(redU.includes(c.keep), `redactUrl must keep ${c.keep} in: ${redU}`);
+    if (!c.urlOnly) {
+      const redM = redactErrorMessage(c.input);
+      for (const s of c.secrets) {
+        assert.equal(redM.includes(s), false, `redactErrorMessage leaked ${s} in: ${redM}`);
+      }
+      if (c.keep) assert.ok(redM.includes(c.keep), `redactErrorMessage must keep ${c.keep} in: ${redM}`);
+    }
+  }
+
+  // 8. Safari/JSC, SpiderMonkey, and unbounded-length V8 JSON.parse SyntaxError secret excerpt stripping
+  const longV8Secret = 'SUPER_LONG_SECRET_TOKEN_EXCEEDING_64_CHARACTERS_0123456789_ABCDEFGHIJKLMNOPQRSTUVWXYZ';
+  const engineSyntaxCases = [
+    { msg: `JSON Parse error: Unrecognized token 'SAFARI_SEC_991122334455'`, secret: 'SAFARI_SEC_991122334455' },
+    { msg: `JSON Parse error: Unrecognized token SAFARI_BARE_887766`, secret: 'SAFARI_BARE_887766' },
+    { msg: `JSON Parse error: Unexpected identifier "SAFARI_IDENT_5544332211"`, secret: 'SAFARI_IDENT_5544332211' },
+    { msg: `JSON.parse: unexpected keyword 'SPIDER_KW_44332211' at line 1 column 1 of the JSON data`, secret: 'SPIDER_KW_44332211' },
+    { msg: `Unexpected token '${longV8Secret}' in JSON at position 1`, secret: longV8Secret },
+    { msg: `Unexpected token ${longV8Secret} in JSON at position 0`, secret: longV8Secret },
+  ];
+  for (const ec of engineSyntaxCases) {
+    const out = sanitizeJsonParseErrorMessage(new SyntaxError(ec.msg));
+    assert.equal(out.includes(ec.secret), false, `Engine SyntaxError leaked ${ec.secret}: ${out}`);
+  }
+
+  // 9. Public hygiene: sonar-project.properties must not hardcode internal sonar.host.url
+  const sonarProps = fs.readFileSync(path.resolve(process.cwd(), 'sonar-project.properties'), 'utf8');
+  assert.equal(/^\s*sonar\.host\.url\s*=/m.test(sonarProps), false, 'sonar-project.properties must not hardcode internal sonar.host.url');
 });

@@ -23,11 +23,11 @@ import { assembleRendererSource } from './build-renderer.mjs';
 import { buildUserscriptArtifacts } from './build-userscript.mjs';
 import {
   CONTROL_CHAR_RE,
-  WINDOWS_RESERVED_NAME_RE,
   assertSafeLocalDirPath,
   assertSafeOutputTarget,
   assertSafePluginId,
   assertSafeVersion,
+  isUnsafeWindowsSegment,
   lstatSafeNoFollow,
   prepareSafeOutputDir,
   readRegularFileNoFollow,
@@ -70,7 +70,7 @@ function assertSafeRelativePosixPath(relPosix) {
   }
   const segs = relPosix.split('/');
   for (const seg of segs) {
-    if (!seg || seg === '.' || seg === '..' || seg.endsWith('.') || WINDOWS_RESERVED_NAME_RE.test(seg)) {
+    if (!seg || seg === '.' || seg === '..' || isUnsafeWindowsSegment(seg)) {
       throw new Error(`ERR_RELEASE_UNSAFE_PATH:${relPosix}`);
     }
   }
@@ -419,10 +419,10 @@ export function parseCliArgs(argv) {
     const arg = argv[i];
     if (arg === '--check') {
       args.check = true;
-    } else if (arg === '--out-dir' && argv[i + 1]) {
-      args.outDir = path.resolve(argv[++i]);
+    } else if (arg === '--out-dir' && argv[i + 1] !== undefined) {
+      args.outDir = argv[++i];
     } else if (arg.startsWith('--out-dir=')) {
-      args.outDir = path.resolve(arg.slice('--out-dir='.length));
+      args.outDir = arg.slice('--out-dir='.length);
     }
   }
   return args;
