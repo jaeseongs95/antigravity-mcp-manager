@@ -23,7 +23,7 @@ Release Notes Authoring Rules:
 - <User-observable bug fix.>
 
 ### Compatibility & Artifacts
-- **Extenra Host**: `v3.8.3+` (required for `AddonManifest.v3.update`, self-scoped `ctx.updates`, trusted update approval governance, mobile-first Remote Web, backup restore, live host MCP refresh, and interactive OAuth)
+- **Extenra Host**: `v3.9.0+` (required for `AddonManifest.v3.update`, self-scoped `ctx.updates`, trusted update approval governance, mobile-first Remote Web, backup restore, live host MCP refresh, and interactive OAuth)
 - **Release Assets**: `antigravity-mcp-manager-v<MAJOR.MINOR.PATCH>.tar.gz`, `SHA256SUMS.txt`, `addon-renderer.js`, `antigravity-mcp-manager.user.js`, `antigravity-mcp-manager.meta.js`
 
 **Full Changelog**: https://github.com/jaeseongs95/antigravity-mcp-manager/compare/v<PREV>...v<MAJOR.MINOR.PATCH>
@@ -47,7 +47,7 @@ Release Notes Authoring Rules:
 - <사용자 관점에서 해결된 버그.>
 
 ### 호환성 및 배포 자산
-- **Extenra 호스트**: `v3.8.3+` (`AddonManifest.v3.update`·`ctx.updates` 업데이트·신뢰 애드온 승인 정책·모바일 우선 Remote Web·백업 복원·즉시 MCP 목록 갱신·대화형 OAuth 지원)
+- **Extenra 호스트**: `v3.9.0+` (`AddonManifest.v3.update`·`ctx.updates` 업데이트·신뢰 애드온 승인 정책·모바일 우선 Remote Web·백업 복원·즉시 MCP 목록 갱신·대화형 OAuth 지원)
 - **릴리즈 자산**: `antigravity-mcp-manager-v<MAJOR.MINOR.PATCH>.tar.gz`, `SHA256SUMS.txt`, `addon-renderer.js`, `antigravity-mcp-manager.user.js`, `antigravity-mcp-manager.meta.js`
 
 **전체 변경 이력**: https://github.com/jaeseongs95/antigravity-mcp-manager/compare/v<PREV>...v<MAJOR.MINOR.PATCH>

@@ -2,7 +2,7 @@
  * AUTO-GENERATED AddonManifest.v3 Renderer Entry (`bundle/addon-renderer.js`).
  * Source of truth: `src/adapters/antigravity/renderer/*.mjs` (run `npm run build:renderer`).
  *
- * Executed by Extenra (`extenra`, v3.8.3+, Desktop & Remote Web) as
+ * Executed by Extenra (`extenra`, v3.9.0+, Desktop & Remote Web) as
  * `(function(addonHost){ ... })(__addonHandle)` with `AddonContextV3` (`apiVersion: 3`).
  * ZERO unsafe DOM sinks, ZERO direct DOM scraping, 100% 3-Tier API-First.
  */
@@ -2069,7 +2069,7 @@
    * Host Named-Scope Config Bridge Store Adapter (`src/adapters/antigravity/renderer/host-config-store.mjs`).
    *
    * SOLID Boundaries:
-   * - SRP: Translates Extenra (`extenra`, v3.8.3+) `AddonContextV3` Named-Scope Config Bridge
+   * - SRP: Translates Extenra (`extenra`, v3.9.0+) `AddonContextV3` Named-Scope Config Bridge
    *   (`ctx.env.capabilities.hasConfigBridge`, `ctx.configBridge.scopes`, `ctx.configBridge.read`,
    *   `ctx.configBridge.write`) into the vendor-independent `ConfigStorePort` contract consumed by
    *   `src/core/manager-service.mjs`.
@@ -2887,7 +2887,7 @@
     const v3 = assertAddonContextV3(ctx);
     const pluginId = String(v3.meta.pluginId || 'antigravity-mcp-manager');
     const displayName = String(v3.meta.displayName || 'Antigravity MCP Manager');
-    const version = String(v3.meta.version || '4.7.0');
+    const version = String(v3.meta.version || '4.8.0');
     const trustLevel = String(v3.meta.trustLevel || 'restricted');
     const surface = v3.env.surface === 'remote-web' ? 'remote-web' : 'desktop';
     const hostVersion =

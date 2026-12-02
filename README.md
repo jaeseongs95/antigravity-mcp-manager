@@ -31,9 +31,9 @@ flowchart LR
 ## Prerequisites
 
 - **OS**: Windows, macOS, or Linux
-- **Antigravity Desktop Host**: [Extenra](https://github.com/jaeseongs95/extenra) `v3.8.3+`
+- **Antigravity Desktop Host**: [Extenra](https://github.com/jaeseongs95/extenra) `v3.9.0+`
   - `v3.3.5+` ~ `v3.5.0+`: Base 3-Tier UI, Config Bridge CRUD, immediate host refresh, live OAuth sign-in/sign-out, backup restore, native clipboard/file I/O, and rich Quick Panel items
-  - `v3.7.0+` ~ `v3.8.3+`: `AddonManifest.v3.update` metadata, trusted release archive (`tar.gz` + `SHA256SUMS.txt`) installation, in-app **Check Updates** (`ctx.updates`) with explicit host approval guidance for trusted addons, mobile-first Remote Web & workspace iframe (`antigravity.static.usercontent.goog`) support, and Host Bridge auto-updating userscript delivery
+  - `v3.7.0+` ~ `v3.9.0+`: `AddonManifest.v3.update` metadata, trusted release archive (`tar.gz` + `SHA256SUMS.txt`) installation, in-app **Check Updates** (`ctx.updates`) with explicit host approval guidance for trusted addons, mobile-first Remote Web & workspace iframe (`antigravity.static.usercontent.goog`) support, Host Bridge auto-updating userscript delivery, and verified least-privilege isolation under the Extenra `v3.9.0` runtime
 - **Antigravity Remote Web**: Violentmonkey / Tampermonkey (Desktop) or Userscripts (iOS/iPadOS Safari), or the Extenra Host Bridge Auto-Update URL
 - **Building from Source / Development**: Node.js `>= 22.0.0`
 
@@ -41,7 +41,7 @@ flowchart LR
 
 ### Antigravity Desktop (via Extenra)
 
-1. Upgrade Extenra to `v3.8.3+`:
+1. Upgrade Extenra to `v3.9.0+`:
 
 ```bash
 extenra --upgrade
