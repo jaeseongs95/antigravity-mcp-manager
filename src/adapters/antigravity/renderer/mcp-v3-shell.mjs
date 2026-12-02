@@ -86,6 +86,7 @@ export const SHELL_I18N = Object.freeze({
     conflictToast: 'Config changed externally (CAS conflict). Reloaded latest snapshot.',
     toggleFailedToast: 'Failed to toggle MCP server.',
     updateAvailableToast: (latest) => `Antigravity MCP Manager v${latest} update is available.`,
+    updateToastAction: 'Open',
   }),
   ko: Object.freeze({
     title: 'MCP 매니저',
@@ -144,6 +145,7 @@ export const SHELL_I18N = Object.freeze({
     conflictToast: '외부에서 설정이 변경되었습니다(CAS 충돌). 최신 상태를 다시 불러왔습니다.',
     toggleFailedToast: 'MCP 서버 상태 변경에 실패했습니다.',
     updateAvailableToast: (latest) => `Antigravity MCP 매니저 v${latest} 업데이트가 있습니다.`,
+    updateToastAction: '열기',
   }),
 });
 
@@ -360,7 +362,16 @@ export function createMcpV3Shell({
   let fullModalPanel = null;
   let settingsCanvasPanel = null;
   const commandHandles = [];
-  const unsubscribers = [];
+  const disposableStore =
+    typeof runtime.createDisposableStore === 'function' ? runtime.createDisposableStore() : null;
+  const fallbackDisposables = [];
+
+  function trackDisposable(entry) {
+    if (!entry) return entry;
+    if (disposableStore) return disposableStore.add(entry);
+    fallbackDisposables.push(entry);
+    return entry;
+  }
 
   function isRemoteBridgeConnected() {
     return typeof runtime.hasRemoteHostBridge === 'function' ? runtime.hasRemoteHostBridge() : false;
@@ -782,18 +793,21 @@ export function createMcpV3Shell({
   function dispose() {
     if (disposed) return;
     disposed = true;
-    for (const unsub of unsubscribers.splice(0)) {
+    if (disposableStore) {
       try {
-        unsub();
+        disposableStore.dispose();
       } catch {}
     }
-    for (const entry of commandHandles.splice(0)) {
-      const cmd = entry?.handle || entry;
+    for (let i = fallbackDisposables.length - 1; i >= 0; i -= 1) {
+      const entry = fallbackDisposables[i];
       try {
-        if (typeof cmd?.dispose === 'function') cmd.dispose();
-        else if (typeof cmd?.unregister === 'function') cmd.unregister();
+        if (typeof entry === 'function') entry();
+        else if (typeof entry?.dispose === 'function') entry.dispose();
+        else if (typeof entry?.unregister === 'function') entry.unregister();
       } catch {}
     }
+    fallbackDisposables.length = 0;
+    commandHandles.length = 0;
     if (quickPanelHandle) {
       try {
         quickPanelHandle.close();
@@ -815,24 +829,9 @@ export function createMcpV3Shell({
       settingsCanvasPanel = null;
     }
     settingsOverlayHandle = null;
-    if (statusItemHandle) {
-      try {
-        statusItemHandle.dispose();
-      } catch {}
-      statusItemHandle = null;
-    }
-    if (sectionActionHandle) {
-      try {
-        sectionActionHandle.dispose();
-      } catch {}
-      sectionActionHandle = null;
-    }
-    if (settingsPageHandle) {
-      try {
-        settingsPageHandle.dispose();
-      } catch {}
-      settingsPageHandle = null;
-    }
+    statusItemHandle = null;
+    sectionActionHandle = null;
+    settingsPageHandle = null;
   }
 
   function start() {
@@ -843,18 +842,20 @@ export function createMcpV3Shell({
     // - Desktop renders inline inside Settings via registerSettingsPage() only (no status item).
     // - Remote Web registers registerStatusItem() for the bottom-right entry point.
     if (surface === 'remote-web') {
-      statusItemHandle = runtime.registerStatusItem({
-        id: V3_IDS.STATUS_ITEM,
-        label: d.statusLabel,
-        getLabel: () => dict().statusLabel,
-        surfaces: ['remote-web'],
-        tooltip: d.statusTooltip(getMode(), 0),
-        align: 'right',
-        priority: 60,
-        onClick: (ev) => {
-          openQuickPanel(ev?.anchorEl || null);
-        },
-      });
+      statusItemHandle = trackDisposable(
+        runtime.registerStatusItem({
+          id: V3_IDS.STATUS_ITEM,
+          label: d.statusLabel,
+          getLabel: () => dict().statusLabel,
+          surfaces: ['remote-web'],
+          tooltip: d.statusTooltip(getMode(), 0),
+          align: 'right',
+          priority: 60,
+          onClick: (ev) => {
+            openQuickPanel(ev?.anchorEl || null);
+          },
+        })
+      );
     }
 
     // Extenra v3.3.1+ Tier-1 Declarative Section Action:
@@ -864,72 +865,83 @@ export function createMcpV3Shell({
       typeof runtime.registerSectionAction === 'function' &&
       (typeof runtime.hasSectionTarget === 'function' ? runtime.hasSectionTarget(V3_IDS.SECTION_TARGET) : true);
     if (canMountSectionAction) {
-      sectionActionHandle = runtime.registerSectionAction({
-        id: V3_IDS.SECTION_ACTION,
-        target: V3_IDS.SECTION_TARGET,
-        label: d.title,
-        getLabel: () => dict().title,
-        surfaces: ['desktop', 'remote-web'],
-        tooltip: d.statusTooltip(getMode(), 0),
-        order: 60,
-        onClick: () => {
-          openFullModal();
-        },
-      });
+      sectionActionHandle = trackDisposable(
+        runtime.registerSectionAction({
+          id: V3_IDS.SECTION_ACTION,
+          target: V3_IDS.SECTION_TARGET,
+          label: d.title,
+          getLabel: () => dict().title,
+          surfaces: ['desktop', 'remote-web'],
+          tooltip: d.statusTooltip(getMode(), 0),
+          order: 60,
+          onClick: () => {
+            openFullModal();
+          },
+        })
+      );
     }
 
-    settingsPageHandle = runtime.registerSettingsPage({
-      id: V3_IDS.SETTINGS_PAGE,
-      title: d.title,
-      getTitle: () => dict().title,
-      showLocaleSwitch: true,
-      order: 60,
-      width: 820,
-      render: (canvasRoot, handle) => {
-        if (settingsCanvasPanel) {
-          settingsCanvasPanel.dispose();
-          settingsCanvasPanel = null;
-        }
-        settingsOverlayHandle = handle || null;
-        settingsCanvasPanel = mountNativePanelInCanvas(canvasRoot, handle, 'settings');
-      },
-      onClose: () => {
-        settingsOverlayHandle = null;
-        if (settingsCanvasPanel) {
-          settingsCanvasPanel.dispose();
-          settingsCanvasPanel = null;
-        }
-      },
-    });
+    settingsPageHandle = trackDisposable(
+      runtime.registerSettingsPage({
+        id: V3_IDS.SETTINGS_PAGE,
+        title: d.title,
+        getTitle: () => dict().title,
+        showLocaleSwitch: true,
+        order: 60,
+        width: 820,
+        render: (canvasRoot, handle) => {
+          if (settingsCanvasPanel) {
+            settingsCanvasPanel.dispose();
+            settingsCanvasPanel = null;
+          }
+          settingsOverlayHandle = handle || null;
+          settingsCanvasPanel = mountNativePanelInCanvas(canvasRoot, handle, 'settings');
+        },
+        onClose: () => {
+          settingsOverlayHandle = null;
+          if (settingsCanvasPanel) {
+            settingsCanvasPanel.dispose();
+            settingsCanvasPanel = null;
+          }
+        },
+      })
+    );
 
-    commandHandles.push(
+    const registeredCommands = [
       {
         labelKey: 'cmdOpenManager',
-        handle: runtime.registerCommand(V3_IDS.CMD_OPEN_MANAGER, {
-          label: d.cmdOpenManager,
-          getLabel: () => dict().cmdOpenManager,
-          run: () => openFullModal(),
-        }),
+        handle: trackDisposable(
+          runtime.registerCommand(V3_IDS.CMD_OPEN_MANAGER, {
+            label: d.cmdOpenManager,
+            getLabel: () => dict().cmdOpenManager,
+            run: () => openFullModal(),
+          })
+        ),
       },
       {
         labelKey: 'cmdOpenPanel',
-        handle: runtime.registerCommand(V3_IDS.CMD_OPEN_PANEL, {
-          label: d.cmdOpenPanel,
-          getLabel: () => dict().cmdOpenPanel,
-          run: () => openQuickPanel(),
-        }),
+        handle: trackDisposable(
+          runtime.registerCommand(V3_IDS.CMD_OPEN_PANEL, {
+            label: d.cmdOpenPanel,
+            getLabel: () => dict().cmdOpenPanel,
+            run: () => openQuickPanel(),
+          })
+        ),
       },
       {
         labelKey: 'cmdOpenSettings',
-        handle: runtime.registerCommand(V3_IDS.CMD_OPEN_SETTINGS, {
-          label: d.cmdOpenSettings,
-          getLabel: () => dict().cmdOpenSettings,
-          run: () => openSettingsPage(),
-        }),
-      }
-    );
+        handle: trackDisposable(
+          runtime.registerCommand(V3_IDS.CMD_OPEN_SETTINGS, {
+            label: d.cmdOpenSettings,
+            getLabel: () => dict().cmdOpenSettings,
+            run: () => openSettingsPage(),
+          })
+        ),
+      },
+    ];
+    commandHandles.push(...registeredCommands);
 
-    unsubscribers.push(
+    trackDisposable(
       runtime.onStorageChange((ev) => {
         if (!ev || disposed) return;
         if (ev.key === LANG_STORAGE_KEY) {
@@ -937,43 +949,57 @@ export function createMcpV3Shell({
         } else if (ev.key === STORAGE_DRAFT_KEY) {
           void refreshSnapshot();
         }
-      }),
+      })
+    );
+    trackDisposable(
       runtime.onThemeChange(() => {
         syncQuickPanel();
-      }),
-      typeof runtime.onLocaleChange === 'function'
-        ? runtime.onLocaleChange(() => {
-            if (!disposed) syncAllUi();
-          })
-        : () => {},
-      typeof runtime.onRemoteBridgeChange === 'function'
-        ? runtime.onRemoteBridgeChange(() => {
-            if (disposed) return;
-            remoteBridgeDisconnected = false;
-            latestError = '';
-            void refreshSnapshot();
-            if (fullModalPanel) void fullModalPanel.refresh();
-            if (settingsCanvasPanel) void settingsCanvasPanel.refresh();
-            syncAllUi();
-          })
-        : () => {},
-      typeof runtime.onUpdateStatusChange === 'function'
-        ? (() => {
-            let notifiedVersion = null;
-            return runtime.onUpdateStatusChange((status) => {
-              if (disposed || !status?.supported || !status?.updateAvailable || !status?.latestVersion) return;
-              if (notifiedVersion === status.latestVersion) return;
-              notifiedVersion = status.latestVersion;
-              runtime.showToast({ message: dict().updateAvailableToast(status.latestVersion), variant: 'info' });
-            });
-          })()
-        : () => {}
+      })
     );
+    if (typeof runtime.onLocaleChange === 'function') {
+      trackDisposable(
+        runtime.onLocaleChange(() => {
+          if (!disposed) syncAllUi();
+        })
+      );
+    }
+    if (typeof runtime.onRemoteBridgeChange === 'function') {
+      trackDisposable(
+        runtime.onRemoteBridgeChange(() => {
+          if (disposed) return;
+          remoteBridgeDisconnected = false;
+          latestError = '';
+          void refreshSnapshot();
+          if (fullModalPanel) void fullModalPanel.refresh();
+          if (settingsCanvasPanel) void settingsCanvasPanel.refresh();
+          syncAllUi();
+        })
+      );
+    }
+    if (typeof runtime.onUpdateStatusChange === 'function') {
+      let notifiedVersion = null;
+      trackDisposable(
+        runtime.onUpdateStatusChange((status) => {
+          if (disposed || !status?.supported || !status?.updateAvailable || !status?.latestVersion) return;
+          if (notifiedVersion === status.latestVersion) return;
+          notifiedVersion = status.latestVersion;
+          const currentDict = dict();
+          runtime.showToast({
+            message: currentDict.updateAvailableToast(status.latestVersion),
+            variant: 'info',
+            action: {
+              label: currentDict.updateToastAction,
+              onClick: () => openFullModal(),
+            },
+          });
+        })
+      );
+    }
 
     if (runtime.signal && typeof runtime.signal.addEventListener === 'function') {
       const onAbort = () => dispose();
       runtime.signal.addEventListener('abort', onAbort, { once: true });
-      unsubscribers.push(() => {
+      trackDisposable(() => {
         try {
           runtime.signal.removeEventListener('abort', onAbort);
         } catch {}

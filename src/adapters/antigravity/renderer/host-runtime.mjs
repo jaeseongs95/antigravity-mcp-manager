@@ -62,7 +62,7 @@ export function createHostRuntime({ ctx, doc = typeof document !== 'undefined' ?
   const v3 = assertAddonContextV3(ctx);
   const pluginId = String(v3.meta.pluginId || 'antigravity-mcp-manager');
   const displayName = String(v3.meta.displayName || 'Antigravity MCP Manager');
-  const version = String(v3.meta.version || '4.8.2');
+  const version = String(v3.meta.version || '4.9.0');
   const trustLevel = String(v3.meta.trustLevel || 'restricted');
   const surface = v3.env.surface === 'remote-web' ? 'remote-web' : 'desktop';
   const hostVersion =
@@ -276,13 +276,25 @@ export function createHostRuntime({ ctx, doc = typeof document !== 'undefined' ?
     return Boolean(v3.updates && typeof v3.updates.getStatus === 'function');
   }
 
+  function normalizeHostUpdateSummary(rawHost) {
+    if (!rawHost || typeof rawHost !== 'object') return null;
+    return {
+      currentVersion: typeof rawHost.currentVersion === 'string' ? redactText(rawHost.currentVersion) : null,
+      latestVersion: typeof rawHost.latestVersion === 'string' ? redactText(rawHost.latestVersion) : null,
+      updateAvailable: Boolean(rawHost.updateAvailable),
+      restartRequired: Boolean(rawHost.restartRequired),
+      stagedVersion: typeof rawHost.stagedVersion === 'string' ? redactText(rawHost.stagedVersion) : null,
+    };
+  }
+
   function normalizeUpdateStatus(res, fallbackReason = null) {
     const outer = res && typeof res === 'object' ? res : {};
     const inner = outer.plugin && typeof outer.plugin === 'object' ? outer.plugin : null;
     const raw = inner ? { ...outer, ...inner } : outer;
-    const hostSummary =
+    const hostSummary = normalizeHostUpdateSummary(
       (inner && inner.host && typeof inner.host === 'object' ? inner.host : null) ||
-      (outer.host && typeof outer.host === 'object' ? outer.host : null);
+        (outer.host && typeof outer.host === 'object' ? outer.host : null)
+    );
     const supported = raw.supported !== false && fallbackReason !== 'ERR_UPDATES_UNSUPPORTED';
     return {
       ok: raw.ok !== undefined ? Boolean(raw.ok) : Boolean(inner),
@@ -457,6 +469,77 @@ export function createHostRuntime({ ctx, doc = typeof document !== 'undefined' ?
     });
   }
 
+  async function getStorageQuota() {
+    if (typeof v3.storage.getQuota !== 'function') return null;
+    try {
+      const q = await v3.storage.getQuota();
+      if (!q || typeof q !== 'object') return null;
+      const usedBytes = Number(q.usedBytes);
+      const maxBytes = Number(q.maxBytes);
+      if (!Number.isFinite(usedBytes) || !Number.isFinite(maxBytes) || maxBytes <= 0) return null;
+      const remainingBytes = Number.isFinite(Number(q.remainingBytes))
+        ? Math.max(0, Number(q.remainingBytes))
+        : Math.max(0, maxBytes - usedBytes);
+      const keyCount = Number.isFinite(Number(q.keyCount)) ? Math.max(0, Number(q.keyCount)) : 0;
+      return { usedBytes: Math.max(0, usedBytes), maxBytes, remainingBytes, keyCount };
+    } catch {
+      return null;
+    }
+  }
+
+  function isVisible() {
+    return typeof v3.lifecycle.isVisible === 'boolean' ? v3.lifecycle.isVisible : true;
+  }
+
+  function onVisibilityChange(cb) {
+    if (typeof cb !== 'function' || typeof v3.lifecycle.onVisibilityChange !== 'function') return () => {};
+    return v3.lifecycle.onVisibilityChange((ev) => {
+      cb({
+        visible: typeof ev?.visible === 'boolean' ? ev.visible : isVisible(),
+        reason: typeof ev?.reason === 'string' ? ev.reason : 'visibilitychange',
+      });
+    });
+  }
+
+  function createDisposableStore() {
+    if (typeof v3.lifecycle.createDisposableStore === 'function') {
+      return v3.lifecycle.createDisposableStore();
+    }
+    const entries = [];
+    let storeDisposed = false;
+    const disposeEntry = (d) => {
+      try {
+        if (typeof d === 'function') d();
+        else if (typeof d?.dispose === 'function') d.dispose();
+        else if (typeof d?.unregister === 'function') d.unregister();
+      } catch {
+        // Ignore teardown errors
+      }
+    };
+    return Object.freeze({
+      get isDisposed() {
+        return storeDisposed;
+      },
+      add(disposable) {
+        if (!disposable) return disposable;
+        if (storeDisposed) {
+          disposeEntry(disposable);
+          return disposable;
+        }
+        entries.push(disposable);
+        return disposable;
+      },
+      dispose() {
+        if (storeDisposed) return;
+        storeDisposed = true;
+        for (let i = entries.length - 1; i >= 0; i -= 1) {
+          disposeEntry(entries[i]);
+        }
+        entries.length = 0;
+      },
+    });
+  }
+
   function registerSectionAction(spec) {
     if (typeof v3.ui.registerSectionAction !== 'function') return null;
     return v3.ui.registerSectionAction(spec);
@@ -476,6 +559,7 @@ export function createHostRuntime({ ctx, doc = typeof document !== 'undefined' ?
     getRemoteBridgeState,
     getConfigStoreMode,
     createConfigService,
+    getStorageQuota,
     readSavedLang,
     loadSavedLang,
     writeSavedLang,
@@ -512,6 +596,9 @@ export function createHostRuntime({ ctx, doc = typeof document !== 'undefined' ?
     onLocaleChange,
     onStorageChange,
     onRemoteBridgeChange,
+    isVisible,
+    onVisibilityChange,
+    createDisposableStore,
     signal: v3.lifecycle.signal || null,
     onDispose: (fn) => v3.lifecycle.onDispose(fn),
     whenDomReady: () =>
