@@ -2983,7 +2983,7 @@
     const v3 = assertAddonContextV3(ctx);
     const pluginId = String(v3.meta.pluginId || 'antigravity-mcp-manager');
     const displayName = String(v3.meta.displayName || 'Antigravity MCP Manager');
-    const version = String(v3.meta.version || '4.10.1');
+    const version = String(v3.meta.version || '4.10.2');
     const trustLevel = String(v3.meta.trustLevel || 'restricted');
     const surface = v3.env.surface === 'remote-web' ? 'remote-web' : 'desktop';
     const hostVersion =
@@ -3028,6 +3028,13 @@
       const norm = normalizeLangCode(lang);
       if (!norm) return false;
       savedLang = norm;
+      if (typeof v3.i18n.setLocale === 'function') {
+        try {
+          v3.i18n.setLocale(norm, { persist: true });
+        } catch {
+          // Ignore host locale sync errors; still persist plugin storage preference
+        }
+      }
       try {
         Promise.resolve(v3.storage.set(LANG_STORAGE_KEY, norm)).catch(() => {});
         return true;
@@ -3553,10 +3560,20 @@
         typeof v3.lifecycle.clearInterval === 'function'
           ? v3.lifecycle.clearInterval(id)
           : globalThis.clearInterval(id),
-      addManagedListener: (target, type, listener, opts) =>
-        typeof v3.lifecycle.addManagedListener === 'function'
-          ? v3.lifecycle.addManagedListener(target, type, listener, opts)
-          : () => {},
+      addManagedListener: (target, type, listener, opts) => {
+        if (typeof v3.lifecycle.addManagedListener === 'function') {
+          return v3.lifecycle.addManagedListener(target, type, listener, opts);
+        }
+        if (target && typeof target.addEventListener === 'function') {
+          target.addEventListener(type, listener, opts);
+          return () => {
+            try {
+              target.removeEventListener(type, listener, opts);
+            } catch {}
+          };
+        }
+        return () => {};
+      },
       runSafe: (fn) => (typeof v3.lifecycle.runSafe === 'function' ? v3.lifecycle.runSafe(fn) : fn()),
     });
   }
@@ -8311,12 +8328,16 @@
 
       if (runtime.signal && typeof runtime.signal.addEventListener === 'function') {
         const onAbort = () => dispose();
-        runtime.signal.addEventListener('abort', onAbort, { once: true });
-        trackDisposable(() => {
-          try {
-            runtime.signal.removeEventListener('abort', onAbort);
-          } catch {}
-        });
+        if (typeof runtime.addManagedListener === 'function') {
+          trackDisposable(runtime.addManagedListener(runtime.signal, 'abort', onAbort, { once: true }));
+        } else {
+          runtime.signal.addEventListener('abort', onAbort, { once: true });
+          trackDisposable(() => {
+            try {
+              runtime.signal.removeEventListener('abort', onAbort);
+            } catch {}
+          });
+        }
       }
       runtime.onDispose(() => dispose());
 

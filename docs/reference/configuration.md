@@ -26,9 +26,8 @@ This reference defines the exact manifest contract, permission scopes, UI surfac
 | --- | --- | --- |
 | `permissions.ui` | `toasts`, `dialogs`, `overlays`, `commands`, `statusItems`, `sectionActions`, `settingsPages`, `canvas` | Host-managed 3-Tier UI surfaces only |
 | `permissions.storage` | `namespace: "antigravity-mcp-manager"`, `maxBytes: 262144` | Persists language preference and Remote Web offline drafts (`remote-draft:v1`) |
-| `permissions.events.subscribe` | `["host:remote-bridge-changed"]` | Auto-reloads snapshots on Remote Host Bridge connect/disconnect |
 | `permissions.configBridge.scopes` | See table below | Named configuration scopes |
-| Omitted capabilities | `net`, `dom`, `secrets`, `services`, `uiSlots` | Strictly omitted (`undefined` at runtime) |
+| Omitted capabilities | `net`, `dom`, `events`, `secrets`, `services`, `uiSlots` | Strictly omitted (`undefined` at runtime; Remote Bridge changes use native `ctx.env.onRemoteBridgeChange`) |
 
 ### Config Bridge Scopes
 

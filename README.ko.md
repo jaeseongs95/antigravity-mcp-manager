@@ -92,7 +92,7 @@ extenra --doctor
 
 ## 보안 모델
 
-- **최소 권한 매니페스트**: `ui`, 네임스페이스 격리 `storage`, `events.subscribe`(`host:remote-bridge-changed`), 명시적 `configBridge.scopes`만 선언합니다. 호스트 `net`, `dom`, `secrets`, `services`, `uiSlots` 권한은 부여하지 않습니다.
+- **최소 권한 매니페스트**: `ui`, 네임스페이스 격리 `storage`, 명시적 `configBridge.scopes`만 선언합니다. 호스트 `net`, `dom`, `events`, `secrets`, `services`, `uiSlots` 권한은 부여하지 않습니다.
 - **단일 정본 쓰기 경계**: `~/.gemini/config/mcp_config.json`(`antigravity:mcp-config`)만 쓰기가 허용되며, 플러그인 및 레거시 설정 범위는 읽기 전용으로 격리됩니다.
 - **민감 정보 보호**: 환경 변수, HTTP 헤더, URL 자격증명 및 OAuth 파라미터는 UI 미리보기, 오류 배너, 진단 로그 전반에서 마스킹되며 다른 필드를 편집해도 원본 비밀값이 손실되지 않습니다.
 - **로컬 실행 명시적 확인 게이트**: 로컬 Stdio 서버를 추가하거나 가져올 때는 실행 명령, 인자, 환경 변수 키 및 주의 경고를 표시하는 확인 대화상자를 통과해야 저장됩니다.

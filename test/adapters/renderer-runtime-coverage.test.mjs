@@ -149,7 +149,13 @@ function makeBaseCtx(overrides = {}) {
     lifecycle: {
       signal: ac.signal,
       onDispose: (fn) => disposeCallbacks.push(fn),
-      addManagedListener: () => () => {},
+      addManagedListener: (target, type, fn, opts) => {
+        if (target && typeof target.addEventListener === 'function') {
+          target.addEventListener(type, fn, opts);
+          return () => target.removeEventListener(type, fn, opts);
+        }
+        return () => {};
+      },
       runSafe: (fn) => fn(),
     },
     ...overrides,
@@ -2098,7 +2104,18 @@ test('NMCP-TC-071A (Extenra SDK v4.10.0 PersistenceMode, Shortcut & Overlay push
     createTextNode: (t) => ({ nodeType: 3, textContent: String(t), parentNode: null }),
   };
 
+  const managedAbortListeners = [];
+  const shellAc = new AbortController();
   const { ctx: shellCtx } = makeBaseCtx({
+    lifecycle: {
+      signal: shellAc.signal,
+      onDispose: () => {},
+      addManagedListener: (target, type, fn, opts) => {
+        managedAbortListeners.push({ target, type, opts });
+        target.addEventListener(type, fn, opts);
+        return () => target.removeEventListener(type, fn, opts);
+      },
+    },
     ui: {
       registerCommand: (id, spec) => {
         registeredCmdSpecs.set(id, spec);
@@ -2145,6 +2162,9 @@ test('NMCP-TC-071A (Extenra SDK v4.10.0 PersistenceMode, Shortcut & Overlay push
     },
   });
   shell.start();
+  assert.equal(managedAbortListeners.length, 1, 'Shell must subscribe to runtime.signal abort via addManagedListener');
+  assert.equal(managedAbortListeners[0].target, shellAc.signal);
+  assert.equal(managedAbortListeners[0].type, 'abort');
   assert.equal(registeredCmdSpecs.get('open-mcp-manager')?.shortcut, 'Alt+Shift+M');
   const modal = shell.openFullModal();
   assert.ok(modal);
@@ -2152,5 +2172,16 @@ test('NMCP-TC-071A (Extenra SDK v4.10.0 PersistenceMode, Shortcut & Overlay push
   assert.equal(pushedEscapeFn(), false, 'When no sub-panel is open, handleEscape must return false so host closes modal');
   modal.close();
   assert.equal(escapeRemoved, true, 'Closing modal must remove registered pushEscapeHandler');
-  shell.dispose();
+  shellAc.abort();
+  assert.equal(shell.openFullModal(), null, 'Aborting managed signal listener must dispose shell');
+
+  // Also cover fallback path when mock runtime omits addManagedListener
+  const fallbackAc = new AbortController();
+  const fallbackShell = createMcpV3Shell({
+    runtime: { ...shellRt, addManagedListener: undefined, signal: fallbackAc.signal },
+    doc: fakeDoc,
+  });
+  fallbackShell.start();
+  fallbackAc.abort();
+  assert.equal(fallbackShell.openFullModal(), null, 'Fallback signal abort listener must also dispose shell');
 });

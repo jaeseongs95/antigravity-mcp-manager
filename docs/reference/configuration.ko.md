@@ -26,9 +26,8 @@
 | --- | --- | --- |
 | `permissions.ui` | `toasts`, `dialogs`, `overlays`, `commands`, `statusItems`, `sectionActions`, `settingsPages`, `canvas` | 호스트 관리 3-Tier UI 표면 전용 |
 | `permissions.storage` | `namespace: "antigravity-mcp-manager"`, `maxBytes: 262144` | 언어 설정 및 원격 웹 오프라인 초안(`remote-draft:v1`) 저장 |
-| `permissions.events.subscribe` | `["host:remote-bridge-changed"]` | Remote Host Bridge 연결·해제 시 스냅샷 자동 재조회 |
 | `permissions.configBridge.scopes` | 아래 표 참조 | 명시적 이름 기반 설정 스코프 |
-| 미선언 권한 | `net`, `dom`, `secrets`, `services`, `uiSlots` | 선언하지 않음(런타임 `undefined`) |
+| 미선언 권한 | `net`, `dom`, `events`, `secrets`, `services`, `uiSlots` | 선언하지 않음(런타임 `undefined`; 원격 브리지 변경은 네이티브 `ctx.env.onRemoteBridgeChange` 사용) |
 
 ### Config Bridge 스코프
 

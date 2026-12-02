@@ -1017,12 +1017,16 @@ export function createMcpV3Shell({
 
     if (runtime.signal && typeof runtime.signal.addEventListener === 'function') {
       const onAbort = () => dispose();
-      runtime.signal.addEventListener('abort', onAbort, { once: true });
-      trackDisposable(() => {
-        try {
-          runtime.signal.removeEventListener('abort', onAbort);
-        } catch {}
-      });
+      if (typeof runtime.addManagedListener === 'function') {
+        trackDisposable(runtime.addManagedListener(runtime.signal, 'abort', onAbort, { once: true }));
+      } else {
+        runtime.signal.addEventListener('abort', onAbort, { once: true });
+        trackDisposable(() => {
+          try {
+            runtime.signal.removeEventListener('abort', onAbort);
+          } catch {}
+        });
+      }
     }
     runtime.onDispose(() => dispose());
 
