@@ -4,14 +4,21 @@ All notable changes to **Antigravity MCP Manager** are documented in this file.
 This changelog follows [Keep a Changelog 1.1.0](https://keepachangelog.com/en/1.1.0/) and [Semantic Versioning](https://semver.org/).
 For the Korean edition, see [CHANGELOG.ko.md](./CHANGELOG.ko.md).
 
-## [4.6.5] - 2026-12-01
+## [4.7.0] - 2026-12-02
 
 ### Security
 - Hardened diagnostic redaction across malformed JSON errors, structured key-value messages, and nested encoded URLs with guaranteed linear-time processing so sensitive fragments are consistently masked.
-- Strengthened release archive and remote userscript build validation for input/output paths, package identifiers, and userscript header metadata to prevent out-of-scope file access and malformed metadata generation. Users on versions prior to `v4.6.5` are advised to upgrade.
+- Strengthened release archive and remote userscript build validation for input/output paths, package identifiers, and userscript header metadata to prevent out-of-scope file access and malformed metadata generation. Users on versions prior to `v4.7.0` are advised to upgrade.
+
+### Added
+- Aligned in-app update handling with Extenra `v3.8.2+`/`v3.8.3` trusted-addon update governance (`requiresHostApproval`, `expandedPermissions`, and user-gesture requirements), displaying clear bilingual guidance directing users to approve updates in **Extenra Settings → Addon Manager**.
+- Added `https://antigravity.static.usercontent.goog/*` to the Remote Web Userscript `@match` profile to support Extenra `v3.8.0+` delegated workspace iframes alongside `https://antigravity.google.com/*`.
+
+### Changed
+- Raised `compatibility.minHostVersion` in `addon-manifest.json` to `3.8.3` and updated pinned Extenra remote host library URL/SRI hash and 3-OS CI verification (including `@extenra/sdk` static safety checks) to Extenra `v3.8.3`.
 
 ### Documentation
-- Updated installation guides and the release notes template to reference `SHA256SUMS.txt` and current release assets.
+- Updated `README`, installation guides, configuration references, architecture docs, and the release notes template for Extenra `v3.8.3+` and `SHA256SUMS.txt`.
 - Sanitized recent changelog and release notes entries to follow user-facing non-disclosure conventions.
 
 ## [4.6.4] - 2026-12-01
@@ -210,7 +217,7 @@ For the Korean edition, see [CHANGELOG.ko.md](./CHANGELOG.ko.md).
 ### Removed
 - Removed legacy v1.x binary patching and DOM scraping code.
 
-[4.6.5]: https://github.com/jaeseongs95/antigravity-mcp-manager/compare/v4.6.4...v4.6.5
+[4.7.0]: https://github.com/jaeseongs95/antigravity-mcp-manager/compare/v4.6.4...v4.7.0
 [4.6.4]: https://github.com/jaeseongs95/antigravity-mcp-manager/compare/v4.6.3...v4.6.4
 [4.6.3]: https://github.com/jaeseongs95/antigravity-mcp-manager/compare/v4.6.2...v4.6.3
 [4.6.2]: https://github.com/jaeseongs95/antigravity-mcp-manager/compare/v4.6.1...v4.6.2

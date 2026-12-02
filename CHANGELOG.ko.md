@@ -4,14 +4,21 @@
 이 문서는 [Keep a Changelog 1.1.0](https://keepachangelog.com/ko/1.1.0/) 및 [유의적 버전(Semantic Versioning)](https://semver.org/lang/ko/) 기준을 따릅니다.
 영문 변경 이력은 [CHANGELOG.md](./CHANGELOG.md)를 참조하세요.
 
-## [4.6.5] - 2026-12-01
+## [4.7.0] - 2026-12-02
 
 ### 보안 강화
 - 손상된 JSON 오류 진단, 구조화된 키-값 메시지 및 중첩 인코딩 URL 전반의 민감 정보 마스킹을 강화하고 선형 시간 처리를 보장하여 민감 조각이 노출되지 않도록 개선했습니다.
-- 릴리즈 아카이브 및 원격 유저스크립트 빌드 파이프라인의 입출력 경로, 패키지 식별자 및 유저스크립트 메타데이터 검증을 강화해 허용 범위 밖 파일 접근과 비정상 헤더 생성을 차단했습니다. `v4.6.5` 미만 버전을 사용 중인 경우 업그레이드를 권장합니다.
+- 릴리즈 아카이브 및 원격 유저스크립트 빌드 파이프라인의 입출력 경로, 패키지 식별자 및 유저스크립트 메타데이터 검증을 강화해 허용 범위 밖 파일 접근과 비정상 헤더 생성을 차단했습니다. `v4.7.0` 미만 버전을 사용 중인 경우 업그레이드를 권장합니다.
+
+### 신규 기능
+- Extenra `v3.8.2+`/`v3.8.3`의 신뢰 애드온 업데이트 승인 정책(`requiresHostApproval`, `expandedPermissions`, 사용자 제스처 요구)을 앱 내 업데이트 흐름에 연동하여, **Extenra 설정 → 애드온 관리**에서 안전하게 승인·적용할 수 있도록 한·영 안내 배너와 알림을 제공합니다.
+- Extenra `v3.8.0+`의 위임 워크스페이스 iframe 지원을 위해 Remote Web 유저스크립트 `@match` 프로필에 `https://antigravity.static.usercontent.goog/*`을 추가했습니다.
+
+### 개선 및 변경
+- `addon-manifest.json`의 `compatibility.minHostVersion`을 `3.8.3`으로 상향하고, 원격 유저스크립트 호스트 라이브러리 URL·SRI 해시 및 3-OS CI 검증(`@extenra/sdk` 정적 안전성 검사 포함)을 Extenra `v3.8.3` 기준으로 갱신했습니다.
 
 ### 문서
-- 설치 가이드와 릴리즈 노트 템플릿의 체크섬 파일명(`SHA256SUMS.txt`) 및 배포 자산 목록을 최신 기준에 맞게 동기화했습니다.
+- `README`, 설치 가이드, 설정 레퍼런스, 아키텍처 문서 및 릴리즈 노트 템플릿을 Extenra `v3.8.3+` 및 `SHA256SUMS.txt` 기준에 맞게 동기화했습니다.
 - 최근 변경 이력 및 공개 릴리즈 노트를 사용자 관점의 보안 비노출 표준에 맞게 정비했습니다.
 
 ## [4.6.4] - 2026-12-01
@@ -210,7 +217,7 @@
 ### 제거
 - 구 v1.x 바이너리 패치 및 DOM 스크래핑 코드를 제거했습니다.
 
-[4.6.5]: https://github.com/jaeseongs95/antigravity-mcp-manager/compare/v4.6.4...v4.6.5
+[4.7.0]: https://github.com/jaeseongs95/antigravity-mcp-manager/compare/v4.6.4...v4.7.0
 [4.6.4]: https://github.com/jaeseongs95/antigravity-mcp-manager/compare/v4.6.3...v4.6.4
 [4.6.3]: https://github.com/jaeseongs95/antigravity-mcp-manager/compare/v4.6.2...v4.6.3
 [4.6.2]: https://github.com/jaeseongs95/antigravity-mcp-manager/compare/v4.6.1...v4.6.2

@@ -31,17 +31,17 @@ flowchart LR
 ## Prerequisites
 
 - **OS**: Windows, macOS, or Linux
-- **Antigravity Desktop Host**: [Extenra](https://github.com/jaeseongs95/extenra) `v3.7.0+`
+- **Antigravity Desktop Host**: [Extenra](https://github.com/jaeseongs95/extenra) `v3.8.3+`
   - `v3.3.5+` ~ `v3.5.0+`: Base 3-Tier UI, Config Bridge CRUD, immediate host refresh, live OAuth sign-in/sign-out, backup restore, native clipboard/file I/O, and rich Quick Panel items
-  - `v3.7.0+`: `AddonManifest.v3.update` metadata, trusted release archive (`tar.gz` + `SHA256SUMS.txt`) installation/auto-update, and in-app **Check Updates / Update Now** (`ctx.updates`)
-- **Antigravity Remote Web**: Violentmonkey / Tampermonkey (Desktop) or Userscripts (iOS/iPadOS Safari), or the Extenra 1-Click Hub
+  - `v3.7.0+` ~ `v3.8.3+`: `AddonManifest.v3.update` metadata, trusted release archive (`tar.gz` + `SHA256SUMS.txt`) installation, in-app **Check Updates** (`ctx.updates`) with explicit host approval guidance for trusted addons, mobile-first Remote Web & workspace iframe (`antigravity.static.usercontent.goog`) support, and Host Bridge auto-updating userscript delivery
+- **Antigravity Remote Web**: Violentmonkey / Tampermonkey (Desktop) or Userscripts (iOS/iPadOS Safari), or the Extenra Host Bridge Auto-Update URL
 - **Building from Source / Development**: Node.js `>= 22.0.0`
 
 ## Installation
 
 ### Antigravity Desktop (via Extenra)
 
-1. Upgrade Extenra to `v3.7.0+`:
+1. Upgrade Extenra to `v3.8.3+`:
 
 ```bash
 extenra --upgrade

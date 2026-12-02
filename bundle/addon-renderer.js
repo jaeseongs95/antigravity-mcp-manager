@@ -2,7 +2,7 @@
  * AUTO-GENERATED AddonManifest.v3 Renderer Entry (`bundle/addon-renderer.js`).
  * Source of truth: `src/adapters/antigravity/renderer/*.mjs` (run `npm run build:renderer`).
  *
- * Executed by Extenra (`extenra`, v3.7.0+, Desktop & Remote Web) as
+ * Executed by Extenra (`extenra`, v3.8.3+, Desktop & Remote Web) as
  * `(function(addonHost){ ... })(__addonHandle)` with `AddonContextV3` (`apiVersion: 3`).
  * ZERO unsafe DOM sinks, ZERO direct DOM scraping, 100% 3-Tier API-First.
  */
@@ -2069,7 +2069,7 @@
    * Host Named-Scope Config Bridge Store Adapter (`src/adapters/antigravity/renderer/host-config-store.mjs`).
    *
    * SOLID Boundaries:
-   * - SRP: Translates Extenra (`extenra`, v3.7.0+) `AddonContextV3` Named-Scope Config Bridge
+   * - SRP: Translates Extenra (`extenra`, v3.8.3+) `AddonContextV3` Named-Scope Config Bridge
    *   (`ctx.env.capabilities.hasConfigBridge`, `ctx.configBridge.scopes`, `ctx.configBridge.read`,
    *   `ctx.configBridge.write`) into the vendor-independent `ConfigStorePort` contract consumed by
    *   `src/core/manager-service.mjs`.
@@ -2887,7 +2887,7 @@
     const v3 = assertAddonContextV3(ctx);
     const pluginId = String(v3.meta.pluginId || 'antigravity-mcp-manager');
     const displayName = String(v3.meta.displayName || 'Antigravity MCP Manager');
-    const version = String(v3.meta.version || '4.6.5');
+    const version = String(v3.meta.version || '4.7.0');
     const trustLevel = String(v3.meta.trustLevel || 'restricted');
     const surface = v3.env.surface === 'remote-web' ? 'remote-web' : 'desktop';
     const hostVersion =
@@ -3160,6 +3160,8 @@
           pluginId,
           version,
           requiresTrustApproval: false,
+          requiresHostApproval: false,
+          expandedPermissions: [],
           liveRendererSha256: null,
           verifiedTier: null,
           signatureVerified: false,
@@ -3176,6 +3178,10 @@
           pluginId: typeof raw.pluginId === 'string' && raw.pluginId ? raw.pluginId : pluginId,
           version: typeof raw.version === 'string' ? raw.version : null,
           requiresTrustApproval: Boolean(raw.requiresTrustApproval),
+          requiresHostApproval: Boolean(raw.requiresHostApproval),
+          expandedPermissions: Array.isArray(raw.expandedPermissions)
+            ? raw.expandedPermissions.map((item) => redactText(item))
+            : [],
           liveRendererSha256: typeof raw.liveRendererSha256 === 'string' ? raw.liveRendererSha256 : null,
           verifiedTier: typeof raw.verifiedTier === 'string' ? raw.verifiedTier : null,
           signatureVerified: Boolean(raw.signatureVerified),
@@ -3189,6 +3195,8 @@
           pluginId,
           version: null,
           requiresTrustApproval: false,
+          requiresHostApproval: false,
+          expandedPermissions: [],
           liveRendererSha256: null,
           verifiedTier: null,
           signatureVerified: false,
@@ -3638,6 +3646,16 @@
         `Updated to v${ver}${shaPrefix ? ` (SHA-256 ${shaPrefix}…)` : ''}. Confirm trust approval in Extenra Settings -> Native Host Addons to activate.`,
       (ver, shaPrefix) =>
         `v${ver}(으)로 업데이트되었습니다${shaPrefix ? ` (SHA-256 ${shaPrefix}…)` : ''}. Extenra 설정 → 네이티브 호스트 애드온 목록에서 신뢰 승인을 확정해 활성화하세요.`,
+    ],
+    updateHostApprovalNotice: [
+      (ver, expandedText) =>
+        `v${ver || 'latest'} requires explicit host approval${expandedText ? ` (permission changes: ${expandedText})` : ''}. Apply the update in Extenra Settings -> Addon Manager.`,
+      (ver, expandedText) =>
+        `v${ver || '최신'} 업데이트는 보안 정책상 호스트의 명시적 승인이 필요합니다${expandedText ? ` (권한 변경: ${expandedText})` : ''}. Extenra 설정 → 애드온 관리에서 업데이트를 승인·적용하세요.`,
+    ],
+    updateUserGestureNotice: [
+      'Please click Update Now directly to authorize the update request.',
+      '업데이트를 요청하려면 지금 업데이트 버튼을 직접 다시 클릭해 주세요.',
     ],
     updateCheckFailedNotice: [
       (reason) => `Update check failed${reason ? ` (${reason})` : ''}.`,
@@ -5304,7 +5322,28 @@
         const res = await runtime.requestSelfUpdate();
         if (disposed) return;
         if (!res?.ok || !res?.applied) {
-          const msg = t('updateApplyFailedNotice', res?.reason || '');
+          const reason = res?.reason || '';
+          const needsHostApproval =
+            Boolean(res?.requiresHostApproval) ||
+            reason === 'ERR_TRUSTED_PLUGIN_REQUIRES_HOST_APPROVAL' ||
+            reason === 'ERR_AUTO_UPDATE_DISABLED_BY_POLICY' ||
+            reason === 'ERR_SELF_UPDATE_POLICY_DISABLED';
+          if (needsHostApproval) {
+            const expandedText = Array.isArray(res?.expandedPermissions)
+              ? res.expandedPermissions.filter(Boolean).join(', ')
+              : '';
+            const msg = t('updateHostApprovalNotice', targetVer, expandedText);
+            setBanner('info', msg);
+            runtime.showToast?.({ message: msg, variant: 'info' });
+            return;
+          }
+          if (reason === 'ERR_UPDATE_USER_GESTURE_REQUIRED') {
+            const msg = t('updateUserGestureNotice');
+            setBanner('warn', msg);
+            runtime.showToast?.({ message: msg, variant: 'warning' });
+            return;
+          }
+          const msg = t('updateApplyFailedNotice', reason);
           setBanner('error', msg);
           runtime.showToast?.({ message: msg, variant: 'error' });
           return;
