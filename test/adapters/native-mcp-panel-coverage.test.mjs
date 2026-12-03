@@ -2233,6 +2233,16 @@ test('NMCP-TC-071B (Native Panel Extenra SDK v4.10.0 UX Unit): renders storage p
     },
   });
 
+  const pendingSnapshots = [];
+  async function settleUi() {
+    await flushAsync();
+    while (pendingSnapshots.length > 0) {
+      const batch = pendingSnapshots.splice(0, pendingSnapshots.length);
+      await Promise.allSettled(batch);
+      await flushAsync();
+    }
+  }
+
   const panel = createNativeMcpPanel({
     runtime: {
       version: '4.10.3',
@@ -2273,11 +2283,15 @@ test('NMCP-TC-071B (Native Panel Extenra SDK v4.10.0 UX Unit): renders storage p
         confirmationPreview: { name: 'stdioOne', command: 'npx', args: ['-y', 'demo'], envKeys: [], warnings: [] },
       }),
       startServerOAuth: async () => ({ ok: true, mode: 'PLUGIN_AUTH_SIGN_IN_MODE_PASTE', authUrl: 'https://auth.example/o' }),
-      getSnapshot: async (opts) => realDtoService.getSnapshot(opts),
+      getSnapshot: (opts) => {
+        const p = realDtoService.getSnapshot(opts);
+        pendingSnapshots.push(p);
+        return p;
+      },
     },
     doc,
   });
-  await flushAsync();
+  await settleUi();
 
   // pendingTrustApproval persistent banner
   const trustBanner = byTestId(panel.element, 'pending-trust-banner');
@@ -2287,7 +2301,7 @@ test('NMCP-TC-071B (Native Panel Extenra SDK v4.10.0 UX Unit): renders storage p
   // Delete confirm with real McpManagerService nested spec DTOs (Stdio, spec.url, spec.serverUrl)
   confirmAnswer = false;
   byTestId(panel.element, 'btn-delete-stdioDel').click();
-  await flushAsync();
+  await settleUi();
   assert.equal(deleteCalls, 0, 'Canceling delete confirm must abort deletion');
   assert.equal(confirmCalls.at(-1).variant, 'danger');
   assert.equal(confirmCalls.at(-1).destructive, true);
@@ -2295,7 +2309,7 @@ test('NMCP-TC-071B (Native Panel Extenra SDK v4.10.0 UX Unit): renders storage p
 
   confirmAnswer = true;
   byTestId(panel.element, 'btn-delete-httpDel').click();
-  await flushAsync();
+  await settleUi();
   assert.equal(deleteCalls, 1);
   assert.ok(confirmCalls.at(-1).codeBlock.includes('api.example/mcp'), 'HTTP spec.url delete confirm must include endpoint URL in codeBlock');
   assert.equal(confirmCalls.at(-1).codeBlock.includes('secret_pw_77'), false, 'Delete codeBlock must redact URL credentials');
@@ -2303,24 +2317,24 @@ test('NMCP-TC-071B (Native Panel Extenra SDK v4.10.0 UX Unit): renders storage p
 
   confirmAnswer = false;
   byTestId(panel.element, 'btn-delete-legacyUrlDel').click();
-  await flushAsync();
+  await settleUi();
   assert.ok(confirmCalls.at(-1).codeBlock.includes('legacy.example/mcp'), 'HTTP spec.serverUrl delete confirm must include serverUrl in codeBlock');
   assert.equal(confirmCalls.at(-1).codeBlock.includes('tok_88'), false, 'Delete codeBlock must redact serverUrl query secrets');
 
   // Backup history card: open, list, cancel restore, accept selective restore, empty/error/throw states, close
   byTestId(panel.element, 'btn-toggle-backups').click();
-  await flushAsync();
+  await settleUi();
   assert.ok(byTestId(panel.element, 'backups-card'));
   assert.ok(byTestId(panel.element, 'backup-item-mcp_config.20261202.bak'));
   confirmAnswer = false;
   byTestId(panel.element, 'btn-restore-backup-mcp_config.20261202.bak').click();
-  await flushAsync();
+  await settleUi();
   assert.equal(restoreCalls.length, 0, 'Canceling backup restore confirm must abort restore');
   assert.equal(confirmCalls.at(-1).codeBlock, 'mcp_config.20261202.bak');
 
   confirmAnswer = true;
   byTestId(panel.element, 'btn-restore-backup-mcp_config.20261202.bak').click();
-  await flushAsync();
+  await settleUi();
   assert.deepEqual(restoreCalls.at(-1), { expectedSha256: realSnapshotSha, backupFileName: 'mcp_config.20261202.bak' });
   assert.equal(byTestId(panel.element, 'backups-card'), null, 'Successful backup restore must close backups card');
 
