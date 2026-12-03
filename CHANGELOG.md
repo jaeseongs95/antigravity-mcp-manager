@@ -4,6 +4,19 @@ All notable changes to **Antigravity MCP Manager** are documented in this file.
 This changelog follows [Keep a Changelog 1.1.0](https://keepachangelog.com/en/1.1.0/) and [Semantic Versioning](https://semver.org/).
 For the Korean edition, see [CHANGELOG.ko.md](./CHANGELOG.ko.md).
 
+## [4.10.3] - 2026-12-03
+
+### Security
+- Extended URL and JSON error redaction to mask sensitive parameters with percent-encoded parameter names (single/multi-level and nested URLs) and deeply escaped JSON payloads in linear time.
+- Ensured closing the server editor via `Esc`, closing Smart Paste, or transitioning to a disconnected Remote Host Bridge state consistently clears transient sensitive drafts from memory and cancels active OAuth polling timers.
+
+### Fixed
+- Fixed server deletion confirmation previews so Stdio commands/arguments and HTTP endpoint URLs are read from nested server specifications and displayed with secret redaction at runtime.
+- Fixed OS temporary-directory alias normalization when a path equals the exact system temp directory root on symlinked platforms such as macOS.
+
+### Documentation
+- Updated Remote Host Bridge pairing documentation to reference `ctx.env.onRemoteBridgeChange`, added missing version comparison links at the bottom of the changelogs, and gave each test suite entry a distinct test case identifier.
+
 ## [4.10.2] - 2026-12-03
 
 ### Changed
@@ -287,6 +300,9 @@ For the Korean edition, see [CHANGELOG.ko.md](./CHANGELOG.ko.md).
 ### Removed
 - Removed legacy v1.x binary patching and DOM scraping code.
 
+[4.10.3]: https://github.com/jaeseongs95/antigravity-mcp-manager/compare/v4.10.2...v4.10.3
+[4.10.2]: https://github.com/jaeseongs95/antigravity-mcp-manager/compare/v4.10.1...v4.10.2
+[4.10.1]: https://github.com/jaeseongs95/antigravity-mcp-manager/compare/v4.10.0...v4.10.1
 [4.10.0]: https://github.com/jaeseongs95/antigravity-mcp-manager/compare/v4.9.0...v4.10.0
 [4.9.0]: https://github.com/jaeseongs95/antigravity-mcp-manager/compare/v4.8.2...v4.9.0
 [4.8.2]: https://github.com/jaeseongs95/antigravity-mcp-manager/compare/v4.8.1...v4.8.2

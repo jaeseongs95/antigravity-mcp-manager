@@ -70,7 +70,7 @@ To edit your live Desktop `mcp_config.json` from Remote Web:
 
 1. Ensure Antigravity Desktop is running with Extenra Host Bridge enabled.
 2. On `https://antigravity.google.com/`, open **Addons → Host Bridge** and paste the pairing code (`ag-bridge-v1:...`).
-3. Confirm MCP Manager automatically reloads via `host:remote-bridge-changed` and displays your live Desktop servers.
+3. Confirm MCP Manager automatically reloads via `ctx.env.onRemoteBridgeChange` and displays your live Desktop servers.
 
 When the bridge is disconnected, MCP Manager switches cleanly to browser-local draft mode (`ctx.storage`) with **Import JSON**, **Copy JSON**, and **Download `mcp_config.json`** actions.
 

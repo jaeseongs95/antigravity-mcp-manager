@@ -1,6 +1,8 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 
+import { McpManagerService } from '../../src/core/manager-service.mjs';
+import { sha256Hex } from '../../src/core/sha256.mjs';
 import {
   NATIVE_PANEL_I18N,
   createNativeMcpPanel,
@@ -2199,17 +2201,49 @@ test('NMCP-TC-071B (Native Panel Extenra SDK v4.10.0 UX Unit): renders storage p
     ],
   });
 
+  const realSnapshotRaw = JSON.stringify({
+    mcpServers: {
+      stdioDel: { command: 'npx', args: ['-y', 'demo-tool'] },
+      httpDel: { url: 'https://user:secret_pw_77@api.example/mcp?api_key=raw_key_99' },
+      legacyUrlDel: { serverUrl: 'https://legacy.example/mcp?token=tok_88' },
+    },
+  });
+  const realSnapshotSha = await sha256Hex(realSnapshotRaw);
+  const realDtoService = new McpManagerService({
+    configStore: {
+      readGlobalConfig: async () => ({
+        exists: true,
+        rawText: realSnapshotRaw,
+        sha256: realSnapshotSha,
+        displayPath: '~/.gemini/config/mcp_config.json',
+      }),
+      writeGlobalConfig: async () => ({ ok: true, sha256: 'next-sha' }),
+      readPluginConfigs: async () => [],
+      readLegacyConfig: async () => ({ exists: false, rawText: '', displayPath: '' }),
+    },
+    runtimeInspector: {
+      inspectRuntime: async () => ({
+        available: true,
+        isLoading: false,
+        servers: {
+          stdioDel: { status: 'MCP_SERVER_STATUS_NEEDS_AUTH', toolCount: 0, toolNames: [], hasAuthToken: false, needsAuth: true, error: null },
+        },
+        plugins: [],
+      }),
+    },
+  });
+
   const panel = createNativeMcpPanel({
     runtime: {
-      version: '4.10.0',
+      version: '4.10.3',
       getSurface: () => 'desktop',
       getConfigStoreMode: () => 'host-bridge',
       hasUpdates: () => true,
       getUpdateStatus: async () => ({
         ok: true,
         supported: true,
-        currentVersion: '4.10.0',
-        latestVersion: '4.10.0',
+        currentVersion: '4.10.3',
+        latestVersion: '4.10.3',
         updateAvailable: false,
         pendingTrustApproval: true,
       }),
@@ -2239,34 +2273,7 @@ test('NMCP-TC-071B (Native Panel Extenra SDK v4.10.0 UX Unit): renders storage p
         confirmationPreview: { name: 'stdioOne', command: 'npx', args: ['-y', 'demo'], envKeys: [], warnings: [] },
       }),
       startServerOAuth: async () => ({ ok: true, mode: 'PLUGIN_AUTH_SIGN_IN_MODE_PASTE', authUrl: 'https://auth.example/o' }),
-      getSnapshot: async () => ({
-        ok: true,
-        globalConfig: {
-          exists: true,
-          sha256: 'sha-init',
-          malformed: false,
-          rawText: '{}',
-          servers: [
-            {
-              name: 'stdioDel',
-              transport: 'stdio',
-              command: 'npx',
-              args: ['-y', 'demo-tool'],
-              disabled: false,
-              runtime: { status: 'MCP_SERVER_STATUS_NEEDS_AUTH', needsAuth: true, hasAuthToken: false },
-            },
-            {
-              name: 'httpDel',
-              transport: 'streamable_http',
-              serverUrl: 'https://user:secret_pw_77@api.example/mcp',
-              disabled: false,
-            },
-          ],
-        },
-        pluginServers: [],
-        collisions: { globalCollisions: [], pluginCollisions: [] },
-        legacyImport: { exists: false, servers: [] },
-      }),
+      getSnapshot: async (opts) => realDtoService.getSnapshot(opts),
     },
     doc,
   });
@@ -2277,7 +2284,7 @@ test('NMCP-TC-071B (Native Panel Extenra SDK v4.10.0 UX Unit): renders storage p
   assert.ok(trustBanner && trustBanner.className.includes('mcp-banner-warn'));
   assert.ok(trustBanner.textContent.includes('Trust approval pending'));
 
-  // Delete confirm: cancel blocks delete, accept passes redacted codeBlock & danger/destructive flags
+  // Delete confirm with real McpManagerService nested spec DTOs (Stdio, spec.url, spec.serverUrl)
   confirmAnswer = false;
   byTestId(panel.element, 'btn-delete-stdioDel').click();
   await flushAsync();
@@ -2290,7 +2297,15 @@ test('NMCP-TC-071B (Native Panel Extenra SDK v4.10.0 UX Unit): renders storage p
   byTestId(panel.element, 'btn-delete-httpDel').click();
   await flushAsync();
   assert.equal(deleteCalls, 1);
-  assert.equal(confirmCalls.at(-1).codeBlock.includes('secret_pw_77'), false, 'Delete codeBlock must redact URL secrets');
+  assert.ok(confirmCalls.at(-1).codeBlock.includes('api.example/mcp'), 'HTTP spec.url delete confirm must include endpoint URL in codeBlock');
+  assert.equal(confirmCalls.at(-1).codeBlock.includes('secret_pw_77'), false, 'Delete codeBlock must redact URL credentials');
+  assert.equal(confirmCalls.at(-1).codeBlock.includes('raw_key_99'), false, 'Delete codeBlock must redact URL query secrets');
+
+  confirmAnswer = false;
+  byTestId(panel.element, 'btn-delete-legacyUrlDel').click();
+  await flushAsync();
+  assert.ok(confirmCalls.at(-1).codeBlock.includes('legacy.example/mcp'), 'HTTP spec.serverUrl delete confirm must include serverUrl in codeBlock');
+  assert.equal(confirmCalls.at(-1).codeBlock.includes('tok_88'), false, 'Delete codeBlock must redact serverUrl query secrets');
 
   // Backup history card: open, list, cancel restore, accept selective restore, empty/error/throw states, close
   byTestId(panel.element, 'btn-toggle-backups').click();
@@ -2306,7 +2321,7 @@ test('NMCP-TC-071B (Native Panel Extenra SDK v4.10.0 UX Unit): renders storage p
   confirmAnswer = true;
   byTestId(panel.element, 'btn-restore-backup-mcp_config.20261202.bak').click();
   await flushAsync();
-  assert.deepEqual(restoreCalls.at(-1), { expectedSha256: 'sha-init', backupFileName: 'mcp_config.20261202.bak' });
+  assert.deepEqual(restoreCalls.at(-1), { expectedSha256: realSnapshotSha, backupFileName: 'mcp_config.20261202.bak' });
   assert.equal(byTestId(panel.element, 'backups-card'), null, 'Successful backup restore must close backups card');
 
   // Empty, failed, and throwing backup list states
@@ -2337,8 +2352,22 @@ test('NMCP-TC-071B (Native Panel Extenra SDK v4.10.0 UX Unit): renders storage p
 
   byTestId(panel.element, 'btn-toggle-smart-paste').click();
   assert.ok(byTestId(panel.element, 'smart-paste-card'));
+  const pasteIn1 = byTestId(panel.element, 'smart-paste-input');
+  pasteIn1.value = '{"mcpServers":{"secretSrv":{"url":"https://s.example/mcp","headers":{"Authorization":"Bearer SECRET_DRAFT_ESC"}}}}';
+  pasteIn1.dispatch('input');
   assert.equal(panel.handleEscape(), true, 'handleEscape must close open smart paste card');
   assert.equal(byTestId(panel.element, 'smart-paste-card'), null);
+  byTestId(panel.element, 'btn-toggle-smart-paste').click();
+  assert.equal(byTestId(panel.element, 'smart-paste-input').value, '', 'Re-opening smart paste after handleEscape must start with scrubbed empty draft');
+  const pasteIn2 = byTestId(panel.element, 'smart-paste-input');
+  pasteIn2.value = '{"mcpServers":{"secretSrv":{"url":"https://s.example/mcp","headers":{"Authorization":"Bearer SECRET_DRAFT_HIDE"}}}}';
+  pasteIn2.dispatch('input');
+  const hidePasteBtn = byText(byTestId(panel.element, 'smart-paste-card'), 'button', 'Hide');
+  hidePasteBtn.click();
+  assert.equal(byTestId(panel.element, 'smart-paste-card'), null);
+  byTestId(panel.element, 'btn-toggle-smart-paste').click();
+  assert.equal(byTestId(panel.element, 'smart-paste-input').value, '', 'Re-opening smart paste after Hide click must start with scrubbed empty draft');
+  assert.equal(panel.handleEscape(), true);
 
   byTestId(panel.element, 'btn-add-server').click();
   assert.ok(byTestId(panel.element, 'server-editor-card'));
@@ -2367,7 +2396,7 @@ test('NMCP-TC-071B (Native Panel Extenra SDK v4.10.0 UX Unit): renders storage p
   assert.equal(panel.handleEscape(), false, 'Disposed panel handleEscape returns false');
 });
 
-test('NMCP-TC-072 (Native Panel Remote Bridge Mutation Disconnect Unit): all 7 mutation handlers and backup listing transition to disconnected state when returning ERR_REMOTE_HOST_NOT_CONNECTED', async () => {
+test('NMCP-TC-072B (Native Panel Remote Bridge Disconnect & Sensitive Draft Scrubbing Unit): all 7 mutation handlers, backup listing, loadSnapshot, and retryHostRefresh unify on markRemoteBridgeDisconnected(), cancel active OAuth polling, and scrub transient sensitive drafts', async () => {
   const disconnectedResult = {
     ok: false,
     code: 'ERR_REMOTE_HOST_NOT_CONNECTED',
@@ -2512,4 +2541,109 @@ test('NMCP-TC-072 (Native Panel Remote Bridge Mutation Disconnect Unit): all 7 m
     );
     panel.dispose();
   }
+
+  // Verify loadSnapshot & handleRetryHostRefresh disconnect paths cancel active OAuth poll timers and scrub editor/smart-paste drafts
+  let scheduledTimers = new Map();
+  let nextTimerId = 1;
+  let clearedTimerIds = [];
+  let snapResult = makeConnectedSnap();
+  snapResult.globalConfig.servers[0].runtime = {
+    status: 'MCP_SERVER_STATUS_NEEDS_AUTH',
+    needsAuth: true,
+    hasAuthToken: false,
+  };
+  let refreshResult = { ok: false, hostRefreshed: false, hostRefreshReason: 'ERR_REMOTE_HOST_NOT_CONNECTED' };
+  const doc2 = createFakeDoc();
+  const rt2 = {
+    readSavedLang: () => 'en',
+    writeSavedLang: () => {},
+    getSurface: () => 'remote-web',
+    getConfigStoreMode: () => 'host-bridge',
+    hasRemoteHostBridge: () => true,
+    showToast: () => {},
+    confirm: async () => true,
+    setTimeout: (fn) => {
+      const id = nextTimerId++;
+      scheduledTimers.set(id, fn);
+      return id;
+    },
+    clearTimeout: (id) => {
+      clearedTimerIds.push(id);
+      scheduledTimers.delete(id);
+    },
+  };
+  const svc2 = {
+    supportsHostRefresh: () => true,
+    supportsOAuth: () => true,
+    getSnapshot: async () => snapResult,
+    refreshHostMcpServers: async () => refreshResult,
+    startServerOAuth: async () => ({
+      ok: true,
+      mode: 'PLUGIN_AUTH_SIGN_IN_MODE_REDIRECT',
+      authUrl: 'https://auth.example/start',
+      opened: true,
+    }),
+  };
+  const panel2 = createNativeMcpPanel({ runtime: rt2, service: svc2, doc: doc2 });
+  await flushAsync();
+  // Start OAuth polling + open smart paste with secret draft + open editor
+  byTestId(panel2.element, 'btn-auth-srv1').click();
+  await flushAsync();
+  assert.equal(scheduledTimers.size, 1, 'OAuth redirect flow must schedule a poll timer');
+  byTestId(panel2.element, 'btn-toggle-smart-paste').click();
+  const spIn = byTestId(panel2.element, 'smart-paste-input');
+  spIn.value = '{"mcpServers":{"x":{"url":"https://x.example/mcp","headers":{"Authorization":"Bearer SECRET_DISC_1"}}}}';
+  spIn.dispatch('input');
+  byTestId(panel2.element, 'btn-add-server').click();
+  assert.ok(byTestId(panel2.element, 'server-editor-card'));
+
+  // Trigger disconnect via loadSnapshot (Reload Config) -> must stop OAuth poll timer & scrub editor/smart-paste
+  snapResult = disconnectedResult;
+  byTestId(panel2.element, 'btn-refresh').click();
+  await flushAsync();
+  assert.equal(scheduledTimers.size, 0, 'Disconnect during loadSnapshot must cancel active OAuth poll timer');
+  assert.ok(clearedTimerIds.length >= 1, 'clearTimeout must be invoked when stopping OAuth poll on disconnect');
+  assert.ok(byTestId(panel2.element, 'remote-bridge-disconnected-notice'));
+  assert.equal(byTestId(panel2.element, 'server-editor-card'), null, 'Disconnect must close & scrub editor');
+  // Reconnect and verify Smart Paste draft was scrubbed on disconnect
+  snapResult = makeConnectedSnap();
+  snapResult.globalConfig.servers[0].runtime = {
+    status: 'MCP_SERVER_STATUS_NEEDS_AUTH',
+    needsAuth: true,
+    hasAuthToken: false,
+  };
+  byTestId(panel2.element, 'btn-retry-remote-bridge').click();
+  await flushAsync();
+  byTestId(panel2.element, 'btn-toggle-smart-paste').click();
+  assert.equal(byTestId(panel2.element, 'smart-paste-input').value, '', 'Disconnect must scrub Smart Paste secret draft');
+  assert.equal(panel2.handleEscape(), true);
+
+  // Trigger disconnect via handleRetryHostRefresh (both returned and thrown ERR_REMOTE_HOST_NOT_CONNECTED) while OAuth poll is active
+  for (const mode of ['returned', 'thrown']) {
+    refreshResult = { ok: false, hostRefreshed: false, hostRefreshReason: 'ERR_TEMPORARY_REFRESH' };
+    byTestId(panel2.element, 'btn-refresh').click();
+    await flushAsync();
+    assert.ok(byTestId(panel2.element, 'btn-retry-host-refresh'), `${mode}: retry host refresh button must appear`);
+    byTestId(panel2.element, 'btn-auth-srv1').click();
+    await flushAsync();
+    assert.equal(scheduledTimers.size, 1, `${mode}: OAuth poll timer must be active before retryHostRefresh disconnect`);
+    byTestId(panel2.element, 'btn-refresh').click();
+    await flushAsync();
+    if (mode === 'returned') {
+      refreshResult = { ok: false, hostRefreshed: false, hostRefreshReason: 'ERR_REMOTE_HOST_NOT_CONNECTED' };
+    } else {
+      svc2.refreshHostMcpServers = async () => {
+        throw Object.assign(new Error('ERR_REMOTE_HOST_NOT_CONNECTED'), { code: 'ERR_REMOTE_HOST_NOT_CONNECTED' });
+      };
+    }
+    byTestId(panel2.element, 'btn-retry-host-refresh').click();
+    await flushAsync();
+    assert.equal(scheduledTimers.size, 0, `${mode}: handleRetryHostRefresh disconnect must cancel active OAuth poll timer`);
+    assert.ok(byTestId(panel2.element, 'remote-bridge-disconnected-notice'), `${mode}: handleRetryHostRefresh disconnect must show disconnected notice`);
+    // Restore connection for next iteration
+    svc2.refreshHostMcpServers = async () => refreshResult;
+    byTestId(panel2.element, 'btn-retry-remote-bridge').click();
+    await flushAsync();
+  }
+  panel2.dispose();
 });

@@ -51,12 +51,12 @@ function assertCanonicalWriteTarget(globalConfigPath) {
   return resolved;
 }
 
-function normalizeOsTempAlias(absPath) {
+export function normalizeOsTempAlias(absPath) {
   const tmpPrefix = path.resolve(os.tmpdir());
   const realTmp = fs.realpathSync(tmpPrefix);
   const rel = path.relative(tmpPrefix, absPath);
-  if (rel && !rel.startsWith('..') && !path.isAbsolute(rel)) {
-    return path.join(realTmp, rel);
+  if (!rel.startsWith('..') && !path.isAbsolute(rel)) {
+    return rel ? path.join(realTmp, rel) : realTmp;
   }
   return absPath;
 }
