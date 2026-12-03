@@ -1627,7 +1627,53 @@ test('NMCP-TC-069 (Path Safety, JSON Parse Error Redaction & Nested Secret Redac
     assert.equal(out.includes(ec.secret), false, `Engine SyntaxError leaked ${ec.secret}: ${out}`);
   }
 
-  // 9. Public hygiene: sonar-project.properties must not hardcode internal sonar.host.url
+  // 9. Percent-encoded URL parameter names (single/multi-level & nested URLs) and 3x-escaped JSON secrets
+  const encodedKeyCases = [
+    { input: 'https://api.test/v1?api%5Fkey=ENC_KEY_SEC_1&safe=ok', secret: 'ENC_KEY_SEC_1', keep: 'safe=ok' },
+    { input: 'https://api.test/cb?auth%5Fcode=ENC_CODE_SEC_2', secret: 'ENC_CODE_SEC_2' },
+    { input: 'https://api.test/cb?x=1&%63ode=ENC_C_SEC_3', secret: 'ENC_C_SEC_3', keep: 'x=1' },
+    { input: 'https://proxy.test/?next=https%3A%2F%2Fapi.test%2F%3Fapi%255Fkey%3DENC_NEST_SEC_4', secret: 'ENC_NEST_SEC_4' },
+    { input: 'https://api.test/?%2561pi%255fkey%253DENC_DBL_SEC_5&plain%5Fname=keep_me', secret: 'ENC_DBL_SEC_5', keep: 'keep_me' },
+    { input: `https://api.test/?${'a'.repeat(122)}_token=ENC_128_SEC_6`, secret: 'ENC_128_SEC_6' },
+    { input: `https://api.test/?${'a'.repeat(122)}_token%3DENC_128E_SEC_7`, secret: 'ENC_128E_SEC_7' },
+  ];
+  for (const c of encodedKeyCases) {
+    const redM = redactErrorMessage(c.input);
+    const redU = redactUrl(c.input);
+    assert.equal(redM.includes(c.secret), false, `redactErrorMessage leaked percent-encoded param secret ${c.secret}: ${redM}`);
+    assert.equal(redU.includes(c.secret), false, `redactUrl leaked percent-encoded param secret ${c.secret}: ${redU}`);
+    if (c.keep) assert.ok(redM.includes(c.keep), `Non-sensitive param ${c.keep} must remain intact: ${redM}`);
+  }
+  // Boundary inputs for encoded URL param scanner (empty key, invalid escape, disallowed key byte, over-128 key, non-param '?')
+  for (const boundaryInput of [
+    'https://api.test/?=noop&%3Dnoop&bad%ZZ=1&sp%20key=1&foo/bar',
+    `https://api.test/?${'a'.repeat(130)}=1&${'b'.repeat(128)}%5F=1`,
+    'https://api.test/?trailingOnly',
+  ]) {
+    const res = redactErrorMessage(boundaryInput);
+    assert.equal(typeof res, 'string');
+    assert.ok(res.startsWith('https://api.test/'));
+  }
+
+  const tripleEscapedObj = JSON.stringify(
+    JSON.stringify(
+      JSON.stringify({
+        api_key: 'TRIPLE_API_KEY_9911',
+        token: 'part1"TRIPLE_INNER_QUOTE_8822',
+        client_secret: 'TRIPLE_TRAILING_BS_7733\\',
+        status: 'ok_triple',
+      })
+    )
+  );
+  const redTripleJson = redactErrorMessage(`wrapped=${tripleEscapedObj}`);
+  for (const leaked of ['TRIPLE_API_KEY_9911', 'TRIPLE_INNER_QUOTE_8822', 'TRIPLE_TRAILING_BS_7733']) {
+    assert.equal(redTripleJson.includes(leaked), false, `Triple-escaped JSON leaked ${leaked}: ${redTripleJson}`);
+  }
+  assert.ok(redTripleJson.includes('ok_triple'), `Non-secret field in triple-escaped JSON must remain intact: ${redTripleJson}`);
+  const malformedTriple = redactErrorMessage('{\\\\\\"token\\\\\\":\\\\\\"MALFORMED_TRIPLE_6644\\" next=ok');
+  assert.equal(malformedTriple.includes('MALFORMED_TRIPLE_6644'), false, `Malformed triple-escaped token leaked: ${malformedTriple}`);
+
+  // 10. Public hygiene: sonar-project.properties must not hardcode internal sonar.host.url
   const sonarProps = fs.readFileSync(path.resolve(process.cwd(), 'sonar-project.properties'), 'utf8');
   assert.equal(/^\s*sonar\.host\.url\s*=/m.test(sonarProps), false, 'sonar-project.properties must not hardcode internal sonar.host.url');
 });

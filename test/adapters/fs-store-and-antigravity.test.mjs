@@ -8,7 +8,7 @@ import { pathToFileURL } from 'node:url';
 import { ERROR_CODES } from '../../src/core/model.mjs';
 import { sha256Hex } from '../../src/core/sha256.mjs';
 import { McpManagerService } from '../../src/core/manager-service.mjs';
-import { createFsConfigStore } from '../../src/adapters/fs-config-store.mjs';
+import { createFsConfigStore, normalizeOsTempAlias } from '../../src/adapters/fs-config-store.mjs';
 import { ANTIGRAVITY_DIALECT } from '../../src/adapters/antigravity/dialect.mjs';
 import { resolveAntigravityPaths } from '../../src/adapters/antigravity/paths.mjs';
 import { createAntigravityLsInspector } from '../../src/adapters/antigravity/ls-inspector.mjs';
@@ -294,7 +294,15 @@ test('NMCP-TC-013: Antigravity paths keep backups outside plugins/, and ls-inspe
   }
 });
 
-test('NMCP-TC-072 (FS Store Deep Ancestor & Workspace Plugin Junction Regression): blocks depth-3+ NTFS junctions on global/backup writes and workspace .agents/.agents/plugins junction escapes', async () => {
+test('NMCP-TC-072A (FS Store Deep Ancestor, Workspace Plugin Junction & OS Temp Alias Regression): blocks depth-3+ NTFS junctions on global/backup writes, workspace .agents/.agents/plugins junction escapes, and normalizes exact os.tmpdir() alias', async () => {
+  const exactTmp = path.resolve(os.tmpdir());
+  assert.equal(
+    normalizeOsTempAlias(exactTmp),
+    fs.realpathSync(exactTmp),
+    'normalizeOsTempAlias must normalize exact os.tmpdir() path (rel === "") to realTmp'
+  );
+  const outsideTmpPath = path.resolve(path.parse(exactTmp).root, 'non-tmpdir-segment', 'mcp_config.json');
+  assert.equal(normalizeOsTempAlias(outsideTmpPath), outsideTmpPath, 'Path outside os.tmpdir() must remain unchanged');
   const baseDir = fs.mkdtempSync(path.join(os.tmpdir(), 'nmcp-tc072-fs-'));
   const outsideHome = fs.mkdtempSync(path.join(os.tmpdir(), 'nmcp-tc072-out-home-'));
   const outsidePlugins = fs.mkdtempSync(path.join(os.tmpdir(), 'nmcp-tc072-out-plugins-'));

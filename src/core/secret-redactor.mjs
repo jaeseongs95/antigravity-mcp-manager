@@ -24,10 +24,9 @@ const RAW_SECRET_PREFIX_RE =
 const COOKIE_HEADER_RE = /\b((?:set-)?cookie\s*:\s*)([^\r\n]+)/gi;
 const AUTH_HEADER_RE = /\b((?:proxy-)?authorization\s*:\s*)(?:([A-Za-z0-9_-]{2,20})\s+)?([^\s\r\n"',;<>]+)/gi;
 const APIKEY_HEADER_RE = /\b((?:x-api-key|api-key|x-auth-token|x-access-token|x-session-token|x-secret-key)\s*:\s*)([^\s\r\n"',;<>]+)/gi;
-const MIXED_URL_PARAM_START_RE =
-  /(?:[?&#]|%(?:25){0,4}(?:3[fF]|26|23))([A-Za-z0-9._-]{1,128})(?:=|%(?:25){0,4}3[dD])/g;
+const URL_PARAM_DELIM_RE = /[?&#]|%(?:25){0,4}(?:3[fF]|26|23)/g;
 const QUOTED_KV_PREFIX_RE =
-  /(?:(\\{0,2}["'])([A-Za-z0-9._-]{1,128})\1\s*(?:=|:(?!\/\/))\s*|\b([A-Za-z0-9._-]{1,128})\s*(?:=|:(?!\/\/))\s*)(\\{0,2}["'])/g;
+  /(?:(\\{0,3}["'])([A-Za-z0-9._-]{1,128})\1\s*(?:=|:(?!\/\/))\s*|\b([A-Za-z0-9._-]{1,128})\s*(?:=|:(?!\/\/))\s*)(\\{0,3}["'])/g;
 const HEX_PAIR_RE = /^[0-9A-F]{2}$/;
 const JSON_QUOTED_EXCERPT_RE =
   /\b(Unexpected token|Unrecognized token|Unexpected identifier|Unexpected keyword|Unexpected string|Unexpected number|Unexpected character)\s+(?:'[^']*'|"[^"]*"|'[^']*|"[^"]*)/gi;
@@ -141,16 +140,60 @@ function isPercentEncodedDelimiter(text, idx, { stopOnEncodedSpace = true } = {}
   return hex === '26' || hex === '23' || hex === '22' || hex === '27' || hex === '0A' || hex === '0D';
 }
 
+function isSafeParamKeyCode(code) {
+  return (
+    (code >= 48 && code <= 57) ||
+    (code >= 65 && code <= 90) ||
+    (code >= 97 && code <= 122) ||
+    code === 45 ||
+    code === 46 ||
+    code === 95
+  );
+}
+
+function readEncodedUrlParamKey(text, keyStart) {
+  let p = keyStart;
+  let decodedKey = '';
+  while (p < text.length) {
+    const code = text.charCodeAt(p);
+    if (code === 61) {
+      return decodedKey.length > 0 ? { decodedKey, prefixEnd: p + 1 } : null;
+    }
+    if (code === 37) {
+      const tok = readPercentEncodedByte(text, p);
+      if (!tok) return null;
+      if (tok.hex === '3D') {
+        return decodedKey.length > 0 ? { decodedKey, prefixEnd: p + tok.length } : null;
+      }
+      if (decodedKey.length >= 128) return null;
+      const byteVal = Number.parseInt(tok.hex, 16);
+      if (!isSafeParamKeyCode(byteVal)) return null;
+      decodedKey += String.fromCharCode(byteVal);
+      p += tok.length;
+      continue;
+    }
+    if (decodedKey.length < 128 && isSafeParamKeyCode(code)) {
+      decodedKey += text[p];
+      p += 1;
+      continue;
+    }
+    return null;
+  }
+  return null;
+}
+
 function redactMixedUrlParams(text, { stopOnEncodedSpace = true } = {}) {
   let out = '';
   let lastIdx = 0;
-  MIXED_URL_PARAM_START_RE.lastIndex = 0;
+  URL_PARAM_DELIM_RE.lastIndex = 0;
   let match;
-  while ((match = MIXED_URL_PARAM_START_RE.exec(text)) !== null) {
+  while ((match = URL_PARAM_DELIM_RE.exec(text)) !== null) {
     const start = match.index;
     if (start < lastIdx) continue;
-    const prefixEnd = start + match[0].length;
-    const key = match[1];
+    const keyStart = start + match[0].length;
+    const parsedKey = readEncodedUrlParamKey(text, keyStart);
+    if (!parsedKey) continue;
+    const { decodedKey, prefixEnd } = parsedKey;
     let end = prefixEnd;
     while (end < text.length) {
       const ch = text[end];
@@ -172,13 +215,13 @@ function redactMixedUrlParams(text, { stopOnEncodedSpace = true } = {}) {
       end += 1;
     }
     const rawVal = text.slice(prefixEnd, end);
-    if (isSensitiveKeyValue(key, rawVal, { isUrlParam: true })) {
+    if (isSensitiveKeyValue(decodedKey, rawVal, { isUrlParam: true })) {
       out += text.slice(lastIdx, prefixEnd);
       out += 'REDACTED';
       lastIdx = end;
-      MIXED_URL_PARAM_START_RE.lastIndex = end;
+      URL_PARAM_DELIM_RE.lastIndex = end;
     } else {
-      MIXED_URL_PARAM_START_RE.lastIndex = prefixEnd;
+      URL_PARAM_DELIM_RE.lastIndex = prefixEnd;
     }
   }
   out += text.slice(lastIdx);
@@ -202,13 +245,16 @@ function findQuotedValueEnd(text, valStart, openQuote) {
         const isEscapedQuote =
           (bsCount === 0 && bsRun % 2 === 1) ||
           (bsCount === 1 && bsRun % 4 === 3) ||
-          (bsCount >= 2 && bsRun > bsCount);
+          (bsCount === 2 && bsRun > 2) ||
+          (bsCount === 3 && bsRun % 8 === 7);
         if (isEscapedQuote) {
           i = j + 1;
           continue;
         }
         const closeWithOpenQuote =
-          (bsCount === 1 && bsRun % 4 === 1) || (bsCount >= 2 && bsRun === bsCount);
+          (bsCount === 1 && bsRun % 4 === 1) ||
+          (bsCount === 2 && bsRun === 2) ||
+          (bsCount === 3 && bsRun % 8 === 3);
         if (closeWithOpenQuote) {
           return { valueEnd: j - bsCount, matchedClose: openQuote };
         }

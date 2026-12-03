@@ -25,6 +25,7 @@ import {
   assertSafeLocalFilePath,
   assertSafeOutputTarget,
   assertSafeSingleFileName,
+  normalizeOsTempAlias,
   readRegularFileNoFollow,
 } from '../../scripts/fs-safety.mjs';
 
@@ -446,6 +447,12 @@ test('NMCP-TC-051 (Scripts Unit): covers build-userscript.mjs validation, SRI fi
       for (const badName of ['CON ', 'NUL .txt', 'foo ', 'foo.', 'COM0', 'LPT0 .js']) {
         assert.throws(() => assertSafeSingleFileName(badName), /ERR_UNSAFE_FILE_NAME/);
       }
+      const exactTmp = path.resolve(os.tmpdir());
+      assert.equal(
+        normalizeOsTempAlias(exactTmp),
+        fs.realpathSync(exactTmp),
+        'fs-safety normalizeOsTempAlias must normalize exact os.tmpdir() (rel === "") to realTmp'
+      );
     } finally {
       fs.rmSync(rendererOutside, { recursive: true, force: true });
     }

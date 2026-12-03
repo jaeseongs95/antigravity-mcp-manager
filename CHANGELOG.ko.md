@@ -4,6 +4,19 @@
 이 문서는 [Keep a Changelog 1.1.0](https://keepachangelog.com/ko/1.1.0/) 및 [유의적 버전(Semantic Versioning)](https://semver.org/lang/ko/) 기준을 따릅니다.
 영문 변경 이력은 [CHANGELOG.md](./CHANGELOG.md)를 참조하세요.
 
+## [4.10.3] - 2026-12-03
+
+### 보안 강화
+- URL 파라미터 이름이 퍼센트 인코딩된 경우(단일·다중 인코딩 및 중첩 URL 포함)와 다중 이스케이프된 JSON 오류 메시지에서도 민감 값을 선형 시간으로 마스킹하도록 확장했습니다.
+- `Esc`로 서버 편집기를 닫거나 Smart Paste를 닫을 때, 그리고 원격 호스트 브리지 단절 상태로 전환될 때 일시적인 민감 초안을 메모리에서 일관되게 정리하고 활성 OAuth 폴링 타이머를 중지하도록 보강했습니다.
+
+### 버그 수정
+- 전역 MCP 서버 삭제 확인 대화상자가 중첩 서버 명세에서 Stdio 명령·인자 및 HTTP 엔드포인트 URL을 정확히 읽어 마스킹된 미리보기를 표시하도록 수정했습니다.
+- macOS 등 심볼릭 링크 기반 시스템 임시 디렉터리 환경에서 임시 디렉터리 루트 경로 자체를 직접 지정할 때도 정규화가 정상 동작하도록 수정했습니다.
+
+### 문서
+- 설치 가이드의 원격 호스트 브리지 페어링 안내를 `ctx.env.onRemoteBridgeChange` 기준으로 동기화하고, 영문·한글 CHANGELOG 하단의 누락된 버전 비교 링크를 보완했으며, 테스트 케이스 식별자를 1:1 고유하게 분리했습니다.
+
 ## [4.10.2] - 2026-12-03
 
 ### 변경
@@ -287,6 +300,9 @@
 ### 제거
 - 구 v1.x 바이너리 패치 및 DOM 스크래핑 코드를 제거했습니다.
 
+[4.10.3]: https://github.com/jaeseongs95/antigravity-mcp-manager/compare/v4.10.2...v4.10.3
+[4.10.2]: https://github.com/jaeseongs95/antigravity-mcp-manager/compare/v4.10.1...v4.10.2
+[4.10.1]: https://github.com/jaeseongs95/antigravity-mcp-manager/compare/v4.10.0...v4.10.1
 [4.10.0]: https://github.com/jaeseongs95/antigravity-mcp-manager/compare/v4.9.0...v4.10.0
 [4.9.0]: https://github.com/jaeseongs95/antigravity-mcp-manager/compare/v4.8.2...v4.9.0
 [4.8.2]: https://github.com/jaeseongs95/antigravity-mcp-manager/compare/v4.8.1...v4.8.2

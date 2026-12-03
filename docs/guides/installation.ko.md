@@ -70,7 +70,7 @@ npm run check:userscript
 
 1. Extenra Host Bridge가 활성화된 Antigravity Desktop을 실행합니다.
 2. `https://antigravity.google.com/`의 **Addons → Host Bridge** 탭에서 페어링 코드(`ag-bridge-v1:...`)를 입력해 연결합니다.
-3. `host:remote-bridge-changed` 이벤트를 통해 MCP 매니저가 자동 재조회되고 데스크톱 서버 목록이 표시되는지 확인합니다.
+3. `ctx.env.onRemoteBridgeChange`를 통해 MCP 매니저가 자동 재조회되고 데스크톱 서버 목록이 표시되는지 확인합니다.
 
 브리지 연결이 끊어져 있으면 브라우저 로컬 초안 모드(`ctx.storage`)로 전환되며 **JSON 가져오기**, **JSON 복사**, **`mcp_config.json` 다운로드** 기능을 사용할 수 있습니다.
 

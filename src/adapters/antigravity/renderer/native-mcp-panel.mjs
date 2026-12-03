@@ -878,9 +878,12 @@ export function createNativeMcpPanel({
 
   function markRemoteBridgeDisconnected() {
     stopOAuthPoll();
-    scrubOAuthFlowState();
+    scrubSensitiveState({ keepRawIfMalformed: false });
+    smartPasteOpen = false;
+    pastePreview = null;
     backupsPanelOpen = false;
     backupsLoading = false;
+    busy = false;
     remoteBridgeDisconnected = true;
     snapshot = null;
     bannerState = null;
@@ -1220,11 +1223,7 @@ export function createNativeMcpPanel({
       const res = await service.refreshHostMcpServers();
       if (disposed) return;
       if (isRemoteBridgeDisconnectedReason(res?.code || res?.hostRefreshReason || (res?.errors || []).join(' '))) {
-        remoteBridgeDisconnected = true;
-        snapshot = null;
-        bannerState = null;
-        syncStaticLabels();
-        renderAll();
+        markRemoteBridgeDisconnected();
         return;
       }
       if (res?.ok && res?.hostRefreshed === true) {
@@ -1243,11 +1242,7 @@ export function createNativeMcpPanel({
     } catch (err) {
       if (disposed) return;
       if (isRemoteBridgeDisconnectedReason(err)) {
-        remoteBridgeDisconnected = true;
-        snapshot = null;
-        bannerState = null;
-        syncStaticLabels();
-        renderAll();
+        markRemoteBridgeDisconnected();
       } else {
         const msg = t('hostRefreshFailedNotice', redactText(err?.code || err?.message || ''));
         setBanner('warn', msg, buildRetryHostRefreshActions());
@@ -1381,12 +1376,7 @@ export function createNativeMcpPanel({
     const liveMode =
       fixedMode || (typeof runtime.getConfigStoreMode === 'function' ? runtime.getConfigStoreMode() : 'host-bridge');
     if (liveMode === 'remote-bridge-disconnected') {
-      remoteBridgeDisconnected = true;
-      snapshot = null;
-      bannerState = null;
-      busy = false;
-      syncStaticLabels();
-      renderAll();
+      markRemoteBridgeDisconnected();
       return;
     }
     busy = true;
@@ -1398,11 +1388,7 @@ export function createNativeMcpPanel({
       if (!data || !data.ok) {
         const joinedErr = (data?.errors || [t('loadFailed')]).join(' ');
         if (isRemoteBridgeDisconnectedReason(data?.code || joinedErr)) {
-          remoteBridgeDisconnected = true;
-          snapshot = null;
-          bannerState = null;
-          syncStaticLabels();
-          renderAll();
+          markRemoteBridgeDisconnected();
           return;
         }
         setBanner('error', joinedErr);
@@ -1437,11 +1423,7 @@ export function createNativeMcpPanel({
       if (disposed || seq !== snapshotRequestSeq) return;
       busy = false;
       if (isRemoteBridgeDisconnectedReason(err)) {
-        remoteBridgeDisconnected = true;
-        snapshot = null;
-        bannerState = null;
-        syncStaticLabels();
-        renderAll();
+        markRemoteBridgeDisconnected();
         return;
       }
       setBanner('error', redactText(err?.message || '') || t('loadFailed'));
@@ -1975,10 +1957,19 @@ export function createNativeMcpPanel({
 
   function formatServerCodePreview(server) {
     if (!server) return '';
-    if (server.transport === 'stdio' || server.command) {
-      return redactText([server.command || '', ...(Array.isArray(server.args) ? server.args : [])].join(' ').trim());
+    const spec = server.spec && typeof server.spec === 'object' ? server.spec : server;
+    if (server.transport === 'stdio' || spec.command) {
+      const cmd = typeof spec.command === 'string' ? spec.command : '';
+      const args = Array.isArray(spec.args) ? spec.args : [];
+      return redactText([cmd, ...args].join(' ').trim());
     }
-    return redactText(server.serverUrl || '');
+    const endpoint =
+      typeof spec.url === 'string' && spec.url
+        ? spec.url
+        : typeof spec.serverUrl === 'string'
+          ? spec.serverUrl
+          : '';
+    return redactText(endpoint);
   }
 
   async function handleDelete(server) {
@@ -2507,6 +2498,7 @@ export function createNativeMcpPanel({
             onClick: () => {
               smartPasteOpen = false;
               pastePreview = null;
+              pasteInputDraft = '';
               renderAll();
             },
           },
@@ -3245,7 +3237,7 @@ export function createNativeMcpPanel({
       return true;
     }
     if (editorState) {
-      editorState = null;
+      scrubSensitiveState({ keepRawIfMalformed: true });
       renderAll();
       return true;
     }
@@ -3257,6 +3249,7 @@ export function createNativeMcpPanel({
     if (smartPasteOpen) {
       smartPasteOpen = false;
       pastePreview = null;
+      pasteInputDraft = '';
       renderAll();
       return true;
     }
