@@ -1687,7 +1687,7 @@ test('NMCP-TC-063 (@extenra/sdk v3.5.0 Full-Stack Parity): assembled addon-rende
   assert.equal(loadingHost.disposePlugin(manifest.pluginId), true);
 });
 
-test('NMCP-TC-066 (@extenra/sdk v3.9.3 Updates, Static Check, Least-Privilege Isolation & Manifest Validation Parity): addon-manifest.json passes real Extenra v3.9.3 manifest-validator and ag-addon check, rejects older hosts below 3.9.3, preserves ctx.net === undefined under v3.9.3 port-allocation hosts, Desktop ctx.updates check/requestUpdate/requiresHostApproval/emitUpdateStatus work end-to-end, and Remote Web guards ERR_UPDATE_DESKTOP_ONLY', async (t) => {
+test('NMCP-TC-066 (@extenra/sdk v3.9.5 Updates, Static Check, Least-Privilege Isolation & Manifest Validation Parity): addon-manifest.json passes real Extenra v3.9.5 manifest-validator and ag-addon check, rejects older hosts below 3.9.3, preserves ctx.net === undefined, syncs central ctx.i18n.setLocale, works with ctx.env.onRemoteBridgeChange without permissions.events, Desktop ctx.updates check/requestUpdate/requiresHostApproval/emitUpdateStatus work end-to-end, and Remote Web guards ERR_UPDATE_DESKTOP_ONLY', async (t) => {
   const sdk = loadAddonHostSdk();
   if (!sdk) {
     if (process.env.CI === 'true') {
@@ -1708,7 +1708,7 @@ test('NMCP-TC-066 (@extenra/sdk v3.9.3 Updates, Static Check, Least-Privilege Is
       const { createManifestValidator } = require(validatorPath);
       const validator = createManifestValidator();
       const validation = validator.validate(manifest, {
-        hostVersion: '3.9.3',
+        hostVersion: '3.9.5',
         hostProfileId: 'antigravity-desktop',
         compatibleHostProfiles: ['antigravity-desktop', 'antigravity-remote-web'],
         checkFilesExist: false,
@@ -1716,7 +1716,18 @@ test('NMCP-TC-066 (@extenra/sdk v3.9.3 Updates, Static Check, Least-Privilege Is
       assert.equal(
         validation.ok,
         true,
-        `addon-manifest.json must pass Extenra v3.9.3 validator: ${JSON.stringify(validation)}`
+        `addon-manifest.json must pass Extenra v3.9.5 validator: ${JSON.stringify(validation)}`
+      );
+      const minValidation = validator.validate(manifest, {
+        hostVersion: '3.9.3',
+        hostProfileId: 'antigravity-desktop',
+        compatibleHostProfiles: ['antigravity-desktop', 'antigravity-remote-web'],
+        checkFilesExist: false,
+      });
+      assert.equal(
+        minValidation.ok,
+        true,
+        `addon-manifest.json must remain compatible with minHostVersion 3.9.3: ${JSON.stringify(minValidation)}`
       );
       const belowMin = validator.validate(manifest, {
         hostVersion: '3.9.2',
@@ -1744,11 +1755,11 @@ test('NMCP-TC-066 (@extenra/sdk v3.9.3 Updates, Static Check, Least-Privilege Is
     }
   }
 
-  // 2. Desktop v3.9.3 host with ctx.updates + emitUpdateStatus + requestUpdate + least-privilege ctx.net isolation
+  // 2. Desktop v3.9.5 host with ctx.updates + emitUpdateStatus + requestUpdate + central setLocale + least-privilege ctx.net isolation
   const updateRequests = [];
   const desktopHost = sdk.createTestHost({
     surface: 'desktop',
-    hostVersion: '3.9.3',
+    hostVersion: '3.9.5',
     initialPortAllocations: {
       'other-plugin': { companion: { port: 41234 } },
     },
@@ -1791,9 +1802,11 @@ test('NMCP-TC-066 (@extenra/sdk v3.9.3 Updates, Static Check, Least-Privilege Is
   });
   await flushMicrotasks(40);
 
-  assert.equal(mountedCtx.net, undefined, 'Extenra v3.9.3 must keep ctx.net undefined when permissions.net is omitted');
+  assert.equal(mountedCtx.net, undefined, 'Extenra v3.9.5 must keep ctx.net undefined when permissions.net is omitted');
   const rtDesktop = createHostRuntime({ ctx: mountedCtx, doc: desktopHost.doc });
-  assert.equal(rtDesktop.hasUpdates(), true, 'Desktop v3.9.3 host must expose ctx.updates');
+  assert.equal(rtDesktop.writeSavedLang('ko'), true, 'writeSavedLang must sync central Extenra i18n locale');
+  assert.equal(mountedCtx.i18n.getLanguage(), 'ko', 'Extenra central ctx.i18n.setLocale must reflect writeSavedLang');
+  assert.equal(rtDesktop.hasUpdates(), true, 'Desktop v3.9.5 host must expose ctx.updates');
   const st = await rtDesktop.getUpdateStatus();
   assert.equal(st.ok, true);
   assert.equal(st.supported, true);
@@ -1838,10 +1851,10 @@ test('NMCP-TC-066 (@extenra/sdk v3.9.3 Updates, Static Check, Least-Privilege Is
   assert.equal(desktopHost.kernel.getErrors().length, 0);
   assert.equal(desktopHost.disposePlugin(manifest.pluginId), true);
 
-  // 3. Remote Web v3.9.3 host must report supported: false / ERR_UPDATE_DESKTOP_ONLY, keep ctx.net undefined, and expose real storage quota + atomic CAS
+  // 3. Remote Web v3.9.5 host must report supported: false / ERR_UPDATE_DESKTOP_ONLY, keep ctx.net undefined, expose native onRemoteBridgeChange without permissions.events, and expose real storage quota + atomic CAS
   const remoteHost = sdk.createTestHost({
     surface: 'remote-web',
-    hostVersion: '3.9.3',
+    hostVersion: '3.9.5',
     uiSectionTargets: {
       'customizations.mcp-servers.header': { headingTexts: ['MCP Servers'] },
     },
@@ -1852,10 +1865,13 @@ test('NMCP-TC-066 (@extenra/sdk v3.9.3 Updates, Static Check, Least-Privilege Is
     runAssembledRendererInSdkHost(remoteHost, ctx);
   });
   await flushMicrotasks(40);
-  assert.equal(remoteCtx.net, undefined, 'Remote Web Extenra v3.9.3 must keep ctx.net undefined when permissions.net is omitted');
+  assert.equal(remoteCtx.net, undefined, 'Remote Web Extenra v3.9.5 must keep ctx.net undefined when permissions.net is omitted');
   const rtRemote = createHostRuntime({ ctx: remoteCtx, doc: remoteHost.doc });
+  const unsubRemoteBridge = rtRemote.onRemoteBridgeChange(() => {});
+  assert.equal(typeof unsubRemoteBridge, 'function', 'ctx.env.onRemoteBridgeChange must work without permissions.events');
+  unsubRemoteBridge();
   const remoteQuota = await rtRemote.getStorageQuota();
-  assert.ok(remoteQuota && remoteQuota.maxBytes > 0, 'Real Extenra v3.9.3 remote host must return valid storage quota');
+  assert.ok(remoteQuota && remoteQuota.maxBytes > 0, 'Real Extenra v3.9.5 remote host must return valid storage quota');
   const remoteService = rtRemote.createConfigService();
   const draftSnap = await remoteService.getSnapshot();
   const draftSave = await remoteService.upsertServer({

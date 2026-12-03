@@ -13,7 +13,7 @@
  *   (`schemaVersion: 3`, `apiVersion: 3`, Remote-Web-sanitized `permissions` stripping
  *   desktop-only `configBridge`/`localLoopback`, fail-closed `trustLevel: "restricted"`,
  *   `@namespace https://github.com/jaeseongs95/extenra`,
- *   pinned `@require https://github.com/jaeseongs95/extenra/releases/download/v3.9.3/antigravity-remote-host.lib.js#sha256=<64hex>`,
+ *   pinned `@require https://github.com/jaeseongs95/extenra/releases/download/v3.9.5/antigravity-remote-host.lib.js#sha256=<64hex>`,
  *   `@inject-into content`, `GM_*` grants).
  * - Windows FS safety: validates all input and output paths with ancestor/leaf `lstatSync`
  *   (no `existsSync` precheck), blocking symlinks/NTFS junctions, UNC shares, NTFS ADS (`:`),
@@ -48,9 +48,9 @@ export const ROOT_DIR = path.resolve(__dirname, '..');
 export const DEFAULT_OUT_DIR = path.join(ROOT_DIR, 'dist', 'userscript');
 export const DEFAULT_NAMESPACE = 'https://github.com/jaeseongs95/extenra';
 export const DEFAULT_HOST_LIB_SHA256 =
-  'fa73ddc6d9b291ead7cfc38dc8e0d09ac9530d433307a3164f61837dbf90d206';
+  '29a85fea0ed262ac39d5d5f83c56b08e404eff4462d5d15d84f100532b1c4e7a';
 export const DEFAULT_HOST_LIB_BASE_URL =
-  'https://github.com/jaeseongs95/extenra/releases/download/v3.9.3/antigravity-remote-host.lib.js';
+  'https://github.com/jaeseongs95/extenra/releases/download/v3.9.5/antigravity-remote-host.lib.js';
 export const DEFAULT_HOST_LIB_URL = `${DEFAULT_HOST_LIB_BASE_URL}#sha256=${DEFAULT_HOST_LIB_SHA256}`;
 export const DEFAULT_UPDATE_BASE_URL =
   'https://github.com/jaeseongs95/antigravity-mcp-manager/releases/latest/download';

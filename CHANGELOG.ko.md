@@ -4,6 +4,14 @@
 이 문서는 [Keep a Changelog 1.1.0](https://keepachangelog.com/ko/1.1.0/) 및 [유의적 버전(Semantic Versioning)](https://semver.org/lang/ko/) 기준을 따릅니다.
 영문 변경 이력은 [CHANGELOG.md](./CHANGELOG.md)를 참조하세요.
 
+## [4.10.2] - 2026-12-03
+
+### 변경
+- 언어 변경 시 Extenra 중앙 로캘 API(`ctx.i18n.setLocale(lang, { persist: true })`)를 함께 동기화해 호스트 전역 오버레이와 다른 플러그인의 언어가 일관되게 유지되도록 개선했습니다.
+- 애드온 셸의 `AbortSignal` 구독을 수동 `addEventListener`에서 Extenra 관리형 `ctx.lifecycle.addManagedListener()`(구형 호스트용 `EventTarget` 폴백 포함)로 교체했습니다.
+- 네이티브 `ctx.env.onRemoteBridgeChange()` 전환으로 불필요해진 레거시 `permissions.events` 선언을 `addon-manifest.json`에서 제거해 선언 권한을 `ui`·`storage`·`configBridge` 최소 세트로 축소했습니다.
+- `minHostVersion: "3.9.3"` 하위 호환성은 유지하면서 Remote Web 유저스크립트 기본 `@require` 호스트 라이브러리 SRI 핀과 CI 검증 대상을 **Extenra `v3.9.5`**로 업그레이드했습니다.
+
 ## [4.10.1] - 2026-12-02
 
 ### 보안 강화

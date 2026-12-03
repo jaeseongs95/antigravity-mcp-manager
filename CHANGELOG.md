@@ -4,6 +4,14 @@ All notable changes to **Antigravity MCP Manager** are documented in this file.
 This changelog follows [Keep a Changelog 1.1.0](https://keepachangelog.com/en/1.1.0/) and [Semantic Versioning](https://semver.org/).
 For the Korean edition, see [CHANGELOG.ko.md](./CHANGELOG.ko.md).
 
+## [4.10.2] - 2026-12-03
+
+### Changed
+- Synced plugin language updates directly with Extenra's central `ctx.i18n.setLocale(lang, { persist: true })` so host-wide overlays and plugins stay aligned when switching languages.
+- Switched addon shell `AbortSignal` subscription to Extenra's managed `ctx.lifecycle.addManagedListener()` (with an `EventTarget` fallback for older hosts).
+- Removed the redundant legacy `permissions.events` entry from `addon-manifest.json`, relying natively on `ctx.env.onRemoteBridgeChange()` and shrinking declared permissions strictly to `ui`, `storage`, and `configBridge`.
+- Updated the default Remote Web Userscript `@require` pin and CI test matrix to **Extenra `v3.9.5`** (`antigravity-remote-host.lib.js` SRI verified) while preserving `minHostVersion: "3.9.3"` compatibility.
+
 ## [4.10.1] - 2026-12-02
 
 ### Security

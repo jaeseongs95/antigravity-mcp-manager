@@ -33,7 +33,7 @@ test('NMCP-TC-022 (Contract & SOLID Parity): addon-manifest.json satisfies Addon
   assert.equal(manifest.schemaVersion, 3);
   assert.equal(manifest.apiVersion, 3);
   assert.equal(manifest.pluginId, 'antigravity-mcp-manager');
-  assert.equal(manifest.version, '4.10.1');
+  assert.equal(manifest.version, '4.10.2');
   const fallbackRt = createHostRuntime({
     ctx: {
       apiVersion: 3,
@@ -81,12 +81,10 @@ test('NMCP-TC-022 (Contract & SOLID Parity): addon-manifest.json satisfies Addon
   assert.equal(manifest.entry.mainHookScript, undefined);
   assert.equal(fs.existsSync(path.join(ROOT_DIR, manifest.entry.rendererScript)), true);
 
-  // Minimal permissions: ONLY ui, storage, events (remote-bridge subscribe), configBridge (net, dom, secrets, services omitted)
-  assert.deepEqual(Object.keys(manifest.permissions).sort(), ['configBridge', 'events', 'storage', 'ui']);
+  // Minimal permissions: ONLY ui, storage, configBridge (net, dom, events, secrets, services omitted)
+  assert.deepEqual(Object.keys(manifest.permissions).sort(), ['configBridge', 'storage', 'ui']);
   assert.equal(manifest.permissions.ui.sectionActions, true, 'permissions.ui.sectionActions must be explicitly declared');
-  assert.deepEqual(manifest.permissions.events, {
-    subscribe: ['host:remote-bridge-changed'],
-  });
+  assert.equal(manifest.permissions.events, undefined, 'permissions.events must be omitted (ctx.env.onRemoteBridgeChange is native)');
   assert.equal(manifest.permissions.net, undefined, 'permissions.net must be omitted');
   assert.equal(manifest.permissions.dom, undefined, 'permissions.dom must be omitted');
   assert.equal(manifest.permissions.secrets, undefined, 'permissions.secrets must be omitted');
@@ -299,6 +297,87 @@ test('NMCP-TC-024 (Unit): host-runtime enforces AddonContextV3 contract, branche
   assert.equal(rtEmptySync.readSavedLang(), 'ko', 'Central locale switch from empty savedLang must update savedLang');
   assert.equal(kv.get(LANG_STORAGE_KEY), 'ko', 'Central locale switch from empty savedLang must persist to ctx.storage');
   unsubEmptyLocale();
+
+  // 2e. writeSavedLang syncs central Extenra ctx.i18n.setLocale(lang, { persist: true }) and tolerates host errors
+  const setLocaleCalls = [];
+  const rtSetLocale = createHostRuntime({
+    ctx: makeCtx({
+      i18n: {
+        getLocale: () => 'en-US',
+        setLocale: (loc, opts) => {
+          setLocaleCalls.push({ loc, opts });
+          return loc;
+        },
+        t: (k) => k,
+      },
+    }),
+    doc: null,
+  });
+  assert.equal(rtSetLocale.writeSavedLang('ko'), true);
+  assert.deepEqual(setLocaleCalls, [{ loc: 'ko', opts: { persist: true } }]);
+
+  const rtSetLocaleThrows = createHostRuntime({
+    ctx: makeCtx({
+      i18n: {
+        getLocale: () => 'en-US',
+        setLocale: () => {
+          throw new Error('setLocale boom');
+        },
+        t: (k) => k,
+      },
+    }),
+    doc: null,
+  });
+  assert.equal(rtSetLocaleThrows.writeSavedLang('en'), true);
+  assert.equal(kv.get(LANG_STORAGE_KEY), 'en');
+
+  // 2f. addManagedListener delegates to ctx.lifecycle.addManagedListener and falls back to EventTarget when omitted
+  const managedCalls = [];
+  const rtManaged = createHostRuntime({
+    ctx: makeCtx({
+      lifecycle: {
+        signal: abortController.signal,
+        onDispose: () => {},
+        addManagedListener: (target, type, fn, opts) => {
+          managedCalls.push({ target, type, fn, opts });
+          return () => managedCalls.push({ removed: true });
+        },
+        runSafe: (fn) => fn(),
+      },
+    }),
+    doc: null,
+  });
+  const unsubManaged = rtManaged.addManagedListener(abortController.signal, 'abort', () => {}, { once: true });
+  assert.equal(managedCalls.length, 1);
+  assert.equal(managedCalls[0].type, 'abort');
+  unsubManaged();
+  assert.equal(managedCalls.at(-1).removed, true);
+
+  const fallbackAc = new AbortController();
+  const rtFallbackListener = createHostRuntime({
+    ctx: makeCtx({
+      lifecycle: {
+        signal: fallbackAc.signal,
+        onDispose: () => {},
+      },
+    }),
+    doc: null,
+  });
+  let fallbackHits = 0;
+  const unsubFallback = rtFallbackListener.addManagedListener(fallbackAc.signal, 'abort', () => {
+    fallbackHits += 1;
+  });
+  unsubFallback();
+  fallbackAc.abort();
+  assert.equal(fallbackHits, 0, 'Detached fallback listener must not fire after unsubscribe');
+
+  const fallbackAc2 = new AbortController();
+  let fallbackHits2 = 0;
+  rtFallbackListener.addManagedListener(fallbackAc2.signal, 'abort', () => {
+    fallbackHits2 += 1;
+  }, { once: true });
+  fallbackAc2.abort();
+  assert.equal(fallbackHits2, 1, 'Fallback listener must fire when target emits event');
 
   // 3. Desktop with hasConfigBridge: true + rw antigravity:mcp-config -> host-bridge mode
   const rtBridge = createHostRuntime({

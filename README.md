@@ -92,7 +92,7 @@ The plugin reads its least-privilege contract from [`addon-manifest.json`](addon
 
 ## Security Model
 
-- **Least-Privilege Manifest**: Declares only `ui`, scoped `storage`, `events.subscribe` (`host:remote-bridge-changed`), and explicit `configBridge.scopes`. Host `net`, `dom`, `secrets`, `services`, and `uiSlots` capabilities are omitted.
+- **Least-Privilege Manifest**: Declares only `ui`, scoped `storage`, and explicit `configBridge.scopes`. Host `net`, `dom`, `events`, `secrets`, `services`, and `uiSlots` capabilities are omitted.
 - **Canonical Write Boundary**: Only `~/.gemini/config/mcp_config.json` (`antigravity:mcp-config`) is writable; plugin and legacy configuration scopes are strictly read-only.
 - **Secret Protection**: Environment variables, HTTP headers, embedded URL credentials, and OAuth parameters are masked across UI previews, error banners, and diagnostic logs, and preserved losslessly when editing unrelated fields.
 - **Explicit Local Execution Confirmation**: Creating or importing local Stdio servers requires an explicit confirmation prompt displaying the command, arguments, environment variable keys, and caution notices.
