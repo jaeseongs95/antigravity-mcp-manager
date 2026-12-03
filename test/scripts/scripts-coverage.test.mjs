@@ -447,12 +447,34 @@ test('NMCP-TC-051 (Scripts Unit): covers build-userscript.mjs validation, SRI fi
       for (const badName of ['CON ', 'NUL .txt', 'foo ', 'foo.', 'COM0', 'LPT0 .js']) {
         assert.throws(() => assertSafeSingleFileName(badName), /ERR_UNSAFE_FILE_NAME/);
       }
-      const exactTmp = path.resolve(os.tmpdir());
-      assert.equal(
-        normalizeOsTempAlias(exactTmp),
-        fs.realpathSync(exactTmp),
-        'fs-safety normalizeOsTempAlias must normalize exact os.tmpdir() (rel === "") to realTmp'
-      );
+      const aliasTarget = path.join(tmpDir, 'alias-real-tmp');
+      const aliasLink = path.join(tmpDir, 'alias-link-tmp');
+      fs.mkdirSync(aliasTarget, { recursive: true });
+      fs.symlinkSync(aliasTarget, aliasLink, linkType);
+      const savedTmpEnv = { TEMP: process.env.TEMP, TMP: process.env.TMP, TMPDIR: process.env.TMPDIR };
+      try {
+        process.env.TEMP = aliasLink;
+        process.env.TMP = aliasLink;
+        process.env.TMPDIR = aliasLink;
+        const aliasTmp = path.resolve(os.tmpdir());
+        const realTmp = fs.realpathSync(aliasTmp);
+        assert.notEqual(aliasTmp, realTmp, 'Isolated symlink/junction tmpdir must make os.tmpdir() differ from its realpath on all 3 OSes');
+        assert.equal(
+          normalizeOsTempAlias(aliasTmp),
+          realTmp,
+          'fs-safety normalizeOsTempAlias must normalize exact os.tmpdir() (rel === "") to realTmp'
+        );
+        assert.equal(
+          normalizeOsTempAlias(path.join(aliasTmp, 'sub', 'out.js')),
+          path.join(realTmp, 'sub', 'out.js'),
+          'fs-safety normalizeOsTempAlias must normalize descendants under symlinked os.tmpdir()'
+        );
+      } finally {
+        for (const key of ['TEMP', 'TMP', 'TMPDIR']) {
+          if (savedTmpEnv[key] === undefined) delete process.env[key];
+          else process.env[key] = savedTmpEnv[key];
+        }
+      }
     } finally {
       fs.rmSync(rendererOutside, { recursive: true, force: true });
     }

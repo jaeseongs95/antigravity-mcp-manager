@@ -4,6 +4,16 @@
 이 문서는 [Keep a Changelog 1.1.0](https://keepachangelog.com/ko/1.1.0/) 및 [유의적 버전(Semantic Versioning)](https://semver.org/lang/ko/) 기준을 따릅니다.
 영문 변경 이력은 [CHANGELOG.md](./CHANGELOG.md)를 참조하세요.
 
+## [4.10.4] - 2026-12-03
+
+### 보안 강화
+- 인증 헤더 및 쿼리 파라미터 마스킹을 확장해 따옴표로 감싼 자격증명, 다중 파라미터 인증 헤더, 대괄호 중첩 쿼리 파라미터(리터럴 및 퍼센트 인코딩)를 선형 시간으로 마스킹하도록 개선했습니다.
+- 네이티브 패널 및 독립 UI 전반의 민감 상태 정리 로직을 보강해 편집기 닫기, Smart Paste 숨기기, 패널 종료 시 미리보기 캐시·입력 초안·스냅샷 캐시가 메모리에서 일관되게 정리되도록 했습니다.
+
+### 버그 수정
+- 전체 패널과 빠른 패널의 호스트 갱신 경로에서 원격 호스트 브리지 단절 응답 및 오류를 감지하면 즉시 단절 상태로 전환하고 활성 OAuth 폴링 타이머를 중지하도록 수정했습니다.
+- Windows·Linux·macOS 전 환경에서 심볼릭 링크/NTFS 정션 기반 임시 디렉터리 별칭 정규화를 실측 검증하도록 테스트를 보강했습니다.
+
 ## [4.10.3] - 2026-12-03
 
 ### 보안 강화
@@ -300,6 +310,7 @@
 ### 제거
 - 구 v1.x 바이너리 패치 및 DOM 스크래핑 코드를 제거했습니다.
 
+[4.10.4]: https://github.com/jaeseongs95/antigravity-mcp-manager/compare/v4.10.3...v4.10.4
 [4.10.3]: https://github.com/jaeseongs95/antigravity-mcp-manager/compare/v4.10.2...v4.10.3
 [4.10.2]: https://github.com/jaeseongs95/antigravity-mcp-manager/compare/v4.10.1...v4.10.2
 [4.10.1]: https://github.com/jaeseongs95/antigravity-mcp-manager/compare/v4.10.0...v4.10.1

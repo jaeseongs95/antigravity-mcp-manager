@@ -554,17 +554,34 @@ export function createMcpV3Shell({
       runtime.showToast({ message: dict().reloadedToast(count), variant: 'success' });
       return;
     }
-    const hr = await service.refreshHostMcpServers();
-    if (disposed) return;
-    if (hr?.ok && hr?.hostRefreshed === true) {
-      runtime.showToast({ message: dict().reloadedAndHostRefreshedToast(count), variant: 'success' });
-      return;
+    try {
+      const hr = await service.refreshHostMcpServers();
+      if (disposed) return;
+      if (
+        isRemoteBridgeDisconnectedReason(
+          hr?.code || hr?.hostRefreshReason || (hr?.errors || []).join(' ')
+        )
+      ) {
+        markQuickRemoteDisconnected();
+        return;
+      }
+      if (hr?.ok && hr?.hostRefreshed === true) {
+        runtime.showToast({ message: dict().reloadedAndHostRefreshedToast(count), variant: 'success' });
+        return;
+      }
+      if (hr?.supported === false) {
+        runtime.showToast({ message: dict().reloadedToast(count), variant: 'success' });
+        return;
+      }
+      runtime.showToast({ message: dict().reloadedHostRefreshFailedToast(count), variant: 'warning' });
+    } catch (err) {
+      if (disposed) return;
+      if (isRemoteBridgeDisconnectedReason(err)) {
+        markQuickRemoteDisconnected();
+        return;
+      }
+      runtime.showToast({ message: dict().reloadedHostRefreshFailedToast(count), variant: 'warning' });
     }
-    if (hr?.supported === false) {
-      runtime.showToast({ message: dict().reloadedToast(count), variant: 'success' });
-      return;
-    }
-    runtime.showToast({ message: dict().reloadedHostRefreshFailedToast(count), variant: 'warning' });
   }
 
   function markQuickRemoteDisconnected() {

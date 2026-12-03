@@ -22,7 +22,11 @@ const RAW_JWT_RE = /\bey[IJ][A-Za-z0-9_-]{4,}\.[A-Za-z0-9_-]{6,}\.[A-Za-z0-9_-]{
 const RAW_SECRET_PREFIX_RE =
   /\b(?:sk_(?:live|test)_[A-Za-z0-9_-]{8,}|gh[pousr]_[A-Za-z0-9_]{16,}|github_pat_[A-Za-z0-9_]{16,}|xox[baprs]-[A-Za-z0-9-]{10,}|AKIA[0-9A-Z]{16})\b/g;
 const COOKIE_HEADER_RE = /\b((?:set-)?cookie\s*:\s*)([^\r\n]+)/gi;
-const AUTH_HEADER_RE = /\b((?:proxy-)?authorization\s*:\s*)(?:([A-Za-z0-9_-]{2,20})\s+)?([^\s\r\n"',;<>]+)/gi;
+const BEARER_TOKEN_RE = /\b(Bearer[ \t]+)(?:"[^"\r\n]*"|'[^'\r\n]*'|[A-Za-z0-9._~+/=-]+)/gi;
+const BASIC_TOKEN_RE = /\b(Basic[ \t]+)(?:"[^"\r\n]*"|'[^'\r\n]*'|[A-Za-z0-9+/=]+)/gi;
+const AUTH_HEADER_PREFIX_RE = /\b((?:proxy-)?authorization[ \t]*:[ \t]*)/gi;
+const AUTH_SCHEME_RE = /^[A-Za-z0-9_-]{2,24}(?=[ \t]+\S)/;
+const AUTH_PARAM_KEY_RE = /^[A-Za-z0-9._-]{1,64}=/;
 const APIKEY_HEADER_RE = /\b((?:x-api-key|api-key|x-auth-token|x-access-token|x-session-token|x-secret-key)\s*:\s*)([^\s\r\n"',;<>]+)/gi;
 const URL_PARAM_DELIM_RE = /[?&#]|%(?:25){0,4}(?:3[fF]|26|23)/g;
 const QUOTED_KV_PREFIX_RE =
@@ -147,6 +151,8 @@ function isSafeParamKeyCode(code) {
     (code >= 97 && code <= 122) ||
     code === 45 ||
     code === 46 ||
+    code === 91 ||
+    code === 93 ||
     code === 95
   );
 }
@@ -383,6 +389,13 @@ function redactBareKeyValues(text) {
     while (valEnd > 0 && rawVal.charCodeAt(valEnd - 1) === 44) valEnd -= 1;
     const cleanVal = rawVal.slice(0, valEnd);
     const trailingCommas = rawVal.slice(valEnd);
+    if (
+      key.toLowerCase().endsWith('authorization') &&
+      /^[ \t]+REDACTED\b/.test(text.slice(start + match[0].length, start + match[0].length + 16))
+    ) {
+      BARE_KV_RE.lastIndex = start + match[0].length;
+      continue;
+    }
     if (isSensitiveKeyValue(key, cleanVal, { isUrlParam: false })) {
       out += text.slice(lastIdx, start + prefix.length);
       out += `REDACTED${trailingCommas}`;
@@ -397,17 +410,87 @@ function redactBareKeyValues(text) {
   return out;
 }
 
+function scanQuotedOrBareToken(text, start) {
+  const ch = text[start];
+  if (ch === '"' || ch === "'") {
+    const { valueEnd, matchedClose } = findQuotedValueEnd(text, start + 1, ch);
+    return matchedClose ? valueEnd + matchedClose.length : valueEnd;
+  }
+  let end = start;
+  while (end < text.length && !/[\s,;<>'"]/.test(text[end])) {
+    end += 1;
+  }
+  return end;
+}
+
+function scanAuthParamEnd(text, start) {
+  const m = AUTH_PARAM_KEY_RE.exec(text.slice(start, start + 66));
+  if (!m) return -1;
+  const valStart = start + m[0].length;
+  const valEnd = valStart < text.length ? scanQuotedOrBareToken(text, valStart) : valStart;
+  return valEnd > valStart ? valEnd : -1;
+}
+
+function skipHorizontalSpaces(text, pos) {
+  let p = pos;
+  while (p < text.length && (text[p] === ' ' || text[p] === '\t')) p += 1;
+  return p;
+}
+
+function scanAuthCredentialEnd(text, start) {
+  let end = scanAuthParamEnd(text, start);
+  if (end === -1) return scanQuotedOrBareToken(text, start);
+  while (end < text.length) {
+    const commaIdx = skipHorizontalSpaces(text, end);
+    if (text[commaIdx] !== ',') break;
+    const nextStart = skipHorizontalSpaces(text, commaIdx + 1);
+    const nextEnd = scanAuthParamEnd(text, nextStart);
+    if (nextEnd === -1) break;
+    end = nextEnd;
+  }
+  return end;
+}
+
+function redactAuthHeaders(text) {
+  let out = '';
+  let lastIdx = 0;
+  AUTH_HEADER_PREFIX_RE.lastIndex = 0;
+  let match;
+  while ((match = AUTH_HEADER_PREFIX_RE.exec(text)) !== null) {
+    const start = match.index;
+    if (start < lastIdx) continue;
+    const cursor = start + match[0].length;
+    const schemeMatch = AUTH_SCHEME_RE.exec(text.slice(cursor, cursor + 30));
+    if (schemeMatch) {
+      const scheme = schemeMatch[0];
+      const credStart = skipHorizontalSpaces(text, cursor + scheme.length);
+      const credEnd = scanAuthCredentialEnd(text, credStart);
+      if (credEnd > credStart) {
+        out += `${text.slice(lastIdx, cursor)}${scheme} REDACTED`;
+        lastIdx = credEnd;
+        AUTH_HEADER_PREFIX_RE.lastIndex = credEnd;
+      }
+      continue;
+    }
+    const tokenEnd = scanQuotedOrBareToken(text, cursor);
+    if (tokenEnd > cursor) {
+      out += `${text.slice(lastIdx, cursor)}REDACTED`;
+      lastIdx = tokenEnd;
+      AUTH_HEADER_PREFIX_RE.lastIndex = tokenEnd;
+    }
+  }
+  out += text.slice(lastIdx);
+  return out;
+}
+
 export function redactErrorMessage(message) {
   let text = String(message || '')
-    .replace(/(Bearer\s+)[A-Za-z0-9._~+/=-]+/gi, '$1REDACTED')
-    .replace(/(Basic\s+)[A-Za-z0-9+/=]+/gi, '$1REDACTED');
+    .replace(BEARER_TOKEN_RE, '$1REDACTED')
+    .replace(BASIC_TOKEN_RE, '$1REDACTED');
   text = redactQuotedKeyValues(text);
-  text = text
-    .replace(COOKIE_HEADER_RE, '$1REDACTED')
-    .replace(AUTH_HEADER_RE, (_full, headerPrefix, scheme) =>
-      scheme ? `${headerPrefix}${scheme} REDACTED` : `${headerPrefix}REDACTED`
-    )
-    .replace(APIKEY_HEADER_RE, '$1REDACTED');
+  text = text.replace(COOKIE_HEADER_RE, '$1REDACTED');
+  text = redactAuthHeaders(text);
+  text = text.replace(APIKEY_HEADER_RE, '$1REDACTED');
   text = redactMixedUrlParams(text);
   text = redactBareKeyValues(text);
   text = redactEmbeddedCredentials(text);

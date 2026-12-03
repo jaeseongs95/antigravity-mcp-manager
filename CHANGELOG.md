@@ -4,6 +4,16 @@ All notable changes to **Antigravity MCP Manager** are documented in this file.
 This changelog follows [Keep a Changelog 1.1.0](https://keepachangelog.com/en/1.1.0/) and [Semantic Versioning](https://semver.org/).
 For the Korean edition, see [CHANGELOG.ko.md](./CHANGELOG.ko.md).
 
+## [4.10.4] - 2026-12-03
+
+### Security
+- Extended authorization header and query parameter redaction to mask quoted credentials, multi-parameter authentication headers, and bracketed nested query parameters (both literal and percent-encoded) in linear time.
+- Hardened sensitive draft scrubbing across the native panel and standalone UI so closing the editor, hiding Smart Paste, or tearing down the panel consistently clears preview caches, draft inputs, and cached snapshots from memory.
+
+### Fixed
+- Fixed Remote Host Bridge disconnect detection during host refresh notifications in both the full panel and the Quick Panel so disconnected responses and errors immediately transition the UI to the disconnected state and stop active OAuth polling timers.
+- Strengthened OS temporary-directory alias tests to verify symlinked and junctioned temporary directories across Windows, Linux, and macOS.
+
 ## [4.10.3] - 2026-12-03
 
 ### Security
@@ -300,6 +310,7 @@ For the Korean edition, see [CHANGELOG.ko.md](./CHANGELOG.ko.md).
 ### Removed
 - Removed legacy v1.x binary patching and DOM scraping code.
 
+[4.10.4]: https://github.com/jaeseongs95/antigravity-mcp-manager/compare/v4.10.3...v4.10.4
 [4.10.3]: https://github.com/jaeseongs95/antigravity-mcp-manager/compare/v4.10.2...v4.10.3
 [4.10.2]: https://github.com/jaeseongs95/antigravity-mcp-manager/compare/v4.10.1...v4.10.2
 [4.10.1]: https://github.com/jaeseongs95/antigravity-mcp-manager/compare/v4.10.0...v4.10.1

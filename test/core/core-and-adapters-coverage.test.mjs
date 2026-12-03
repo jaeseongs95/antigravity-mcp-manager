@@ -1673,6 +1673,53 @@ test('NMCP-TC-069 (Path Safety, JSON Parse Error Redaction & Nested Secret Redac
   const malformedTriple = redactErrorMessage('{\\\\\\"token\\\\\\":\\\\\\"MALFORMED_TRIPLE_6644\\" next=ok');
   assert.equal(malformedTriple.includes('MALFORMED_TRIPLE_6644'), false, `Malformed triple-escaped token leaked: ${malformedTriple}`);
 
+  // 9b. Quoted Authorization credentials (Bearer/Token/Basic), Digest multi-param headers, and bracketed nested query params
+  const authHeaderCases = [
+    { input: 'Authorization: Bearer "MY_SECRET_TOKEN_1"', secrets: ['MY_SECRET_TOKEN_1'], expectContains: 'Authorization: Bearer REDACTED' },
+    { input: 'Authorization: Token "MY_SECRET_TOKEN_2"', secrets: ['MY_SECRET_TOKEN_2'], expectContains: 'Authorization: Token REDACTED' },
+    { input: 'Proxy-Authorization: Basic "dXNlcjpwYXNz"', secrets: ['dXNlcjpwYXNz'], expectContains: 'Proxy-Authorization: Basic REDACTED' },
+    {
+      input: 'Authorization: Digest username="alice", realm="api", nonce="n1", response="MY_DIGEST_RESP_4"; status=401',
+      secrets: ['alice', 'MY_DIGEST_RESP_4'],
+      expectContains: 'Authorization: Digest REDACTED; status=401',
+    },
+    { input: "Bearer 'STANDALONE_Q_1' Basic \"dXNlcjpwYXNz\"", secrets: ['STANDALONE_Q_1', 'dXNlcjpwYXNz'] },
+    { input: 'Authorization: raw_only_secret\nHost: api.example.com', secrets: ['raw_only_secret'], expectContains: 'Host: api.example.com' },
+    { input: 'Authorization: Bearer tok_bare, status=401', secrets: ['tok_bare'], expectContains: 'status=401' },
+    { input: 'Authorization: Token "UNCLOSED_Q_5\nsafe=ok', secrets: ['UNCLOSED_Q_5'], expectContains: 'safe=ok' },
+    { input: 'Authorization: Digest username="alice", invalid_tail', secrets: ['alice'], expectContains: 'invalid_tail' },
+    { input: 'Authorization: ', secrets: [] },
+    { input: 'Authorization: Digest key=', secrets: [] },
+  ];
+  for (const c of authHeaderCases) {
+    const out = redactErrorMessage(c.input);
+    for (const s of c.secrets) {
+      assert.equal(out.includes(s), false, `Authorization header leaked ${s}: ${out}`);
+    }
+    if (c.expectContains) {
+      assert.ok(out.includes(c.expectContains), `Expected "${c.expectContains}" in: ${out}`);
+    }
+  }
+  const longDigest = `Authorization: Digest ${Array.from({ length: 400 }, (_, i) => `k${i}="v${i}"`).join(', ')}, response="DIGEST_END_99"`;
+  const tDigest = Date.now();
+  const redDigest = redactErrorMessage(longDigest);
+  assert.ok(Date.now() - tDigest < 1000, 'Digest multi-param redaction must run in linear time');
+  assert.equal(redDigest.includes('DIGEST_END_99'), false);
+
+  const bracketParamCases = [
+    { input: 'https://api.test/v1?auth[token]=BRACKET_SEC_1&filter[page]=2', secret: 'BRACKET_SEC_1', keep: 'filter[page]=2' },
+    { input: 'https://api.test/v1?params[api_key]=BRACKET_SEC_2', secret: 'BRACKET_SEC_2' },
+    { input: 'https://api.test/v1?params%5Bapi%5Fkey%5D=BRACKET_SEC_3&params%5Bsort%5D=asc', secret: 'BRACKET_SEC_3', keep: 'asc' },
+    { input: 'https://proxy.test/?next=https%3A%2F%2Fapi.test%2F%3Fparams%255Bapi%255Fkey%255D%3DBRACKET_SEC_4', secret: 'BRACKET_SEC_4' },
+  ];
+  for (const c of bracketParamCases) {
+    const redM = redactErrorMessage(c.input);
+    const redU = redactUrl(c.input);
+    assert.equal(redM.includes(c.secret), false, `redactErrorMessage leaked bracket param ${c.secret}: ${redM}`);
+    assert.equal(redU.includes(c.secret), false, `redactUrl leaked bracket param ${c.secret}: ${redU}`);
+    if (c.keep) assert.ok(redM.includes(c.keep), `Non-sensitive bracket param ${c.keep} must remain intact: ${redM}`);
+  }
+
   // 10. Public hygiene: sonar-project.properties must not hardcode internal sonar.host.url
   const sonarProps = fs.readFileSync(path.resolve(process.cwd(), 'sonar-project.properties'), 'utf8');
   assert.equal(/^\s*sonar\.host\.url\s*=/m.test(sonarProps), false, 'sonar-project.properties must not hardcode internal sonar.host.url');
