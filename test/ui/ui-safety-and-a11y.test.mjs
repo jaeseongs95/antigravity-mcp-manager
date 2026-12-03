@@ -443,6 +443,54 @@ test('NMCP-TC-019 & NMCP-TC-020 / NMCP-TC-020B (Real Headless Chromium/Edge CDP 
     );
     assert.equal(exceptions.length, 0, `Unexpected browser exceptions: ${exceptions.join('; ')}`);
     assert.equal(await evalJs('window.__cspViolations.length'), 0);
+
+    // 7. Settings mode Smart Paste Hide and Editor Cancel scrub both pasteInputDraft and pastePreview
+    await cdp('Page.navigate', { url: `http://127.0.0.1:${port}/?token=${token}&hostMode=settings` });
+    assert.equal(await waitForSelector('[data-testid="btn-toggle-smart-paste"]'), true, 'Settings mode should render Quick Paste toggle');
+    await evalJs(`document.querySelector('[data-testid="btn-toggle-smart-paste"]').click()`);
+    assert.equal(await waitForSelector('[data-testid="smart-paste-input"]'), true);
+    await evalJs(`(() => {
+      const ta = document.querySelector('[data-testid="smart-paste-input"]');
+      ta.value = '{"mcpServers":{"hideSec":{"url":"https://hide.example/mcp","headers":{"Authorization":"Bearer SIDECAR_HIDE_SEC"}}}}';
+      ta.dispatchEvent(new Event('input', { bubbles: true }));
+      document.querySelector('[data-testid="btn-preview-paste"]').click();
+    })()`);
+    assert.equal(await waitForSelector('[data-testid="paste-preview-entry"]'), true);
+    await evalJs(`(() => {
+      const hideBtn = Array.from(document.querySelectorAll('section.card button')).find((b) => b.textContent === 'Hide');
+      hideBtn.click();
+    })()`);
+    assert.equal(await waitForSelector('[data-testid="btn-toggle-smart-paste"]'), true);
+    await evalJs(`document.querySelector('[data-testid="btn-toggle-smart-paste"]').click()`);
+    assert.equal(await waitForSelector('[data-testid="smart-paste-input"]'), true);
+    assert.equal(
+      await evalJs(`document.querySelector('[data-testid="smart-paste-input"]').value`),
+      '',
+      'Sidecar UI Smart Paste Hide must scrub pasteInputDraft so secret draft is not restored on reopen'
+    );
+    assert.equal(
+      await evalJs(`Boolean(document.querySelector('[data-testid="paste-preview-entry"]'))`),
+      false,
+      'Sidecar UI Smart Paste Hide must scrub pastePreview'
+    );
+    // Editor Cancel scrub must also clear pastePreview and pasteInputDraft
+    await evalJs(`(() => {
+      const ta = document.querySelector('[data-testid="smart-paste-input"]');
+      ta.value = '{"mcpServers":{"cancelSec":{"url":"https://cancel.example/mcp","headers":{"Authorization":"Bearer SIDECAR_CANCEL_SEC"}}}}';
+      ta.dispatchEvent(new Event('input', { bubbles: true }));
+      document.querySelector('[data-testid="btn-preview-paste"]').click();
+    })()`);
+    assert.equal(await waitForSelector('[data-testid="paste-preview-entry"]'), true);
+    await evalJs(`document.querySelector('#btn-add').click()`);
+    assert.equal(await waitForSelector('[data-testid="server-editor-card"]'), true);
+    await evalJs(`(() => {
+      const cancelBtn = Array.from(document.querySelectorAll('[data-testid="server-editor-card"] button')).find((b) => b.textContent === 'Cancel');
+      cancelBtn.click();
+    })()`);
+    assert.equal(await waitForSelector('[data-testid="smart-paste-input"]'), true);
+    assert.equal(await evalJs(`document.querySelector('[data-testid="smart-paste-input"]').value`), '');
+    assert.equal(await evalJs(`Boolean(document.querySelector('[data-testid="paste-preview-entry"]'))`), false);
+    assert.equal(await evalJs('window.__cspViolations.length'), 0);
   } finally {
     if (ws) {
       try { ws.close(); } catch {}

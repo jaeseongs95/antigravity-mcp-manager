@@ -2590,6 +2590,19 @@ test('NMCP-TC-072B (Native Panel Remote Bridge Disconnect & Sensitive Draft Scru
     supportsHostRefresh: () => true,
     supportsOAuth: () => true,
     getSnapshot: async () => snapResult,
+    previewSmartPaste: () => ({
+      ok: true,
+      errors: [],
+      warnings: [],
+      entries: [
+        {
+          name: 'secPrev',
+          transport: 'streamable_http',
+          spec: { url: 'https://sec.example/mcp', headers: { Authorization: 'Bearer SECRET_PREVIEW_ESC' } },
+          warnings: [],
+        },
+      ],
+    }),
     refreshHostMcpServers: async () => refreshResult,
     startServerOAuth: async () => ({
       ok: true,
@@ -2659,5 +2672,56 @@ test('NMCP-TC-072B (Native Panel Remote Bridge Disconnect & Sensitive Draft Scru
     byTestId(panel2.element, 'btn-retry-remote-bridge').click();
     await flushAsync();
   }
+
+  // Trigger disconnect inside applyReloadNotifyBanner() when refreshHostMcpServers returns ERR_REMOTE_HOST_NOT_CONNECTED
+  // AND when follow-up getSnapshot returns ERR_REMOTE_HOST_NOT_CONNECTED while OAuth poll & editor are active
+  for (const scenario of ['refreshReturnedDisconnect', 'followUpSnapDisconnect']) {
+    byTestId(panel2.element, 'btn-auth-srv1').click();
+    await flushAsync();
+    assert.equal(scheduledTimers.size, 1, `${scenario}: OAuth poll timer must be active before btn-refresh`);
+    byTestId(panel2.element, 'btn-add-server').click();
+    assert.ok(byTestId(panel2.element, 'server-editor-card'));
+    if (scenario === 'refreshReturnedDisconnect') {
+      svc2.refreshHostMcpServers = async () => ({
+        ok: false,
+        code: 'ERR_REMOTE_HOST_NOT_CONNECTED',
+        hostRefreshed: false,
+        hostRefreshReason: 'ERR_REMOTE_HOST_NOT_CONNECTED',
+      });
+    } else {
+      let snapCalls = 0;
+      svc2.getSnapshot = async () => {
+        snapCalls += 1;
+        return snapCalls === 1 ? snapResult : disconnectedResult;
+      };
+      svc2.refreshHostMcpServers = async () => ({ ok: true, hostRefreshed: true });
+    }
+    byTestId(panel2.element, 'btn-refresh').click();
+    await flushAsync();
+    assert.equal(scheduledTimers.size, 0, `${scenario}: applyReloadNotifyBanner disconnect must stop OAuth poll timer`);
+    assert.ok(byTestId(panel2.element, 'remote-bridge-disconnected-notice'), `${scenario}: must show disconnected notice`);
+    assert.equal(byTestId(panel2.element, 'server-editor-card'), null, `${scenario}: must close & scrub editor`);
+    svc2.getSnapshot = async () => snapResult;
+    svc2.refreshHostMcpServers = async () => ({ ok: true, hostRefreshed: true });
+    byTestId(panel2.element, 'btn-retry-remote-bridge').click();
+    await flushAsync();
+  }
+
+  // Verify scrubSensitiveState() via handleEscape() clears pastePreview (so plaintext secrets cannot be restored via Load into Editor)
+  byTestId(panel2.element, 'btn-toggle-smart-paste').click();
+  const spIn2 = byTestId(panel2.element, 'smart-paste-input');
+  spIn2.value = '{"mcpServers":{"secPrev":{"url":"https://sec.example/mcp","headers":{"Authorization":"Bearer SECRET_PREVIEW_ESC"}}}}';
+  spIn2.dispatch('input');
+  byTestId(panel2.element, 'btn-preview-paste').click();
+  await flushAsync();
+  assert.ok(byTestId(panel2.element, 'paste-preview-entry'), 'Smart Paste preview must render before editor opens');
+  byTestId(panel2.element, 'btn-add-server').click();
+  assert.ok(byTestId(panel2.element, 'server-editor-card'));
+  assert.equal(panel2.handleEscape(), true, 'handleEscape must close editor and scrub pastePreview & pasteInputDraft');
+  assert.equal(byTestId(panel2.element, 'server-editor-card'), null);
+  assert.equal(byTestId(panel2.element, 'paste-preview-entry'), null, 'handleEscape must scrub pastePreview containing plaintext secrets');
+  assert.equal(byTestId(panel2.element, 'smart-paste-input').value, '', 'handleEscape must scrub smart-paste-input draft');
+
   panel2.dispose();
+  assert.equal(panel2.element.children.length, 0, 'dispose must clear DOM tree');
 });

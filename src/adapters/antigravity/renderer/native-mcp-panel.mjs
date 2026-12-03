@@ -787,7 +787,7 @@ export function createNativeMcpPanel({
     }
   }
 
-  function scrubSensitiveState({ keepRawIfMalformed = false } = {}) {
+  function scrubSensitiveState({ keepRawIfMalformed = false, clearSnapshot = false } = {}) {
     if (editorState) {
       editorState.envRows = [];
       editorState.headerRows = [];
@@ -795,10 +795,14 @@ export function createNativeMcpPanel({
     }
     scrubOAuthFlowState();
     pendingStdioConfirm = null;
+    pastePreview = null;
     pasteInputDraft = '';
     if (!keepRawIfMalformed || !snapshot?.globalConfig?.malformed) {
       rawDraft = '';
       rawDraftDirty = false;
+    }
+    if (clearSnapshot) {
+      snapshot = null;
     }
   }
 
@@ -878,14 +882,14 @@ export function createNativeMcpPanel({
 
   function markRemoteBridgeDisconnected() {
     stopOAuthPoll();
-    scrubSensitiveState({ keepRawIfMalformed: false });
+    scrubSensitiveState({ keepRawIfMalformed: false, clearSnapshot: true });
     smartPasteOpen = false;
-    pastePreview = null;
     backupsPanelOpen = false;
     backupsLoading = false;
+    backupsList = [];
+    backupsError = '';
     busy = false;
     remoteBridgeDisconnected = true;
-    snapshot = null;
     bannerState = null;
     syncStaticLabels();
     renderAll();
@@ -1341,9 +1345,21 @@ export function createNativeMcpPanel({
     }
     const hr = await service.refreshHostMcpServers();
     if (disposed || seq !== snapshotRequestSeq) return false;
+    if (
+      isRemoteBridgeDisconnectedReason(
+        hr?.code || hr?.hostRefreshReason || (hr?.errors || []).join(' ')
+      )
+    ) {
+      markRemoteBridgeDisconnected();
+      return false;
+    }
     if (hr?.ok && hr?.hostRefreshed === true) {
       const fresh = await service.getSnapshot({ includeRawText: activeTab === 'raw' }).catch(() => null);
       if (disposed || seq !== snapshotRequestSeq) return false;
+      if (fresh && !fresh.ok && isRemoteBridgeDisconnectedReason(fresh.code || (fresh.errors || []).join(' '))) {
+        markRemoteBridgeDisconnected();
+        return false;
+      }
       if (fresh?.ok) {
         snapshot = fresh;
         if (typeof onSnapshotChange === 'function') {
@@ -3183,7 +3199,12 @@ export function createNativeMcpPanel({
       } catch {}
       unsubscribeVisibility = null;
     }
-    scrubSensitiveState({ keepRawIfMalformed: false });
+    scrubSensitiveState({ keepRawIfMalformed: false, clearSnapshot: true });
+    smartPasteOpen = false;
+    backupsPanelOpen = false;
+    backupsList = [];
+    backupsError = '';
+    bannerState = null;
     clearNode(root);
   }
 

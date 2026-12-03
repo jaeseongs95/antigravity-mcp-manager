@@ -375,17 +375,21 @@
     }
   }
 
-  function scrubSensitiveState({ keepRawIfMalformed = false } = {}) {
+  function scrubSensitiveState({ keepRawIfMalformed = false, clearSnapshot = false } = {}) {
     if (editorState) {
       editorState.envRows = [];
       editorState.headerRows = [];
       editorState = null;
     }
     pendingStdioConfirm = null;
+    pastePreview = null;
     pasteInputDraft = '';
     if (!keepRawIfMalformed || !snapshot?.globalConfig?.malformed) {
       rawDraft = '';
       rawDraftDirty = false;
+    }
+    if (clearSnapshot) {
+      snapshot = null;
     }
   }
 
@@ -874,7 +878,7 @@
           ? el('button', {
               type: 'button',
               className: 'btn btn-sm',
-              onClick: () => { smartPasteOpen = false; pastePreview = null; renderAll(); },
+              onClick: () => { smartPasteOpen = false; pastePreview = null; pasteInputDraft = ''; renderAll(); },
             }, t('hideQuickPaste'))
           : null
       ),
@@ -1201,7 +1205,7 @@
     }
   });
 
-  window.addEventListener('beforeunload', () => scrubSensitiveState({ keepRawIfMalformed: false }));
+  window.addEventListener('beforeunload', () => scrubSensitiveState({ keepRawIfMalformed: false, clearSnapshot: true }));
 
   async function init() {
     applyStaticTranslations();

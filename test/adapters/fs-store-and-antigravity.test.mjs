@@ -295,19 +295,43 @@ test('NMCP-TC-013: Antigravity paths keep backups outside plugins/, and ls-inspe
 });
 
 test('NMCP-TC-072A (FS Store Deep Ancestor, Workspace Plugin Junction & OS Temp Alias Regression): blocks depth-3+ NTFS junctions on global/backup writes, workspace .agents/.agents/plugins junction escapes, and normalizes exact os.tmpdir() alias', async () => {
-  const exactTmp = path.resolve(os.tmpdir());
-  assert.equal(
-    normalizeOsTempAlias(exactTmp),
-    fs.realpathSync(exactTmp),
-    'normalizeOsTempAlias must normalize exact os.tmpdir() path (rel === "") to realTmp'
-  );
-  const outsideTmpPath = path.resolve(path.parse(exactTmp).root, 'non-tmpdir-segment', 'mcp_config.json');
-  assert.equal(normalizeOsTempAlias(outsideTmpPath), outsideTmpPath, 'Path outside os.tmpdir() must remain unchanged');
+  const linkType = process.platform === 'win32' ? 'junction' : 'dir';
+  const aliasSandbox = fs.mkdtempSync(path.join(os.tmpdir(), 'nmcp-tc072-tmpalias-'));
+  const aliasTarget = path.join(aliasSandbox, 'real-target');
+  const aliasLink = path.join(aliasSandbox, 'alias-link');
+  fs.mkdirSync(aliasTarget, { recursive: true });
+  fs.symlinkSync(aliasTarget, aliasLink, linkType);
+  const savedTmpEnv = { TEMP: process.env.TEMP, TMP: process.env.TMP, TMPDIR: process.env.TMPDIR };
+  try {
+    process.env.TEMP = aliasLink;
+    process.env.TMP = aliasLink;
+    process.env.TMPDIR = aliasLink;
+    const aliasTmp = path.resolve(os.tmpdir());
+    const realTmp = fs.realpathSync(aliasTmp);
+    assert.notEqual(aliasTmp, realTmp, 'Isolated symlink/junction tmpdir must make os.tmpdir() differ from its realpath on all 3 OSes');
+    assert.equal(
+      normalizeOsTempAlias(aliasTmp),
+      realTmp,
+      'normalizeOsTempAlias must normalize exact os.tmpdir() path (rel === "") to realTmp'
+    );
+    assert.equal(
+      normalizeOsTempAlias(path.join(aliasTmp, 'nested', 'mcp_config.json')),
+      path.join(realTmp, 'nested', 'mcp_config.json'),
+      'normalizeOsTempAlias must normalize descendants under symlinked os.tmpdir()'
+    );
+    const outsideTmpPath = path.resolve(path.parse(aliasTmp).root, 'non-tmpdir-segment', 'mcp_config.json');
+    assert.equal(normalizeOsTempAlias(outsideTmpPath), outsideTmpPath, 'Path outside os.tmpdir() must remain unchanged');
+  } finally {
+    for (const key of ['TEMP', 'TMP', 'TMPDIR']) {
+      if (savedTmpEnv[key] === undefined) delete process.env[key];
+      else process.env[key] = savedTmpEnv[key];
+    }
+    fs.rmSync(aliasSandbox, { recursive: true, force: true });
+  }
   const baseDir = fs.mkdtempSync(path.join(os.tmpdir(), 'nmcp-tc072-fs-'));
   const outsideHome = fs.mkdtempSync(path.join(os.tmpdir(), 'nmcp-tc072-out-home-'));
   const outsidePlugins = fs.mkdtempSync(path.join(os.tmpdir(), 'nmcp-tc072-out-plugins-'));
   const outsideAgents = fs.mkdtempSync(path.join(os.tmpdir(), 'nmcp-tc072-out-agents-'));
-  const linkType = process.platform === 'win32' ? 'junction' : 'dir';
   try {
     // 1. Depth-3+ ancestor NTFS junction (junc-home -> outside-home) must NOT escape Write Jail
     const juncHome = path.join(baseDir, 'junc-home');

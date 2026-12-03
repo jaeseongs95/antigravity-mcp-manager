@@ -1243,6 +1243,9 @@ test('NMCP-TC-056 (Host Bridge Scope Actions & Quick Panel OAuth Unit): isSafeOA
   const toasts = [];
   let modalOpened = 0;
   let panelOpts = null;
+  let latestPanelTree = null;
+  let latestPanelState = null;
+  let hostRefreshQueue = [];
   const oauthQueue = [
     { ok: true, opened: true, mode: 'PLUGIN_AUTH_SIGN_IN_MODE_REDIRECT' },
     { ok: true, opened: false, mode: 'PLUGIN_AUTH_SIGN_IN_MODE_PASTE' },
@@ -1261,6 +1264,11 @@ test('NMCP-TC-056 (Host Bridge Scope Actions & Quick Panel OAuth Unit): isSafeOA
       },
       pluginServers: [],
     }),
+    supportsHostRefresh: () => true,
+    refreshHostMcpServers: async () => {
+      const next = hostRefreshQueue.shift();
+      return typeof next === 'function' ? next() : next;
+    },
     supportsOAuth: () => true,
     startServerOAuth: async () => {
       const next = oauthQueue.shift();
@@ -1291,7 +1299,16 @@ test('NMCP-TC-056 (Host Bridge Scope Actions & Quick Panel OAuth Unit): isSafeOA
     },
     openPanel: (opts) => {
       panelOpts = opts;
-      return { update: () => {}, setTitle: () => {}, close: () => {} };
+      latestPanelTree = opts.tree;
+      latestPanelState = opts.state;
+      return {
+        update: (nextTree, nextState) => {
+          latestPanelTree = nextTree;
+          latestPanelState = nextState;
+        },
+        setTitle: () => {},
+        close: () => {},
+      };
     },
   };
   const shell = createMcpV3Shell({ runtime: shellRuntime });
@@ -1328,6 +1345,33 @@ test('NMCP-TC-056 (Host Bridge Scope Actions & Quick Panel OAuth Unit): isSafeOA
   panelOpts.onAction({ actionId: 'start-oauth', payload: { name: 'test_server_mcp' } });
   await flushAsync();
   assert.equal(toasts.at(-1).variant, 'error');
+
+  // Quick Panel refresh: returned disconnect, thrown disconnect, and generic thrown error
+  hostRefreshQueue = [
+    { ok: false, code: 'ERR_REMOTE_HOST_NOT_CONNECTED', hostRefreshReason: 'ERR_REMOTE_HOST_NOT_CONNECTED' },
+    () => Promise.reject(Object.assign(new Error('ERR_REMOTE_HOST_NOT_CONNECTED'), { code: 'ERR_REMOTE_HOST_NOT_CONNECTED' })),
+    () => Promise.reject(new Error('transient_refresh_boom')),
+  ];
+  shell.openQuickPanel();
+  await flushAsync();
+  panelOpts.onAction({ actionId: 'refresh' });
+  await flushAsync();
+  assert.equal(latestPanelState.showRemoteBridgeNotice, true, 'Returned disconnect from refreshHostMcpServers must transition QuickPanel to disconnected');
+  assert.ok(JSON.stringify(latestPanelTree).includes('Host Bridge Disconnected'));
+  assert.equal(toasts.at(-1).variant, 'warning');
+
+  shell.openQuickPanel();
+  await flushAsync();
+  panelOpts.onAction({ actionId: 'refresh' });
+  await flushAsync();
+  assert.equal(latestPanelState.showRemoteBridgeNotice, true, 'Thrown disconnect from refreshHostMcpServers must transition QuickPanel to disconnected');
+
+  shell.openQuickPanel();
+  await flushAsync();
+  panelOpts.onAction({ actionId: 'refresh' });
+  await flushAsync();
+  assert.equal(latestPanelState.showRemoteBridgeNotice, false, 'Generic throw from refreshHostMcpServers must not mark bridge disconnected');
+  assert.equal(toasts.at(-1).variant, 'warning');
 
   shell.dispose();
 });
