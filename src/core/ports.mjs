@@ -32,6 +32,10 @@
  * @property {(req: ConfigWriteRequest) => Promise<ConfigWriteResult>} writeGlobalConfig
  * @property {() => Promise<Array<{ pluginName: string, pluginDir: string, rawText: string, displayPath: string }>>} readPluginConfigs
  * @property {() => Promise<{ exists: boolean, rawText: string, displayPath: string }>} readLegacyConfig
+ * @property {() => boolean} [supportsHostRefresh]
+ * @property {() => Promise<{ ok: boolean, supported?: boolean, hostRefreshed?: boolean, hostRefreshReason?: string|null, code?: string, error?: string }>} [refreshGlobalConfig]
+ * @property {() => boolean} [supportsServerRefresh]
+ * @property {(req: { serverName: string }) => Promise<{ ok: boolean, supported?: boolean, serverName?: string, hostRefreshed?: boolean, hostRefreshReason?: string|null, fallbackUsed?: boolean, code?: string, error?: string }>} [refreshServer]
  * @property {() => Promise<{ ok: boolean, code?: string, error?: string, sha256?: string|null }>} [restoreLastBackup]
  */
 

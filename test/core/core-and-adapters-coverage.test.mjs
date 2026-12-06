@@ -1893,3 +1893,131 @@ test('NMCP-TC-069 (Path Safety, JSON Parse Error Redaction & Nested Secret Redac
   const sonarProps = fs.readFileSync(path.resolve(process.cwd(), 'sonar-project.properties'), 'utf8');
   assert.equal(/^\s*sonar\.host\.url\s*=/m.test(sonarProps), false, 'sonar-project.properties must not hardcode internal sonar.host.url');
 });
+
+test('NMCP-TC-074A (Core Service Per-Server Refresh Unit): McpManagerService validates serverName, delegates refreshHostMcpServer with secret redaction, falls back to refreshGlobalConfig, and handles unsupported stores', async () => {
+  const calls = [];
+  let serverRefreshOutcome = {
+    ok: true,
+    supported: true,
+    serverName: 'veridger',
+    hostRefreshed: true,
+    hostRefreshReason: null,
+  };
+  let supportsServerRefreshFlag = true;
+  const baseStore = {
+    readGlobalConfig: async () => ({ exists: true, rawText: '{"mcpServers":{}}', sha256: null, displayPath: 'p' }),
+    writeGlobalConfig: async () => ({ ok: true, sha256: 's1' }),
+    readPluginConfigs: async () => [],
+    readLegacyConfig: async () => ({ exists: false, rawText: '', displayPath: '' }),
+    supportsHostRefresh: () => true,
+    refreshGlobalConfig: async () => {
+      calls.push({ kind: 'global' });
+      return { ok: true, supported: true, hostRefreshed: true, hostRefreshReason: null };
+    },
+    supportsServerRefresh: () => supportsServerRefreshFlag,
+    refreshServer: async ({ serverName }) => {
+      calls.push({ kind: 'server', serverName });
+      return typeof serverRefreshOutcome === 'function' ? serverRefreshOutcome(serverName) : serverRefreshOutcome;
+    },
+  };
+  const svc = new McpManagerService({ configStore: baseStore });
+  assert.equal(svc.supportsServerRefresh(), true);
+
+  // 1. Invalid server names fail closed before invoking store
+  for (const badName of ['', '   ', ' lead', '__proto__', 'constructor', 'bad/name']) {
+    const badRes = await svc.refreshHostMcpServer({ serverName: badName });
+    assert.equal(badRes.ok, false, `Invalid name ${JSON.stringify(badName)} must fail`);
+    assert.equal(badRes.code, ERROR_CODES.VALIDATION_ERROR);
+    assert.equal(badRes.hostRefreshReason, 'ERR_INVALID_SERVER_NAME');
+  }
+  assert.equal(calls.length, 0, 'Invalid server names must never reach configStore');
+
+  // 2. Targeted per-server refresh success
+  const okRes = await svc.refreshHostMcpServer({ serverName: 'veridger' });
+  assert.deepEqual(okRes, {
+    ok: true,
+    supported: true,
+    serverName: 'veridger',
+    hostRefreshed: true,
+    hostRefreshReason: null,
+  });
+  assert.deepEqual(calls, [{ kind: 'server', serverName: 'veridger' }]);
+
+  // 3. Failure & secret redaction in hostRefreshReason / errors
+  serverRefreshOutcome = {
+    ok: false,
+    supported: true,
+    serverName: 'veridger',
+    hostRefreshed: false,
+    hostRefreshReason: 'ERR_HOST_REFRESH_HTTP_500 Authorization: Bearer SECRET_REFRESH_99',
+    code: 'ERR_HOST_REFRESH_HTTP_500',
+    error: 'Upstream failed with Authorization: Bearer SECRET_REFRESH_99',
+  };
+  const failRes = await svc.refreshHostMcpServer({ serverName: 'veridger' });
+  assert.equal(failRes.ok, false);
+  assert.equal(failRes.code, 'ERR_HOST_REFRESH_HTTP_500');
+  assert.equal(failRes.serverName, 'veridger');
+  assert.equal(failRes.hostRefreshReason.includes('SECRET_REFRESH_99'), false);
+  assert.equal(failRes.errors[0].includes('SECRET_REFRESH_99'), false);
+
+  // 4. Thrown disconnect error preserves ERR_REMOTE_HOST_NOT_CONNECTED & redacts secrets
+  serverRefreshOutcome = () => {
+    const err = new Error('ERR_REMOTE_HOST_NOT_CONNECTED token=SECRET_THROW_88');
+    err.code = 'ERR_REMOTE_HOST_NOT_CONNECTED';
+    throw err;
+  };
+  const throwRes = await svc.refreshHostMcpServer({ serverName: 'veridger' });
+  assert.equal(throwRes.ok, false);
+  assert.equal(throwRes.code, 'ERR_REMOTE_HOST_NOT_CONNECTED');
+  assert.equal(throwRes.hostRefreshReason, 'ERR_REMOTE_HOST_NOT_CONNECTED');
+  assert.equal(throwRes.errors[0].includes('SECRET_THROW_88'), false);
+
+  // 5. Unsupported store
+  supportsServerRefreshFlag = false;
+  assert.equal(svc.supportsServerRefresh(), false);
+  const unsupRes = await svc.refreshHostMcpServer({ serverName: 'veridger' });
+  assert.equal(unsupRes.ok, false);
+  assert.equal(unsupRes.supported, false);
+  assert.equal(unsupRes.code, 'ERR_HOST_REFRESH_UNSUPPORTED');
+
+  // 6. Store without refreshServer falls back to refreshGlobalConfig with fallbackUsed: true
+  const globalOnlyCalls = [];
+  const globalOnlySvc = new McpManagerService({
+    configStore: {
+      readGlobalConfig: baseStore.readGlobalConfig,
+      writeGlobalConfig: baseStore.writeGlobalConfig,
+      refreshGlobalConfig: async () => {
+        globalOnlyCalls.push('global');
+        return { ok: true, supported: true, hostRefreshed: true, hostRefreshReason: null };
+      },
+    },
+  });
+  assert.equal(globalOnlySvc.supportsServerRefresh(), true);
+  const fbRes = await globalOnlySvc.refreshHostMcpServer({ serverName: 'veridger' });
+  assert.deepEqual(fbRes, {
+    ok: true,
+    supported: true,
+    serverName: 'veridger',
+    hostRefreshed: true,
+    hostRefreshReason: null,
+    fallbackUsed: true,
+  });
+  assert.deepEqual(globalOnlyCalls, ['global']);
+
+  // 7. Store with refreshServer but no supportsServerRefresh method defaults to true
+  const simpleServerSvc = new McpManagerService({
+    configStore: {
+      readGlobalConfig: baseStore.readGlobalConfig,
+      writeGlobalConfig: baseStore.writeGlobalConfig,
+      refreshServer: async ({ serverName }) => ({
+        ok: true,
+        supported: true,
+        serverName,
+        hostRefreshed: true,
+        hostRefreshReason: null,
+      }),
+    },
+  });
+  assert.equal(simpleServerSvc.supportsServerRefresh(), true);
+  assert.equal((await simpleServerSvc.refreshHostMcpServer({ serverName: 'veridger' })).ok, true);
+});

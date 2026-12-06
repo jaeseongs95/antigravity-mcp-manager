@@ -23,7 +23,7 @@ flowchart LR
 
 - **무손실 전역 CRUD 및 낙관적 동시성 제어(CAS)**: `~/.gemini/config/mcp_config.json`의 서버 추가·편집·활성/비활성·삭제·원본 JSON 복구를 SHA-256 CAS와 알 수 없는 키 보존, 자동 백업 복원 기능으로 안전하게 처리합니다.
 - **실시간 인증 상태 배지 및 대화형 OAuth**: 서버별 런타임·인증 상태(`인증됨`, `인증 필요`, `준비됨`, `연결 중`, `오류`, `비활성화됨`)를 확인하고 전체 편집기 또는 빠른 패널에서 **인증하기**·**로그아웃**을 바로 수행합니다(Extenra `v3.3.12+` 필요).
-- **저장 직후 호스트 MCP 목록 즉시 동기화**: 설정을 저장하면 Antigravity를 재시작하지 않고 호스트 MCP 서버 목록을 즉시 갱신하며, 동기화 상태 배너와 1클릭 재시도를 제공합니다(Extenra `v3.3.11+` 필요).
+- **즉시 호스트 MCP 동기화 및 서버별 메타데이터 갱신**: 설정 저장 직후 호스트 MCP 서버 목록을 자동 갱신하며, 전체 편집기와 빠른 패널의 각 활성 서버 **갱신** 버튼으로 도구·스키마·인증 메타데이터를 온디맨드로 다시 불러옵니다(Extenra `v3.10.0+` `refresh-server` 연동, `v3.9.3+` 구버전 자동 폴백).
 - **선언형 스마트 붙여넣기 및 플러그인 복제**: JSON 조각이나 Streamable HTTP URL을 붙여넣어 입력 폼을 자동 채우고, 읽기 전용 플러그인 MCP 목록을 조회해 비밀값을 유지한 채 전역 설정으로 복제하거나 원본 변경 없이 레거시 설정을 가져옵니다.
 - **Desktop 및 Remote Web 동등 경험**: Desktop(**맞춤 설정 → MCP 서버** 헤더 버튼 및 인라인 **설정** 페이지)과 Remote Web(헤더 버튼, 우측 하단 상태바, 통합 원격 호스트 브리지, 오프라인 `ctx.storage` 초안 및 JSON 가져오기/복사/다운로드)을 모두 지원합니다.
 - **외부 런타임 의존성 0개**: 순수 ESM 코어와 모듈형 Extenra 렌더러 번들로 구성되며 최소 권한 매니페스트와 호스트 언어 전환기 연동 한·영 UI를 기본 제공합니다.
@@ -34,6 +34,7 @@ flowchart LR
 - **Antigravity Desktop 호스트**: [Extenra](https://github.com/jaeseongs95/extenra) `v3.9.3+`
   - `v3.3.5+` ~ `v3.5.0+`: 기본 3-Tier UI, Config Bridge CRUD, 저장 직후 호스트 갱신, 실시간 OAuth 인증/로그아웃, 백업 복원, 호스트 클립보드·파일 I/O 및 확장 빠른 패널 목록
   - `v3.7.0+` ~ `v3.9.3+`: `AddonManifest.v3.update` 메타데이터, 신뢰 릴리즈 아카이브(`.tar.gz` + `SHA256SUMS.txt`) 기반 설치, 앱 내 **업데이트 확인**(`ctx.updates`) 및 호스트 승인·신뢰 대기·호스트 재시작 안내, 1클릭 토스트 액션, 가시성 기반 OAuth 폴링 최적화, 원자적 `ctx.storage.compareAndSet` 및 실시간 저장소 용량·영속성 배지, 백업 이력 조회·선택 복원, 삭제·복원 위험 확인(`codeBlock`) 다이얼로그, 계층형 `Esc` 처리(`pushEscapeHandler`), `Alt+Shift+M` 단축키, `createDisposableStore` 수명 정리, 모바일 우선 Remote Web·워크스페이스 iframe(`antigravity.static.usercontent.goog`) 지원, 호스트 브리지 자동 업데이트 유저스크립트 배포, 대화 뷰 DOM 옵저버 격리 및 Extenra `v3.9.3` 런타임 최소 권한 격리 호환
+  - `v3.10.0+`: 서버별 MCP 메타데이터 전체 재조회(`antigravity:mcp-config` `refresh-server` 스코프 액션; `v3.9.3+` 구버전 호스트에서는 전체 스코프 `configBridge.refresh`로 자동 폴백)
 - **Antigravity Remote Web**: Violentmonkey / Tampermonkey(데스크톱) 또는 Userscripts(iOS/iPadOS Safari), 또는 Extenra 호스트 브리지 자동 업데이트 URL
 - **소스 빌드 및 개발**: Node.js `>= 22.0.0`
 

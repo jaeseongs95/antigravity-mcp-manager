@@ -75,6 +75,42 @@ export const NATIVE_PANEL_I18N = Object.freeze(buildBilingualI18n({
     (reason) => `mcp_config.json에 저장했으나 호스트 MCP 목록 갱신에 실패했습니다${reason ? ` (${reason})` : ''}. 호스트 갱신 재시도 또는 새 대화 시작 후 확인해 주세요.`,
   ],
   retryHostRefresh: ['Retry Host Refresh', '호스트 갱신 재시도'],
+  refreshServer: ['Refresh', '갱신'],
+  refreshingServer: ['Refreshing…', '갱신 중…'],
+  refreshServerTitle: [
+    (name) => `Reload tools and metadata for "${name}"`,
+    (name) => `"${name}" 서버의 메타데이터와 도구 목록을 새로 불러옵니다`,
+  ],
+  serverRefreshedNotice: [
+    (name, toolCount) =>
+      Number(toolCount) > 0
+        ? `Refreshed "${name}" (${Number(toolCount)} tool${Number(toolCount) === 1 ? '' : 's'}).`
+        : `Refreshed "${name}" metadata.`,
+    (name, toolCount) =>
+      Number(toolCount) > 0
+        ? `"${name}" 메타데이터를 갱신했습니다 (도구 ${Number(toolCount)}개).`
+        : `"${name}" 메타데이터를 갱신했습니다.`,
+  ],
+  serverRefreshedAuthRequiredNotice: [
+    (name) => `Refreshed "${name}" status (authentication required).`,
+    (name) => `"${name}" 상태를 갱신했습니다 (인증 필요).`,
+  ],
+  serverRefreshedErrorNotice: [
+    (name, reason) => `Refreshed "${name}", but the server reported an error${reason ? ` (${reason})` : ''}.`,
+    (name, reason) => `"${name}" 갱신을 완료했으나 서버 오류가 보고되었습니다${reason ? ` (${reason})` : ''}.`,
+  ],
+  serverRefreshingLoadingNotice: [
+    (name) => `Refreshing "${name}" metadata… waiting for updated tools.`,
+    (name) => `"${name}" 메타데이터를 새로 불러오는 중입니다…`,
+  ],
+  serverRefreshStillLoadingNotice: [
+    (name) => `"${name}" is still loading metadata. Click Refresh again shortly to check updated tools.`,
+    (name) => `"${name}" 메타데이터를 계속 불러오는 중입니다. 잠시 후 갱신을 다시 눌러 확인해 주세요.`,
+  ],
+  serverRefreshFailedNotice: [
+    (name, reason) => `Failed to refresh "${name}"${reason ? ` (${reason})` : ''}.`,
+    (name, reason) => `"${name}" 메타데이터 갱신에 실패했습니다${reason ? ` (${reason})` : ''}.`,
+  ],
   hostRefreshSucceededNotice: ['Refreshed Antigravity MCP servers.', 'Antigravity MCP 서버 목록을 갱신했습니다.'],
   hostRefreshFailedNotice: [
     (reason) => `Host MCP refresh failed${reason ? ` (${reason})` : ''}. Start a new turn or restart Antigravity to sync.`,
@@ -438,6 +474,8 @@ export function createNativeMcpPanel({
   win: winOverride = null,
   oauthPollIntervalMs = 2000,
   oauthPollMaxAttempts = 30,
+  serverRefreshPollIntervalMs = 1500,
+  serverRefreshPollMaxAttempts = 6,
 }) {
   if (!service) {
     throw new Error('ERR_MISSING_MCP_MANAGER_SERVICE');
@@ -489,12 +527,8 @@ export function createNativeMcpPanel({
   let busy = false;
   let mutating = false;
   let authBusyServer = null;
+  let refreshBusyServer = null;
   let oauthFlowState = null;
-  let oauthPollTimer = null;
-  let oauthPollServer = null;
-  let oauthPollAttempts = 0;
-  let oauthPollPausedForVisibility = false;
-  let oauthPollInFlight = false;
   let storageQuota = null;
   let storageQuotaSeq = 0;
   let backupsPanelOpen = false;
@@ -771,14 +805,160 @@ export function createNativeMcpPanel({
     return typeof runtime.redactText === 'function' ? runtime.redactText(text) : redactErrorMessage(text);
   }
 
-  function stopOAuthPoll() {
-    if (oauthPollTimer !== null) {
-      cancelTimeout(oauthPollTimer);
-      oauthPollTimer = null;
+  function isHostVisible() {
+    return typeof runtime.isVisible === 'function' ? runtime.isVisible() !== false : true;
+  }
+
+  function createBoundedPoller({ intervalMs, maxAttempts, onTick }) {
+    let timer = null;
+    let target = null;
+    let attempts = 0;
+    let paused = false;
+    let inFlight = false;
+
+    function stop() {
+      if (timer !== null) {
+        cancelTimeout(timer);
+        timer = null;
+      }
+      target = null;
+      attempts = 0;
+      paused = false;
     }
-    oauthPollServer = null;
-    oauthPollAttempts = 0;
-    oauthPollPausedForVisibility = false;
+
+    function scheduleNext(expectedTarget) {
+      if (disposed || target !== expectedTarget) return;
+      if (!isHostVisible()) {
+        paused = true;
+        return;
+      }
+      paused = false;
+      timer = scheduleTimeout(() => {
+        timer = null;
+        void tick(expectedTarget);
+      }, Math.max(10, Number(intervalMs) || 1500));
+    }
+
+    async function tick(expectedTarget) {
+      if (disposed || target !== expectedTarget || inFlight) return;
+      if (!isHostVisible()) {
+        paused = true;
+        return;
+      }
+      inFlight = true;
+      try {
+        attempts += 1;
+        const done = await onTick({
+          target: expectedTarget,
+          attempts,
+          isLastAttempt: attempts >= maxAttempts,
+          isCurrent: () => !disposed && target === expectedTarget,
+        });
+        if (disposed || target !== expectedTarget || done) return;
+        scheduleNext(expectedTarget);
+      } finally {
+        inFlight = false;
+      }
+    }
+
+    function start(nextTarget) {
+      stop();
+      if (disposed || maxAttempts <= 0) return;
+      target = nextTarget;
+      attempts = 0;
+      scheduleNext(nextTarget);
+    }
+
+    function onVisibility(visible) {
+      if (disposed || !target) return;
+      if (visible === false) {
+        if (timer !== null) {
+          cancelTimeout(timer);
+          timer = null;
+        }
+        paused = true;
+        return;
+      }
+      if (visible === true && (paused || timer !== null)) {
+        if (timer !== null) {
+          cancelTimeout(timer);
+          timer = null;
+        }
+        paused = false;
+        void tick(target);
+      }
+    }
+
+    return { start, stop, onVisibility };
+  }
+
+  const oauthPoller = createBoundedPoller({
+    intervalMs: oauthPollIntervalMs,
+    maxAttempts: oauthPollMaxAttempts,
+    onTick: async ({ target: serverName, isLastAttempt, isCurrent }) => {
+      if (!mutating) {
+        await loadSnapshot(false);
+      }
+      if (!isCurrent()) return true;
+      if (isServerAuthResolved(snapshot, serverName)) {
+        oauthPoller.stop();
+        scrubOAuthFlowState();
+        const msg = t('oauthCompletedNotice', serverName);
+        setBanner('info', msg);
+        runtime.showToast?.({ message: msg, variant: 'success' });
+        renderAll();
+        return true;
+      }
+      if (isLastAttempt) {
+        oauthPoller.stop();
+        setBanner('info', t('oauthPollTimeoutNotice', serverName));
+        return true;
+      }
+      return false;
+    },
+  });
+
+  const serverRefreshPoller = createBoundedPoller({
+    intervalMs: serverRefreshPollIntervalMs,
+    maxAttempts: serverRefreshPollMaxAttempts,
+    onTick: async ({ target: serverName, isLastAttempt, isCurrent }) => {
+      let freshOk = false;
+      if (!mutating) {
+        const seq = ++snapshotRequestSeq;
+        const freshRes = await fetchFreshSnapshotGuarded(seq);
+        if (!isCurrent() || freshRes.status === 'disconnected') return true;
+        freshOk = freshRes.status === 'ok';
+      }
+      if (freshOk && !isServerMetadataLoading(snapshot, serverName)) {
+        serverRefreshPoller.stop();
+        emitServerRefreshResultFeedback(serverName, snapshot);
+        renderAll();
+        return true;
+      }
+      if (isLastAttempt) {
+        serverRefreshPoller.stop();
+        setBanner('info', t('serverRefreshStillLoadingNotice', serverName));
+        renderAll();
+        return true;
+      }
+      return false;
+    },
+  });
+
+  function stopOAuthPoll() {
+    oauthPoller.stop();
+  }
+
+  function startOAuthPoll(serverName) {
+    oauthPoller.start(serverName);
+  }
+
+  function stopServerRefreshPoll() {
+    serverRefreshPoller.stop();
+  }
+
+  function startServerRefreshPoll(serverName) {
+    serverRefreshPoller.start(serverName);
   }
 
   function scrubOAuthFlowState() {
@@ -823,66 +1003,37 @@ export function createNativeMcpPanel({
     return entry.runtime.status === 'MCP_SERVER_STATUS_READY' && !entry.runtime.needsAuth;
   }
 
-  function isHostVisible() {
-    return typeof runtime.isVisible === 'function' ? runtime.isVisible() !== false : true;
+  function isServerMetadataLoading(snap, serverName) {
+    if (snap?.runtimeLoading === true) return true;
+    const entry = (snap?.globalConfig?.servers || []).find((srv) => srv.name === serverName);
+    return entry?.runtime?.status === 'MCP_SERVER_STATUS_PENDING';
   }
 
-  function scheduleOAuthPollNext(serverName) {
-    if (disposed || oauthPollServer !== serverName) return;
-    if (!isHostVisible()) {
-      oauthPollPausedForVisibility = true;
+  function emitServerRefreshResultFeedback(serverName, snap) {
+    const entry = (snap?.globalConfig?.servers || []).find((srv) => srv.name === serverName);
+    const rt = entry?.runtime;
+    if (rt && !rt.hasAuthToken && rt.needsAuth) {
+      const msg = t('serverRefreshedAuthRequiredNotice', serverName);
+      setBanner('warn', msg);
+      runtime.showToast?.({ message: msg, variant: 'warning' });
       return;
     }
-    oauthPollPausedForVisibility = false;
-    oauthPollTimer = scheduleTimeout(() => {
-      oauthPollTimer = null;
-      void runOAuthPollTick(serverName);
-    }, Math.max(10, Number(oauthPollIntervalMs) || 2000));
-  }
-
-  async function runOAuthPollTick(serverName) {
-    if (disposed || oauthPollServer !== serverName || oauthPollInFlight) return;
-    if (!isHostVisible()) {
-      oauthPollPausedForVisibility = true;
+    if (rt?.status === 'MCP_SERVER_STATUS_ERROR') {
+      const reason = rt.error ? redactText(rt.error) : '';
+      const msg = t('serverRefreshedErrorNotice', serverName, reason);
+      setBanner('warn', msg);
+      runtime.showToast?.({ message: msg, variant: 'warning' });
       return;
     }
-    oauthPollInFlight = true;
-    try {
-      oauthPollAttempts += 1;
-      if (!mutating) {
-        await loadSnapshot(false);
-      }
-      if (disposed || oauthPollServer !== serverName) return;
-      if (isServerAuthResolved(snapshot, serverName)) {
-        stopOAuthPoll();
-        scrubOAuthFlowState();
-        const msg = t('oauthCompletedNotice', serverName);
-        setBanner('info', msg);
-        runtime.showToast?.({ message: msg, variant: 'success' });
-        renderAll();
-        return;
-      }
-      if (oauthPollAttempts >= oauthPollMaxAttempts) {
-        stopOAuthPoll();
-        setBanner('info', t('oauthPollTimeoutNotice', serverName));
-        return;
-      }
-      scheduleOAuthPollNext(serverName);
-    } finally {
-      oauthPollInFlight = false;
-    }
-  }
-
-  function startOAuthPoll(serverName) {
-    stopOAuthPoll();
-    if (disposed || oauthPollMaxAttempts <= 0) return;
-    oauthPollServer = serverName;
-    oauthPollAttempts = 0;
-    scheduleOAuthPollNext(serverName);
+    const msg = t('serverRefreshedNotice', serverName, rt?.toolCount || 0);
+    setBanner('info', msg);
+    runtime.showToast?.({ message: msg, variant: 'success' });
   }
 
   function markRemoteBridgeDisconnected() {
     stopOAuthPoll();
+    stopServerRefreshPoll();
+    refreshBusyServer = null;
     scrubSensitiveState({ keepRawIfMalformed: false, clearSnapshot: true });
     smartPasteOpen = false;
     backupsPanelOpen = false;
@@ -1180,6 +1331,129 @@ export function createNativeMcpPanel({
     );
   }
 
+  function canUseServerRefresh() {
+    if (isRemoteDraftMode()) return false;
+    if (typeof service.supportsServerRefresh === 'function') {
+      return Boolean(service.supportsServerRefresh()) && typeof service.refreshHostMcpServer === 'function';
+    }
+    return canRetryHostRefresh();
+  }
+
+  async function fetchFreshSnapshotGuarded(seq) {
+    let fresh = null;
+    try {
+      fresh = await service.getSnapshot({ includeRawText: activeTab === 'raw' });
+    } catch (err) {
+      if (disposed || seq !== snapshotRequestSeq) return { status: 'stale' };
+      if (isRemoteBridgeDisconnectedReason(err)) {
+        markRemoteBridgeDisconnected();
+        return { status: 'disconnected' };
+      }
+      return { status: 'error' };
+    }
+    if (disposed || seq !== snapshotRequestSeq) return { status: 'stale' };
+    if (fresh && !fresh.ok && isRemoteBridgeDisconnectedReason(fresh.code || (fresh.errors || []).join(' '))) {
+      markRemoteBridgeDisconnected();
+      return { status: 'disconnected' };
+    }
+    if (fresh?.ok) {
+      remoteBridgeDisconnected = false;
+      snapshot = fresh;
+      if (typeof onSnapshotChange === 'function') {
+        try {
+          onSnapshotChange(fresh);
+        } catch {}
+      }
+      return { status: 'ok', snapshot: fresh };
+    }
+    return { status: 'error' };
+  }
+
+  function setServerRefreshFailureNotice(server, reason, { withToastRetry = false } = {}) {
+    const serverName = server.name;
+    const msg = t('serverRefreshFailedNotice', serverName, reason);
+    setBanner('warn', msg, [
+      {
+        label: t('refreshServer'),
+        testid: 'btn-retry-server-refresh',
+        onClick: () => void handleRefreshServer(server),
+      },
+    ]);
+    runtime.showToast?.({
+      message: msg,
+      variant: 'warning',
+      ...(withToastRetry
+        ? {
+            action: {
+              label: t('refreshServer'),
+              onClick: () => void handleRefreshServer(server),
+            },
+          }
+        : {}),
+    });
+  }
+
+  async function handleRefreshServer(server) {
+    if (!server?.name || disposed || refreshBusyServer || mutating || !canUseServerRefresh()) return;
+    const serverName = server.name;
+    if (Array.isArray(snapshot?.globalConfig?.servers)) {
+      const liveEntry = snapshot.globalConfig.servers.find((srv) => srv.name === serverName);
+      if (!liveEntry || liveEntry.disabled) return;
+    }
+    stopServerRefreshPoll();
+    refreshBusyServer = serverName;
+    renderAll();
+    try {
+      const res =
+        typeof service.refreshHostMcpServer === 'function'
+          ? await service.refreshHostMcpServer({ serverName })
+          : await service.refreshHostMcpServers();
+      if (disposed) return;
+      if (
+        isRemoteBridgeDisconnectedReason(
+          res?.code || res?.hostRefreshReason || (res?.errors || []).join(' ')
+        )
+      ) {
+        markRemoteBridgeDisconnected();
+        return;
+      }
+      if (!res?.ok || res?.hostRefreshed !== true) {
+        const reason = redactText(
+          res?.hostRefreshReason || (res?.errors || []).join(' ').trim() || res?.code || ''
+        );
+        setServerRefreshFailureNotice(server, reason, { withToastRetry: true });
+        return;
+      }
+      const seq = ++snapshotRequestSeq;
+      const freshRes = await fetchFreshSnapshotGuarded(seq);
+      if (freshRes.status === 'stale' || freshRes.status === 'disconnected') return;
+      if (freshRes.status === 'error') {
+        setServerRefreshFailureNotice(server, '', { withToastRetry: true });
+        return;
+      }
+      if (isServerMetadataLoading(snapshot, serverName) && serverRefreshPollMaxAttempts > 0) {
+        const loadingMsg = t('serverRefreshingLoadingNotice', serverName);
+        setBanner('info', loadingMsg);
+        runtime.showToast?.({ message: loadingMsg, variant: 'info' });
+        startServerRefreshPoll(serverName);
+        return;
+      }
+      emitServerRefreshResultFeedback(serverName, snapshot);
+    } catch (err) {
+      if (disposed) return;
+      if (isRemoteBridgeDisconnectedReason(err)) {
+        markRemoteBridgeDisconnected();
+        return;
+      }
+      setServerRefreshFailureNotice(server, redactText(err?.code || err?.message || ''));
+    } finally {
+      if (!disposed) {
+        refreshBusyServer = null;
+        renderAll();
+      }
+    }
+  }
+
   function buildRetryHostRefreshActions() {
     if (!canRetryHostRefresh()) return [];
     return [
@@ -1360,30 +1634,8 @@ export function createNativeMcpPanel({
       return false;
     }
     if (hr?.ok && hr?.hostRefreshed === true) {
-      let fresh = null;
-      try {
-        fresh = await service.getSnapshot({ includeRawText: activeTab === 'raw' });
-      } catch (err) {
-        if (disposed || seq !== snapshotRequestSeq) return false;
-        if (isRemoteBridgeDisconnectedReason(err)) {
-          markRemoteBridgeDisconnected();
-          return false;
-        }
-        fresh = null;
-      }
-      if (disposed || seq !== snapshotRequestSeq) return false;
-      if (fresh && !fresh.ok && isRemoteBridgeDisconnectedReason(fresh.code || (fresh.errors || []).join(' '))) {
-        markRemoteBridgeDisconnected();
-        return false;
-      }
-      if (fresh?.ok) {
-        snapshot = fresh;
-        if (typeof onSnapshotChange === 'function') {
-          try {
-            onSnapshotChange(fresh);
-          } catch {}
-        }
-      }
+      const freshRes = await fetchFreshSnapshotGuarded(seq);
+      if (freshRes.status === 'stale' || freshRes.status === 'disconnected') return false;
       const freshCount = Array.isArray(snapshot?.globalConfig?.servers) ? snapshot.globalConfig.servers.length : count;
       const msg = t('reloadedAndHostRefreshedNotice', freshCount);
       bannerState = { kind: 'info', message: msg, actions: [] };
@@ -1404,6 +1656,9 @@ export function createNativeMcpPanel({
 
   async function loadSnapshot(includeRawText = activeTab === 'raw', { notifyUser = false } = {}) {
     if (disposed) return;
+    if (notifyUser) {
+      stopServerRefreshPoll();
+    }
     const seq = ++snapshotRequestSeq;
     const liveMode =
       fixedMode || (typeof runtime.getConfigStoreMode === 'function' ? runtime.getConfigStoreMode() : 'host-bridge');
@@ -2922,12 +3177,14 @@ export function createNativeMcpPanel({
     const formatTransport = (tr) =>
       tr === 'streamable_http' ? 'HTTP' : tr === 'stdio' ? 'Stdio' : tr || t('transportUnknown');
     const oauthSupported = canUseOAuth();
+    const serverRefreshSupported = canUseServerRefresh();
     const globalServers = snapshot?.globalConfig?.servers || [];
     nodes.push(el('h2', { className: 'mcp-section-title' }, t('globalServersTitle', globalServers.length)));
     const globalList = el('div', { className: 'mcp-server-list' });
     for (const s of globalServers) {
       const stView = resolveRuntimeStatusPresentation(s, t);
       const isAuthBusy = authBusyServer === s.name;
+      const isRefreshBusy = refreshBusyServer === s.name;
       globalList.appendChild(
         el(
           'div',
@@ -2991,6 +3248,22 @@ export function createNativeMcpPanel({
                     onClick: () => void handleStartOAuth(s),
                   },
                   isAuthBusy ? t('authenticating') : t('authenticate')
+                )
+              : null,
+            serverRefreshSupported && !s.disabled
+              ? el(
+                  'button',
+                  {
+                    type: 'button',
+                    className: 'mcp-btn mcp-btn-sm',
+                    disabled: Boolean(refreshBusyServer || mutating),
+                    title: t('refreshServerTitle', s.name),
+                    'aria-label': t('refreshServerTitle', s.name),
+                    'aria-busy': isRefreshBusy ? 'true' : undefined,
+                    dataset: { testid: `btn-refresh-${s.name}` },
+                    onClick: () => void handleRefreshServer(s),
+                  },
+                  isRefreshBusy ? t('refreshingServer') : t('refreshServer')
                 )
               : null,
             oauthSupported && stView.isAuthenticated && typeof service.disconnectServerOAuth === 'function'
@@ -3203,6 +3476,8 @@ export function createNativeMcpPanel({
     if (disposed) return;
     disposed = true;
     stopOAuthPoll();
+    stopServerRefreshPoll();
+    refreshBusyServer = null;
     if (typeof unsubscribeUpdates === 'function') {
       try {
         unsubscribeUpdates();
@@ -3235,23 +3510,9 @@ export function createNativeMcpPanel({
 
   if (typeof runtime.onVisibilityChange === 'function') {
     unsubscribeVisibility = runtime.onVisibilityChange((ev) => {
-      if (disposed || !oauthPollServer) return;
-      if (ev?.visible === false) {
-        if (oauthPollTimer !== null) {
-          cancelTimeout(oauthPollTimer);
-          oauthPollTimer = null;
-        }
-        oauthPollPausedForVisibility = true;
-        return;
-      }
-      if (ev?.visible === true && (oauthPollPausedForVisibility || oauthPollTimer !== null)) {
-        if (oauthPollTimer !== null) {
-          cancelTimeout(oauthPollTimer);
-          oauthPollTimer = null;
-        }
-        oauthPollPausedForVisibility = false;
-        void runOAuthPollTick(oauthPollServer);
-      }
+      if (disposed) return;
+      oauthPoller.onVisibility(ev?.visible);
+      serverRefreshPoller.onVisibility(ev?.visible);
     });
   }
 

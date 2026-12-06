@@ -24,7 +24,9 @@
 | --- | --- | --- |
 | `ERR_REMOTE_HOST_NOT_CONNECTED` | 원격 브리지 | Remote Web Host Bridge가 미연결·오프라인·읽기 전용이거나 전송 불가 상태임 |
 | `ERR_HOST_REFRESH_UNSUPPORTED` | 호스트 갱신 | Extenra 호스트가 `configBridge.refresh`를 지원하지 않음(`v3.3.11` 미만) |
-| `ERR_HOST_REFRESH_REQUEST_FAILED` | 호스트 갱신 | 설정 파일 저장은 완료되었으나 저장 후 MCP 서버 목록 갱신 요청이 실패함 |
+| `ERR_HOST_REFRESH_REQUEST_FAILED` | 호스트 갱신 | 호스트 MCP 서버 목록 또는 단일 서버 메타데이터 갱신 요청이 실패함 |
+| `ERR_INVALID_SERVER_NAME` | 입력 검증 | 대상 `serverName`이 비어 있거나 길이·제어문자·금지 키 제약에 위배됨(`VALIDATION_ERROR`로 매핑) |
+| `ERR_CONFIG_ACTION_NOT_SUPPORTED` | 호스트 브리지 | 연결된 호스트가 요청한 스코프 액션을 지원하지 않음(`refresh-server` 호출 시 `configBridge.refresh`로 자동 폴백) |
 | `ERR_OAUTH_UNSUPPORTED` | OAuth | Extenra 호스트가 스코프 액션(`invokeAction`, `v3.3.12` 미만)을 지원하지 않거나 오프라인 초안 모드임 |
 | `ERR_OAUTH_INVALID_URL` | OAuth | 반환된 인증 URL이 엄격한 정규화 HTTPS 검증을 통과하지 못함 |
 | `ERR_OAUTH_START_FAILED` | OAuth | 호스트가 대상 서버의 OAuth 인증 시작에 실패함 |
@@ -43,6 +45,7 @@ Extenra `v3.3.12+`에서 `ctx.configBridge.invokeAction('antigravity:mcp-config'
 | `start-oauth` | `{ serverName }` | OAuth 인증 시작 및 검증된 정규화 HTTPS `authUrl`과 리다이렉트/코드 입력 메타데이터 반환 |
 | `complete-oauth` | `{ serverName, authorizationCode }` | 붙여넣은 인증 코드를 제출해 OAuth 로그인 완료 |
 | `disconnect-oauth` | `{ serverName }` | 대상 서버의 OAuth 로그아웃 및 인증 세션 해제 |
+| `refresh-server` | `{ serverName }` | 단일 MCP 서버의 도구·스키마·인증 메타데이터를 비-얕은(full) 방식으로 재조회 (Extenra `v3.10.0+`; 구버전 호스트는 `configBridge.refresh`로 자동 폴백) |
 
 ## 단독 루프백 HTTP 참조 어댑터 (`src/adapters/sidecar/http-app.mjs`)
 

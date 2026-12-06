@@ -2889,3 +2889,349 @@ test('NMCP-TC-072B (Native Panel Remote Bridge Disconnect & Sensitive Draft Scru
   panel2.dispose();
   assert.equal(panel2.element.children.length, 0, 'dispose must clear DOM tree');
 });
+
+test('NMCP-TC-074C (Native Panel Per-Server Refresh Button, Busy State, Visibility-Aware isLoading Poll, Redacted Errors & Disconnect Unit): renders btn-refresh-<name> on enabled global servers only, refreshes metadata with bounded poll, handles auth/error/failure/retry/disconnect/dispose cleanly', async () => {
+  const toasts = [];
+  const timers = new Map();
+  let nextTid = 1;
+  let visible = true;
+  let visibilityCb = null;
+  let lang = 'ko';
+  const refreshCalls = [];
+  let refreshQueue = [];
+  let snapQueue = [];
+  let defaultSnap = {
+    ok: true,
+    runtimeLoading: false,
+    globalConfig: {
+      exists: true,
+      displayPath: '~/.gemini/config/mcp_config.json',
+      sha256: 'sha-1',
+      malformed: false,
+      servers: [
+        {
+          name: 'veridger',
+          transport: 'streamable_http',
+          disabled: false,
+          spec: { url: 'https://ledger.example/mcp' },
+          runtime: { status: 'MCP_SERVER_STATUS_READY', toolCount: 27, hasAuthToken: true, needsAuth: false, error: null },
+        },
+        {
+          name: 'disabled_srv',
+          transport: 'stdio',
+          disabled: true,
+          spec: { command: 'node', args: ['srv.js'] },
+          runtime: null,
+        },
+      ],
+      rawText: '{"mcpServers":{}}',
+    },
+    pluginServers: [],
+    legacyImport: { exists: false, displayPath: '', servers: [] },
+    collisions: { globalCollisions: [], pluginCollisions: [] },
+  };
+
+  const svc = {
+    getSnapshot: async () => {
+      const next = snapQueue.length > 0 ? snapQueue.shift() : defaultSnap;
+      return typeof next === 'function' ? next() : next;
+    },
+    supportsServerRefresh: () => true,
+    refreshHostMcpServer: async ({ serverName }) => {
+      refreshCalls.push(serverName);
+      const next = refreshQueue.shift();
+      return typeof next === 'function' ? next(serverName) : next;
+    },
+    supportsHostRefresh: () => true,
+    refreshHostMcpServers: async () => ({ ok: true, hostRefreshed: true }),
+    supportsOAuth: () => true,
+    startServerOAuth: async () => ({ ok: true }),
+    disconnectServerOAuth: async () => ({ ok: true }),
+  };
+
+  const rt = {
+    getSurface: () => 'desktop',
+    getConfigStoreMode: () => 'host-bridge',
+    hasRemoteHostBridge: () => true,
+    readSavedLang: () => lang,
+    resolveEffectiveLang: () => lang,
+    writeSavedLang: (v) => { lang = v; },
+    showToast: (t) => toasts.push(t),
+    confirm: async () => true,
+    isVisible: () => visible,
+    onVisibilityChange: (cb) => {
+      visibilityCb = cb;
+      return () => { visibilityCb = null; };
+    },
+    setTimeout: (fn) => {
+      const id = nextTid++;
+      timers.set(id, fn);
+      return id;
+    },
+    clearTimeout: (id) => {
+      timers.delete(id);
+    },
+  };
+
+  const panel = createNativeMcpPanel({
+    runtime: rt,
+    service: svc,
+    doc: createFakeDoc(),
+    serverRefreshPollIntervalMs: 10,
+    serverRefreshPollMaxAttempts: 2,
+  });
+  await flushAsync();
+
+  // 1. Enabled server has KO [갱신] button with aria-label/title; disabled server has none
+  const refreshBtn = byTestId(panel.element, 'btn-refresh-veridger');
+  assert.ok(refreshBtn, 'Enabled global server must render btn-refresh-veridger');
+  assert.equal(refreshBtn.textContent, '갱신');
+  assert.ok(refreshBtn.getAttribute('title').includes('veridger'));
+  assert.ok(refreshBtn.getAttribute('aria-label').includes('veridger'));
+  assert.equal(byTestId(panel.element, 'btn-refresh-disabled_srv'), null, 'Disabled server must not render refresh button');
+
+  // 2. Click triggers busy state, ignores duplicate click, updates tool count badge (27 -> 37), shows success notice
+  let releasePending;
+  refreshQueue.push(
+    () =>
+      new Promise((resolve) => {
+        releasePending = () => resolve({ ok: true, hostRefreshed: true, serverName: 'veridger' });
+      })
+  );
+  snapQueue.push({
+    ...defaultSnap,
+    globalConfig: {
+      ...defaultSnap.globalConfig,
+      servers: [
+        {
+          ...defaultSnap.globalConfig.servers[0],
+          runtime: { status: 'MCP_SERVER_STATUS_READY', toolCount: 37, hasAuthToken: true, needsAuth: false, error: null },
+        },
+        defaultSnap.globalConfig.servers[1],
+      ],
+    },
+  });
+  refreshBtn.click();
+  byTestId(panel.element, 'btn-refresh-veridger').click();
+  await flushAsync();
+  assert.equal(refreshCalls.length, 1, 'Duplicate click while refreshing must be ignored');
+  const busyBtn = byTestId(panel.element, 'btn-refresh-veridger');
+  assert.equal(busyBtn.textContent, '갱신 중…');
+  assert.equal(busyBtn.disabled, true);
+  assert.equal(busyBtn.getAttribute('aria-busy'), 'true');
+  releasePending();
+  await flushAsync();
+  assert.ok(byTestId(panel.element, 'status-badge-veridger').textContent.includes('37'));
+  assert.ok(byTestId(panel.element, 'status-banner').textContent.includes('도구 37개'));
+  assert.equal(toasts.at(-1).variant, 'success');
+
+  // 3. Post-refresh MCP_SERVER_STATUS_ERROR (redacted secret) and needsAuth emit warning (never false success)
+  refreshQueue.push({ ok: true, hostRefreshed: true, serverName: 'veridger' });
+  snapQueue.push({
+    ...defaultSnap,
+    globalConfig: {
+      ...defaultSnap.globalConfig,
+      servers: [
+        {
+          ...defaultSnap.globalConfig.servers[0],
+          runtime: { status: 'MCP_SERVER_STATUS_ERROR', toolCount: 0, hasAuthToken: true, needsAuth: false, error: 'HTTP 502 Authorization: Bearer SECRET_RT_44' },
+        },
+      ],
+    },
+  });
+  byTestId(panel.element, 'btn-refresh-veridger').click();
+  await flushAsync();
+  assert.equal(toasts.at(-1).variant, 'warning');
+  assert.equal(toasts.at(-1).message.includes('SECRET_RT_44'), false, 'Runtime error toast must redact secrets');
+  assert.ok(byTestId(panel.element, 'status-banner').textContent.includes('서버 오류'));
+
+  refreshQueue.push({ ok: true, hostRefreshed: true, serverName: 'veridger' });
+  snapQueue.push({
+    ...defaultSnap,
+    globalConfig: {
+      ...defaultSnap.globalConfig,
+      servers: [
+        {
+          ...defaultSnap.globalConfig.servers[0],
+          runtime: { status: 'MCP_SERVER_STATUS_ERROR', toolCount: 0, hasAuthToken: false, needsAuth: true, error: null },
+        },
+      ],
+    },
+  });
+  byTestId(panel.element, 'btn-refresh-veridger').click();
+  await flushAsync();
+  assert.equal(toasts.at(-1).variant, 'warning');
+  assert.ok(byTestId(panel.element, 'status-banner').textContent.includes('인증 필요'));
+
+  // 4. Visibility-aware bounded polling when runtimeLoading === true -> pauses when hidden, resumes when visible, completes on ready
+  const pendingSnap = {
+    ...defaultSnap,
+    runtimeLoading: true,
+    globalConfig: {
+      ...defaultSnap.globalConfig,
+      servers: [
+        {
+          ...defaultSnap.globalConfig.servers[0],
+          runtime: { status: 'MCP_SERVER_STATUS_PENDING', toolCount: 0, hasAuthToken: true, needsAuth: false, error: null },
+        },
+      ],
+    },
+  };
+  const readyAfterPollSnap = {
+    ...defaultSnap,
+    runtimeLoading: false,
+    globalConfig: {
+      ...defaultSnap.globalConfig,
+      servers: [
+        {
+          ...defaultSnap.globalConfig.servers[0],
+          runtime: { status: 'MCP_SERVER_STATUS_READY', toolCount: 42, hasAuthToken: true, needsAuth: false, error: null },
+        },
+      ],
+    },
+  };
+  refreshQueue.push({ ok: true, hostRefreshed: true, serverName: 'veridger' });
+  snapQueue.push(pendingSnap, readyAfterPollSnap);
+  byTestId(panel.element, 'btn-refresh-veridger').click();
+  await flushAsync();
+  assert.equal(timers.size, 1, 'runtimeLoading=true must start bounded server refresh poller');
+  visible = false;
+  visibilityCb({ visible: false });
+  assert.equal(timers.size, 0, 'Hidden visibility must pause server refresh poll timer');
+  visible = true;
+  visibilityCb({ visible: true });
+  await flushAsync();
+  assert.equal(timers.size, 0);
+  assert.ok(byTestId(panel.element, 'status-badge-veridger').textContent.includes('42'));
+  assert.equal(toasts.at(-1).variant, 'success');
+
+  // 5. Multi-tick loading poll (still loading -> ready) and maxAttempts timeout (pending -> error -> timeout)
+  refreshQueue.push({ ok: true, hostRefreshed: true, serverName: 'veridger' });
+  snapQueue.push(pendingSnap, pendingSnap, readyAfterPollSnap);
+  byTestId(panel.element, 'btn-refresh-veridger').click();
+  await flushAsync();
+  for (let i = 0; i < 2; i += 1) {
+    for (const [tid, fn] of [...timers.entries()]) {
+      timers.delete(tid);
+      fn();
+    }
+    await flushAsync();
+  }
+  assert.equal(timers.size, 0);
+  assert.equal(toasts.at(-1).variant, 'success');
+
+  refreshQueue.push({ ok: true, hostRefreshed: true, serverName: 'veridger' });
+  snapQueue.push(pendingSnap, pendingSnap, { ok: false, errors: ['transient'] });
+  byTestId(panel.element, 'btn-refresh-veridger').click();
+  await flushAsync();
+  for (let i = 0; i < 2; i += 1) {
+    for (const [tid, fn] of [...timers.entries()]) {
+      timers.delete(tid);
+      fn();
+    }
+    await flushAsync();
+  }
+  assert.equal(timers.size, 0);
+  assert.ok(byTestId(panel.element, 'status-banner').textContent.includes('계속 불러오는 중'));
+
+  // 6. Refresh failure with secret redaction + retry button & toast action + stale-retry guard + thrown error + post-refresh getSnapshot error
+  lang = 'en';
+  panel.syncLang();
+  refreshQueue.push(
+    { ok: false, hostRefreshed: false, hostRefreshReason: 'ERR_HOST_REFRESH_TIMEOUT token=SECRET_FAIL_77' },
+    { ok: true, hostRefreshed: true, serverName: 'veridger' }
+  );
+  snapQueue.push(defaultSnap);
+  byTestId(panel.element, 'btn-refresh-veridger').click();
+  await flushAsync();
+  assert.equal(byTestId(panel.element, 'status-banner').textContent.includes('SECRET_FAIL_77'), false);
+  const retryBtn = byTestId(panel.element, 'btn-retry-server-refresh');
+  assert.ok(retryBtn, 'Failed server refresh banner must offer retry button');
+  assert.ok(toasts.at(-1).action, 'Failed server refresh toast must offer retry action');
+  retryBtn.click();
+  await flushAsync();
+  assert.equal(toasts.at(-1).variant, 'success');
+
+  // Legacy fallback service exposing only supportsHostRefresh/refreshHostMcpServers (no refreshHostMcpServer)
+  let legacyNativeRefreshCalls = 0;
+  const legacyNativePanel = createNativeMcpPanel({
+    runtime: rt,
+    service: {
+      getSnapshot: async () => defaultSnap,
+      supportsHostRefresh: () => true,
+      refreshHostMcpServers: async () => {
+        legacyNativeRefreshCalls += 1;
+        return { ok: true, hostRefreshed: true };
+      },
+    },
+    doc: createFakeDoc(),
+  });
+  await flushAsync();
+  byTestId(legacyNativePanel.element, 'btn-refresh-veridger').click();
+  await flushAsync();
+  assert.equal(legacyNativeRefreshCalls, 1, 'Legacy service without refreshHostMcpServer must fall back to refreshHostMcpServers');
+  legacyNativePanel.dispose();
+
+  // Post-refresh getSnapshot non-disconnect error must NOT emit false success
+  const prevSuccessCount = toasts.filter((t) => t.variant === 'success').length;
+  refreshQueue.push({ ok: true, hostRefreshed: true, serverName: 'veridger' });
+  snapQueue.push({ ok: false, errors: ['temporary read failure'] });
+  byTestId(panel.element, 'btn-refresh-veridger').click();
+  await flushAsync();
+  assert.equal(toasts.filter((t) => t.variant === 'success').length, prevSuccessCount, 'Post-refresh getSnapshot error must not emit success toast');
+  assert.equal(toasts.at(-1).variant, 'warning');
+
+  // Thrown non-disconnect error
+  refreshQueue.push(() => Promise.reject(new Error('timeout token=SECRET_EX_55')));
+  byTestId(panel.element, 'btn-refresh-veridger').click();
+  await flushAsync();
+  assert.equal(byTestId(panel.element, 'status-banner').textContent.includes('SECRET_EX_55'), false);
+
+  // 7. Remote Bridge disconnect returned, thrown, and post-refresh getSnapshot disconnect all transition to disconnected & clear timers
+  refreshQueue.push({ ok: false, hostRefreshed: false, code: 'ERR_REMOTE_HOST_NOT_CONNECTED', errors: ['offline'] });
+  byTestId(panel.element, 'btn-refresh-veridger').click();
+  await flushAsync();
+  assert.ok(byTestId(panel.element, 'remote-bridge-disconnected-notice'));
+
+  // Recover & test post-refresh getSnapshot disconnect
+  snapQueue.push(defaultSnap);
+  byTestId(panel.element, 'btn-retry-remote-bridge').click();
+  await flushAsync();
+  refreshQueue.push({ ok: true, hostRefreshed: true, serverName: 'veridger' });
+  snapQueue.push(() => Promise.reject(new Error('ERR_REMOTE_HOST_NOT_CONNECTED')));
+  byTestId(panel.element, 'btn-refresh-veridger').click();
+  await flushAsync();
+  assert.ok(byTestId(panel.element, 'remote-bridge-disconnected-notice'));
+  assert.equal(timers.size, 0);
+
+  // Recover & test thrown disconnect + dispose during active poll
+  snapQueue.push(defaultSnap);
+  byTestId(panel.element, 'btn-retry-remote-bridge').click();
+  await flushAsync();
+  refreshQueue.push(() => Promise.reject(new Error('ERR_REMOTE_HOST_NOT_CONNECTED')));
+  byTestId(panel.element, 'btn-refresh-veridger').click();
+  await flushAsync();
+  assert.ok(byTestId(panel.element, 'remote-bridge-disconnected-notice'));
+
+  snapQueue.push(defaultSnap);
+  byTestId(panel.element, 'btn-retry-remote-bridge').click();
+  await flushAsync();
+  refreshQueue.push({ ok: true, hostRefreshed: true, serverName: 'veridger' });
+  snapQueue.push(pendingSnap);
+  byTestId(panel.element, 'btn-refresh-veridger').click();
+  await flushAsync();
+  assert.equal(timers.size, 1);
+  panel.dispose();
+  assert.equal(timers.size, 0, 'dispose() must cancel active server refresh poll timer');
+
+  // 8. Remote draft mode omits per-server refresh button
+  const draftPanel = createNativeMcpPanel({
+    runtime: { ...rt, getConfigStoreMode: () => 'remote-draft' },
+    service: svc,
+    mode: 'remote-draft',
+    doc: createFakeDoc(),
+  });
+  await flushAsync();
+  assert.equal(byTestId(draftPanel.element, 'btn-refresh-veridger'), null, 'Remote draft mode must not render refresh button');
+  draftPanel.dispose();
+});
