@@ -2251,11 +2251,16 @@ test('NMCP-TC-073 (Shell-Panel Remote Bridge Disconnect Propagation Regression):
   const statusUpdates = [];
   const sectionUpdates = [];
   const quickPanelStates = [];
+  const activeTimerIds = new Set();
+  let nextTimerId = 1;
+  let quickPanelOnAction = null;
   let modalBody = null;
   let settingsRender = null;
   let settingsOnClose = null;
   let globalReadMode = 'ok';
   let writeDisconnected = false;
+  let refreshDisconnected = false;
+  let oauthStartDisconnected = false;
 
   const globalRaw = JSON.stringify({ mcpServers: { srv1: { url: 'https://srv1.example/mcp' } } }, null, 2);
   const { ctx } = makeBaseCtx({
@@ -2266,7 +2271,12 @@ test('NMCP-TC-073 (Shell-Panel Remote Bridge Disconnect Propagation Regression):
     },
     configBridge: {
       scopes: [
-        { scopeId: HOST_CONFIG_SCOPES.GLOBAL_MCP, access: 'rw', supportsRefresh: true },
+        {
+          scopeId: HOST_CONFIG_SCOPES.GLOBAL_MCP,
+          access: 'rw',
+          supportsRefresh: true,
+          actions: ['get-states', 'start-oauth', 'complete-oauth', 'disconnect-oauth', 'refresh-server'],
+        },
         { scopeId: HOST_CONFIG_SCOPES.PLUGIN_MCP, access: 'ro' },
         { scopeId: HOST_CONFIG_SCOPES.LEGACY_MCP, access: 'ro' },
       ],
@@ -2274,6 +2284,11 @@ test('NMCP-TC-073 (Shell-Panel Remote Bridge Disconnect Propagation Regression):
         if (scopeId !== HOST_CONFIG_SCOPES.GLOBAL_MCP) return { ok: true, status: 'missing' };
         if (globalReadMode === 'disconnected') {
           return { ok: false, status: 'unavailable', reason: REMOTE_HOST_NOT_CONNECTED_CODE };
+        }
+        if (globalReadMode === 'throw-disconnected') {
+          const err = new Error(REMOTE_HOST_NOT_CONNECTED_CODE);
+          err.code = REMOTE_HOST_NOT_CONNECTED_CODE;
+          throw err;
         }
         return { ok: true, status: 'ok', rawText: globalRaw, sha256: 'sha-srv1' };
       },
@@ -2283,7 +2298,34 @@ test('NMCP-TC-073 (Shell-Panel Remote Bridge Disconnect Propagation Regression):
         }
         return { ok: true, currentSha256: 'sha-srv1-next', hostRefreshed: true };
       },
-      refresh: async () => ({ ok: true, hostRefreshed: true }),
+      refresh: async () => {
+        if (refreshDisconnected) {
+          return { ok: false, hostRefreshed: false, reason: REMOTE_HOST_NOT_CONNECTED_CODE, hostRefreshReason: REMOTE_HOST_NOT_CONNECTED_CODE };
+        }
+        return { ok: true, hostRefreshed: true };
+      },
+      invokeAction: async (_scopeId, actionId) => {
+        if (actionId === 'get-states') {
+          return {
+            ok: true,
+            servers: {
+              srv1: { status: 'MCP_SERVER_STATUS_NEEDS_AUTH', hasAuthToken: false, needsAuth: true, toolCount: 0 },
+            },
+          };
+        }
+        if (actionId === 'start-oauth') {
+          if (oauthStartDisconnected) {
+            return { ok: false, reason: REMOTE_HOST_NOT_CONNECTED_CODE };
+          }
+          return {
+            ok: true,
+            mode: 'PLUGIN_AUTH_SIGN_IN_MODE_REDIRECT',
+            authUrl: 'https://auth.example.com/authorize?client_id=c1',
+            opened: false,
+          };
+        }
+        return { ok: true, hostRefreshed: true };
+      },
     },
     ui: {
       registerStatusItem: () => ({
@@ -2301,6 +2343,7 @@ test('NMCP-TC-073 (Shell-Panel Remote Bridge Disconnect Propagation Regression):
       },
       registerCommand: () => ({ update() {}, dispose() {} }),
       openPanel: (opts) => {
+        quickPanelOnAction = opts.onAction;
         quickPanelStates.push(opts.state);
         return {
           update: (_tree, nextState) => quickPanelStates.push(nextState),
@@ -2337,14 +2380,25 @@ test('NMCP-TC-073 (Shell-Panel Remote Bridge Disconnect Propagation Regression):
       await flushAsync();
     }
   };
+  let overrideStoreMode = null;
   const runtime = {
     ...rawRuntime,
+    getConfigStoreMode: () => overrideStoreMode || rawRuntime.getConfigStoreMode(),
+    setTimeout: (_fn, _ms) => {
+      const id = nextTimerId++;
+      activeTimerIds.add(id);
+      return id;
+    },
+    clearTimeout: (id) => {
+      activeTimerIds.delete(id);
+    },
     createConfigService: () => {
       const svc = rawRuntime.createConfigService();
       const wrapped = Object.create(svc);
       wrapped.getSnapshot = (opts) => trackShellOp(svc.getSnapshot(opts));
       wrapped.toggleServerDisabled = (opts) => trackShellOp(svc.toggleServerDisabled(opts));
       wrapped.refreshHostMcpServers = () => trackShellOp(svc.refreshHostMcpServers());
+      wrapped.startServerOAuth = (opts) => trackShellOp(svc.startServerOAuth(opts));
       return wrapped;
     },
   };
@@ -2406,6 +2460,93 @@ test('NMCP-TC-073 (Shell-Panel Remote Bridge Disconnect Propagation Regression):
   await settleShellUi();
   assert.equal(statusUpdates.at(-1)?.badge, '!', 'Settings canvas disconnect must propagate badge "!" to status bar');
   assert.equal(quickPanelStates.at(-1)?.showRemoteBridgeNotice, true);
+  settingsOnClose();
+
+  // 4) Reverse direction: Quick Panel action detects ERR_REMOTE_HOST_NOT_CONNECTED while Full Modal is open
+  //    with active OAuth polling timer AND open server editor -> Full Modal immediately transitions, stops OAuth timer, and scrubs editor
+  globalReadMode = 'ok';
+  await shell.refreshSnapshot();
+  await settleShellUi();
+  const modalHandleRev = shell.openFullModal();
+  await settleShellUi();
+  const modalRootEl = modalBody.children.find((c) => c.getAttribute?.('data-agy-mcp-mode'));
+  assert.equal(modalRootEl?.getAttribute('data-agy-mcp-mode'), 'host-bridge');
+  triggerClick(findByTestId(modalBody, 'btn-auth-srv1'));
+  await settleShellUi();
+  assert.equal(activeTimerIds.size, 1, 'OAuth redirect poll timer must be active in Full Modal before disconnect');
+  triggerClick(findByTestId(modalBody, 'btn-edit-srv1'));
+  assert.ok(findByTestId(modalBody, 'server-editor-card'), 'Server editor must be open in Full Modal before disconnect');
+
+  refreshDisconnected = true;
+  quickPanelOnAction({ actionId: 'refresh' });
+  await settleShellUi();
+  refreshDisconnected = false;
+  assert.equal(statusUpdates.at(-1)?.badge, '!');
+  assert.equal(modalRootEl?.getAttribute('data-agy-mcp-mode'), 'remote-bridge-disconnected');
+  assert.ok(findByTestId(modalBody, 'remote-bridge-disconnected-notice'), 'Quick Panel disconnect must switch open Full Modal to disconnected notice');
+  assert.equal(findByTestId(modalBody, 'server-editor-card'), null, 'Open server editor draft must be scrubbed on reverse disconnect');
+  assert.equal(findByTestId(modalBody, 'oauth-flow-panel'), null, 'Open OAuth flow card must be scrubbed on reverse disconnect');
+  assert.equal(activeTimerIds.size, 0, 'Active OAuth poll timers must be cleared on reverse disconnect');
+  modalHandleRev.close();
+
+  // 5) Reverse direction via shell.refreshSnapshot() (both thrown & store-mode disconnect) -> open Settings Canvas transitions & clears timers/editor
+  const settingsRootRev = makeFakeElement('div');
+  settingsRender(settingsRootRev, { kind: 'inline-settings', surfaceMode: 'inline-settings', setTitle() {} });
+  await settleShellUi();
+  const settingsPanelEl = settingsRootRev.children.find((c) => c.getAttribute?.('data-agy-mcp-mode'));
+  assert.equal(settingsPanelEl?.getAttribute('data-agy-mcp-mode'), 'host-bridge');
+  triggerClick(findByTestId(settingsRootRev, 'btn-auth-srv1'));
+  await settleShellUi();
+  triggerClick(findByTestId(settingsRootRev, 'btn-edit-srv1'));
+  assert.equal(activeTimerIds.size, 1);
+  assert.ok(findByTestId(settingsRootRev, 'server-editor-card'));
+
+  globalReadMode = 'throw-disconnected';
+  await shell.refreshSnapshot();
+  await settleShellUi();
+  assert.equal(settingsPanelEl?.getAttribute('data-agy-mcp-mode'), 'remote-bridge-disconnected');
+  assert.ok(findByTestId(settingsRootRev, 'remote-bridge-disconnected-notice'));
+  assert.equal(findByTestId(settingsRootRev, 'server-editor-card'), null);
+  assert.equal(activeTimerIds.size, 0);
+
+  // Recover, then test getConfigStoreMode() === 'remote-bridge-disconnected' branch + simultaneous Full Modal & Settings Canvas mount
+  globalReadMode = 'ok';
+  triggerClick(findByTestId(settingsRootRev, 'btn-retry-remote-bridge'));
+  await settleShellUi();
+  assert.equal(settingsPanelEl?.getAttribute('data-agy-mcp-mode'), 'host-bridge');
+
+  const simulModal = shell.openFullModal();
+  await settleShellUi();
+  const simulModalEl = modalBody.children.find((c) => c.getAttribute?.('data-agy-mcp-mode'));
+  triggerClick(findByTestId(settingsRootRev, 'btn-auth-srv1'));
+  await settleShellUi();
+  triggerClick(findByTestId(settingsRootRev, 'btn-edit-srv1'));
+  assert.equal(activeTimerIds.size, 1);
+  assert.ok(findByTestId(settingsRootRev, 'server-editor-card'));
+
+  // Disconnect detected in Full Modal propagates across shell to simultaneously mounted Settings Canvas too
+  writeDisconnected = true;
+  triggerClick(findByTestId(modalBody, 'btn-toggle-srv1'));
+  await settleShellUi();
+  writeDisconnected = false;
+  assert.equal(simulModalEl?.getAttribute('data-agy-mcp-mode'), 'remote-bridge-disconnected');
+  assert.equal(settingsPanelEl?.getAttribute('data-agy-mcp-mode'), 'remote-bridge-disconnected');
+  assert.equal(findByTestId(settingsRootRev, 'server-editor-card'), null);
+  assert.equal(activeTimerIds.size, 0);
+
+  // Also verify store-mode disconnect branch in refreshSnapshot propagates cleanly
+  triggerClick(findByTestId(modalBody, 'btn-retry-remote-bridge'));
+  triggerClick(findByTestId(settingsRootRev, 'btn-retry-remote-bridge'));
+  await settleShellUi();
+  assert.equal(simulModalEl?.getAttribute('data-agy-mcp-mode'), 'host-bridge');
+  overrideStoreMode = 'remote-bridge-disconnected';
+  await shell.refreshSnapshot();
+  await settleShellUi();
+  assert.equal(simulModalEl?.getAttribute('data-agy-mcp-mode'), 'remote-bridge-disconnected');
+  assert.equal(settingsPanelEl?.getAttribute('data-agy-mcp-mode'), 'remote-bridge-disconnected');
+  overrideStoreMode = null;
+
+  simulModal.close();
   settingsOnClose();
   shell.dispose();
 });

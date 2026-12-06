@@ -623,14 +623,38 @@ export function createMcpV3Shell({
     if (settingsCanvasPanel) settingsCanvasPanel.syncLang();
   }
 
+  function propagateRemoteDisconnectedToPanels() {
+    if (fullModalPanel && typeof fullModalPanel.notifyRemoteBridgeDisconnected === 'function') {
+      fullModalPanel.notifyRemoteBridgeDisconnected();
+    }
+    if (settingsCanvasPanel && typeof settingsCanvasPanel.notifyRemoteBridgeDisconnected === 'function') {
+      settingsCanvasPanel.notifyRemoteBridgeDisconnected();
+    }
+  }
+
+  function applyShellRemoteDisconnected({ showToast = false, syncAll = false } = {}) {
+    if (disposed) return;
+    stopQuickRefreshPoll();
+    refreshBusyServer = null;
+    remoteBridgeDisconnected = true;
+    latestSnapshot = null;
+    latestError = '';
+    propagateRemoteDisconnectedToPanels();
+    if (showToast) {
+      runtime.showToast({ message: dict().remoteBridgeDisconnectedNotice, variant: 'warning' });
+    }
+    if (syncAll) {
+      syncAllUi();
+    } else {
+      syncStatusItem();
+      syncQuickPanel();
+    }
+  }
+
   async function refreshSnapshot() {
     if (disposed) return null;
     if (runtime.getConfigStoreMode() === 'remote-bridge-disconnected') {
-      remoteBridgeDisconnected = true;
-      latestSnapshot = null;
-      latestError = '';
-      syncStatusItem();
-      syncQuickPanel();
+      applyShellRemoteDisconnected();
       return null;
     }
     try {
@@ -643,22 +667,18 @@ export function createMcpV3Shell({
       } else {
         const joinedErr = (Array.isArray(snap?.errors) && snap.errors.length ? snap.errors.join(' ') : '') || dict().loadErrorAlert;
         if (isRemoteBridgeDisconnectedReason(snap?.code || joinedErr)) {
-          remoteBridgeDisconnected = true;
-          latestSnapshot = null;
-          latestError = '';
-        } else {
-          latestError = joinedErr;
+          applyShellRemoteDisconnected();
+          return null;
         }
+        latestError = joinedErr;
       }
     } catch (err) {
       if (disposed) return null;
       if (isRemoteBridgeDisconnectedReason(err)) {
-        remoteBridgeDisconnected = true;
-        latestSnapshot = null;
-        latestError = '';
-      } else {
-        latestError = redactText(err?.message || '') || dict().loadErrorAlert;
+        applyShellRemoteDisconnected();
+        return null;
       }
+      latestError = redactText(err?.message || '') || dict().loadErrorAlert;
     }
     syncStatusItem();
     syncQuickPanel();
@@ -726,16 +746,7 @@ export function createMcpV3Shell({
   }
 
   function markQuickRemoteDisconnected({ showToast = true } = {}) {
-    if (disposed) return;
-    stopQuickRefreshPoll();
-    refreshBusyServer = null;
-    remoteBridgeDisconnected = true;
-    latestSnapshot = null;
-    latestError = '';
-    if (showToast) {
-      runtime.showToast({ message: dict().remoteBridgeDisconnectedNotice, variant: 'warning' });
-    }
-    syncAllUi();
+    applyShellRemoteDisconnected({ showToast, syncAll: true });
   }
 
   async function handleQuickRefreshServer(payload) {
@@ -899,6 +910,7 @@ export function createMcpV3Shell({
       syncLang: panel.syncLang,
       refresh: panel.refresh,
       handleEscape: panel.handleEscape,
+      notifyRemoteBridgeDisconnected: panel.notifyRemoteBridgeDisconnected,
       dispose: () => {
         if (typeof removeEscape === 'function') {
           try {
