@@ -4,6 +4,11 @@ All notable changes to **Antigravity MCP Manager** are documented in this file.
 This changelog follows [Keep a Changelog 1.1.0](https://keepachangelog.com/en/1.1.0/) and [Semantic Versioning](https://semver.org/).
 For the Korean edition, see [CHANGELOG.ko.md](./CHANGELOG.ko.md).
 
+## [4.11.1] - 2026-12-06
+
+### Fixed
+- Included the plugin logo asset (`assets/logo.svg`) declared in `plugin.json` inside the deterministic `.tar.gz` release archive and enforced `plugin.json` logo asset validation during release archive verification and Extenra GitHub addon installs/updates.
+
 ## [4.11.0] - 2026-12-06
 
 ### Added
@@ -336,6 +341,7 @@ For the Korean edition, see [CHANGELOG.ko.md](./CHANGELOG.ko.md).
 ### Removed
 - Removed legacy v1.x binary patching and DOM scraping code.
 
+[4.11.1]: https://github.com/jaeseongs95/antigravity-mcp-manager/compare/v4.11.0...v4.11.1
 [4.11.0]: https://github.com/jaeseongs95/antigravity-mcp-manager/compare/v4.10.5...v4.11.0
 [4.10.5]: https://github.com/jaeseongs95/antigravity-mcp-manager/compare/v4.10.4...v4.10.5
 [4.10.4]: https://github.com/jaeseongs95/antigravity-mcp-manager/compare/v4.10.3...v4.10.4

@@ -47,6 +47,7 @@ export const RELEASE_ROOT_FILES = Object.freeze([
   'README.ko.md',
   'CHANGELOG.md',
   'CHANGELOG.ko.md',
+  'assets/logo.svg',
   'bundle/addon-renderer.js',
 ]);
 
@@ -132,6 +133,26 @@ export function collectReleaseFilePaths(rootDir = ROOT_DIR) {
     const st = lstatSafeNoFollow(full);
     if (!st.isFile()) {
       throw new Error(`ERR_RELEASE_NON_REGULAR_FILE:${rel}`);
+    }
+    relSet.add(relPosix);
+  }
+
+  let pluginMeta;
+  try {
+    pluginMeta = JSON.parse(readRegularFileNoFollow(path.join(realRoot, 'plugin.json')).toString('utf8'));
+  } catch {
+    throw new Error('ERR_RELEASE_INVALID_PLUGIN_JSON');
+  }
+  if (!pluginMeta || typeof pluginMeta !== 'object' || Array.isArray(pluginMeta)) {
+    throw new Error('ERR_RELEASE_INVALID_PLUGIN_JSON');
+  }
+  if (Object.hasOwn(pluginMeta, 'logo') && pluginMeta.logo !== null) {
+    const logoRel = typeof pluginMeta.logo === 'string' ? pluginMeta.logo.trim() : '';
+    assertSafeRelativePosixPath(logoRel);
+    const fullLogo = path.join(realRoot, ...logoRel.split('/'));
+    const { relPosix } = assertConfinedNoSymlink(realRoot, fullLogo);
+    if (!lstatSafeNoFollow(fullLogo).isFile()) {
+      throw new Error(`ERR_RELEASE_NON_REGULAR_FILE:${logoRel}`);
     }
     relSet.add(relPosix);
   }
