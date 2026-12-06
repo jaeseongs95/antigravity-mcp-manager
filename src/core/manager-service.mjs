@@ -601,6 +601,68 @@ export class McpManagerService {
     return true;
   }
 
+  supportsServerRefresh() {
+    if (typeof this.configStore?.refreshServer === 'function') {
+      if (typeof this.configStore.supportsServerRefresh === 'function') {
+        return Boolean(this.configStore.supportsServerRefresh());
+      }
+      return true;
+    }
+    return this.supportsHostRefresh();
+  }
+
+  async _runHostRefresh(task, extraBase = {}) {
+    try {
+      const res = await task();
+      const reason =
+        typeof res?.hostRefreshReason === 'string' && res.hostRefreshReason.trim()
+          ? redactErrorMessage(res.hostRefreshReason.trim())
+          : null;
+      const fallbackMeta = res?.fallbackUsed === true || extraBase.fallbackUsed === true ? { fallbackUsed: true } : {};
+      const resolvedServerName =
+        typeof res?.serverName === 'string' && res.serverName.trim()
+          ? res.serverName.trim()
+          : extraBase.serverName;
+      const serverMeta = resolvedServerName !== undefined ? { serverName: resolvedServerName } : {};
+      if (res?.ok && res?.hostRefreshed === true) {
+        return {
+          ok: true,
+          supported: true,
+          ...serverMeta,
+          hostRefreshed: true,
+          hostRefreshReason: null,
+          ...fallbackMeta,
+        };
+      }
+      const errMsg = redactErrorMessage(res?.error || reason || 'Host MCP server refresh failed.');
+      return {
+        ok: false,
+        supported: res?.supported !== false,
+        ...serverMeta,
+        hostRefreshed: false,
+        hostRefreshReason: reason || 'ERR_HOST_REFRESH_REQUEST_FAILED',
+        code: sanitizeErrorCode(res?.code || reason, ERROR_CODES.IO_ERROR),
+        errors: [errMsg],
+        ...fallbackMeta,
+      };
+    } catch (err) {
+      const errMsg = redactErrorMessage(err?.message || 'Host MCP server refresh failed.');
+      const safeErrCode = sanitizeErrorCode(err?.code, ERROR_CODES.IO_ERROR);
+      const serverMeta = extraBase.serverName !== undefined ? { serverName: extraBase.serverName } : {};
+      const fallbackMeta = extraBase.fallbackUsed === true ? { fallbackUsed: true } : {};
+      return {
+        ok: false,
+        supported: true,
+        ...serverMeta,
+        hostRefreshed: false,
+        hostRefreshReason: sanitizeErrorCode(err?.code, 'ERR_HOST_REFRESH_REQUEST_FAILED'),
+        code: safeErrCode,
+        errors: [errMsg],
+        ...fallbackMeta,
+      };
+    }
+  }
+
   async refreshHostMcpServers() {
     if (!this.supportsHostRefresh()) {
       return {
@@ -612,41 +674,43 @@ export class McpManagerService {
         errors: ['Host MCP server refresh is not supported by this config store.'],
       };
     }
-    try {
-      const res = await this.configStore.refreshGlobalConfig();
-      const reason =
-        typeof res?.hostRefreshReason === 'string' && res.hostRefreshReason.trim()
-          ? redactErrorMessage(res.hostRefreshReason.trim())
-          : null;
-      if (res?.ok && res?.hostRefreshed === true) {
-        return {
-          ok: true,
-          supported: true,
-          hostRefreshed: true,
-          hostRefreshReason: null,
-        };
-      }
-      const errMsg = redactErrorMessage(res?.error || reason || 'Host MCP server refresh failed.');
+    return this._runHostRefresh(() => this.configStore.refreshGlobalConfig());
+  }
+
+  async refreshHostMcpServer({ serverName } = {}) {
+    const nameCheck = validateServerName(serverName);
+    if (!nameCheck.ok) {
       return {
         ok: false,
-        supported: res?.supported !== false,
+        supported: this.supportsServerRefresh(),
+        serverName: '',
         hostRefreshed: false,
-        hostRefreshReason: reason || 'ERR_HOST_REFRESH_REQUEST_FAILED',
-        code: sanitizeErrorCode(res?.code || reason, ERROR_CODES.IO_ERROR),
-        errors: [errMsg],
-      };
-    } catch (err) {
-      const errMsg = redactErrorMessage(err?.message || 'Host MCP server refresh failed.');
-      const safeErrCode = sanitizeErrorCode(err?.code, ERROR_CODES.IO_ERROR);
-      return {
-        ok: false,
-        supported: true,
-        hostRefreshed: false,
-        hostRefreshReason: sanitizeErrorCode(err?.code, 'ERR_HOST_REFRESH_REQUEST_FAILED'),
-        code: safeErrCode,
-        errors: [errMsg],
+        hostRefreshReason: 'ERR_INVALID_SERVER_NAME',
+        code: ERROR_CODES.VALIDATION_ERROR,
+        errors: nameCheck.errors,
       };
     }
+    if (!this.supportsServerRefresh()) {
+      return {
+        ok: false,
+        supported: false,
+        serverName,
+        hostRefreshed: false,
+        hostRefreshReason: 'ERR_HOST_REFRESH_UNSUPPORTED',
+        code: 'ERR_HOST_REFRESH_UNSUPPORTED',
+        errors: ['Host MCP server refresh is not supported by this config store.'],
+      };
+    }
+    if (typeof this.configStore?.refreshServer === 'function') {
+      return this._runHostRefresh(
+        () => this.configStore.refreshServer({ serverName }),
+        { serverName }
+      );
+    }
+    return this._runHostRefresh(
+      () => this.configStore.refreshGlobalConfig(),
+      { serverName, fallbackUsed: true }
+    );
   }
 
   supportsOAuth() {

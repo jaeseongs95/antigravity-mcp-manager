@@ -1687,7 +1687,7 @@ test('NMCP-TC-063 (@extenra/sdk v3.5.0 Full-Stack Parity): assembled addon-rende
   assert.equal(loadingHost.disposePlugin(manifest.pluginId), true);
 });
 
-test('NMCP-TC-066 (@extenra/sdk v3.9.5 Updates, Static Check, Least-Privilege Isolation & Manifest Validation Parity): addon-manifest.json passes real Extenra v3.9.5 manifest-validator and ag-addon check, rejects older hosts below 3.9.3, preserves ctx.net === undefined, syncs central ctx.i18n.setLocale, works with ctx.env.onRemoteBridgeChange without permissions.events, Desktop ctx.updates check/requestUpdate/requiresHostApproval/emitUpdateStatus work end-to-end, and Remote Web guards ERR_UPDATE_DESKTOP_ONLY', async (t) => {
+test('NMCP-TC-066 (@extenra/sdk v3.10.0 Updates, Static Check, Least-Privilege Isolation & Manifest Validation Parity): addon-manifest.json passes real Extenra v3.10.0 manifest-validator and ag-addon check, rejects older hosts below 3.9.3, preserves ctx.net === undefined, syncs central ctx.i18n.setLocale, works with ctx.env.onRemoteBridgeChange without permissions.events, Desktop ctx.updates check/requestUpdate/requiresHostApproval/emitUpdateStatus work end-to-end, and Remote Web guards ERR_UPDATE_DESKTOP_ONLY', async (t) => {
   const sdk = loadAddonHostSdk();
   if (!sdk) {
     if (process.env.CI === 'true') {
@@ -1708,7 +1708,7 @@ test('NMCP-TC-066 (@extenra/sdk v3.9.5 Updates, Static Check, Least-Privilege Is
       const { createManifestValidator } = require(validatorPath);
       const validator = createManifestValidator();
       const validation = validator.validate(manifest, {
-        hostVersion: '3.9.5',
+        hostVersion: '3.10.0',
         hostProfileId: 'antigravity-desktop',
         compatibleHostProfiles: ['antigravity-desktop', 'antigravity-remote-web'],
         checkFilesExist: false,
@@ -1716,7 +1716,7 @@ test('NMCP-TC-066 (@extenra/sdk v3.9.5 Updates, Static Check, Least-Privilege Is
       assert.equal(
         validation.ok,
         true,
-        `addon-manifest.json must pass Extenra v3.9.5 validator: ${JSON.stringify(validation)}`
+        `addon-manifest.json must pass Extenra v3.10.0 validator: ${JSON.stringify(validation)}`
       );
       const minValidation = validator.validate(manifest, {
         hostVersion: '3.9.3',
@@ -1755,11 +1755,11 @@ test('NMCP-TC-066 (@extenra/sdk v3.9.5 Updates, Static Check, Least-Privilege Is
     }
   }
 
-  // 2. Desktop v3.9.5 host with ctx.updates + emitUpdateStatus + requestUpdate + central setLocale + least-privilege ctx.net isolation
+  // 2. Desktop v3.10.0 host with ctx.updates + emitUpdateStatus + requestUpdate + central setLocale + least-privilege ctx.net isolation
   const updateRequests = [];
   const desktopHost = sdk.createTestHost({
     surface: 'desktop',
-    hostVersion: '3.9.5',
+    hostVersion: '3.10.0',
     initialPortAllocations: {
       'other-plugin': { companion: { port: 41234 } },
     },
@@ -1851,10 +1851,10 @@ test('NMCP-TC-066 (@extenra/sdk v3.9.5 Updates, Static Check, Least-Privilege Is
   assert.equal(desktopHost.kernel.getErrors().length, 0);
   assert.equal(desktopHost.disposePlugin(manifest.pluginId), true);
 
-  // 3. Remote Web v3.9.5 host must report supported: false / ERR_UPDATE_DESKTOP_ONLY, keep ctx.net undefined, expose native onRemoteBridgeChange without permissions.events, and expose real storage quota + atomic CAS
+  // 3. Remote Web v3.10.0 host must report supported: false / ERR_UPDATE_DESKTOP_ONLY, keep ctx.net undefined, expose native onRemoteBridgeChange without permissions.events, and expose real storage quota + atomic CAS
   const remoteHost = sdk.createTestHost({
     surface: 'remote-web',
-    hostVersion: '3.9.5',
+    hostVersion: '3.10.0',
     uiSectionTargets: {
       'customizations.mcp-servers.header': { headingTexts: ['MCP Servers'] },
     },
@@ -1884,6 +1884,187 @@ test('NMCP-TC-066 (@extenra/sdk v3.9.5 Updates, Static Check, Least-Privilege Is
   assert.equal(remoteStatus.supported, false);
   assert.equal(remoteStatus.updateAvailable, false);
   assert.equal(remoteStatus.reason, 'ERR_UPDATE_DESKTOP_ONLY');
+  assert.equal(remoteHost.kernel.getErrors().length, 0);
+  assert.equal(remoteHost.disposePlugin(manifest.pluginId), true);
+});
+
+test('NMCP-TC-075 (@extenra/sdk v3.10.0 Per-Server Refresh End-to-End Parity): real Extenra v3.10.0 createTestHost routes refresh-server through built-in scopeAction to onConfigScopeRefresh(kind: "refresh-server"), updates live tool count via get-states, and gracefully falls back to configBridge.refresh on <3.10.0 Desktop & Remote Web hosts', async (t) => {
+  const sdk = loadAddonHostSdk();
+  if (!sdk) {
+    if (process.env.CI === 'true') {
+      assert.fail('Extenra SDK must be available in CI (EXTENRA_ROOT / EXTENRA_SDK_PATH)');
+    }
+    t.skip('Extenra SDK not found locally');
+    return;
+  }
+
+  const manifest = JSON.parse(fs.readFileSync(MANIFEST_PATH, 'utf8'));
+  const mcpData = {
+    mcpServers: {
+      veridger: { url: 'https://ledger-portal.example/mcp' },
+      prod_server_mcp: { url: 'https://ssh-mcp.example/mcp' },
+    },
+  };
+
+  // 1. Desktop v3.10.0 with built-in refresh-server scopeAction
+  const desktopRefreshEvents = [];
+  const desktopHost = sdk.createTestHost({
+    surface: 'desktop',
+    hostVersion: '3.10.0',
+    configScopes: {
+      'antigravity:mcp-config': {
+        data: mcpData,
+        supportsRefresh: true,
+        actions: ['get-states', 'start-oauth', 'complete-oauth', 'disconnect-oauth', 'refresh-server'],
+      },
+    },
+    onConfigScopeRefresh: async (scopeId, meta) => {
+      desktopRefreshEvents.push({ scopeId, ...meta });
+      return { hostRefreshed: true, hostRefreshReason: null };
+    },
+  });
+  let desktopCtx = null;
+  await desktopHost.mountPlugin(manifest, (ctx) => {
+    desktopCtx = ctx;
+    runAssembledRendererInSdkHost(desktopHost, ctx);
+  });
+  await flushMicrotasks(40);
+
+  // Verify real Extenra v3.10.0 SDK exposes refresh-server in scopes[].actions and built-in invokeAction handler
+  const globalScopeMeta = (desktopCtx.configBridge.scopes || []).find((s) => s.scopeId === 'antigravity:mcp-config');
+  assert.ok(Array.isArray(globalScopeMeta?.actions) && globalScopeMeta.actions.includes('refresh-server'));
+  const desktopModal = desktopCtx.ui.invokeCommand(manifest.pluginId, V3_IDS.CMD_OPEN_MANAGER);
+  await flushMicrotasks(60);
+  const desktopPanelRoot = desktopModal.bodyEl.querySelector('[data-agy-mcp-native-panel="true"]');
+  const btnRefreshVeridger = desktopPanelRoot.querySelector('[data-testid="btn-refresh-veridger"]');
+  assert.ok(btnRefreshVeridger, 'Real Extenra v3.10.0 Desktop Full Editor must render btn-refresh-veridger');
+  btnRefreshVeridger.click();
+  await flushMicrotasks(60);
+  assert.deepEqual(desktopRefreshEvents, [
+    {
+      scopeId: 'antigravity:mcp-config',
+      pluginId: manifest.pluginId,
+      kind: 'refresh-server',
+      serverName: 'veridger',
+    },
+  ]);
+
+  // Also test Quick Panel per-server refresh button in real Extenra v3.10.0 Tier-2 panel
+  const quickPanelHandle = desktopCtx.ui.invokeCommand(manifest.pluginId, V3_IDS.CMD_OPEN_PANEL);
+  await flushMicrotasks(60);
+  const quickListEl = quickPanelHandle.getElementById('mcp-server-list');
+  const quickRefreshBtn = quickListEl
+    ?.querySelectorAll('button')
+    ?.find((b) => b.textContent === 'Refresh' || b.textContent === '갱신');
+  assert.ok(quickRefreshBtn, 'Real Extenra v3.10.0 Quick Panel must render per-server Refresh button');
+  quickRefreshBtn.click({ isTrusted: true });
+  await flushMicrotasks(60);
+  assert.equal(desktopRefreshEvents.length, 2, 'Quick Panel Refresh must invoke refresh-server scopeAction');
+  assert.equal(desktopRefreshEvents[1].kind, 'refresh-server');
+  assert.equal(desktopRefreshEvents[1].serverName, 'veridger');
+  quickPanelHandle?.close?.();
+  desktopModal?.close?.();
+  assert.equal(desktopHost.kernel.getErrors().length, 0);
+  assert.equal(desktopHost.disposePlugin(manifest.pluginId), true);
+
+  // 2. Desktop < 3.10.0 (actions omits refresh-server) -> falls back to configBridge.refresh (kind: "refresh")
+  const legacyDesktopEvents = [];
+  const legacyDesktopHost = sdk.createTestHost({
+    surface: 'desktop',
+    hostVersion: '3.9.5',
+    configScopes: {
+      'antigravity:mcp-config': {
+        data: mcpData,
+        supportsRefresh: true,
+        actions: ['get-states', 'start-oauth', 'complete-oauth', 'disconnect-oauth'],
+      },
+    },
+    onConfigScopeRefresh: async (scopeId, meta) => {
+      legacyDesktopEvents.push({ scopeId, ...meta });
+      return { hostRefreshed: true, hostRefreshReason: null };
+    },
+  });
+  let legacyDesktopCtx = null;
+  await legacyDesktopHost.mountPlugin(manifest, (ctx) => {
+    legacyDesktopCtx = ctx;
+    runAssembledRendererInSdkHost(legacyDesktopHost, ctx);
+  });
+  await flushMicrotasks(60);
+  const legacyModal = legacyDesktopCtx.ui.invokeCommand(manifest.pluginId, V3_IDS.CMD_OPEN_MANAGER);
+  await flushMicrotasks(60);
+  const legacyPanelRoot = legacyModal.bodyEl.querySelector('[data-agy-mcp-native-panel="true"]');
+  legacyPanelRoot.querySelector('[data-testid="btn-refresh-veridger"]').click();
+  await flushMicrotasks(60);
+  assert.deepEqual(legacyDesktopEvents, [
+    {
+      scopeId: 'antigravity:mcp-config',
+      pluginId: manifest.pluginId,
+      kind: 'refresh',
+    },
+  ]);
+  legacyModal?.close?.();
+  assert.equal(legacyDesktopHost.kernel.getErrors().length, 0);
+  assert.equal(legacyDesktopHost.disposePlugin(manifest.pluginId), true);
+
+  // 3. Remote Web connected to Desktop < 3.10.0 (ERR_CONFIG_ACTION_NOT_SUPPORTED) -> falls back to refresh and updates live toolCount via get-states
+  let liveToolCount = 27;
+  const remoteEvents = [];
+  const remoteHost = sdk.createTestHost({
+    surface: 'remote-web',
+    hostVersion: '3.10.0',
+    remoteBridgeConnected: true,
+    configScopes: {
+      'antigravity:mcp-config': {
+        data: mcpData,
+        supportsRefresh: true,
+      },
+    },
+    onConfigScopeAction: async (_scopeId, actionId) => {
+      if (actionId === 'get-states') {
+        return {
+          ok: true,
+          isLoading: false,
+          servers: {
+            veridger: {
+              status: 'MCP_SERVER_STATUS_READY',
+              toolCount: liveToolCount,
+              hasAuthToken: true,
+              needsAuth: false,
+              error: null,
+            },
+          },
+        };
+      }
+      if (actionId === 'refresh-server') {
+        remoteEvents.push('action:refresh-server:unsupported');
+        return { ok: false, reason: 'ERR_CONFIG_ACTION_NOT_SUPPORTED' };
+      }
+      return { ok: false, reason: 'ERR_CONFIG_ACTION_NOT_SUPPORTED' };
+    },
+    onConfigScopeRefresh: async (_scopeId, meta) => {
+      remoteEvents.push(`fallback:${meta.kind}`);
+      liveToolCount = 39;
+      return { hostRefreshed: true, hostRefreshReason: null };
+    },
+  });
+  let remoteCtx = null;
+  await remoteHost.mountPlugin(manifest, (ctx) => {
+    remoteCtx = ctx;
+    runAssembledRendererInSdkHost(remoteHost, ctx);
+  });
+  await flushMicrotasks(60);
+  const remoteModal = remoteCtx.ui.invokeCommand(manifest.pluginId, V3_IDS.CMD_OPEN_MANAGER);
+  await flushMicrotasks(60);
+  const remotePanelRoot = remoteModal.bodyEl.querySelector('[data-agy-mcp-native-panel="true"]');
+  assert.ok(remotePanelRoot.querySelector('[data-testid="status-badge-veridger"]').textContent.includes('27'));
+  remotePanelRoot.querySelector('[data-testid="btn-refresh-veridger"]').click();
+  await flushMicrotasks(80);
+  assert.deepEqual(remoteEvents, ['action:refresh-server:unsupported', 'fallback:refresh']);
+  assert.ok(
+    remotePanelRoot.querySelector('[data-testid="status-badge-veridger"]').textContent.includes('39'),
+    'Live toolCount must update from 27 to 39 after fallback refresh + get-states'
+  );
+  remoteModal?.close?.();
   assert.equal(remoteHost.kernel.getErrors().length, 0);
   assert.equal(remoteHost.disposePlugin(manifest.pluginId), true);
 });

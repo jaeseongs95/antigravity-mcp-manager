@@ -4,6 +4,20 @@ All notable changes to **Antigravity MCP Manager** are documented in this file.
 This changelog follows [Keep a Changelog 1.1.0](https://keepachangelog.com/en/1.1.0/) and [Semantic Versioning](https://semver.org/).
 For the Korean edition, see [CHANGELOG.ko.md](./CHANGELOG.ko.md).
 
+## [4.11.0] - 2026-12-06
+
+### Added
+- Added per-server **Refresh** buttons (`Refresh` / `갱신`) to every enabled global MCP server row in the full editor and inline Settings page, plus per-server refresh actions in the Quick Panel, to reload an individual MCP server's tools, schemas, and runtime/auth state on demand without editing `mcp_config.json`.
+- Integrated Extenra `v3.10.0` `antigravity:mcp-config` `refresh-server` scope action (`ctx.configBridge.invokeAction('antigravity:mcp-config', 'refresh-server', { serverName })`) for targeted non-shallow metadata reloads, with automatic graceful fallback to full-scope `ctx.configBridge.refresh` on Extenra `v3.9.3`–`v3.9.8` Desktop and paired Remote Web hosts (`minHostVersion: "3.9.3"` preserved).
+- Added immediate post-refresh state re-querying (`get-states`) with visibility-aware bounded polling when runtime metadata is still loading (`isLoading` / `MCP_SERVER_STATUS_PENDING`), duplicate-click protection, honest error/auth-required status notifications, one-click retry on failure, and clean timer teardown on disconnect or panel close.
+
+### Changed
+- Updated the Remote Web modular userscript `@require` pin and 3-OS CI parity checkout to Extenra `v3.10.0` (`antigravity-remote-host.lib.js` pinned by SHA-256 SRI).
+- Updated Quick Panel global **Reload Config** (`refresh`) to re-read runtime states after a successful host refresh so displayed tool counts reflect the latest server metadata.
+
+### Documentation
+- Updated README, Errors & API Reference (English and Korean), and Test Case Specification with the `refresh-server` scope action contract, fallback behavior, and Extenra `v3.10.0` parity coverage.
+
 ## [4.10.5] - 2026-12-06
 
 ### Security
@@ -322,6 +336,7 @@ For the Korean edition, see [CHANGELOG.ko.md](./CHANGELOG.ko.md).
 ### Removed
 - Removed legacy v1.x binary patching and DOM scraping code.
 
+[4.11.0]: https://github.com/jaeseongs95/antigravity-mcp-manager/compare/v4.10.5...v4.11.0
 [4.10.5]: https://github.com/jaeseongs95/antigravity-mcp-manager/compare/v4.10.4...v4.10.5
 [4.10.4]: https://github.com/jaeseongs95/antigravity-mcp-manager/compare/v4.10.3...v4.10.4
 [4.10.3]: https://github.com/jaeseongs95/antigravity-mcp-manager/compare/v4.10.2...v4.10.3

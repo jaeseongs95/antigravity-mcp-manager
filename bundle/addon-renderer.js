@@ -156,6 +156,10 @@
    * @property {(req: ConfigWriteRequest) => Promise<ConfigWriteResult>} writeGlobalConfig
    * @property {() => Promise<Array<{ pluginName: string, pluginDir: string, rawText: string, displayPath: string }>>} readPluginConfigs
    * @property {() => Promise<{ exists: boolean, rawText: string, displayPath: string }>} readLegacyConfig
+   * @property {() => boolean} [supportsHostRefresh]
+   * @property {() => Promise<{ ok: boolean, supported?: boolean, hostRefreshed?: boolean, hostRefreshReason?: string|null, code?: string, error?: string }>} [refreshGlobalConfig]
+   * @property {() => boolean} [supportsServerRefresh]
+   * @property {(req: { serverName: string }) => Promise<{ ok: boolean, supported?: boolean, serverName?: string, hostRefreshed?: boolean, hostRefreshReason?: string|null, fallbackUsed?: boolean, code?: string, error?: string }>} [refreshServer]
    * @property {() => Promise<{ ok: boolean, code?: string, error?: string, sha256?: string|null }>} [restoreLastBackup]
    */
 
@@ -2270,6 +2274,68 @@
       return true;
     }
 
+    supportsServerRefresh() {
+      if (typeof this.configStore?.refreshServer === 'function') {
+        if (typeof this.configStore.supportsServerRefresh === 'function') {
+          return Boolean(this.configStore.supportsServerRefresh());
+        }
+        return true;
+      }
+      return this.supportsHostRefresh();
+    }
+
+    async _runHostRefresh(task, extraBase = {}) {
+      try {
+        const res = await task();
+        const reason =
+          typeof res?.hostRefreshReason === 'string' && res.hostRefreshReason.trim()
+            ? redactErrorMessage(res.hostRefreshReason.trim())
+            : null;
+        const fallbackMeta = res?.fallbackUsed === true || extraBase.fallbackUsed === true ? { fallbackUsed: true } : {};
+        const resolvedServerName =
+          typeof res?.serverName === 'string' && res.serverName.trim()
+            ? res.serverName.trim()
+            : extraBase.serverName;
+        const serverMeta = resolvedServerName !== undefined ? { serverName: resolvedServerName } : {};
+        if (res?.ok && res?.hostRefreshed === true) {
+          return {
+            ok: true,
+            supported: true,
+            ...serverMeta,
+            hostRefreshed: true,
+            hostRefreshReason: null,
+            ...fallbackMeta,
+          };
+        }
+        const errMsg = redactErrorMessage(res?.error || reason || 'Host MCP server refresh failed.');
+        return {
+          ok: false,
+          supported: res?.supported !== false,
+          ...serverMeta,
+          hostRefreshed: false,
+          hostRefreshReason: reason || 'ERR_HOST_REFRESH_REQUEST_FAILED',
+          code: sanitizeErrorCode(res?.code || reason, ERROR_CODES.IO_ERROR),
+          errors: [errMsg],
+          ...fallbackMeta,
+        };
+      } catch (err) {
+        const errMsg = redactErrorMessage(err?.message || 'Host MCP server refresh failed.');
+        const safeErrCode = sanitizeErrorCode(err?.code, ERROR_CODES.IO_ERROR);
+        const serverMeta = extraBase.serverName !== undefined ? { serverName: extraBase.serverName } : {};
+        const fallbackMeta = extraBase.fallbackUsed === true ? { fallbackUsed: true } : {};
+        return {
+          ok: false,
+          supported: true,
+          ...serverMeta,
+          hostRefreshed: false,
+          hostRefreshReason: sanitizeErrorCode(err?.code, 'ERR_HOST_REFRESH_REQUEST_FAILED'),
+          code: safeErrCode,
+          errors: [errMsg],
+          ...fallbackMeta,
+        };
+      }
+    }
+
     async refreshHostMcpServers() {
       if (!this.supportsHostRefresh()) {
         return {
@@ -2281,41 +2347,43 @@
           errors: ['Host MCP server refresh is not supported by this config store.'],
         };
       }
-      try {
-        const res = await this.configStore.refreshGlobalConfig();
-        const reason =
-          typeof res?.hostRefreshReason === 'string' && res.hostRefreshReason.trim()
-            ? redactErrorMessage(res.hostRefreshReason.trim())
-            : null;
-        if (res?.ok && res?.hostRefreshed === true) {
-          return {
-            ok: true,
-            supported: true,
-            hostRefreshed: true,
-            hostRefreshReason: null,
-          };
-        }
-        const errMsg = redactErrorMessage(res?.error || reason || 'Host MCP server refresh failed.');
+      return this._runHostRefresh(() => this.configStore.refreshGlobalConfig());
+    }
+
+    async refreshHostMcpServer({ serverName } = {}) {
+      const nameCheck = validateServerName(serverName);
+      if (!nameCheck.ok) {
         return {
           ok: false,
-          supported: res?.supported !== false,
+          supported: this.supportsServerRefresh(),
+          serverName: '',
           hostRefreshed: false,
-          hostRefreshReason: reason || 'ERR_HOST_REFRESH_REQUEST_FAILED',
-          code: sanitizeErrorCode(res?.code || reason, ERROR_CODES.IO_ERROR),
-          errors: [errMsg],
-        };
-      } catch (err) {
-        const errMsg = redactErrorMessage(err?.message || 'Host MCP server refresh failed.');
-        const safeErrCode = sanitizeErrorCode(err?.code, ERROR_CODES.IO_ERROR);
-        return {
-          ok: false,
-          supported: true,
-          hostRefreshed: false,
-          hostRefreshReason: sanitizeErrorCode(err?.code, 'ERR_HOST_REFRESH_REQUEST_FAILED'),
-          code: safeErrCode,
-          errors: [errMsg],
+          hostRefreshReason: 'ERR_INVALID_SERVER_NAME',
+          code: ERROR_CODES.VALIDATION_ERROR,
+          errors: nameCheck.errors,
         };
       }
+      if (!this.supportsServerRefresh()) {
+        return {
+          ok: false,
+          supported: false,
+          serverName,
+          hostRefreshed: false,
+          hostRefreshReason: 'ERR_HOST_REFRESH_UNSUPPORTED',
+          code: 'ERR_HOST_REFRESH_UNSUPPORTED',
+          errors: ['Host MCP server refresh is not supported by this config store.'],
+        };
+      }
+      if (typeof this.configStore?.refreshServer === 'function') {
+        return this._runHostRefresh(
+          () => this.configStore.refreshServer({ serverName }),
+          { serverName }
+        );
+      }
+      return this._runHostRefresh(
+        () => this.configStore.refreshGlobalConfig(),
+        { serverName, fallbackUsed: true }
+      );
     }
 
     supportsOAuth() {
@@ -2457,6 +2525,7 @@
     START_OAUTH: 'start-oauth',
     COMPLETE_OAUTH: 'complete-oauth',
     DISCONNECT_OAUTH: 'disconnect-oauth',
+    REFRESH_SERVER: 'refresh-server',
   });
 
   const REMOTE_HOST_NOT_CONNECTED_CODE = 'ERR_REMOTE_HOST_NOT_CONNECTED';
@@ -2551,7 +2620,8 @@
       code === 'ERR_CONFIG_UNSAFE_PROTO_KEY' ||
       code === 'ERR_CONFIG_FILE_TOO_LARGE' ||
       code === 'ERR_INVALID_EXPECTED_SHA256' ||
-      code === 'ERR_INVALID_CONFIG_SCOPE_ID'
+      code === 'ERR_INVALID_CONFIG_SCOPE_ID' ||
+      code === 'ERR_INVALID_SERVER_NAME'
     ) {
       return ERROR_CODES.VALIDATION_ERROR;
     }
@@ -2753,6 +2823,68 @@
       return entry?.supportsRefresh !== false;
     }
 
+    function canInvokeServerRefreshAction() {
+      return (
+        typeof bridge.invokeAction === 'function' &&
+        scopeSupportsAction(bridge, HOST_CONFIG_SCOPES.GLOBAL_MCP, HOST_MCP_ACTIONS.REFRESH_SERVER)
+      );
+    }
+
+    function supportsServerRefresh() {
+      return canInvokeServerRefreshAction() || supportsHostRefresh();
+    }
+
+    function normalizeRefreshOutcome(res, fallbackMsg, extra = {}) {
+      if (!res || typeof res !== 'object') {
+        return {
+          ok: false,
+          supported: true,
+          hostRefreshed: false,
+          hostRefreshReason: 'ERR_HOST_REFRESH_REQUEST_FAILED',
+          code: ERROR_CODES.IO_ERROR,
+          error: 'Host Config Bridge returned an invalid refresh response.',
+          ...extra,
+        };
+      }
+      const rawReason = String(res.hostRefreshReason || res.reason || '').trim() || null;
+      const refreshed = Boolean(res.ok && res.hostRefreshed === true);
+      if (!refreshed) {
+        const redactedReason = rawReason ? redactErrorMessage(rawReason) : 'ERR_HOST_REFRESH_REQUEST_FAILED';
+        return {
+          ok: false,
+          supported: rawReason !== 'ERR_HOST_REFRESH_UNSUPPORTED',
+          hostRefreshed: false,
+          hostRefreshReason: redactedReason,
+          code: mapHostBridgeReasonToErrorCode(
+            rawReason || 'ERR_HOST_REFRESH_REQUEST_FAILED',
+            'ERR_HOST_REFRESH_REQUEST_FAILED'
+          ),
+          error: rawReason ? redactErrorMessage(rawReason) : fallbackMsg,
+          ...extra,
+        };
+      }
+      return {
+        ok: true,
+        supported: true,
+        hostRefreshed: true,
+        hostRefreshReason: null,
+        ...extra,
+      };
+    }
+
+    function buildRefreshExceptionOutcome(err, extra = {}) {
+      const rawReason = String(err?.code || err?.message || '').trim() || 'ERR_HOST_REFRESH_REQUEST_FAILED';
+      return {
+        ok: false,
+        supported: true,
+        hostRefreshed: false,
+        hostRefreshReason: redactErrorMessage(rawReason),
+        code: mapHostBridgeReasonToErrorCode(rawReason, 'ERR_HOST_REFRESH_REQUEST_FAILED'),
+        error: redactErrorMessage(rawReason),
+        ...extra,
+      };
+    }
+
     async function refreshGlobalConfig() {
       if (typeof bridge.refresh !== 'function') {
         return {
@@ -2766,45 +2898,74 @@
       }
       try {
         const res = await bridge.refresh(HOST_CONFIG_SCOPES.GLOBAL_MCP);
-        if (!res || typeof res !== 'object') {
-          return {
-            ok: false,
-            supported: true,
-            hostRefreshed: false,
-            hostRefreshReason: 'ERR_HOST_REFRESH_REQUEST_FAILED',
-            code: ERROR_CODES.IO_ERROR,
-            error: 'Host Config Bridge returned an invalid refresh response.',
-          };
-        }
-        const rawReason = String(res.hostRefreshReason || res.reason || '').trim() || null;
-        const refreshed = Boolean(res.ok && res.hostRefreshed === true);
-        if (!refreshed) {
-          const redactedReason = rawReason ? redactErrorMessage(rawReason) : 'ERR_HOST_REFRESH_REQUEST_FAILED';
-          return {
-            ok: false,
-            supported: rawReason !== 'ERR_HOST_REFRESH_UNSUPPORTED',
-            hostRefreshed: false,
-            hostRefreshReason: redactedReason,
-            code: mapHostBridgeReasonToErrorCode(rawReason || 'ERR_HOST_REFRESH_REQUEST_FAILED', 'ERR_HOST_REFRESH_REQUEST_FAILED'),
-            error: rawReason ? redactErrorMessage(rawReason) : 'Host MCP server refresh failed.',
-          };
-        }
-        return {
-          ok: true,
-          supported: true,
-          hostRefreshed: true,
-          hostRefreshReason: null,
-        };
+        return normalizeRefreshOutcome(res, 'Host MCP server refresh failed.');
       } catch (err) {
-        const rawReason = String(err?.code || err?.message || '').trim() || 'ERR_HOST_REFRESH_REQUEST_FAILED';
+        return buildRefreshExceptionOutcome(err);
+      }
+    }
+
+    async function fallbackRefreshGlobalForServer(cleanName) {
+      if (!supportsHostRefresh()) {
         return {
           ok: false,
-          supported: true,
+          supported: false,
+          serverName: cleanName,
           hostRefreshed: false,
-          hostRefreshReason: redactErrorMessage(rawReason),
-          code: mapHostBridgeReasonToErrorCode(rawReason, 'ERR_HOST_REFRESH_REQUEST_FAILED'),
-          error: redactErrorMessage(rawReason),
+          hostRefreshReason: 'ERR_HOST_REFRESH_UNSUPPORTED',
+          code: 'ERR_HOST_REFRESH_UNSUPPORTED',
+          error: 'Host MCP server refresh is not supported by this host version.',
         };
+      }
+      const fallbackRes = await refreshGlobalConfig();
+      return {
+        ...fallbackRes,
+        serverName: cleanName,
+        fallbackUsed: true,
+      };
+    }
+
+    async function refreshServer({ serverName } = {}) {
+      const cleanName = typeof serverName === 'string' ? serverName.trim() : '';
+      if (
+        !cleanName ||
+        cleanName.length > 128 ||
+        /[\x00-\x1f\x7f]/.test(cleanName) ||
+        FORBIDDEN_OBJECT_KEYS.has(cleanName)
+      ) {
+        return {
+          ok: false,
+          supported: supportsServerRefresh(),
+          serverName: '',
+          hostRefreshed: false,
+          hostRefreshReason: 'ERR_INVALID_SERVER_NAME',
+          code: ERROR_CODES.VALIDATION_ERROR,
+          error: 'Server name is invalid.',
+        };
+      }
+      if (!canInvokeServerRefreshAction()) {
+        return fallbackRefreshGlobalForServer(cleanName);
+      }
+      try {
+        const res = await bridge.invokeAction(
+          HOST_CONFIG_SCOPES.GLOBAL_MCP,
+          HOST_MCP_ACTIONS.REFRESH_SERVER,
+          { serverName: cleanName }
+        );
+        if (res && typeof res === 'object' && !res.ok && String(res.reason || '').trim() === 'ERR_CONFIG_ACTION_NOT_SUPPORTED') {
+          return fallbackRefreshGlobalForServer(cleanName);
+        }
+        const resolvedName =
+          typeof res?.serverName === 'string' && res.serverName.trim() ? res.serverName.trim() : cleanName;
+        return normalizeRefreshOutcome(res, 'Host MCP server refresh failed.', {
+          serverName: resolvedName,
+          fallbackUsed: false,
+        });
+      } catch (err) {
+        const rawReason = String(err?.code || err?.message || '').trim();
+        if (rawReason === 'ERR_CONFIG_ACTION_NOT_SUPPORTED') {
+          return fallbackRefreshGlobalForServer(cleanName);
+        }
+        return buildRefreshExceptionOutcome(err, { serverName: cleanName, fallbackUsed: false });
       }
     }
 
@@ -2896,6 +3057,8 @@
       readLegacyConfig,
       supportsHostRefresh,
       refreshGlobalConfig,
+      supportsServerRefresh,
+      refreshServer,
     };
     if (backupsEnabled && typeof bridge.listBackups === 'function') {
       store.listBackups = listBackups;
@@ -3275,7 +3438,7 @@
     const v3 = assertAddonContextV3(ctx);
     const pluginId = String(v3.meta.pluginId || 'antigravity-mcp-manager');
     const displayName = String(v3.meta.displayName || 'Antigravity MCP Manager');
-    const version = String(v3.meta.version || '4.10.5');
+    const version = String(v3.meta.version || '4.11.0');
     const trustLevel = String(v3.meta.trustLevel || 'restricted');
     const surface = v3.env.surface === 'remote-web' ? 'remote-web' : 'desktop';
     const hostVersion =
@@ -3946,6 +4109,42 @@
       (reason) => `mcp_config.json에 저장했으나 호스트 MCP 목록 갱신에 실패했습니다${reason ? ` (${reason})` : ''}. 호스트 갱신 재시도 또는 새 대화 시작 후 확인해 주세요.`,
     ],
     retryHostRefresh: ['Retry Host Refresh', '호스트 갱신 재시도'],
+    refreshServer: ['Refresh', '갱신'],
+    refreshingServer: ['Refreshing…', '갱신 중…'],
+    refreshServerTitle: [
+      (name) => `Reload tools and metadata for "${name}"`,
+      (name) => `"${name}" 서버의 메타데이터와 도구 목록을 새로 불러옵니다`,
+    ],
+    serverRefreshedNotice: [
+      (name, toolCount) =>
+        Number(toolCount) > 0
+          ? `Refreshed "${name}" (${Number(toolCount)} tool${Number(toolCount) === 1 ? '' : 's'}).`
+          : `Refreshed "${name}" metadata.`,
+      (name, toolCount) =>
+        Number(toolCount) > 0
+          ? `"${name}" 메타데이터를 갱신했습니다 (도구 ${Number(toolCount)}개).`
+          : `"${name}" 메타데이터를 갱신했습니다.`,
+    ],
+    serverRefreshedAuthRequiredNotice: [
+      (name) => `Refreshed "${name}" status (authentication required).`,
+      (name) => `"${name}" 상태를 갱신했습니다 (인증 필요).`,
+    ],
+    serverRefreshedErrorNotice: [
+      (name, reason) => `Refreshed "${name}", but the server reported an error${reason ? ` (${reason})` : ''}.`,
+      (name, reason) => `"${name}" 갱신을 완료했으나 서버 오류가 보고되었습니다${reason ? ` (${reason})` : ''}.`,
+    ],
+    serverRefreshingLoadingNotice: [
+      (name) => `Refreshing "${name}" metadata… waiting for updated tools.`,
+      (name) => `"${name}" 메타데이터를 새로 불러오는 중입니다…`,
+    ],
+    serverRefreshStillLoadingNotice: [
+      (name) => `"${name}" is still loading metadata. Click Refresh again shortly to check updated tools.`,
+      (name) => `"${name}" 메타데이터를 계속 불러오는 중입니다. 잠시 후 갱신을 다시 눌러 확인해 주세요.`,
+    ],
+    serverRefreshFailedNotice: [
+      (name, reason) => `Failed to refresh "${name}"${reason ? ` (${reason})` : ''}.`,
+      (name, reason) => `"${name}" 메타데이터 갱신에 실패했습니다${reason ? ` (${reason})` : ''}.`,
+    ],
     hostRefreshSucceededNotice: ['Refreshed Antigravity MCP servers.', 'Antigravity MCP 서버 목록을 갱신했습니다.'],
     hostRefreshFailedNotice: [
       (reason) => `Host MCP refresh failed${reason ? ` (${reason})` : ''}. Start a new turn or restart Antigravity to sync.`,
@@ -4309,6 +4508,8 @@
     win: winOverride = null,
     oauthPollIntervalMs = 2000,
     oauthPollMaxAttempts = 30,
+    serverRefreshPollIntervalMs = 1500,
+    serverRefreshPollMaxAttempts = 6,
   }) {
     if (!service) {
       throw new Error('ERR_MISSING_MCP_MANAGER_SERVICE');
@@ -4360,12 +4561,8 @@
     let busy = false;
     let mutating = false;
     let authBusyServer = null;
+    let refreshBusyServer = null;
     let oauthFlowState = null;
-    let oauthPollTimer = null;
-    let oauthPollServer = null;
-    let oauthPollAttempts = 0;
-    let oauthPollPausedForVisibility = false;
-    let oauthPollInFlight = false;
     let storageQuota = null;
     let storageQuotaSeq = 0;
     let backupsPanelOpen = false;
@@ -4642,14 +4839,160 @@
       return typeof runtime.redactText === 'function' ? runtime.redactText(text) : redactErrorMessage(text);
     }
 
-    function stopOAuthPoll() {
-      if (oauthPollTimer !== null) {
-        cancelTimeout(oauthPollTimer);
-        oauthPollTimer = null;
+    function isHostVisible() {
+      return typeof runtime.isVisible === 'function' ? runtime.isVisible() !== false : true;
+    }
+
+    function createBoundedPoller({ intervalMs, maxAttempts, onTick }) {
+      let timer = null;
+      let target = null;
+      let attempts = 0;
+      let paused = false;
+      let inFlight = false;
+
+      function stop() {
+        if (timer !== null) {
+          cancelTimeout(timer);
+          timer = null;
+        }
+        target = null;
+        attempts = 0;
+        paused = false;
       }
-      oauthPollServer = null;
-      oauthPollAttempts = 0;
-      oauthPollPausedForVisibility = false;
+
+      function scheduleNext(expectedTarget) {
+        if (disposed || target !== expectedTarget) return;
+        if (!isHostVisible()) {
+          paused = true;
+          return;
+        }
+        paused = false;
+        timer = scheduleTimeout(() => {
+          timer = null;
+          void tick(expectedTarget);
+        }, Math.max(10, Number(intervalMs) || 1500));
+      }
+
+      async function tick(expectedTarget) {
+        if (disposed || target !== expectedTarget || inFlight) return;
+        if (!isHostVisible()) {
+          paused = true;
+          return;
+        }
+        inFlight = true;
+        try {
+          attempts += 1;
+          const done = await onTick({
+            target: expectedTarget,
+            attempts,
+            isLastAttempt: attempts >= maxAttempts,
+            isCurrent: () => !disposed && target === expectedTarget,
+          });
+          if (disposed || target !== expectedTarget || done) return;
+          scheduleNext(expectedTarget);
+        } finally {
+          inFlight = false;
+        }
+      }
+
+      function start(nextTarget) {
+        stop();
+        if (disposed || maxAttempts <= 0) return;
+        target = nextTarget;
+        attempts = 0;
+        scheduleNext(nextTarget);
+      }
+
+      function onVisibility(visible) {
+        if (disposed || !target) return;
+        if (visible === false) {
+          if (timer !== null) {
+            cancelTimeout(timer);
+            timer = null;
+          }
+          paused = true;
+          return;
+        }
+        if (visible === true && (paused || timer !== null)) {
+          if (timer !== null) {
+            cancelTimeout(timer);
+            timer = null;
+          }
+          paused = false;
+          void tick(target);
+        }
+      }
+
+      return { start, stop, onVisibility };
+    }
+
+    const oauthPoller = createBoundedPoller({
+      intervalMs: oauthPollIntervalMs,
+      maxAttempts: oauthPollMaxAttempts,
+      onTick: async ({ target: serverName, isLastAttempt, isCurrent }) => {
+        if (!mutating) {
+          await loadSnapshot(false);
+        }
+        if (!isCurrent()) return true;
+        if (isServerAuthResolved(snapshot, serverName)) {
+          oauthPoller.stop();
+          scrubOAuthFlowState();
+          const msg = t('oauthCompletedNotice', serverName);
+          setBanner('info', msg);
+          runtime.showToast?.({ message: msg, variant: 'success' });
+          renderAll();
+          return true;
+        }
+        if (isLastAttempt) {
+          oauthPoller.stop();
+          setBanner('info', t('oauthPollTimeoutNotice', serverName));
+          return true;
+        }
+        return false;
+      },
+    });
+
+    const serverRefreshPoller = createBoundedPoller({
+      intervalMs: serverRefreshPollIntervalMs,
+      maxAttempts: serverRefreshPollMaxAttempts,
+      onTick: async ({ target: serverName, isLastAttempt, isCurrent }) => {
+        let freshOk = false;
+        if (!mutating) {
+          const seq = ++snapshotRequestSeq;
+          const freshRes = await fetchFreshSnapshotGuarded(seq);
+          if (!isCurrent() || freshRes.status === 'disconnected') return true;
+          freshOk = freshRes.status === 'ok';
+        }
+        if (freshOk && !isServerMetadataLoading(snapshot, serverName)) {
+          serverRefreshPoller.stop();
+          emitServerRefreshResultFeedback(serverName, snapshot);
+          renderAll();
+          return true;
+        }
+        if (isLastAttempt) {
+          serverRefreshPoller.stop();
+          setBanner('info', t('serverRefreshStillLoadingNotice', serverName));
+          renderAll();
+          return true;
+        }
+        return false;
+      },
+    });
+
+    function stopOAuthPoll() {
+      oauthPoller.stop();
+    }
+
+    function startOAuthPoll(serverName) {
+      oauthPoller.start(serverName);
+    }
+
+    function stopServerRefreshPoll() {
+      serverRefreshPoller.stop();
+    }
+
+    function startServerRefreshPoll(serverName) {
+      serverRefreshPoller.start(serverName);
     }
 
     function scrubOAuthFlowState() {
@@ -4694,66 +5037,37 @@
       return entry.runtime.status === 'MCP_SERVER_STATUS_READY' && !entry.runtime.needsAuth;
     }
 
-    function isHostVisible() {
-      return typeof runtime.isVisible === 'function' ? runtime.isVisible() !== false : true;
+    function isServerMetadataLoading(snap, serverName) {
+      if (snap?.runtimeLoading === true) return true;
+      const entry = (snap?.globalConfig?.servers || []).find((srv) => srv.name === serverName);
+      return entry?.runtime?.status === 'MCP_SERVER_STATUS_PENDING';
     }
 
-    function scheduleOAuthPollNext(serverName) {
-      if (disposed || oauthPollServer !== serverName) return;
-      if (!isHostVisible()) {
-        oauthPollPausedForVisibility = true;
+    function emitServerRefreshResultFeedback(serverName, snap) {
+      const entry = (snap?.globalConfig?.servers || []).find((srv) => srv.name === serverName);
+      const rt = entry?.runtime;
+      if (rt && !rt.hasAuthToken && rt.needsAuth) {
+        const msg = t('serverRefreshedAuthRequiredNotice', serverName);
+        setBanner('warn', msg);
+        runtime.showToast?.({ message: msg, variant: 'warning' });
         return;
       }
-      oauthPollPausedForVisibility = false;
-      oauthPollTimer = scheduleTimeout(() => {
-        oauthPollTimer = null;
-        void runOAuthPollTick(serverName);
-      }, Math.max(10, Number(oauthPollIntervalMs) || 2000));
-    }
-
-    async function runOAuthPollTick(serverName) {
-      if (disposed || oauthPollServer !== serverName || oauthPollInFlight) return;
-      if (!isHostVisible()) {
-        oauthPollPausedForVisibility = true;
+      if (rt?.status === 'MCP_SERVER_STATUS_ERROR') {
+        const reason = rt.error ? redactText(rt.error) : '';
+        const msg = t('serverRefreshedErrorNotice', serverName, reason);
+        setBanner('warn', msg);
+        runtime.showToast?.({ message: msg, variant: 'warning' });
         return;
       }
-      oauthPollInFlight = true;
-      try {
-        oauthPollAttempts += 1;
-        if (!mutating) {
-          await loadSnapshot(false);
-        }
-        if (disposed || oauthPollServer !== serverName) return;
-        if (isServerAuthResolved(snapshot, serverName)) {
-          stopOAuthPoll();
-          scrubOAuthFlowState();
-          const msg = t('oauthCompletedNotice', serverName);
-          setBanner('info', msg);
-          runtime.showToast?.({ message: msg, variant: 'success' });
-          renderAll();
-          return;
-        }
-        if (oauthPollAttempts >= oauthPollMaxAttempts) {
-          stopOAuthPoll();
-          setBanner('info', t('oauthPollTimeoutNotice', serverName));
-          return;
-        }
-        scheduleOAuthPollNext(serverName);
-      } finally {
-        oauthPollInFlight = false;
-      }
-    }
-
-    function startOAuthPoll(serverName) {
-      stopOAuthPoll();
-      if (disposed || oauthPollMaxAttempts <= 0) return;
-      oauthPollServer = serverName;
-      oauthPollAttempts = 0;
-      scheduleOAuthPollNext(serverName);
+      const msg = t('serverRefreshedNotice', serverName, rt?.toolCount || 0);
+      setBanner('info', msg);
+      runtime.showToast?.({ message: msg, variant: 'success' });
     }
 
     function markRemoteBridgeDisconnected() {
       stopOAuthPoll();
+      stopServerRefreshPoll();
+      refreshBusyServer = null;
       scrubSensitiveState({ keepRawIfMalformed: false, clearSnapshot: true });
       smartPasteOpen = false;
       backupsPanelOpen = false;
@@ -5051,6 +5365,129 @@
       );
     }
 
+    function canUseServerRefresh() {
+      if (isRemoteDraftMode()) return false;
+      if (typeof service.supportsServerRefresh === 'function') {
+        return Boolean(service.supportsServerRefresh()) && typeof service.refreshHostMcpServer === 'function';
+      }
+      return canRetryHostRefresh();
+    }
+
+    async function fetchFreshSnapshotGuarded(seq) {
+      let fresh = null;
+      try {
+        fresh = await service.getSnapshot({ includeRawText: activeTab === 'raw' });
+      } catch (err) {
+        if (disposed || seq !== snapshotRequestSeq) return { status: 'stale' };
+        if (isRemoteBridgeDisconnectedReason(err)) {
+          markRemoteBridgeDisconnected();
+          return { status: 'disconnected' };
+        }
+        return { status: 'error' };
+      }
+      if (disposed || seq !== snapshotRequestSeq) return { status: 'stale' };
+      if (fresh && !fresh.ok && isRemoteBridgeDisconnectedReason(fresh.code || (fresh.errors || []).join(' '))) {
+        markRemoteBridgeDisconnected();
+        return { status: 'disconnected' };
+      }
+      if (fresh?.ok) {
+        remoteBridgeDisconnected = false;
+        snapshot = fresh;
+        if (typeof onSnapshotChange === 'function') {
+          try {
+            onSnapshotChange(fresh);
+          } catch {}
+        }
+        return { status: 'ok', snapshot: fresh };
+      }
+      return { status: 'error' };
+    }
+
+    function setServerRefreshFailureNotice(server, reason, { withToastRetry = false } = {}) {
+      const serverName = server.name;
+      const msg = t('serverRefreshFailedNotice', serverName, reason);
+      setBanner('warn', msg, [
+        {
+          label: t('refreshServer'),
+          testid: 'btn-retry-server-refresh',
+          onClick: () => void handleRefreshServer(server),
+        },
+      ]);
+      runtime.showToast?.({
+        message: msg,
+        variant: 'warning',
+        ...(withToastRetry
+          ? {
+              action: {
+                label: t('refreshServer'),
+                onClick: () => void handleRefreshServer(server),
+              },
+            }
+          : {}),
+      });
+    }
+
+    async function handleRefreshServer(server) {
+      if (!server?.name || disposed || refreshBusyServer || mutating || !canUseServerRefresh()) return;
+      const serverName = server.name;
+      if (Array.isArray(snapshot?.globalConfig?.servers)) {
+        const liveEntry = snapshot.globalConfig.servers.find((srv) => srv.name === serverName);
+        if (!liveEntry || liveEntry.disabled) return;
+      }
+      stopServerRefreshPoll();
+      refreshBusyServer = serverName;
+      renderAll();
+      try {
+        const res =
+          typeof service.refreshHostMcpServer === 'function'
+            ? await service.refreshHostMcpServer({ serverName })
+            : await service.refreshHostMcpServers();
+        if (disposed) return;
+        if (
+          isRemoteBridgeDisconnectedReason(
+            res?.code || res?.hostRefreshReason || (res?.errors || []).join(' ')
+          )
+        ) {
+          markRemoteBridgeDisconnected();
+          return;
+        }
+        if (!res?.ok || res?.hostRefreshed !== true) {
+          const reason = redactText(
+            res?.hostRefreshReason || (res?.errors || []).join(' ').trim() || res?.code || ''
+          );
+          setServerRefreshFailureNotice(server, reason, { withToastRetry: true });
+          return;
+        }
+        const seq = ++snapshotRequestSeq;
+        const freshRes = await fetchFreshSnapshotGuarded(seq);
+        if (freshRes.status === 'stale' || freshRes.status === 'disconnected') return;
+        if (freshRes.status === 'error') {
+          setServerRefreshFailureNotice(server, '', { withToastRetry: true });
+          return;
+        }
+        if (isServerMetadataLoading(snapshot, serverName) && serverRefreshPollMaxAttempts > 0) {
+          const loadingMsg = t('serverRefreshingLoadingNotice', serverName);
+          setBanner('info', loadingMsg);
+          runtime.showToast?.({ message: loadingMsg, variant: 'info' });
+          startServerRefreshPoll(serverName);
+          return;
+        }
+        emitServerRefreshResultFeedback(serverName, snapshot);
+      } catch (err) {
+        if (disposed) return;
+        if (isRemoteBridgeDisconnectedReason(err)) {
+          markRemoteBridgeDisconnected();
+          return;
+        }
+        setServerRefreshFailureNotice(server, redactText(err?.code || err?.message || ''));
+      } finally {
+        if (!disposed) {
+          refreshBusyServer = null;
+          renderAll();
+        }
+      }
+    }
+
     function buildRetryHostRefreshActions() {
       if (!canRetryHostRefresh()) return [];
       return [
@@ -5231,30 +5668,8 @@
         return false;
       }
       if (hr?.ok && hr?.hostRefreshed === true) {
-        let fresh = null;
-        try {
-          fresh = await service.getSnapshot({ includeRawText: activeTab === 'raw' });
-        } catch (err) {
-          if (disposed || seq !== snapshotRequestSeq) return false;
-          if (isRemoteBridgeDisconnectedReason(err)) {
-            markRemoteBridgeDisconnected();
-            return false;
-          }
-          fresh = null;
-        }
-        if (disposed || seq !== snapshotRequestSeq) return false;
-        if (fresh && !fresh.ok && isRemoteBridgeDisconnectedReason(fresh.code || (fresh.errors || []).join(' '))) {
-          markRemoteBridgeDisconnected();
-          return false;
-        }
-        if (fresh?.ok) {
-          snapshot = fresh;
-          if (typeof onSnapshotChange === 'function') {
-            try {
-              onSnapshotChange(fresh);
-            } catch {}
-          }
-        }
+        const freshRes = await fetchFreshSnapshotGuarded(seq);
+        if (freshRes.status === 'stale' || freshRes.status === 'disconnected') return false;
         const freshCount = Array.isArray(snapshot?.globalConfig?.servers) ? snapshot.globalConfig.servers.length : count;
         const msg = t('reloadedAndHostRefreshedNotice', freshCount);
         bannerState = { kind: 'info', message: msg, actions: [] };
@@ -5275,6 +5690,9 @@
 
     async function loadSnapshot(includeRawText = activeTab === 'raw', { notifyUser = false } = {}) {
       if (disposed) return;
+      if (notifyUser) {
+        stopServerRefreshPoll();
+      }
       const seq = ++snapshotRequestSeq;
       const liveMode =
         fixedMode || (typeof runtime.getConfigStoreMode === 'function' ? runtime.getConfigStoreMode() : 'host-bridge');
@@ -6793,12 +7211,14 @@
       const formatTransport = (tr) =>
         tr === 'streamable_http' ? 'HTTP' : tr === 'stdio' ? 'Stdio' : tr || t('transportUnknown');
       const oauthSupported = canUseOAuth();
+      const serverRefreshSupported = canUseServerRefresh();
       const globalServers = snapshot?.globalConfig?.servers || [];
       nodes.push(el('h2', { className: 'mcp-section-title' }, t('globalServersTitle', globalServers.length)));
       const globalList = el('div', { className: 'mcp-server-list' });
       for (const s of globalServers) {
         const stView = resolveRuntimeStatusPresentation(s, t);
         const isAuthBusy = authBusyServer === s.name;
+        const isRefreshBusy = refreshBusyServer === s.name;
         globalList.appendChild(
           el(
             'div',
@@ -6862,6 +7282,22 @@
                       onClick: () => void handleStartOAuth(s),
                     },
                     isAuthBusy ? t('authenticating') : t('authenticate')
+                  )
+                : null,
+              serverRefreshSupported && !s.disabled
+                ? el(
+                    'button',
+                    {
+                      type: 'button',
+                      className: 'mcp-btn mcp-btn-sm',
+                      disabled: Boolean(refreshBusyServer || mutating),
+                      title: t('refreshServerTitle', s.name),
+                      'aria-label': t('refreshServerTitle', s.name),
+                      'aria-busy': isRefreshBusy ? 'true' : undefined,
+                      dataset: { testid: `btn-refresh-${s.name}` },
+                      onClick: () => void handleRefreshServer(s),
+                    },
+                    isRefreshBusy ? t('refreshingServer') : t('refreshServer')
                   )
                 : null,
               oauthSupported && stView.isAuthenticated && typeof service.disconnectServerOAuth === 'function'
@@ -7074,6 +7510,8 @@
       if (disposed) return;
       disposed = true;
       stopOAuthPoll();
+      stopServerRefreshPoll();
+      refreshBusyServer = null;
       if (typeof unsubscribeUpdates === 'function') {
         try {
           unsubscribeUpdates();
@@ -7106,23 +7544,9 @@
 
     if (typeof runtime.onVisibilityChange === 'function') {
       unsubscribeVisibility = runtime.onVisibilityChange((ev) => {
-        if (disposed || !oauthPollServer) return;
-        if (ev?.visible === false) {
-          if (oauthPollTimer !== null) {
-            cancelTimeout(oauthPollTimer);
-            oauthPollTimer = null;
-          }
-          oauthPollPausedForVisibility = true;
-          return;
-        }
-        if (ev?.visible === true && (oauthPollPausedForVisibility || oauthPollTimer !== null)) {
-          if (oauthPollTimer !== null) {
-            cancelTimeout(oauthPollTimer);
-            oauthPollTimer = null;
-          }
-          oauthPollPausedForVisibility = false;
-          void runOAuthPollTick(oauthPollServer);
-        }
+        if (disposed) return;
+        oauthPoller.onVisibility(ev?.visible);
+        serverRefreshPoller.onVisibility(ev?.visible);
       });
     }
 
@@ -7692,6 +8116,17 @@
       authRequiredLabel: 'Auth Required',
       authenticatedLabel: 'Authenticated',
       authenticateAction: 'Authenticate',
+      refreshServerAction: 'Refresh',
+      refreshingServerAction: 'Refreshing…',
+      serverRefreshedToast: (name, toolCount) =>
+        Number(toolCount) > 0
+          ? `Refreshed "${name}" (${Number(toolCount)} tool${Number(toolCount) === 1 ? '' : 's'}).`
+          : `Refreshed "${name}" metadata.`,
+      serverRefreshedAuthRequiredToast: (name) => `Refreshed "${name}" status (authentication required).`,
+      serverRefreshedErrorToast: (name) => `Refreshed "${name}", but the server reported an error.`,
+      serverRefreshingLoadingToast: (name) => `Refreshing "${name}" metadata…`,
+      serverRefreshStillLoadingToast: (name) => `"${name}" is still loading metadata. Click Refresh again shortly.`,
+      serverRefreshFailedToast: (name) => `Failed to refresh "${name}" metadata.`,
       oauthBrowserOpenedToast: (name) => `Opened browser for "${name}" OAuth sign-in.`,
       oauthNeedsManualToast: (name) => `Complete "${name}" OAuth sign-in in the Full Editor.`,
       oauthStartFailedToast: (name) => `Failed to start OAuth sign-in for "${name}".`,
@@ -7751,6 +8186,17 @@
       authRequiredLabel: '인증 필요',
       authenticatedLabel: '인증됨',
       authenticateAction: '인증하기',
+      refreshServerAction: '갱신',
+      refreshingServerAction: '갱신 중…',
+      serverRefreshedToast: (name, toolCount) =>
+        Number(toolCount) > 0
+          ? `"${name}" 메타데이터를 갱신했습니다 (도구 ${Number(toolCount)}개).`
+          : `"${name}" 메타데이터를 갱신했습니다.`,
+      serverRefreshedAuthRequiredToast: (name) => `"${name}" 상태를 갱신했습니다 (인증 필요).`,
+      serverRefreshedErrorToast: (name) => `"${name}" 갱신을 완료했으나 서버 오류가 보고되었습니다.`,
+      serverRefreshingLoadingToast: (name) => `"${name}" 메타데이터를 새로 불러오는 중입니다…`,
+      serverRefreshStillLoadingToast: (name) => `"${name}" 메타데이터를 계속 불러오는 중입니다. 잠시 후 다시 갱신해 주세요.`,
+      serverRefreshFailedToast: (name) => `"${name}" 메타데이터 갱신에 실패했습니다.`,
       oauthBrowserOpenedToast: (name) => `"${name}" OAuth 인증 페이지를 브라우저에서 열었습니다.`,
       oauthNeedsManualToast: (name) => `전체 편집기에서 "${name}" OAuth 인증을 완료해 주세요.`,
       oauthStartFailedToast: (name) => `"${name}" OAuth 인증을 시작하지 못했습니다.`,
@@ -7790,6 +8236,8 @@
     errorMessage = '',
     remoteBridgeConnected = false,
     supportsOAuth = false,
+    supportsServerRefresh = false,
+    refreshBusyServer = null,
   }) {
     const dict = SHELL_I18N[lang === 'ko' ? 'ko' : 'en'];
     const globalServers = snapshot?.globalConfig?.servers || [];
@@ -7838,6 +8286,16 @@
               variant: s.disabled ? 'primary' : 'default',
               payload: { name: s.name, disabled: !s.disabled },
             };
+            const refreshAction =
+              !s.disabled && supportsServerRefresh
+                ? {
+                    actionId: 'refresh-server',
+                    label: refreshBusyServer === s.name ? dict.refreshingServerAction : dict.refreshServerAction,
+                    variant: 'default',
+                    disabled: Boolean(refreshBusyServer),
+                    payload: { name: s.name },
+                  }
+                : null;
             if (needsAuth && supportsOAuth) {
               return {
                 id: `srv-${s.name}`,
@@ -7851,6 +8309,7 @@
                     variant: 'primary',
                     payload: { name: s.name },
                   },
+                  ...(refreshAction ? [refreshAction] : []),
                   toggleAction,
                 ],
                 actionId: 'start-oauth',
@@ -7863,7 +8322,7 @@
               label: `${s.name} · ${statusSuffix}`,
               subtitle,
               badges,
-              actions: [toggleAction],
+              actions: [...(refreshAction ? [refreshAction] : []), toggleAction],
               actionId: 'toggle-server',
               actionLabel: toggleAction.label,
               payload: toggleAction.payload,
@@ -7978,6 +8437,8 @@
     runtime,
     doc = typeof document !== 'undefined' ? document : null,
     win = typeof window !== 'undefined' ? window : null,
+    refreshPollIntervalMs = 1500,
+    refreshPollMaxAttempts = 6,
   }) {
     const surface = runtime.getSurface();
     const service = runtime.createConfigService();
@@ -7986,6 +8447,11 @@
     let latestSnapshot = null;
     let latestError = '';
     let remoteBridgeDisconnected = false;
+    let refreshBusyServer = null;
+    let quickRefreshPollTimer = null;
+    let quickRefreshPollServer = null;
+    let quickRefreshPollAttempts = 0;
+    let quickRefreshPollInFlight = false;
     let statusItemHandle = null;
     let sectionActionHandle = null;
     let settingsPageHandle = null;
@@ -8067,6 +8533,98 @@
       );
     }
 
+    function supportsServerRefresh() {
+      if (getMode() !== 'host-bridge') return false;
+      if (typeof service.supportsServerRefresh === 'function') {
+        return Boolean(service.supportsServerRefresh()) && typeof service.refreshHostMcpServer === 'function';
+      }
+      return (
+        typeof service.supportsHostRefresh === 'function' &&
+        service.supportsHostRefresh() &&
+        typeof service.refreshHostMcpServers === 'function'
+      );
+    }
+
+    function scheduleShellTimeout(fn, delayMs) {
+      return typeof runtime.setTimeout === 'function' ? runtime.setTimeout(fn, delayMs) : setTimeout(fn, delayMs);
+    }
+
+    function cancelShellTimeout(id) {
+      if (typeof runtime.clearTimeout === 'function') {
+        runtime.clearTimeout(id);
+      } else {
+        clearTimeout(id);
+      }
+    }
+
+    function stopQuickRefreshPoll() {
+      if (quickRefreshPollTimer !== null) {
+        cancelShellTimeout(quickRefreshPollTimer);
+        quickRefreshPollTimer = null;
+      }
+      quickRefreshPollServer = null;
+      quickRefreshPollAttempts = 0;
+    }
+
+    function isQuickServerLoading(snap, serverName) {
+      if (snap?.runtimeLoading === true) return true;
+      const entry = (snap?.globalConfig?.servers || []).find((srv) => srv.name === serverName);
+      return entry?.runtime?.status === 'MCP_SERVER_STATUS_PENDING';
+    }
+
+    function emitQuickServerRefreshToast(name, snap) {
+      const entry = (snap?.globalConfig?.servers || []).find((srv) => srv.name === name);
+      const rt = entry?.runtime;
+      if (rt && !rt.hasAuthToken && rt.needsAuth) {
+        runtime.showToast({ message: dict().serverRefreshedAuthRequiredToast(name), variant: 'warning' });
+        return;
+      }
+      if (rt?.status === 'MCP_SERVER_STATUS_ERROR') {
+        runtime.showToast({ message: dict().serverRefreshedErrorToast(name), variant: 'warning' });
+        return;
+      }
+      runtime.showToast({ message: dict().serverRefreshedToast(name, rt?.toolCount || 0), variant: 'success' });
+    }
+
+    function scheduleQuickRefreshPollNext(serverName) {
+      if (disposed || !quickPanelHandle || quickRefreshPollServer !== serverName) return;
+      quickRefreshPollTimer = scheduleShellTimeout(() => {
+        quickRefreshPollTimer = null;
+        void runQuickRefreshPollTick(serverName);
+      }, Math.max(10, Number(refreshPollIntervalMs) || 1500));
+    }
+
+    async function runQuickRefreshPollTick(serverName) {
+      if (disposed || !quickPanelHandle || quickRefreshPollServer !== serverName || quickRefreshPollInFlight) return;
+      quickRefreshPollInFlight = true;
+      try {
+        quickRefreshPollAttempts += 1;
+        await refreshSnapshot();
+        if (disposed || remoteBridgeDisconnected || quickRefreshPollServer !== serverName) return;
+        if (!latestError && latestSnapshot?.ok && !isQuickServerLoading(latestSnapshot, serverName)) {
+          stopQuickRefreshPoll();
+          emitQuickServerRefreshToast(serverName, latestSnapshot);
+          return;
+        }
+        if (quickRefreshPollAttempts >= refreshPollMaxAttempts) {
+          stopQuickRefreshPoll();
+          runtime.showToast({ message: dict().serverRefreshStillLoadingToast(serverName), variant: 'info' });
+          return;
+        }
+        scheduleQuickRefreshPollNext(serverName);
+      } finally {
+        quickRefreshPollInFlight = false;
+      }
+    }
+
+    function startQuickRefreshPoll(serverName) {
+      stopQuickRefreshPoll();
+      if (disposed || !quickPanelHandle || refreshPollMaxAttempts <= 0) return;
+      quickRefreshPollServer = serverName;
+      quickRefreshPollAttempts = 0;
+      scheduleQuickRefreshPollNext(serverName);
+    }
+
     function syncQuickPanel() {
       if (!quickPanelHandle || disposed) return;
       const { tree, state } = buildQuickPanelSchema({
@@ -8077,6 +8635,8 @@
         errorMessage: latestError,
         remoteBridgeConnected: isRemoteBridgeConnected(),
         supportsOAuth: supportsOAuth(),
+        supportsServerRefresh: supportsServerRefresh(),
+        refreshBusyServer,
       });
       try {
         quickPanelHandle.update(tree, state);
@@ -8199,7 +8759,12 @@
           return;
         }
         if (hr?.ok && hr?.hostRefreshed === true) {
-          runtime.showToast({ message: dict().reloadedAndHostRefreshedToast(count), variant: 'success' });
+          await refreshSnapshot();
+          if (disposed || latestError || remoteBridgeDisconnected || !latestSnapshot?.ok) return;
+          const freshCount = Array.isArray(latestSnapshot.globalConfig?.servers)
+            ? latestSnapshot.globalConfig.servers.length
+            : count;
+          runtime.showToast({ message: dict().reloadedAndHostRefreshedToast(freshCount), variant: 'success' });
           return;
         }
         if (hr?.supported === false) {
@@ -8219,6 +8784,8 @@
 
     function markQuickRemoteDisconnected({ showToast = true } = {}) {
       if (disposed) return;
+      stopQuickRefreshPoll();
+      refreshBusyServer = null;
       remoteBridgeDisconnected = true;
       latestSnapshot = null;
       latestError = '';
@@ -8226,6 +8793,53 @@
         runtime.showToast({ message: dict().remoteBridgeDisconnectedNotice, variant: 'warning' });
       }
       syncAllUi();
+    }
+
+    async function handleQuickRefreshServer(payload) {
+      if (!payload || !payload.name || disposed || refreshBusyServer || !supportsServerRefresh()) return;
+      const name = String(payload.name);
+      stopQuickRefreshPoll();
+      refreshBusyServer = name;
+      syncQuickPanel();
+      try {
+        const hr =
+          typeof service.refreshHostMcpServer === 'function'
+            ? await service.refreshHostMcpServer({ serverName: name })
+            : await service.refreshHostMcpServers();
+        if (disposed) return;
+        if (
+          isRemoteBridgeDisconnectedReason(
+            hr?.code || hr?.hostRefreshReason || (hr?.errors || []).join(' ')
+          )
+        ) {
+          markQuickRemoteDisconnected();
+          return;
+        }
+        if (!hr?.ok || hr?.hostRefreshed !== true) {
+          runtime.showToast({ message: dict().serverRefreshFailedToast(name), variant: 'warning' });
+          return;
+        }
+        await refreshSnapshot();
+        if (disposed || latestError || remoteBridgeDisconnected || !latestSnapshot?.ok) return;
+        if (fullModalPanel) void fullModalPanel.refresh();
+        if (settingsCanvasPanel) void settingsCanvasPanel.refresh();
+        if (isQuickServerLoading(latestSnapshot, name) && refreshPollMaxAttempts > 0) {
+          runtime.showToast({ message: dict().serverRefreshingLoadingToast(name), variant: 'info' });
+          startQuickRefreshPoll(name);
+          return;
+        }
+        emitQuickServerRefreshToast(name, latestSnapshot);
+      } catch (err) {
+        if (disposed) return;
+        if (isRemoteBridgeDisconnectedReason(err)) {
+          markQuickRemoteDisconnected();
+        } else {
+          runtime.showToast({ message: dict().serverRefreshFailedToast(name), variant: 'warning' });
+        }
+      } finally {
+        refreshBusyServer = null;
+        if (!disposed) syncQuickPanel();
+      }
     }
 
     async function handleQuickStartOAuth(payload) {
@@ -8409,6 +9023,8 @@
         errorMessage: latestError,
         remoteBridgeConnected: isRemoteBridgeConnected(),
         supportsOAuth: supportsOAuth(),
+        supportsServerRefresh: supportsServerRefresh(),
+        refreshBusyServer,
       });
 
       const placement = {
@@ -8446,9 +9062,12 @@
             void handleQuickToggle(ev.payload);
           } else if (ev.actionId === 'start-oauth') {
             void handleQuickStartOAuth(ev.payload);
+          } else if (ev.actionId === 'refresh-server') {
+            void handleQuickRefreshServer(ev.payload);
           }
         },
         onClose: () => {
+          stopQuickRefreshPoll();
           quickPanelHandle = null;
         },
       });
@@ -8465,6 +9084,8 @@
     function dispose() {
       if (disposed) return;
       disposed = true;
+      stopQuickRefreshPoll();
+      refreshBusyServer = null;
       if (disposableStore) {
         try {
           disposableStore.dispose();

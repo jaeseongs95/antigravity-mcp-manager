@@ -152,7 +152,10 @@ test('NMCP-TC-027 & NMCP-TC-033 (Real Chromium + Real Extenra Kernel CDP E2E): T
 
     // 3. Toggle server directly from Tier-2 declarative list action -> persists + emits real Extenra Tier-1 Toast
     const toggleBtnPos = await evalMain(`(() => {
-      const btn = document.querySelector('[data-addon-host-v3-overlay="panel"]').shadowRoot.querySelector('[data-ag-node-id="mcp-server-list"] button');
+      const btns = Array.from(
+        document.querySelector('[data-addon-host-v3-overlay="panel"]').shadowRoot.querySelectorAll('[data-ag-node-id="mcp-server-list"] button')
+      );
+      const btn = btns.find((el) => el.textContent && el.textContent.trim() === '비활성화');
       const rect = btn.getBoundingClientRect();
       return { x: rect.left + rect.width / 2, y: rect.top + rect.height / 2 };
     })()`);

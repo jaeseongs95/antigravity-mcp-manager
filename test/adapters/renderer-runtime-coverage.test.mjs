@@ -2409,3 +2409,502 @@ test('NMCP-TC-073 (Shell-Panel Remote Bridge Disconnect Propagation Regression):
   settingsOnClose();
   shell.dispose();
 });
+
+test('NMCP-TC-074B (Host Config Store refresh-server + Fallback + Quick Panel Per-Server Refresh Unit): covers Desktop v3.10.0 refresh-server action, <3.10.0 Desktop & Remote Web ERR_CONFIG_ACTION_NOT_SUPPORTED fallbacks, Quick Panel per-server schema/busy/polling/error/auth/disconnect handling', async () => {
+  assert.equal(HOST_MCP_ACTIONS.REFRESH_SERVER, 'refresh-server');
+
+  // 1. Desktop v3.10.0 HostBridgeConfigStore with refresh-server in scopes[].actions
+  const invoked = [];
+  let actionResp = {
+    ok: true,
+    scopeId: HOST_CONFIG_SCOPES.GLOBAL_MCP,
+    actionId: 'refresh-server',
+    serverName: 'veridger',
+    hostRefreshed: true,
+    hostRefreshReason: null,
+    reason: null,
+  };
+  let globalRefreshCalls = 0;
+  let globalRefreshResp = { ok: true, hostRefreshed: true, hostRefreshReason: null };
+  const makeRefreshBridge = (scopes, { includeRefresh = true, includeInvokeAction = true } = {}) => ({
+    scopes,
+    read: async () => ({ status: 'ok', rawText: '{"mcpServers":{}}', sha256: 's1' }),
+    write: async () => ({ ok: true, currentSha256: 's2' }),
+    ...(includeRefresh
+      ? {
+          refresh: async () => {
+            globalRefreshCalls += 1;
+            return typeof globalRefreshResp === 'function' ? globalRefreshResp() : globalRefreshResp;
+          },
+        }
+      : {}),
+    ...(includeInvokeAction
+      ? {
+          invokeAction: async (scopeId, actionId, payload) => {
+            invoked.push({ scopeId, actionId, payload });
+            return typeof actionResp === 'function' ? actionResp(scopeId, actionId, payload) : actionResp;
+          },
+        }
+      : {}),
+  });
+
+  const desktopV310Store = createHostBridgeConfigStore({
+    env: { capabilities: { hasConfigBridge: true } },
+    configBridge: makeRefreshBridge([
+      {
+        scopeId: HOST_CONFIG_SCOPES.GLOBAL_MCP,
+        access: 'rw',
+        supportsRefresh: true,
+        actions: ['get-states', 'start-oauth', 'complete-oauth', 'disconnect-oauth', 'refresh-server'],
+      },
+    ]),
+  });
+  assert.equal(desktopV310Store.supportsServerRefresh(), true);
+
+  // Invalid serverName guards (empty, prototype key, control char, >128 chars)
+  for (const bad of ['   ', '__proto__', 'bad\nname', 'a'.repeat(129)]) {
+    const badNameRes = await desktopV310Store.refreshServer({ serverName: bad });
+    assert.equal(badNameRes.ok, false);
+    assert.equal(badNameRes.code, 'VALIDATION_ERROR');
+    assert.equal(badNameRes.hostRefreshReason, 'ERR_INVALID_SERVER_NAME');
+  }
+  assert.equal(invoked.length, 0);
+
+  // Success path
+  const okSrv = await desktopV310Store.refreshServer({ serverName: ' veridger ' });
+  assert.deepEqual(okSrv, {
+    ok: true,
+    supported: true,
+    serverName: 'veridger',
+    hostRefreshed: true,
+    hostRefreshReason: null,
+    fallbackUsed: false,
+  });
+  assert.deepEqual(invoked.at(-1), {
+    scopeId: HOST_CONFIG_SCOPES.GLOBAL_MCP,
+    actionId: 'refresh-server',
+    payload: { serverName: 'veridger' },
+  });
+
+  // Error code mapping: ERR_INVALID_SERVER_NAME -> VALIDATION_ERROR, ERR_CONFIG_SCOPE_READ_ONLY -> WRITE_JAIL_VIOLATION, invalid response, throw with disconnect
+  actionResp = { ok: false, hostRefreshed: false, reason: 'ERR_INVALID_SERVER_NAME' };
+  assert.equal((await desktopV310Store.refreshServer({ serverName: 'veridger' })).code, 'VALIDATION_ERROR');
+  actionResp = { ok: false, hostRefreshed: false, reason: 'ERR_CONFIG_SCOPE_READ_ONLY' };
+  assert.equal((await desktopV310Store.refreshServer({ serverName: 'veridger' })).code, 'WRITE_JAIL_VIOLATION');
+  actionResp = { ok: false, hostRefreshed: false, hostRefreshReason: 'ERR_HOST_REFRESH_TIMEOUT', reason: 'ERR_HOST_REFRESH_TIMEOUT' };
+  assert.equal((await desktopV310Store.refreshServer({ serverName: 'veridger' })).code, 'ERR_HOST_REFRESH_TIMEOUT');
+  actionResp = null;
+  assert.equal((await desktopV310Store.refreshServer({ serverName: 'veridger' })).code, 'IO_ERROR');
+  actionResp = () => {
+    const err = new Error('ERR_REMOTE_HOST_NOT_CONNECTED');
+    err.code = 'ERR_REMOTE_HOST_NOT_CONNECTED';
+    throw err;
+  };
+  assert.equal((await desktopV310Store.refreshServer({ serverName: 'veridger' })).code, 'ERR_REMOTE_HOST_NOT_CONNECTED');
+
+  // 2. Desktop < 3.10.0 (actions omits refresh-server) -> skips invokeAction and falls back to bridge.refresh
+  const beforeInvoked = invoked.length;
+  const desktopV395Store = createHostBridgeConfigStore({
+    env: { capabilities: { hasConfigBridge: true } },
+    configBridge: makeRefreshBridge([
+      {
+        scopeId: HOST_CONFIG_SCOPES.GLOBAL_MCP,
+        access: 'rw',
+        supportsRefresh: true,
+        actions: ['get-states', 'start-oauth', 'complete-oauth', 'disconnect-oauth'],
+      },
+    ]),
+  });
+  assert.equal(desktopV395Store.supportsServerRefresh(), true);
+  const desktopFb = await desktopV395Store.refreshServer({ serverName: 'veridger' });
+  assert.equal(desktopFb.ok, true);
+  assert.equal(desktopFb.fallbackUsed, true);
+  assert.equal(invoked.length, beforeInvoked, 'Desktop <3.10.0 must skip invokeAction when actions omits refresh-server');
+  assert.equal(globalRefreshCalls, 1);
+
+  // 3. Remote Web (scopes[] has no actions array) paired with Desktop < 3.10.0 returning or throwing ERR_CONFIG_ACTION_NOT_SUPPORTED -> falls back to bridge.refresh
+  const remoteWebStore = createHostBridgeConfigStore({
+    env: { capabilities: { hasConfigBridge: true } },
+    configBridge: makeRefreshBridge([
+      { scopeId: HOST_CONFIG_SCOPES.GLOBAL_MCP, access: 'rw' },
+    ]),
+  });
+  assert.equal(remoteWebStore.supportsServerRefresh(), true);
+  actionResp = { ok: false, scopeId: HOST_CONFIG_SCOPES.GLOBAL_MCP, actionId: 'refresh-server', reason: 'ERR_CONFIG_ACTION_NOT_SUPPORTED' };
+  const remoteFbReturn = await remoteWebStore.refreshServer({ serverName: 'veridger' });
+  assert.equal(remoteFbReturn.ok, true);
+  assert.equal(remoteFbReturn.fallbackUsed, true);
+  assert.equal(globalRefreshCalls, 2);
+
+  actionResp = () => {
+    const err = new Error('ERR_CONFIG_ACTION_NOT_SUPPORTED');
+    err.code = 'ERR_CONFIG_ACTION_NOT_SUPPORTED';
+    throw err;
+  };
+  const remoteFbThrow = await remoteWebStore.refreshServer({ serverName: 'veridger' });
+  assert.equal(remoteFbThrow.ok, true);
+  assert.equal(remoteFbThrow.fallbackUsed, true);
+  assert.equal(globalRefreshCalls, 3);
+
+  // 4. Unsupported host (no invokeAction & no refresh)
+  const noRefreshStore = createHostBridgeConfigStore({
+    env: { capabilities: { hasConfigBridge: true } },
+    configBridge: makeRefreshBridge(
+      [{ scopeId: HOST_CONFIG_SCOPES.GLOBAL_MCP, access: 'rw', supportsRefresh: false, actions: ['get-states'] }],
+      { includeRefresh: false, includeInvokeAction: true }
+    ),
+  });
+  assert.equal(noRefreshStore.supportsServerRefresh(), false);
+  const unsupSrv = await noRefreshStore.refreshServer({ serverName: 'veridger' });
+  assert.equal(unsupSrv.ok, false);
+  assert.equal(unsupSrv.supported, false);
+  assert.equal(unsupSrv.code, 'ERR_HOST_REFRESH_UNSUPPORTED');
+
+  // 5. buildQuickPanelSchema with supportsServerRefresh & refreshBusyServer (EN & KO)
+  const qSchema = buildQuickPanelSchema({
+    snapshot: {
+      globalConfig: {
+        malformed: false,
+        servers: [
+          { name: 'authSrv', transport: 'streamable_http', disabled: false, runtime: { hasAuthToken: false, needsAuth: true, toolCount: 0 } },
+          { name: 'veridger', transport: 'streamable_http', disabled: false, runtime: { hasAuthToken: true, needsAuth: false, toolCount: 37 } },
+          { name: 'offSrv', transport: 'stdio', disabled: true, runtime: null },
+        ],
+      },
+      pluginServers: [],
+    },
+    mode: 'host-bridge',
+    surface: 'desktop',
+    lang: 'ko',
+    supportsOAuth: true,
+    supportsServerRefresh: true,
+    refreshBusyServer: 'veridger',
+  });
+  const qItems = qSchema.tree.children
+    .find((n) => n.id === 'mcp-summary-section')
+    .children.find((n) => n.id === 'mcp-server-list').items;
+  assert.deepEqual(
+    qItems[0].actions.map((a) => a.actionId),
+    ['start-oauth', 'refresh-server', 'toggle-server']
+  );
+  assert.equal(qItems[0].actions[1].label, '갱신');
+  assert.equal(qItems[0].actions[1].disabled, true, 'All refresh actions must disable while another server is refreshing');
+  assert.deepEqual(
+    qItems[1].actions.map((a) => a.actionId),
+    ['refresh-server', 'toggle-server']
+  );
+  assert.equal(qItems[1].actions[0].label, '갱신 중…');
+  assert.equal(qItems[1].actions[0].disabled, true);
+  assert.deepEqual(
+    qItems[2].actions.map((a) => a.actionId),
+    ['toggle-server'],
+    'Disabled server must not expose refresh-server action'
+  );
+
+  // 6. Quick Panel end-to-end handleQuickRefreshServer: success, duplicate click guard, auth/error warning, bounded loading poll + timeout + close cleanup, disconnect, failure/throw
+  const toasts = [];
+  let panelOpts = null;
+  let latestPanelTree = null;
+  let latestPanelState = null;
+  let modalRefreshCount = 0;
+  const timers = new Map();
+  let nextTimerId = 1;
+  let snapQueue = [];
+  let defaultSnap = {
+    ok: true,
+    runtimeLoading: false,
+    globalConfig: {
+      sha256: 's1',
+      malformed: false,
+      servers: [
+        { name: 'veridger', transport: 'streamable_http', disabled: false, runtime: { status: 'MCP_SERVER_STATUS_READY', toolCount: 37, hasAuthToken: true, needsAuth: false } },
+      ],
+    },
+    pluginServers: [],
+  };
+  let refreshServerQueue = [];
+  let refreshServerCalls = 0;
+
+  const shellSvc = {
+    getSnapshot: async () => {
+      const next = snapQueue.length > 0 ? snapQueue.shift() : defaultSnap;
+      return typeof next === 'function' ? next() : next;
+    },
+    supportsServerRefresh: () => true,
+    refreshHostMcpServer: async ({ serverName }) => {
+      refreshServerCalls += 1;
+      const next = refreshServerQueue.shift();
+      return typeof next === 'function' ? next(serverName) : next;
+    },
+  };
+  const shellRt = {
+    getSurface: () => 'remote-web',
+    readSavedLang: () => 'en',
+    resolveEffectiveLang: () => 'en',
+    writeSavedLang: () => {},
+    getConfigStoreMode: () => 'host-bridge',
+    hasRemoteHostBridge: () => true,
+    createConfigService: () => shellSvc,
+    onStorageChange: () => () => {},
+    onThemeChange: () => () => {},
+    onLocaleChange: () => () => {},
+    onDispose: () => {},
+    createStyleElementSafe: () => ({ tagName: 'STYLE' }),
+    showToast: (t) => toasts.push(t),
+    confirm: async () => true,
+    registerStatusItem: () => ({ update: () => {}, dispose: () => {} }),
+    registerSectionAction: () => ({ update: () => {}, dispose: () => {} }),
+    registerSettingsPage: () => ({ update: () => {}, open: () => {}, dispose: () => {} }),
+    registerCommand: () => ({ dispose: () => {} }),
+    openModal: () => ({
+      bodyEl: makeFakeElement('div'),
+      setTitle: () => {},
+      close: () => {},
+    }),
+    openPanel: (opts) => {
+      panelOpts = opts;
+      latestPanelTree = opts.tree;
+      latestPanelState = opts.state;
+      return {
+        update: (tree, state) => {
+          latestPanelTree = tree;
+          latestPanelState = state;
+        },
+        setTitle: () => {},
+        close: () => {
+          opts.onClose?.();
+        },
+      };
+    },
+    setTimeout: (fn) => {
+      const id = nextTimerId++;
+      timers.set(id, fn);
+      return id;
+    },
+    clearTimeout: (id) => {
+      timers.delete(id);
+    },
+  };
+
+  const shell = createMcpV3Shell({
+    runtime: shellRt,
+    doc: makeFakeDoc(),
+    refreshPollIntervalMs: 10,
+    refreshPollMaxAttempts: 2,
+  });
+  shell.openQuickPanel();
+  await flushAsync();
+
+  // Duplicate click while first request is pending -> only 1 call
+  let releasePending;
+  refreshServerQueue.push(
+    () =>
+      new Promise((resolve) => {
+        releasePending = () => resolve({ ok: true, hostRefreshed: true, serverName: 'veridger' });
+      })
+  );
+  panelOpts.onAction({ actionId: 'refresh-server', payload: { name: 'veridger' } });
+  panelOpts.onAction({ actionId: 'refresh-server', payload: { name: 'veridger' } });
+  await flushAsync();
+  assert.equal(refreshServerCalls, 1, 'Duplicate click during in-flight refresh-server must be ignored');
+  assert.ok(JSON.stringify(latestPanelTree).includes('Refreshing…'));
+  releasePending();
+  await flushAsync();
+  assert.equal(toasts.at(-1).variant, 'success');
+  assert.ok(toasts.at(-1).message.includes('37 tools'));
+
+  // Auth required & server error warnings (never false success)
+  refreshServerQueue.push({ ok: true, hostRefreshed: true, serverName: 'veridger' });
+  snapQueue.push({
+    ok: true,
+    runtimeLoading: false,
+    globalConfig: {
+      sha256: 's1',
+      malformed: false,
+      servers: [{ name: 'veridger', transport: 'streamable_http', disabled: false, runtime: { status: 'MCP_SERVER_STATUS_ERROR', toolCount: 0, hasAuthToken: false, needsAuth: true } }],
+    },
+    pluginServers: [],
+  });
+  panelOpts.onAction({ actionId: 'refresh-server', payload: { name: 'veridger' } });
+  await flushAsync();
+  assert.equal(toasts.at(-1).variant, 'warning');
+  assert.ok(toasts.at(-1).message.includes('authentication required'));
+
+  refreshServerQueue.push({ ok: true, hostRefreshed: true, serverName: 'veridger' });
+  snapQueue.push({
+    ok: true,
+    runtimeLoading: false,
+    globalConfig: {
+      sha256: 's1',
+      malformed: false,
+      servers: [{ name: 'veridger', transport: 'streamable_http', disabled: false, runtime: { status: 'MCP_SERVER_STATUS_ERROR', toolCount: 0, hasAuthToken: true, needsAuth: false, error: 'HTTP 502' } }],
+    },
+    pluginServers: [],
+  });
+  panelOpts.onAction({ actionId: 'refresh-server', payload: { name: 'veridger' } });
+  await flushAsync();
+  assert.equal(toasts.at(-1).variant, 'warning');
+  assert.ok(toasts.at(-1).message.includes('reported an error'));
+
+  // Loading poll -> resolves on 1st tick with updated tool count
+  refreshServerQueue.push({ ok: true, hostRefreshed: true, serverName: 'veridger' });
+  snapQueue.push(
+    {
+      ok: true,
+      runtimeLoading: true,
+      globalConfig: {
+        sha256: 's1',
+        malformed: false,
+        servers: [{ name: 'veridger', transport: 'streamable_http', disabled: false, runtime: { status: 'MCP_SERVER_STATUS_PENDING', toolCount: 0, hasAuthToken: true, needsAuth: false } }],
+      },
+      pluginServers: [],
+    },
+    {
+      ok: true,
+      runtimeLoading: false,
+      globalConfig: {
+        sha256: 's1',
+        malformed: false,
+        servers: [{ name: 'veridger', transport: 'streamable_http', disabled: false, runtime: { status: 'MCP_SERVER_STATUS_READY', toolCount: 41, hasAuthToken: true, needsAuth: false } }],
+      },
+      pluginServers: [],
+    }
+  );
+  panelOpts.onAction({ actionId: 'refresh-server', payload: { name: 'veridger' } });
+  await flushAsync();
+  assert.equal(toasts.at(-1).variant, 'info');
+  assert.equal(timers.size, 1, 'Loading state must schedule bounded poll');
+  for (const [tid, fn] of [...timers.entries()]) {
+    timers.delete(tid);
+    fn();
+  }
+  await flushAsync();
+  assert.equal(timers.size, 0);
+  assert.equal(toasts.at(-1).variant, 'success');
+  assert.ok(toasts.at(-1).message.includes('41 tools'));
+
+  // Loading poll maxAttempts timeout -> still loading info toast
+  const pendingSnap = {
+    ok: true,
+    runtimeLoading: true,
+    globalConfig: {
+      sha256: 's1',
+      malformed: false,
+      servers: [{ name: 'veridger', transport: 'streamable_http', disabled: false, runtime: { status: 'MCP_SERVER_STATUS_PENDING', toolCount: 0, hasAuthToken: true, needsAuth: false } }],
+    },
+    pluginServers: [],
+  };
+  refreshServerQueue.push({ ok: true, hostRefreshed: true, serverName: 'veridger' });
+  snapQueue.push(pendingSnap, pendingSnap, pendingSnap);
+  panelOpts.onAction({ actionId: 'refresh-server', payload: { name: 'veridger' } });
+  await flushAsync();
+  for (let i = 0; i < 2; i += 1) {
+    for (const [tid, fn] of [...timers.entries()]) {
+      timers.delete(tid);
+      fn();
+    }
+    await flushAsync();
+  }
+  assert.equal(timers.size, 0);
+  assert.equal(toasts.at(-1).variant, 'info');
+  assert.ok(toasts.at(-1).message.includes('still loading'));
+
+  // Failure, throw, and disconnect propagation (returned & thrown)
+  refreshServerQueue.push({ ok: false, hostRefreshed: false, hostRefreshReason: 'ERR_HOST_REFRESH_TIMEOUT' });
+  panelOpts.onAction({ actionId: 'refresh-server', payload: { name: 'veridger' } });
+  await flushAsync();
+  assert.equal(toasts.at(-1).variant, 'warning');
+  assert.ok(toasts.at(-1).message.includes('Failed to refresh'));
+
+  refreshServerQueue.push(() => Promise.reject(new Error('network glitch')));
+  panelOpts.onAction({ actionId: 'refresh-server', payload: { name: 'veridger' } });
+  await flushAsync();
+  assert.equal(toasts.at(-1).variant, 'warning');
+
+  refreshServerQueue.push({ ok: false, hostRefreshed: false, code: 'ERR_REMOTE_HOST_NOT_CONNECTED', errors: ['offline'] });
+  panelOpts.onAction({ actionId: 'refresh-server', payload: { name: 'veridger' } });
+  await flushAsync();
+  assert.equal(latestPanelState.showRemoteBridgeNotice, true);
+
+  // Reopen & test thrown disconnect + close cleanup during poll
+  shell.openQuickPanel();
+  await flushAsync();
+  refreshServerQueue.push(() => Promise.reject(new Error('ERR_REMOTE_HOST_NOT_CONNECTED')));
+  panelOpts.onAction({ actionId: 'refresh-server', payload: { name: 'veridger' } });
+  await flushAsync();
+  assert.equal(latestPanelState.showRemoteBridgeNotice, true);
+
+  // Close Quick Panel cancels pending poll timer
+  const qh = shell.openQuickPanel();
+  await flushAsync();
+  refreshServerQueue.push({ ok: true, hostRefreshed: true, serverName: 'veridger' });
+  snapQueue.push(pendingSnap);
+  panelOpts.onAction({ actionId: 'refresh-server', payload: { name: 'veridger' } });
+  await flushAsync();
+  assert.equal(timers.size, 1);
+  qh.close();
+  assert.equal(timers.size, 0, 'Closing Quick Panel must cancel active refresh poll timer');
+
+  // Post-refresh non-disconnect getSnapshot() failure must NOT emit false-positive success toast
+  shell.openQuickPanel();
+  await flushAsync();
+  const successBeforeErr = toasts.filter((t) => t.variant === 'success').length;
+  refreshServerQueue.push({ ok: true, hostRefreshed: true, serverName: 'veridger' });
+  snapQueue.push({ ok: false, errors: ['temporary read failure'] });
+  panelOpts.onAction({ actionId: 'refresh-server', payload: { name: 'veridger' } });
+  await flushAsync();
+  assert.equal(
+    toasts.filter((t) => t.variant === 'success').length,
+    successBeforeErr,
+    'Post-refresh non-disconnect getSnapshot error must suppress false-positive success toast'
+  );
+  assert.equal(latestPanelState.hasError, true);
+
+  // Quick Panel per-server refresh syncs open full modal panel + fallback when service only exposes refreshHostMcpServers
+  const openModalHandle = shell.openFullModal();
+  await flushAsync();
+  refreshServerQueue.push({ ok: true, hostRefreshed: true, serverName: 'veridger' });
+  snapQueue.push(defaultSnap, defaultSnap);
+  panelOpts.onAction({ actionId: 'refresh-server', payload: { name: 'veridger' } });
+  await flushAsync();
+  assert.equal(toasts.at(-1).variant, 'success');
+  openModalHandle.close();
+
+  shell.dispose();
+
+  // Fallback service exposing only refreshHostMcpServers (no refreshHostMcpServer) & default global timers
+  let legacyRefreshCalls = 0;
+  let legacyPanelOpts = null;
+  const legacyToasts = [];
+  const legacyShell = createMcpV3Shell({
+    runtime: {
+      ...shellRt,
+      setTimeout: undefined,
+      clearTimeout: undefined,
+      showToast: (t) => legacyToasts.push(t),
+      createConfigService: () => ({
+        getSnapshot: async () => defaultSnap,
+        supportsHostRefresh: () => true,
+        refreshHostMcpServers: async () => {
+          legacyRefreshCalls += 1;
+          return { ok: true, hostRefreshed: true };
+        },
+      }),
+      openPanel: (opts) => {
+        legacyPanelOpts = opts;
+        return { update: () => {}, setTitle: () => {}, close: () => opts.onClose?.() };
+      },
+    },
+    doc: makeFakeDoc(),
+    refreshPollIntervalMs: 10,
+    refreshPollMaxAttempts: 1,
+  });
+  legacyShell.openQuickPanel();
+  await flushAsync();
+  legacyPanelOpts.onAction({ actionId: 'refresh-server', payload: { name: 'veridger' } });
+  await flushAsync();
+  assert.equal(legacyRefreshCalls, 1);
+  assert.equal(legacyToasts.at(-1).variant, 'success');
+  legacyShell.dispose();
+  assert.equal(modalRefreshCount, 0);
+});

@@ -59,6 +59,17 @@ export const SHELL_I18N = Object.freeze({
     authRequiredLabel: 'Auth Required',
     authenticatedLabel: 'Authenticated',
     authenticateAction: 'Authenticate',
+    refreshServerAction: 'Refresh',
+    refreshingServerAction: 'Refreshing…',
+    serverRefreshedToast: (name, toolCount) =>
+      Number(toolCount) > 0
+        ? `Refreshed "${name}" (${Number(toolCount)} tool${Number(toolCount) === 1 ? '' : 's'}).`
+        : `Refreshed "${name}" metadata.`,
+    serverRefreshedAuthRequiredToast: (name) => `Refreshed "${name}" status (authentication required).`,
+    serverRefreshedErrorToast: (name) => `Refreshed "${name}", but the server reported an error.`,
+    serverRefreshingLoadingToast: (name) => `Refreshing "${name}" metadata…`,
+    serverRefreshStillLoadingToast: (name) => `"${name}" is still loading metadata. Click Refresh again shortly.`,
+    serverRefreshFailedToast: (name) => `Failed to refresh "${name}" metadata.`,
     oauthBrowserOpenedToast: (name) => `Opened browser for "${name}" OAuth sign-in.`,
     oauthNeedsManualToast: (name) => `Complete "${name}" OAuth sign-in in the Full Editor.`,
     oauthStartFailedToast: (name) => `Failed to start OAuth sign-in for "${name}".`,
@@ -118,6 +129,17 @@ export const SHELL_I18N = Object.freeze({
     authRequiredLabel: '인증 필요',
     authenticatedLabel: '인증됨',
     authenticateAction: '인증하기',
+    refreshServerAction: '갱신',
+    refreshingServerAction: '갱신 중…',
+    serverRefreshedToast: (name, toolCount) =>
+      Number(toolCount) > 0
+        ? `"${name}" 메타데이터를 갱신했습니다 (도구 ${Number(toolCount)}개).`
+        : `"${name}" 메타데이터를 갱신했습니다.`,
+    serverRefreshedAuthRequiredToast: (name) => `"${name}" 상태를 갱신했습니다 (인증 필요).`,
+    serverRefreshedErrorToast: (name) => `"${name}" 갱신을 완료했으나 서버 오류가 보고되었습니다.`,
+    serverRefreshingLoadingToast: (name) => `"${name}" 메타데이터를 새로 불러오는 중입니다…`,
+    serverRefreshStillLoadingToast: (name) => `"${name}" 메타데이터를 계속 불러오는 중입니다. 잠시 후 다시 갱신해 주세요.`,
+    serverRefreshFailedToast: (name) => `"${name}" 메타데이터 갱신에 실패했습니다.`,
     oauthBrowserOpenedToast: (name) => `"${name}" OAuth 인증 페이지를 브라우저에서 열었습니다.`,
     oauthNeedsManualToast: (name) => `전체 편집기에서 "${name}" OAuth 인증을 완료해 주세요.`,
     oauthStartFailedToast: (name) => `"${name}" OAuth 인증을 시작하지 못했습니다.`,
@@ -157,6 +179,8 @@ export function buildQuickPanelSchema({
   errorMessage = '',
   remoteBridgeConnected = false,
   supportsOAuth = false,
+  supportsServerRefresh = false,
+  refreshBusyServer = null,
 }) {
   const dict = SHELL_I18N[lang === 'ko' ? 'ko' : 'en'];
   const globalServers = snapshot?.globalConfig?.servers || [];
@@ -205,6 +229,16 @@ export function buildQuickPanelSchema({
             variant: s.disabled ? 'primary' : 'default',
             payload: { name: s.name, disabled: !s.disabled },
           };
+          const refreshAction =
+            !s.disabled && supportsServerRefresh
+              ? {
+                  actionId: 'refresh-server',
+                  label: refreshBusyServer === s.name ? dict.refreshingServerAction : dict.refreshServerAction,
+                  variant: 'default',
+                  disabled: Boolean(refreshBusyServer),
+                  payload: { name: s.name },
+                }
+              : null;
           if (needsAuth && supportsOAuth) {
             return {
               id: `srv-${s.name}`,
@@ -218,6 +252,7 @@ export function buildQuickPanelSchema({
                   variant: 'primary',
                   payload: { name: s.name },
                 },
+                ...(refreshAction ? [refreshAction] : []),
                 toggleAction,
               ],
               actionId: 'start-oauth',
@@ -230,7 +265,7 @@ export function buildQuickPanelSchema({
             label: `${s.name} · ${statusSuffix}`,
             subtitle,
             badges,
-            actions: [toggleAction],
+            actions: [...(refreshAction ? [refreshAction] : []), toggleAction],
             actionId: 'toggle-server',
             actionLabel: toggleAction.label,
             payload: toggleAction.payload,
@@ -345,6 +380,8 @@ export function createMcpV3Shell({
   runtime,
   doc = typeof document !== 'undefined' ? document : null,
   win = typeof window !== 'undefined' ? window : null,
+  refreshPollIntervalMs = 1500,
+  refreshPollMaxAttempts = 6,
 }) {
   const surface = runtime.getSurface();
   const service = runtime.createConfigService();
@@ -353,6 +390,11 @@ export function createMcpV3Shell({
   let latestSnapshot = null;
   let latestError = '';
   let remoteBridgeDisconnected = false;
+  let refreshBusyServer = null;
+  let quickRefreshPollTimer = null;
+  let quickRefreshPollServer = null;
+  let quickRefreshPollAttempts = 0;
+  let quickRefreshPollInFlight = false;
   let statusItemHandle = null;
   let sectionActionHandle = null;
   let settingsPageHandle = null;
@@ -434,6 +476,98 @@ export function createMcpV3Shell({
     );
   }
 
+  function supportsServerRefresh() {
+    if (getMode() !== 'host-bridge') return false;
+    if (typeof service.supportsServerRefresh === 'function') {
+      return Boolean(service.supportsServerRefresh()) && typeof service.refreshHostMcpServer === 'function';
+    }
+    return (
+      typeof service.supportsHostRefresh === 'function' &&
+      service.supportsHostRefresh() &&
+      typeof service.refreshHostMcpServers === 'function'
+    );
+  }
+
+  function scheduleShellTimeout(fn, delayMs) {
+    return typeof runtime.setTimeout === 'function' ? runtime.setTimeout(fn, delayMs) : setTimeout(fn, delayMs);
+  }
+
+  function cancelShellTimeout(id) {
+    if (typeof runtime.clearTimeout === 'function') {
+      runtime.clearTimeout(id);
+    } else {
+      clearTimeout(id);
+    }
+  }
+
+  function stopQuickRefreshPoll() {
+    if (quickRefreshPollTimer !== null) {
+      cancelShellTimeout(quickRefreshPollTimer);
+      quickRefreshPollTimer = null;
+    }
+    quickRefreshPollServer = null;
+    quickRefreshPollAttempts = 0;
+  }
+
+  function isQuickServerLoading(snap, serverName) {
+    if (snap?.runtimeLoading === true) return true;
+    const entry = (snap?.globalConfig?.servers || []).find((srv) => srv.name === serverName);
+    return entry?.runtime?.status === 'MCP_SERVER_STATUS_PENDING';
+  }
+
+  function emitQuickServerRefreshToast(name, snap) {
+    const entry = (snap?.globalConfig?.servers || []).find((srv) => srv.name === name);
+    const rt = entry?.runtime;
+    if (rt && !rt.hasAuthToken && rt.needsAuth) {
+      runtime.showToast({ message: dict().serverRefreshedAuthRequiredToast(name), variant: 'warning' });
+      return;
+    }
+    if (rt?.status === 'MCP_SERVER_STATUS_ERROR') {
+      runtime.showToast({ message: dict().serverRefreshedErrorToast(name), variant: 'warning' });
+      return;
+    }
+    runtime.showToast({ message: dict().serverRefreshedToast(name, rt?.toolCount || 0), variant: 'success' });
+  }
+
+  function scheduleQuickRefreshPollNext(serverName) {
+    if (disposed || !quickPanelHandle || quickRefreshPollServer !== serverName) return;
+    quickRefreshPollTimer = scheduleShellTimeout(() => {
+      quickRefreshPollTimer = null;
+      void runQuickRefreshPollTick(serverName);
+    }, Math.max(10, Number(refreshPollIntervalMs) || 1500));
+  }
+
+  async function runQuickRefreshPollTick(serverName) {
+    if (disposed || !quickPanelHandle || quickRefreshPollServer !== serverName || quickRefreshPollInFlight) return;
+    quickRefreshPollInFlight = true;
+    try {
+      quickRefreshPollAttempts += 1;
+      await refreshSnapshot();
+      if (disposed || remoteBridgeDisconnected || quickRefreshPollServer !== serverName) return;
+      if (!latestError && latestSnapshot?.ok && !isQuickServerLoading(latestSnapshot, serverName)) {
+        stopQuickRefreshPoll();
+        emitQuickServerRefreshToast(serverName, latestSnapshot);
+        return;
+      }
+      if (quickRefreshPollAttempts >= refreshPollMaxAttempts) {
+        stopQuickRefreshPoll();
+        runtime.showToast({ message: dict().serverRefreshStillLoadingToast(serverName), variant: 'info' });
+        return;
+      }
+      scheduleQuickRefreshPollNext(serverName);
+    } finally {
+      quickRefreshPollInFlight = false;
+    }
+  }
+
+  function startQuickRefreshPoll(serverName) {
+    stopQuickRefreshPoll();
+    if (disposed || !quickPanelHandle || refreshPollMaxAttempts <= 0) return;
+    quickRefreshPollServer = serverName;
+    quickRefreshPollAttempts = 0;
+    scheduleQuickRefreshPollNext(serverName);
+  }
+
   function syncQuickPanel() {
     if (!quickPanelHandle || disposed) return;
     const { tree, state } = buildQuickPanelSchema({
@@ -444,6 +578,8 @@ export function createMcpV3Shell({
       errorMessage: latestError,
       remoteBridgeConnected: isRemoteBridgeConnected(),
       supportsOAuth: supportsOAuth(),
+      supportsServerRefresh: supportsServerRefresh(),
+      refreshBusyServer,
     });
     try {
       quickPanelHandle.update(tree, state);
@@ -566,7 +702,12 @@ export function createMcpV3Shell({
         return;
       }
       if (hr?.ok && hr?.hostRefreshed === true) {
-        runtime.showToast({ message: dict().reloadedAndHostRefreshedToast(count), variant: 'success' });
+        await refreshSnapshot();
+        if (disposed || latestError || remoteBridgeDisconnected || !latestSnapshot?.ok) return;
+        const freshCount = Array.isArray(latestSnapshot.globalConfig?.servers)
+          ? latestSnapshot.globalConfig.servers.length
+          : count;
+        runtime.showToast({ message: dict().reloadedAndHostRefreshedToast(freshCount), variant: 'success' });
         return;
       }
       if (hr?.supported === false) {
@@ -586,6 +727,8 @@ export function createMcpV3Shell({
 
   function markQuickRemoteDisconnected({ showToast = true } = {}) {
     if (disposed) return;
+    stopQuickRefreshPoll();
+    refreshBusyServer = null;
     remoteBridgeDisconnected = true;
     latestSnapshot = null;
     latestError = '';
@@ -593,6 +736,53 @@ export function createMcpV3Shell({
       runtime.showToast({ message: dict().remoteBridgeDisconnectedNotice, variant: 'warning' });
     }
     syncAllUi();
+  }
+
+  async function handleQuickRefreshServer(payload) {
+    if (!payload || !payload.name || disposed || refreshBusyServer || !supportsServerRefresh()) return;
+    const name = String(payload.name);
+    stopQuickRefreshPoll();
+    refreshBusyServer = name;
+    syncQuickPanel();
+    try {
+      const hr =
+        typeof service.refreshHostMcpServer === 'function'
+          ? await service.refreshHostMcpServer({ serverName: name })
+          : await service.refreshHostMcpServers();
+      if (disposed) return;
+      if (
+        isRemoteBridgeDisconnectedReason(
+          hr?.code || hr?.hostRefreshReason || (hr?.errors || []).join(' ')
+        )
+      ) {
+        markQuickRemoteDisconnected();
+        return;
+      }
+      if (!hr?.ok || hr?.hostRefreshed !== true) {
+        runtime.showToast({ message: dict().serverRefreshFailedToast(name), variant: 'warning' });
+        return;
+      }
+      await refreshSnapshot();
+      if (disposed || latestError || remoteBridgeDisconnected || !latestSnapshot?.ok) return;
+      if (fullModalPanel) void fullModalPanel.refresh();
+      if (settingsCanvasPanel) void settingsCanvasPanel.refresh();
+      if (isQuickServerLoading(latestSnapshot, name) && refreshPollMaxAttempts > 0) {
+        runtime.showToast({ message: dict().serverRefreshingLoadingToast(name), variant: 'info' });
+        startQuickRefreshPoll(name);
+        return;
+      }
+      emitQuickServerRefreshToast(name, latestSnapshot);
+    } catch (err) {
+      if (disposed) return;
+      if (isRemoteBridgeDisconnectedReason(err)) {
+        markQuickRemoteDisconnected();
+      } else {
+        runtime.showToast({ message: dict().serverRefreshFailedToast(name), variant: 'warning' });
+      }
+    } finally {
+      refreshBusyServer = null;
+      if (!disposed) syncQuickPanel();
+    }
   }
 
   async function handleQuickStartOAuth(payload) {
@@ -776,6 +966,8 @@ export function createMcpV3Shell({
       errorMessage: latestError,
       remoteBridgeConnected: isRemoteBridgeConnected(),
       supportsOAuth: supportsOAuth(),
+      supportsServerRefresh: supportsServerRefresh(),
+      refreshBusyServer,
     });
 
     const placement = {
@@ -813,9 +1005,12 @@ export function createMcpV3Shell({
           void handleQuickToggle(ev.payload);
         } else if (ev.actionId === 'start-oauth') {
           void handleQuickStartOAuth(ev.payload);
+        } else if (ev.actionId === 'refresh-server') {
+          void handleQuickRefreshServer(ev.payload);
         }
       },
       onClose: () => {
+        stopQuickRefreshPoll();
         quickPanelHandle = null;
       },
     });
@@ -832,6 +1027,8 @@ export function createMcpV3Shell({
   function dispose() {
     if (disposed) return;
     disposed = true;
+    stopQuickRefreshPoll();
+    refreshBusyServer = null;
     if (disposableStore) {
       try {
         disposableStore.dispose();

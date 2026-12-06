@@ -4,6 +4,20 @@
 이 문서는 [Keep a Changelog 1.1.0](https://keepachangelog.com/ko/1.1.0/) 및 [유의적 버전(Semantic Versioning)](https://semver.org/lang/ko/) 기준을 따릅니다.
 영문 변경 이력은 [CHANGELOG.md](./CHANGELOG.md)를 참조하세요.
 
+## [4.11.0] - 2026-12-06
+
+### 신규 기능
+- 전체 편집기·인라인 설정 페이지의 각 활성 전역 MCP 서버 행과 빠른 패널(Quick Panel)에 서버별 **갱신**(`Refresh`) 버튼을 추가해, `mcp_config.json`을 수정하지 않고도 개별 MCP 서버의 도구 목록·스키마·런타임·인증 상태를 온디맨드로 새로 불러올 수 있게 했습니다.
+- Extenra `v3.10.0`의 `antigravity:mcp-config` `refresh-server` 스코프 액션(`ctx.configBridge.invokeAction('antigravity:mcp-config', 'refresh-server', { serverName })`)을 연동해 단일 서버 메타데이터를 비-얕은(full) 방식으로 재조회하며, Extenra `v3.9.3`~`v3.9.8` 데스크톱 및 페어링된 원격 웹 호스트에서는 전체 스코프 `ctx.configBridge.refresh`로 자동 폴백해 `minHostVersion: "3.9.3"` 호환성을 유지합니다.
+- 갱신 직후 최신 상태(`get-states`)를 즉시 재조회하고, 런타임 메타데이터가 아직 로딩 중(`isLoading` / `MCP_SERVER_STATUS_PENDING`)이면 가시성 인식·상한 있는 짧은 폴링으로 완료 상태를 반영하며, 중복 클릭 방지·오류/인증 필요 상태 정직 안내·실패 시 1클릭 재시도·브리지 단절 및 패널 종료 시 타이머 즉시 정리를 지원합니다.
+
+### 변경
+- 원격 웹 모듈형 유저스크립트 `@require` 핀과 3-OS CI 패리티 체크아웃을 Extenra `v3.10.0`(`antigravity-remote-host.lib.js` SHA-256 SRI 고정)으로 갱신했습니다.
+- 빠른 패널의 전체 **설정 다시 읽기**(`refresh`)에서도 호스트 갱신 성공 직후 런타임 상태를 다시 읽어 최신 도구 개수가 반영되도록 개선했습니다.
+
+### 문서
+- 영문·한글 README, 오류 코드 및 API 레퍼런스, 테스트 케이스 명세에 `refresh-server` 스코프 액션 계약, 구버전 폴백 동작 및 Extenra `v3.10.0` 패리티 테스트를 반영했습니다.
+
 ## [4.10.5] - 2026-12-06
 
 ### 보안 강화
@@ -322,6 +336,7 @@
 ### 제거
 - 구 v1.x 바이너리 패치 및 DOM 스크래핑 코드를 제거했습니다.
 
+[4.11.0]: https://github.com/jaeseongs95/antigravity-mcp-manager/compare/v4.10.5...v4.11.0
 [4.10.5]: https://github.com/jaeseongs95/antigravity-mcp-manager/compare/v4.10.4...v4.10.5
 [4.10.4]: https://github.com/jaeseongs95/antigravity-mcp-manager/compare/v4.10.3...v4.10.4
 [4.10.3]: https://github.com/jaeseongs95/antigravity-mcp-manager/compare/v4.10.2...v4.10.3

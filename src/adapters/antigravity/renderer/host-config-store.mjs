@@ -10,7 +10,7 @@
  *   never directly on Electron IPC or host-specific bridge methods.
  */
 
-import { ERROR_CODES } from '../../../core/model.mjs';
+import { ERROR_CODES, FORBIDDEN_OBJECT_KEYS } from '../../../core/model.mjs';
 import { redactErrorMessage } from '../../../core/secret-redactor.mjs';
 import { isSafeOAuthUrl, normalizeSafeOAuthUrl } from '../../../core/validator.mjs';
 
@@ -27,6 +27,7 @@ export const HOST_MCP_ACTIONS = Object.freeze({
   START_OAUTH: 'start-oauth',
   COMPLETE_OAUTH: 'complete-oauth',
   DISCONNECT_OAUTH: 'disconnect-oauth',
+  REFRESH_SERVER: 'refresh-server',
 });
 
 export const REMOTE_HOST_NOT_CONNECTED_CODE = 'ERR_REMOTE_HOST_NOT_CONNECTED';
@@ -121,7 +122,8 @@ function mapHostBridgeReasonToErrorCode(reason, fallbackCode = ERROR_CODES.IO_ER
     code === 'ERR_CONFIG_UNSAFE_PROTO_KEY' ||
     code === 'ERR_CONFIG_FILE_TOO_LARGE' ||
     code === 'ERR_INVALID_EXPECTED_SHA256' ||
-    code === 'ERR_INVALID_CONFIG_SCOPE_ID'
+    code === 'ERR_INVALID_CONFIG_SCOPE_ID' ||
+    code === 'ERR_INVALID_SERVER_NAME'
   ) {
     return ERROR_CODES.VALIDATION_ERROR;
   }
@@ -323,6 +325,68 @@ export function createHostBridgeConfigStore(ctx) {
     return entry?.supportsRefresh !== false;
   }
 
+  function canInvokeServerRefreshAction() {
+    return (
+      typeof bridge.invokeAction === 'function' &&
+      scopeSupportsAction(bridge, HOST_CONFIG_SCOPES.GLOBAL_MCP, HOST_MCP_ACTIONS.REFRESH_SERVER)
+    );
+  }
+
+  function supportsServerRefresh() {
+    return canInvokeServerRefreshAction() || supportsHostRefresh();
+  }
+
+  function normalizeRefreshOutcome(res, fallbackMsg, extra = {}) {
+    if (!res || typeof res !== 'object') {
+      return {
+        ok: false,
+        supported: true,
+        hostRefreshed: false,
+        hostRefreshReason: 'ERR_HOST_REFRESH_REQUEST_FAILED',
+        code: ERROR_CODES.IO_ERROR,
+        error: 'Host Config Bridge returned an invalid refresh response.',
+        ...extra,
+      };
+    }
+    const rawReason = String(res.hostRefreshReason || res.reason || '').trim() || null;
+    const refreshed = Boolean(res.ok && res.hostRefreshed === true);
+    if (!refreshed) {
+      const redactedReason = rawReason ? redactErrorMessage(rawReason) : 'ERR_HOST_REFRESH_REQUEST_FAILED';
+      return {
+        ok: false,
+        supported: rawReason !== 'ERR_HOST_REFRESH_UNSUPPORTED',
+        hostRefreshed: false,
+        hostRefreshReason: redactedReason,
+        code: mapHostBridgeReasonToErrorCode(
+          rawReason || 'ERR_HOST_REFRESH_REQUEST_FAILED',
+          'ERR_HOST_REFRESH_REQUEST_FAILED'
+        ),
+        error: rawReason ? redactErrorMessage(rawReason) : fallbackMsg,
+        ...extra,
+      };
+    }
+    return {
+      ok: true,
+      supported: true,
+      hostRefreshed: true,
+      hostRefreshReason: null,
+      ...extra,
+    };
+  }
+
+  function buildRefreshExceptionOutcome(err, extra = {}) {
+    const rawReason = String(err?.code || err?.message || '').trim() || 'ERR_HOST_REFRESH_REQUEST_FAILED';
+    return {
+      ok: false,
+      supported: true,
+      hostRefreshed: false,
+      hostRefreshReason: redactErrorMessage(rawReason),
+      code: mapHostBridgeReasonToErrorCode(rawReason, 'ERR_HOST_REFRESH_REQUEST_FAILED'),
+      error: redactErrorMessage(rawReason),
+      ...extra,
+    };
+  }
+
   async function refreshGlobalConfig() {
     if (typeof bridge.refresh !== 'function') {
       return {
@@ -336,45 +400,74 @@ export function createHostBridgeConfigStore(ctx) {
     }
     try {
       const res = await bridge.refresh(HOST_CONFIG_SCOPES.GLOBAL_MCP);
-      if (!res || typeof res !== 'object') {
-        return {
-          ok: false,
-          supported: true,
-          hostRefreshed: false,
-          hostRefreshReason: 'ERR_HOST_REFRESH_REQUEST_FAILED',
-          code: ERROR_CODES.IO_ERROR,
-          error: 'Host Config Bridge returned an invalid refresh response.',
-        };
-      }
-      const rawReason = String(res.hostRefreshReason || res.reason || '').trim() || null;
-      const refreshed = Boolean(res.ok && res.hostRefreshed === true);
-      if (!refreshed) {
-        const redactedReason = rawReason ? redactErrorMessage(rawReason) : 'ERR_HOST_REFRESH_REQUEST_FAILED';
-        return {
-          ok: false,
-          supported: rawReason !== 'ERR_HOST_REFRESH_UNSUPPORTED',
-          hostRefreshed: false,
-          hostRefreshReason: redactedReason,
-          code: mapHostBridgeReasonToErrorCode(rawReason || 'ERR_HOST_REFRESH_REQUEST_FAILED', 'ERR_HOST_REFRESH_REQUEST_FAILED'),
-          error: rawReason ? redactErrorMessage(rawReason) : 'Host MCP server refresh failed.',
-        };
-      }
-      return {
-        ok: true,
-        supported: true,
-        hostRefreshed: true,
-        hostRefreshReason: null,
-      };
+      return normalizeRefreshOutcome(res, 'Host MCP server refresh failed.');
     } catch (err) {
-      const rawReason = String(err?.code || err?.message || '').trim() || 'ERR_HOST_REFRESH_REQUEST_FAILED';
+      return buildRefreshExceptionOutcome(err);
+    }
+  }
+
+  async function fallbackRefreshGlobalForServer(cleanName) {
+    if (!supportsHostRefresh()) {
       return {
         ok: false,
-        supported: true,
+        supported: false,
+        serverName: cleanName,
         hostRefreshed: false,
-        hostRefreshReason: redactErrorMessage(rawReason),
-        code: mapHostBridgeReasonToErrorCode(rawReason, 'ERR_HOST_REFRESH_REQUEST_FAILED'),
-        error: redactErrorMessage(rawReason),
+        hostRefreshReason: 'ERR_HOST_REFRESH_UNSUPPORTED',
+        code: 'ERR_HOST_REFRESH_UNSUPPORTED',
+        error: 'Host MCP server refresh is not supported by this host version.',
       };
+    }
+    const fallbackRes = await refreshGlobalConfig();
+    return {
+      ...fallbackRes,
+      serverName: cleanName,
+      fallbackUsed: true,
+    };
+  }
+
+  async function refreshServer({ serverName } = {}) {
+    const cleanName = typeof serverName === 'string' ? serverName.trim() : '';
+    if (
+      !cleanName ||
+      cleanName.length > 128 ||
+      /[\x00-\x1f\x7f]/.test(cleanName) ||
+      FORBIDDEN_OBJECT_KEYS.has(cleanName)
+    ) {
+      return {
+        ok: false,
+        supported: supportsServerRefresh(),
+        serverName: '',
+        hostRefreshed: false,
+        hostRefreshReason: 'ERR_INVALID_SERVER_NAME',
+        code: ERROR_CODES.VALIDATION_ERROR,
+        error: 'Server name is invalid.',
+      };
+    }
+    if (!canInvokeServerRefreshAction()) {
+      return fallbackRefreshGlobalForServer(cleanName);
+    }
+    try {
+      const res = await bridge.invokeAction(
+        HOST_CONFIG_SCOPES.GLOBAL_MCP,
+        HOST_MCP_ACTIONS.REFRESH_SERVER,
+        { serverName: cleanName }
+      );
+      if (res && typeof res === 'object' && !res.ok && String(res.reason || '').trim() === 'ERR_CONFIG_ACTION_NOT_SUPPORTED') {
+        return fallbackRefreshGlobalForServer(cleanName);
+      }
+      const resolvedName =
+        typeof res?.serverName === 'string' && res.serverName.trim() ? res.serverName.trim() : cleanName;
+      return normalizeRefreshOutcome(res, 'Host MCP server refresh failed.', {
+        serverName: resolvedName,
+        fallbackUsed: false,
+      });
+    } catch (err) {
+      const rawReason = String(err?.code || err?.message || '').trim();
+      if (rawReason === 'ERR_CONFIG_ACTION_NOT_SUPPORTED') {
+        return fallbackRefreshGlobalForServer(cleanName);
+      }
+      return buildRefreshExceptionOutcome(err, { serverName: cleanName, fallbackUsed: false });
     }
   }
 
@@ -466,6 +559,8 @@ export function createHostBridgeConfigStore(ctx) {
     readLegacyConfig,
     supportsHostRefresh,
     refreshGlobalConfig,
+    supportsServerRefresh,
+    refreshServer,
   };
   if (backupsEnabled && typeof bridge.listBackups === 'function') {
     store.listBackups = listBackups;
