@@ -4,6 +4,11 @@
 이 문서는 [Keep a Changelog 1.1.0](https://keepachangelog.com/ko/1.1.0/) 및 [유의적 버전(Semantic Versioning)](https://semver.org/lang/ko/) 기준을 따릅니다.
 영문 변경 이력은 [CHANGELOG.md](./CHANGELOG.md)를 참조하세요.
 
+## [4.11.1] - 2026-12-06
+
+### 버그 수정
+- 결정적 `.tar.gz` 릴리즈 아카이브에 `plugin.json`이 선언한 플러그인 로고 자산(`assets/logo.svg`)을 포함하고, 릴리즈 아카이브 검증 및 Extenra GitHub 애드온 설치·업데이트 시 `plugin.json` 로고 자산 정합성을 함께 검증하도록 수정했습니다.
+
 ## [4.11.0] - 2026-12-06
 
 ### 신규 기능
@@ -336,6 +341,7 @@
 ### 제거
 - 구 v1.x 바이너리 패치 및 DOM 스크래핑 코드를 제거했습니다.
 
+[4.11.1]: https://github.com/jaeseongs95/antigravity-mcp-manager/compare/v4.11.0...v4.11.1
 [4.11.0]: https://github.com/jaeseongs95/antigravity-mcp-manager/compare/v4.10.5...v4.11.0
 [4.10.5]: https://github.com/jaeseongs95/antigravity-mcp-manager/compare/v4.10.4...v4.10.5
 [4.10.4]: https://github.com/jaeseongs95/antigravity-mcp-manager/compare/v4.10.3...v4.10.4

@@ -100,30 +100,39 @@ test('NMCP-TC-068 (Release Archive & Extenra v3.7.0 Trusted Asset Parity): deter
       assert.equal(integrity.verifiedByDigest, true);
       assert.equal(integrity.verifiedByChecksums, true);
 
-      // Verify real Extenra extractTarGzSafe extracts addon-manifest.json, package.json, and bundle/addon-renderer.js
+      // Verify real Extenra extractTarGzSafe extracts addon-manifest.json, plugin.json + assets/logo.svg, package.json, and bundle/addon-renderer.js
       const extracted = extractTarGzSafe(archiveBuf, tmpExtract);
       assert.equal(extracted.fileCount, built.fileCount);
       assert.equal(fs.existsSync(path.join(tmpExtract, 'addon-manifest.json')), true);
+      assert.equal(fs.existsSync(path.join(tmpExtract, 'plugin.json')), true);
+      assert.equal(fs.existsSync(path.join(tmpExtract, 'assets', 'logo.svg')), true);
       assert.equal(fs.existsSync(path.join(tmpExtract, 'package.json')), true);
       assert.equal(fs.existsSync(path.join(tmpExtract, 'bundle', 'addon-renderer.js')), true);
       const extractedManifest = JSON.parse(fs.readFileSync(path.join(tmpExtract, 'addon-manifest.json'), 'utf8'));
+      const extractedPluginJson = JSON.parse(fs.readFileSync(path.join(tmpExtract, 'plugin.json'), 'utf8'));
       assert.equal(extractedManifest.pluginId, 'antigravity-mcp-manager');
       assert.equal(extractedManifest.version, built.version);
+      assert.equal(extractedPluginJson.logo, 'assets/logo.svg');
+      assert.deepEqual(
+        fs.readFileSync(path.join(tmpExtract, ...extractedPluginJson.logo.split('/'))),
+        fs.readFileSync(path.join(ROOT_DIR, 'assets', 'logo.svg'))
+      );
 
-      // Verify full Extenra v3.7.0 installAddonFromGitHub pipeline end-to-end with strict trusted-sources policy
+      // Verify full Extenra v3.7.0+ installAddonFromGitHub pipeline end-to-end (fresh install + in-place update preserving data/ and assets/logo.svg)
       const addonsDir = path.join(tmpInstallRoot, 'addons.d');
       const pluginsRootDir = path.join(tmpInstallRoot, 'plugins');
+      const installedPluginDir = path.join(pluginsRootDir, 'antigravity-mcp-manager');
       fs.mkdirSync(addonsDir, { recursive: true });
       fs.mkdirSync(pluginsRootDir, { recursive: true });
       const assetBufByUrl = new Map([
         [`${releaseBase}/${built.archiveName}`, archiveBuf],
         [`${releaseBase}/SHA256SUMS.txt`, Buffer.from(sumsText, 'utf8')],
       ]);
-      const installRes = await installAddonFromGitHub({
+      const commonInstallOpts = {
         repoUrl: 'https://github.com/jaeseongs95/antigravity-mcp-manager',
         addonsDir,
         pluginsRootDir,
-        hostVersion: '3.9.3',
+        hostVersion: '3.10.0',
         profile: {
           id: 'antigravity-desktop',
           compatibleHostProfiles: ['antigravity-desktop', 'antigravity-remote-web'],
@@ -145,12 +154,27 @@ test('NMCP-TC-068 (Release Archive & Extenra v3.7.0 Trusted Asset Parity): deter
           if (!buf) return { ok: false, status: 404, reason: 'ERR_NOT_FOUND', buffer: null };
           return { ok: true, status: 200, reason: null, buffer: buf };
         },
-      });
+      };
+      const installRes = await installAddonFromGitHub(commonInstallOpts);
       assert.equal(installRes.ok, true, `installAddonFromGitHub failed: ${JSON.stringify(installRes)}`);
       assert.equal(installRes.pluginId, 'antigravity-mcp-manager');
       assert.equal(installRes.version, built.version);
       assert.equal(installRes.verifiedTier, 'release-checksum-verified');
       assert.equal(installRes.assetSha256, built.archiveSha256);
+      assert.equal(fs.existsSync(path.join(installedPluginDir, 'assets', 'logo.svg')), true);
+
+      fs.mkdirSync(path.join(installedPluginDir, 'data'), { recursive: true });
+      fs.writeFileSync(path.join(installedPluginDir, 'data', 'state.json'), '{"kept":true}', 'utf8');
+      fs.writeFileSync(path.join(installedPluginDir, 'stale.txt'), 'remove-me', 'utf8');
+      const updateRes = await installAddonFromGitHub({
+        ...commonInstallOpts,
+        expectedPluginId: 'antigravity-mcp-manager',
+        allowDowngrade: true,
+      });
+      assert.equal(updateRes.ok, true, `in-place update failed: ${JSON.stringify(updateRes)}`);
+      assert.equal(fs.existsSync(path.join(installedPluginDir, 'assets', 'logo.svg')), true);
+      assert.equal(fs.existsSync(path.join(installedPluginDir, 'stale.txt')), false);
+      assert.equal(fs.readFileSync(path.join(installedPluginDir, 'data', 'state.json'), 'utf8'), '{"kept":true}');
     });
   } finally {
     fs.rmSync(tmpOut, { recursive: true, force: true });
@@ -258,6 +282,7 @@ test('NMCP-TC-068 (Release Archive & Extenra v3.7.0 Trusted Asset Parity): deter
       /ERR_RELEASE_SYMLINK_FORBIDDEN/
     );
 
+    fs.mkdirSync(path.join(tmpRepo, 'assets'), { recursive: true });
     fs.mkdirSync(path.join(tmpRepo, 'bundle'), { recursive: true });
     assert.throws(() => collectReleaseFilePaths(tmpRepo), /ERR_RELEASE_MISSING_ENTRY/);
     for (const rel of [
@@ -269,14 +294,44 @@ test('NMCP-TC-068 (Release Archive & Extenra v3.7.0 Trusted Asset Parity): deter
       'README.ko.md',
       'CHANGELOG.md',
       'CHANGELOG.ko.md',
+      'assets/logo.svg',
       'bundle/addon-renderer.js',
     ]) {
       fs.writeFileSync(path.join(tmpRepo, ...rel.split('/')), '{}', 'utf8');
     }
     assert.throws(() => collectReleaseFilePaths(tmpRepo), /ERR_RELEASE_REQUIRED_DIR_MISSING/);
 
-    // Invalid manifest meta, slash-in-pluginId junction escape, Windows reserved pluginId & invalid version
+    // Invalid manifest meta, plugin.json logo validation, slash-in-pluginId junction escape, Windows reserved pluginId & invalid version
     fs.mkdirSync(path.join(tmpRepo, 'src'), { recursive: true });
+    for (const badPluginJson of ['{corrupt', 'null', '123', '[]']) {
+      fs.writeFileSync(path.join(tmpRepo, 'plugin.json'), badPluginJson, 'utf8');
+      assert.throws(() => collectReleaseFilePaths(tmpRepo), /ERR_RELEASE_INVALID_PLUGIN_JSON/);
+    }
+    fs.writeFileSync(path.join(tmpRepo, 'plugin.json'), JSON.stringify({ logo: null }), 'utf8');
+    assert.equal(collectReleaseFilePaths(tmpRepo).includes('assets/logo.svg'), true);
+    fs.writeFileSync(path.join(tmpRepo, 'plugin.json'), JSON.stringify({ logo: 123 }), 'utf8');
+    assert.throws(() => collectReleaseFilePaths(tmpRepo), /ERR_RELEASE_EMPTY_PATH/);
+    fs.writeFileSync(path.join(tmpRepo, 'plugin.json'), JSON.stringify({ logo: '   ' }), 'utf8');
+    assert.throws(() => collectReleaseFilePaths(tmpRepo), /ERR_RELEASE_EMPTY_PATH/);
+    fs.writeFileSync(path.join(tmpRepo, 'plugin.json'), JSON.stringify({ logo: '../escape.svg' }), 'utf8');
+    assert.throws(() => collectReleaseFilePaths(tmpRepo), /ERR_RELEASE_UNSAFE_PATH/);
+    fs.writeFileSync(path.join(tmpRepo, 'plugin.json'), JSON.stringify({ logo: 'assets/missing.svg' }), 'utf8');
+    assert.throws(() => collectReleaseFilePaths(tmpRepo), /ERR_RELEASE_MISSING_ENTRY/);
+    fs.mkdirSync(path.join(tmpRepo, 'assets', 'dir-logo'), { recursive: true });
+    fs.writeFileSync(path.join(tmpRepo, 'plugin.json'), JSON.stringify({ logo: 'assets/dir-logo' }), 'utf8');
+    assert.throws(() => collectReleaseFilePaths(tmpRepo), /ERR_RELEASE_NON_REGULAR_FILE/);
+    fs.rmSync(path.join(tmpRepo, 'assets', 'dir-logo'), { recursive: true, force: true });
+    fs.symlinkSync(tmpOutside, path.join(tmpRepo, 'assets', 'linked-logo-dir'), linkType);
+    fs.writeFileSync(path.join(tmpOutside, 'logo.svg'), '<svg/>', 'utf8');
+    fs.writeFileSync(path.join(tmpRepo, 'plugin.json'), JSON.stringify({ logo: 'assets/linked-logo-dir/logo.svg' }), 'utf8');
+    assert.throws(() => collectReleaseFilePaths(tmpRepo), /ERR_RELEASE_SYMLINK_FORBIDDEN/);
+    fs.rmSync(path.join(tmpRepo, 'assets', 'linked-logo-dir'), { recursive: true, force: true });
+    fs.rmSync(path.join(tmpOutside, 'logo.svg'), { force: true });
+    fs.writeFileSync(path.join(tmpRepo, 'assets', 'brand.svg'), '<svg/>', 'utf8');
+    fs.writeFileSync(path.join(tmpRepo, 'plugin.json'), JSON.stringify({ logo: 'assets/brand.svg' }), 'utf8');
+    assert.equal(collectReleaseFilePaths(tmpRepo).includes('assets/brand.svg'), true);
+    fs.rmSync(path.join(tmpRepo, 'assets', 'brand.svg'), { force: true });
+    fs.writeFileSync(path.join(tmpRepo, 'plugin.json'), '{}', 'utf8');
     assert.throws(() => buildReleaseArtifacts({ rootDir: tmpRepo, outDir: tmpOutside, includeUserscript: false }), /ERR_RELEASE_INVALID_MANIFEST_META/);
     fs.writeFileSync(path.join(tmpRepo, 'package.json'), JSON.stringify({ version: '1.0.0' }), 'utf8');
     fs.writeFileSync(path.join(tmpRepo, 'addon-manifest.json'), JSON.stringify({ pluginId: 'demo', version: '2.0.0' }), 'utf8');
