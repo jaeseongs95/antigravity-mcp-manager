@@ -4,6 +4,12 @@ import assert from 'node:assert/strict';
 import { McpManagerService } from '../../src/core/manager-service.mjs';
 import { sha256Hex } from '../../src/core/sha256.mjs';
 import {
+  HOST_CONFIG_SCOPES,
+  createHostBridgeConfigStore,
+  createHostBridgeOAuthPort,
+  createHostBridgeRuntimeInspector,
+} from '../../src/adapters/antigravity/renderer/host-config-store.mjs';
+import {
   NATIVE_PANEL_I18N,
   createNativeMcpPanel,
   resolveRuntimeStatusPresentation,
@@ -2568,13 +2574,16 @@ test('NMCP-TC-072B (Native Panel Remote Bridge Disconnect & Sensitive Draft Scru
   };
   let refreshResult = { ok: false, hostRefreshed: false, hostRefreshReason: 'ERR_REMOTE_HOST_NOT_CONNECTED' };
   const doc2 = createFakeDoc();
+  const rt2Toasts = [];
   const rt2 = {
     readSavedLang: () => 'en',
     writeSavedLang: () => {},
     getSurface: () => 'remote-web',
     getConfigStoreMode: () => 'host-bridge',
     hasRemoteHostBridge: () => true,
-    showToast: () => {},
+    showToast: (toast) => {
+      rt2Toasts.push(toast);
+    },
     confirm: async () => true,
     setTimeout: (fn) => {
       const id = nextTimerId++;
@@ -2673,14 +2682,16 @@ test('NMCP-TC-072B (Native Panel Remote Bridge Disconnect & Sensitive Draft Scru
     await flushAsync();
   }
 
-  // Trigger disconnect inside applyReloadNotifyBanner() when refreshHostMcpServers returns ERR_REMOTE_HOST_NOT_CONNECTED
-  // AND when follow-up getSnapshot returns ERR_REMOTE_HOST_NOT_CONNECTED while OAuth poll & editor are active
-  for (const scenario of ['refreshReturnedDisconnect', 'followUpSnapDisconnect']) {
+  // Trigger disconnect inside applyReloadNotifyBanner() when refreshHostMcpServers returns ERR_REMOTE_HOST_NOT_CONNECTED,
+  // when follow-up getSnapshot returns disconnect, AND when follow-up getSnapshot REJECTS with ERR_REMOTE_HOST_NOT_CONNECTED
+  // (actual McpManagerService contract) while OAuth poll & editor are active
+  for (const scenario of ['refreshReturnedDisconnect', 'followUpSnapDisconnect', 'followUpSnapReject']) {
     byTestId(panel2.element, 'btn-auth-srv1').click();
     await flushAsync();
     assert.equal(scheduledTimers.size, 1, `${scenario}: OAuth poll timer must be active before btn-refresh`);
     byTestId(panel2.element, 'btn-add-server').click();
     assert.ok(byTestId(panel2.element, 'server-editor-card'));
+    rt2Toasts.length = 0;
     if (scenario === 'refreshReturnedDisconnect') {
       svc2.refreshHostMcpServers = async () => ({
         ok: false,
@@ -2688,11 +2699,19 @@ test('NMCP-TC-072B (Native Panel Remote Bridge Disconnect & Sensitive Draft Scru
         hostRefreshed: false,
         hostRefreshReason: 'ERR_REMOTE_HOST_NOT_CONNECTED',
       });
-    } else {
+    } else if (scenario === 'followUpSnapDisconnect') {
       let snapCalls = 0;
       svc2.getSnapshot = async () => {
         snapCalls += 1;
         return snapCalls === 1 ? snapResult : disconnectedResult;
+      };
+      svc2.refreshHostMcpServers = async () => ({ ok: true, hostRefreshed: true });
+    } else {
+      let snapCalls = 0;
+      svc2.getSnapshot = async () => {
+        snapCalls += 1;
+        if (snapCalls === 1) return snapResult;
+        throw Object.assign(new Error('ERR_REMOTE_HOST_NOT_CONNECTED'), { code: 'ERR_REMOTE_HOST_NOT_CONNECTED' });
       };
       svc2.refreshHostMcpServers = async () => ({ ok: true, hostRefreshed: true });
     }
@@ -2701,10 +2720,155 @@ test('NMCP-TC-072B (Native Panel Remote Bridge Disconnect & Sensitive Draft Scru
     assert.equal(scheduledTimers.size, 0, `${scenario}: applyReloadNotifyBanner disconnect must stop OAuth poll timer`);
     assert.ok(byTestId(panel2.element, 'remote-bridge-disconnected-notice'), `${scenario}: must show disconnected notice`);
     assert.equal(byTestId(panel2.element, 'server-editor-card'), null, `${scenario}: must close & scrub editor`);
+    assert.equal(
+      rt2Toasts.filter((t) => t?.variant === 'success').length,
+      0,
+      `${scenario}: must NOT emit a false-positive success toast on disconnect`
+    );
     svc2.getSnapshot = async () => snapResult;
     svc2.refreshHostMcpServers = async () => ({ ok: true, hostRefreshed: true });
     byTestId(panel2.element, 'btn-retry-remote-bridge').click();
     await flushAsync();
+  }
+
+  // Non-disconnect transient error on follow-up getSnapshot after host refresh must NOT falsely mark bridge disconnected
+  {
+    let snapCalls = 0;
+    svc2.getSnapshot = async () => {
+      snapCalls += 1;
+      if (snapCalls === 1) return snapResult;
+      throw new Error('transient_follow_up_err');
+    };
+    svc2.refreshHostMcpServers = async () => ({ ok: true, hostRefreshed: true });
+    rt2Toasts.length = 0;
+    byTestId(panel2.element, 'btn-refresh').click();
+    await flushAsync();
+    assert.equal(
+      byTestId(panel2.element, 'remote-bridge-disconnected-notice'),
+      null,
+      'Non-disconnect transient follow-up getSnapshot error must not mark bridge disconnected'
+    );
+    assert.equal(rt2Toasts.filter((t) => t?.variant === 'success').length, 1);
+    svc2.getSnapshot = async () => snapResult;
+  }
+
+  // Real-service contract regression: real McpManagerService + createHostBridgeConfigStore where bridge.refresh succeeds
+  // and follow-up bridge.read(GLOBAL_MCP) returns status:'unavailable' -> getSnapshot() rejects ERR_REMOTE_HOST_NOT_CONNECTED
+  {
+    const realTimers = new Map();
+    let realNextTimerId = 1;
+    const realToasts = [];
+    let globalReadCalls = 0;
+    let disconnectNextFollowUpRead = false;
+    const globalRaw = JSON.stringify({ mcpServers: { srv1: { url: 'https://srv1.example/mcp' } } }, null, 2);
+    const globalSha = await sha256Hex(globalRaw);
+    const bridgeCtx = {
+      env: {
+        surface: 'remote-web',
+        capabilities: { hasConfigBridge: true, hasRemoteHostBridge: true },
+      },
+      configBridge: {
+        scopes: [
+          { scopeId: HOST_CONFIG_SCOPES.GLOBAL_MCP, access: 'rw', supportsRefresh: true },
+          { scopeId: HOST_CONFIG_SCOPES.PLUGIN_MCP, access: 'ro' },
+          { scopeId: HOST_CONFIG_SCOPES.LEGACY_MCP, access: 'ro' },
+        ],
+        read: async (scopeId) => {
+          if (scopeId === HOST_CONFIG_SCOPES.GLOBAL_MCP) {
+            globalReadCalls += 1;
+            if (disconnectNextFollowUpRead && globalReadCalls >= 3) {
+              return { ok: false, status: 'unavailable', reason: 'ERR_REMOTE_HOST_NOT_CONNECTED' };
+            }
+            return { ok: true, status: 'ok', rawText: globalRaw, sha256: globalSha };
+          }
+          return { ok: true, status: 'missing' };
+        },
+        write: async () => ({ ok: true, currentSha256: globalSha }),
+        refresh: async () => ({ ok: true, hostRefreshed: true }),
+        invokeAction: async (_scope, action) => {
+          if (action === 'get-states') {
+            return {
+              ok: true,
+              servers: {
+                srv1: { status: 'MCP_SERVER_STATUS_NEEDS_AUTH', toolCount: 0, hasAuthToken: false, needsAuth: true },
+              },
+            };
+          }
+          return {
+            ok: true,
+            serverName: 'srv1',
+            mode: 'PLUGIN_AUTH_SIGN_IN_MODE_REDIRECT',
+            authUrl: 'https://auth.example/start',
+            opened: true,
+          };
+        },
+      },
+    };
+    const rawRealSvc = new McpManagerService({
+      configStore: createHostBridgeConfigStore(bridgeCtx),
+      runtimeInspector: createHostBridgeRuntimeInspector(bridgeCtx),
+      oauthPort: createHostBridgeOAuthPort(bridgeCtx),
+    });
+    const pendingRealOps = [];
+    const trackOp = (promise) => {
+      pendingRealOps.push(promise);
+      return promise;
+    };
+    const settleRealUi = async () => {
+      await flushAsync();
+      while (pendingRealOps.length > 0) {
+        const batch = pendingRealOps.splice(0, pendingRealOps.length);
+        await Promise.allSettled(batch);
+        await flushAsync();
+      }
+    };
+    const realSvc = Object.create(rawRealSvc);
+    realSvc.getSnapshot = (opts) => trackOp(rawRealSvc.getSnapshot(opts));
+    realSvc.refreshHostMcpServers = () => trackOp(rawRealSvc.refreshHostMcpServers());
+    realSvc.startServerOAuth = (opts) => trackOp(rawRealSvc.startServerOAuth(opts));
+    const realRt = {
+      readSavedLang: () => 'en',
+      writeSavedLang: () => {},
+      getSurface: () => 'remote-web',
+      getConfigStoreMode: () => 'host-bridge',
+      hasRemoteHostBridge: () => true,
+      showToast: (toast) => realToasts.push(toast),
+      confirm: async () => true,
+      setTimeout: (fn) => {
+        const id = realNextTimerId++;
+        realTimers.set(id, fn);
+        return id;
+      },
+      clearTimeout: (id) => {
+        realTimers.delete(id);
+      },
+    };
+    const realPanel = createNativeMcpPanel({ runtime: realRt, service: realSvc, doc: createFakeDoc() });
+    await settleRealUi();
+    // Initial mount read (#1) succeeded -> start OAuth polling + open editor with secret draft
+    byTestId(realPanel.element, 'btn-auth-srv1').click();
+    await settleRealUi();
+    assert.equal(realTimers.size, 1, 'Real service: OAuth polling timer must be active before reload');
+    byTestId(realPanel.element, 'btn-add-server').click();
+    assert.ok(byTestId(realPanel.element, 'server-editor-card'));
+    realToasts.length = 0;
+
+    // btn-refresh triggers read (#2 OK) -> refresh (OK) -> follow-up read (#3 unavailable -> reject ERR_REMOTE_HOST_NOT_CONNECTED)
+    disconnectNextFollowUpRead = true;
+    byTestId(realPanel.element, 'btn-refresh').click();
+    await settleRealUi();
+    assert.ok(
+      byTestId(realPanel.element, 'remote-bridge-disconnected-notice'),
+      'Real service: follow-up getSnapshot reject after host refresh must show disconnected notice'
+    );
+    assert.equal(realTimers.size, 0, 'Real service: follow-up getSnapshot reject must stop active OAuth poll timer');
+    assert.equal(byTestId(realPanel.element, 'server-editor-card'), null, 'Real service: must close & scrub editor');
+    assert.equal(
+      realToasts.filter((t) => t?.variant === 'success').length,
+      0,
+      'Real service: must NOT display success toast when follow-up getSnapshot rejects on disconnect'
+    );
+    realPanel.dispose();
   }
 
   // Verify scrubSensitiveState() via handleEscape() clears pastePreview (so plaintext secrets cannot be restored via Load into Editor)

@@ -2229,3 +2229,183 @@ test('NMCP-TC-071A (Extenra SDK v4.10.0 PersistenceMode, Shortcut & Overlay push
   fallbackAc.abort();
   assert.equal(fallbackShell.openFullModal(), null, 'Fallback signal abort listener must also dispose shell');
 });
+
+test('NMCP-TC-073 (Shell-Panel Remote Bridge Disconnect Propagation Regression): full modal and settings canvas disconnects converge to shell status badge "!" and Quick Panel disconnected notice', async () => {
+  const findByTestId = (node, id) => {
+    if (!node || typeof node !== 'object') return null;
+    if (typeof node.getAttribute === 'function' && node.getAttribute('data-testid') === id) return node;
+    for (const child of node.children || []) {
+      const hit = findByTestId(child, id);
+      if (hit) return hit;
+    }
+    return null;
+  };
+  const triggerClick = (node) => {
+    assert.ok(node, 'Target element must exist before clicking');
+    for (const fn of node.listeners?.get('click') || []) {
+      fn({ preventDefault() {}, stopPropagation() {} });
+    }
+  };
+
+  const fakeDoc = makeFakeDoc();
+  const statusUpdates = [];
+  const sectionUpdates = [];
+  const quickPanelStates = [];
+  let modalBody = null;
+  let settingsRender = null;
+  let settingsOnClose = null;
+  let globalReadMode = 'ok';
+  let writeDisconnected = false;
+
+  const globalRaw = JSON.stringify({ mcpServers: { srv1: { url: 'https://srv1.example/mcp' } } }, null, 2);
+  const { ctx } = makeBaseCtx({
+    env: {
+      surface: 'remote-web',
+      layoutMode: 'desktop',
+      capabilities: { hasConfigBridge: true, hasRemoteHostBridge: true },
+    },
+    configBridge: {
+      scopes: [
+        { scopeId: HOST_CONFIG_SCOPES.GLOBAL_MCP, access: 'rw', supportsRefresh: true },
+        { scopeId: HOST_CONFIG_SCOPES.PLUGIN_MCP, access: 'ro' },
+        { scopeId: HOST_CONFIG_SCOPES.LEGACY_MCP, access: 'ro' },
+      ],
+      read: async (scopeId) => {
+        if (scopeId !== HOST_CONFIG_SCOPES.GLOBAL_MCP) return { ok: true, status: 'missing' };
+        if (globalReadMode === 'disconnected') {
+          return { ok: false, status: 'unavailable', reason: REMOTE_HOST_NOT_CONNECTED_CODE };
+        }
+        return { ok: true, status: 'ok', rawText: globalRaw, sha256: 'sha-srv1' };
+      },
+      write: async () => {
+        if (writeDisconnected) {
+          return { ok: false, reason: REMOTE_HOST_NOT_CONNECTED_CODE };
+        }
+        return { ok: true, currentSha256: 'sha-srv1-next', hostRefreshed: true };
+      },
+      refresh: async () => ({ ok: true, hostRefreshed: true }),
+    },
+    ui: {
+      registerStatusItem: () => ({
+        update: (patch) => statusUpdates.push(patch),
+        dispose() {},
+      }),
+      registerSectionAction: () => ({
+        update: (patch) => sectionUpdates.push(patch),
+        dispose() {},
+      }),
+      registerSettingsPage: (spec) => {
+        settingsRender = spec.render;
+        settingsOnClose = spec.onClose;
+        return { open() {}, dispose() {} };
+      },
+      registerCommand: () => ({ update() {}, dispose() {} }),
+      openPanel: (opts) => {
+        quickPanelStates.push(opts.state);
+        return {
+          update: (_tree, nextState) => quickPanelStates.push(nextState),
+          setTitle() {},
+          close() {},
+        };
+      },
+      openModal: (opts) => {
+        modalBody = makeFakeElement('div');
+        return {
+          kind: 'modal',
+          surfaceMode: 'modal',
+          bodyEl: modalBody,
+          setTitle() {},
+          close: () => opts.onClose?.(),
+        };
+      },
+      showToast: () => ({ id: 't', dismiss() {} }),
+      confirm: async () => true,
+    },
+  });
+
+  const rawRuntime = createHostRuntime({ ctx, doc: fakeDoc });
+  const pendingShellOps = [];
+  const trackShellOp = (p) => {
+    pendingShellOps.push(p);
+    return p;
+  };
+  const settleShellUi = async () => {
+    await flushAsync();
+    while (pendingShellOps.length > 0) {
+      const batch = pendingShellOps.splice(0, pendingShellOps.length);
+      await Promise.allSettled(batch);
+      await flushAsync();
+    }
+  };
+  const runtime = {
+    ...rawRuntime,
+    createConfigService: () => {
+      const svc = rawRuntime.createConfigService();
+      const wrapped = Object.create(svc);
+      wrapped.getSnapshot = (opts) => trackShellOp(svc.getSnapshot(opts));
+      wrapped.toggleServerDisabled = (opts) => trackShellOp(svc.toggleServerDisabled(opts));
+      wrapped.refreshHostMcpServers = () => trackShellOp(svc.refreshHostMcpServers());
+      return wrapped;
+    },
+  };
+  const shell = createMcpV3Shell({ runtime, doc: fakeDoc });
+  shell.start();
+  await settleShellUi();
+
+  // Initial connected state: status bar shows server count '1' and Quick Panel has showRemoteBridgeNotice=false
+  shell.openQuickPanel();
+  await settleShellUi();
+  assert.equal(statusUpdates.at(-1)?.badge, '1', 'Connected status item must show server count 1');
+  assert.equal(quickPanelStates.at(-1)?.showRemoteBridgeNotice, false);
+
+  // 1) Full Modal mutation returns ERR_REMOTE_HOST_NOT_CONNECTED -> must propagate to shell status badge '!' & Quick Panel
+  const modalHandle = shell.openFullModal();
+  await settleShellUi();
+  writeDisconnected = true;
+  triggerClick(findByTestId(modalBody, 'btn-toggle-srv1'));
+  await settleShellUi();
+  assert.ok(findByTestId(modalBody, 'remote-bridge-disconnected-notice'), 'Full modal must enter disconnected state');
+  assert.equal(statusUpdates.at(-1)?.badge, '!', 'Full modal mutation disconnect must propagate badge "!" to status bar');
+  assert.equal(sectionUpdates.at(-1)?.badge, '!', 'Full modal mutation disconnect must propagate badge "!" to section action');
+  assert.equal(
+    quickPanelStates.at(-1)?.showRemoteBridgeNotice,
+    true,
+    'Full modal mutation disconnect must propagate showRemoteBridgeNotice=true to Quick Panel'
+  );
+  assert.equal(quickPanelStates.at(-1)?.mode, 'remote-bridge-disconnected');
+
+  // Recover via Retry inside full modal -> status bar returns to '1' and Quick Panel exits disconnected notice
+  writeDisconnected = false;
+  triggerClick(findByTestId(modalBody, 'btn-retry-remote-bridge'));
+  await settleShellUi();
+  assert.equal(statusUpdates.at(-1)?.badge, '1', 'Retry recovery in full modal must restore server count badge');
+  assert.equal(quickPanelStates.at(-1)?.showRemoteBridgeNotice, false);
+
+  // 2) Full Modal loadSnapshot rejects ERR_REMOTE_HOST_NOT_CONNECTED -> must propagate to shell status badge '!' & Quick Panel
+  globalReadMode = 'disconnected';
+  triggerClick(findByTestId(modalBody, 'btn-refresh'));
+  await settleShellUi();
+  assert.ok(findByTestId(modalBody, 'remote-bridge-disconnected-notice'), 'Full modal loadSnapshot reject must show notice');
+  assert.equal(statusUpdates.at(-1)?.badge, '!', 'Full modal loadSnapshot reject must propagate badge "!" to status bar');
+  assert.equal(quickPanelStates.at(-1)?.showRemoteBridgeNotice, true);
+  assert.equal(quickPanelStates.at(-1)?.mode, 'remote-bridge-disconnected');
+  modalHandle.close();
+
+  // 3) Settings Canvas panel disconnect also propagates to shell status badge '!' & Quick Panel
+  globalReadMode = 'ok';
+  await shell.refreshSnapshot();
+  await settleShellUi();
+  assert.equal(statusUpdates.at(-1)?.badge, '1');
+  assert.equal(quickPanelStates.at(-1)?.showRemoteBridgeNotice, false);
+
+  const settingsRoot = makeFakeElement('div');
+  settingsRender(settingsRoot, { kind: 'inline-settings', surfaceMode: 'inline-settings', setTitle() {} });
+  await settleShellUi();
+  globalReadMode = 'disconnected';
+  triggerClick(findByTestId(settingsRoot, 'btn-refresh'));
+  await settleShellUi();
+  assert.equal(statusUpdates.at(-1)?.badge, '!', 'Settings canvas disconnect must propagate badge "!" to status bar');
+  assert.equal(quickPanelStates.at(-1)?.showRemoteBridgeNotice, true);
+  settingsOnClose();
+  shell.dispose();
+});
