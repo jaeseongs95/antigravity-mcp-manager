@@ -211,10 +211,16 @@
 
   const SENSITIVE_PARAM_NAME_RE = /token|key|secret|auth|pass|code|sig|assertion|jwt|credential|cookie|session/i;
   const SENSITIVE_BODY_KEY_RE =
-    /token|api_?key|api-key|secret|passwd|password|private_?key|code_verifier|client_assertion|credential|jwt|authorization|cookie|session|^code$|auth_?code|authorization_code|signature/i;
+    /token|api[ _+-]?key|secret|passwd|password|private[ _+-]?key|code[ _+-]?verifier|client[ _+-]?assertion|credential|jwt|authorization|cookie|session|^code$|auth[ _+-]?code|authorization[ _+-]?code|signature/i;
   const SAFE_CODE_CONSTANT_RE = /^(?:ERR_[A-Z0-9_]{1,60}|\d{3})$/;
-  const BARE_KV_RE =
-    /((?:(\\{0,3}["'])([A-Za-z0-9._%[\]-]{1,128})\2|\b([A-Za-z0-9._%[\]-]{1,128}))\s*(?:=|:(?!\/\/))\s*)([^\s&"'<>},;\\]+)/g;
+  const KEY_BRACKET_SEG_SRC = '\\[[A-Za-z0-9._%+\\-\' "\\\\]{0,64}\\]';
+  const QUOTED_KEY_BODY_SRC = `(?:[A-Za-z0-9._%+-]| (?=[A-Za-z0-9._%+-])|${KEY_BRACKET_SEG_SRC}){1,128}`;
+  const BARE_KEY_BODY_SRC = `[A-Za-z0-9_%+-](?:[A-Za-z0-9._%+-]|${KEY_BRACKET_SEG_SRC}){0,127}`;
+  const ESC_QUOTE_SRC = '(?:\\\\{7}|\\\\{0,3})["\']';
+  const KV_SEP_SRC = '\\s*(?:=|:(?!\\/\\/))\\s*';
+  const BARE_KEY_BOUNDARY_SRC = '(?:^|(?<=[\\s,;({[&?#\'"]))';
+  const BARE_KV_PREFIX_SOURCE = `(?:(${ESC_QUOTE_SRC})(${QUOTED_KEY_BODY_SRC})\\1|${BARE_KEY_BOUNDARY_SRC}(${BARE_KEY_BODY_SRC}))${KV_SEP_SRC}`;
+  const QUOTED_KV_PREFIX_SOURCE = `(?:(${ESC_QUOTE_SRC})(${QUOTED_KEY_BODY_SRC})\\1${KV_SEP_SRC}|${BARE_KEY_BOUNDARY_SRC}(${BARE_KEY_BODY_SRC})${KV_SEP_SRC})(${ESC_QUOTE_SRC})`;
   const ANY_SCHEME_RE =
     /[a-z][a-z0-9+.-]{0,24}(?::\/\/|%(?:25){0,4}3a%(?:25){0,4}2f%(?:25){0,4}2f)/gi;
   const ENCODED_SCHEME_TEST_RE = /[a-z][a-z0-9+.-]{0,24}%(?:25){0,4}3a%(?:25){0,4}2f%(?:25){0,4}2f/i;
@@ -223,13 +229,9 @@
   const RAW_SECRET_PREFIX_RE =
     /\b(?:sk_(?:live|test)_[A-Za-z0-9_-]{8,}|gh[pousr]_[A-Za-z0-9_]{16,}|github_pat_[A-Za-z0-9_]{16,}|xox[baprs]-[A-Za-z0-9-]{10,}|AKIA[0-9A-Z]{16})\b/g;
   const COOKIE_HEADER_RE = /\b((?:set-)?cookie\s*:\s*)([^\r\n]+)/gi;
-  const BEARER_BASIC_PREFIX_RE = /\b((?:Bearer|Basic)[ \t]+)/gi;
-  const AUTH_HEADER_PREFIX_RE =
-    /(?:(\\{0,3}["'])(?:proxy-)?authorization\1|\b(?:proxy-)?authorization\]?)[ \t]*(?:=|:)[ \t]*/gi;
+  const BEARER_BASIC_PREFIX_SOURCE = '\\b((?:Bearer|Basic)[ \\t]+)';
   const APIKEY_HEADER_RE = /\b((?:x-api-key|api-key|x-auth-token|x-access-token|x-session-token|x-secret-key)\s*:\s*)([^\s\r\n"',;<>]+)/gi;
-  const URL_PARAM_DELIM_RE = /[?&#]|%(?:25){0,4}(?:3[fF]|26|23)/g;
-  const QUOTED_KV_PREFIX_RE =
-    /(?:(\\{0,3}["'])([A-Za-z0-9._%[\]-]{1,128})\1\s*(?:=|:(?!\/\/))\s*|\b([A-Za-z0-9._%[\]-]{1,128})\s*(?:=|:(?!\/\/))\s*)(\\{0,3}["'])/g;
+  const URL_PARAM_DELIM_SOURCE = '[?&#;]|%(?:25){0,4}(?:3[fFbB]|26|23)';
   const HEX_PAIR_RE = /^[0-9A-F]{2}$/;
   const JSON_QUOTED_EXCERPT_RE =
     /\b(Unexpected token|Unrecognized token|Unexpected identifier|Unexpected keyword|Unexpected string|Unexpected number|Unexpected character)\s+(?:'[^']*'|"[^"]*"|'[^']*|"[^"]*)/gi;
@@ -238,46 +240,87 @@
   const JSON_TRAILING_BARE_TOKEN_RE =
     /\b(Unrecognized token|Unexpected identifier|Unexpected keyword)\s+\S+/gi;
 
+  function isBracketInnerKeyCode(code) {
+    return code === 32 || code === 34 || code === 39;
+  }
+
   function decodeKeyForSensitivity(key) {
-    if (!key.includes('%')) return key;
+    const normalized = key.includes('+') ? key.replaceAll('+', ' ') : key;
+    if (!normalized.includes('%')) return normalized;
     let out = '';
     let p = 0;
-    while (p < key.length) {
-      if (key.charCodeAt(p) === 37) {
-        const tok = readPercentEncodedByte(key, p);
+    while (p < normalized.length) {
+      if (normalized.charCodeAt(p) === 37) {
+        const tok = readPercentEncodedByte(normalized, p);
         if (tok) {
           const byteVal = Number.parseInt(tok.hex, 16);
-          if (isSafeParamKeyCode(byteVal)) {
+          if (isSafeParamKeyCode(byteVal) || isBracketInnerKeyCode(byteVal)) {
             out += String.fromCharCode(byteVal);
             p += tok.length;
             continue;
           }
         }
       }
-      out += key[p];
+      out += normalized[p];
       p += 1;
     }
     return out;
   }
 
+  function stripSegmentQuotes(rawSeg) {
+    let s = rawSeg.trim();
+    while (s.length >= 2) {
+      let bs = 0;
+      while (bs < s.length && s.charCodeAt(bs) === 92) bs += 1;
+      const openQ = s[bs];
+      if (
+        (openQ === '"' || openQ === "'") &&
+        s.length >= bs * 2 + 2 &&
+        s.endsWith(`${'\\'.repeat(bs)}${openQ}`)
+      ) {
+        s = s.slice(bs + 1, s.length - bs - 1).trim();
+        continue;
+      }
+      break;
+    }
+    return s;
+  }
+
+  function isNumericAscii(seg) {
+    if (!seg) return false;
+    for (let i = 0; i < seg.length; i += 1) {
+      const c = seg.charCodeAt(i);
+      if (c < 48 || c > 57) return false;
+    }
+    return true;
+  }
+
   function extractLastBracketSegment(key) {
     let end = key.length;
-    while (end >= 2 && key.charCodeAt(end - 2) === 91 && key.charCodeAt(end - 1) === 93) {
-      end -= 2;
-    }
-    if (end > 0 && key.charCodeAt(end - 1) === 93) {
+    while (end >= 2 && key.charCodeAt(end - 1) === 93) {
       const open = key.lastIndexOf('[', end - 2);
-      if (open !== -1) {
-        const seg = key.slice(open + 1, end - 1);
-        if (seg) return seg;
+      if (open === -1) break;
+      const cleanSeg = stripSegmentQuotes(key.slice(open + 1, end - 1));
+      if (!cleanSeg || isNumericAscii(cleanSeg)) {
+        end = open;
+        continue;
       }
+      return cleanSeg;
     }
-    return key.slice(0, end) || key;
+    return stripSegmentQuotes(key.slice(0, end)) || key;
   }
 
   function isAuthHeaderKey(key) {
     const seg = extractLastBracketSegment(decodeKeyForSensitivity(key)).toLowerCase();
     return seg === 'authorization' || seg === 'proxy-authorization';
+  }
+
+  function isPotentiallySensitiveKey(key, { isUrlParam = false } = {}) {
+    const re = isUrlParam ? SENSITIVE_PARAM_NAME_RE : SENSITIVE_BODY_KEY_RE;
+    const decodedKey = decodeKeyForSensitivity(key);
+    if (re.test(decodedKey)) return true;
+    const lastSeg = extractLastBracketSegment(decodedKey);
+    return lastSeg !== decodedKey && re.test(lastSeg);
   }
 
   function isSensitiveKeyValue(key, value, { isUrlParam = false } = {}) {
@@ -377,18 +420,21 @@
         }
         lastIdx = foundAt + foundAtLen;
         ANY_SCHEME_RE.lastIndex = lastIdx;
+      } else {
+        ANY_SCHEME_RE.lastIndex = Math.max(schemeEnd, i);
       }
     }
     out += text.slice(lastIdx);
     return out;
   }
 
+  const URL_ENCODED_STOP_HEX = new Set(['3F', '26', '23', '3B', '22', '27', '0A', '0D']);
+
   function isPercentEncodedDelimiter(text, idx, { stopOnEncodedSpace = true } = {}) {
     const tok = readPercentEncodedByte(text, idx);
     if (!tok) return false;
-    const { hex } = tok;
-    if (hex === '20') return stopOnEncodedSpace;
-    return hex === '26' || hex === '23' || hex === '22' || hex === '27' || hex === '0A' || hex === '0D';
+    if (tok.hex === '20') return stopOnEncodedSpace;
+    return URL_ENCODED_STOP_HEX.has(tok.hex);
   }
 
   function isSafeParamKeyCode(code) {
@@ -396,6 +442,7 @@
       (code >= 48 && code <= 57) ||
       (code >= 65 && code <= 90) ||
       (code >= 97 && code <= 122) ||
+      code === 43 ||
       code === 45 ||
       code === 46 ||
       code === 91 ||
@@ -404,64 +451,80 @@
     );
   }
 
+  function updateBracketDepth(depth, code) {
+    if (code === 91) return depth + 1;
+    if (code === 93 && depth > 0) return depth - 1;
+    return depth;
+  }
+
   function readEncodedUrlParamKey(text, keyStart) {
     let p = keyStart;
     let decodedKey = '';
+    let bracketDepth = 0;
     while (p < text.length) {
       const code = text.charCodeAt(p);
       if (code === 61) {
-        return decodedKey.length > 0 ? { decodedKey, prefixEnd: p + 1 } : null;
+        return decodedKey.length > 0 ? { ok: true, decodedKey, prefixEnd: p + 1 } : { ok: false, failPos: p + 1 };
       }
       if (code === 37) {
         const tok = readPercentEncodedByte(text, p);
-        if (!tok) return null;
+        if (!tok) return { ok: false, failPos: p + 1 };
         if (tok.hex === '3D') {
-          return decodedKey.length > 0 ? { decodedKey, prefixEnd: p + tok.length } : null;
+          return decodedKey.length > 0
+            ? { ok: true, decodedKey, prefixEnd: p + tok.length }
+            : { ok: false, failPos: p + tok.length };
         }
-        if (decodedKey.length >= 128) return null;
         const byteVal = Number.parseInt(tok.hex, 16);
-        if (!isSafeParamKeyCode(byteVal)) return null;
+        const allowed = isSafeParamKeyCode(byteVal) || (bracketDepth > 0 && isBracketInnerKeyCode(byteVal));
+        if (decodedKey.length >= 128 || !allowed) return { ok: false, failPos: p };
+        bracketDepth = updateBracketDepth(bracketDepth, byteVal);
         decodedKey += String.fromCharCode(byteVal);
         p += tok.length;
         continue;
       }
-      if (decodedKey.length < 128 && isSafeParamKeyCode(code)) {
-        decodedKey += text[p];
-        p += 1;
-        continue;
-      }
-      return null;
+      const allowed = isSafeParamKeyCode(code) || (bracketDepth > 0 && isBracketInnerKeyCode(code));
+      if (decodedKey.length >= 128 || !allowed) return { ok: false, failPos: p };
+      bracketDepth = updateBracketDepth(bracketDepth, code);
+      decodedKey += text[p];
+      p += 1;
     }
-    return null;
+    return { ok: false, failPos: p };
+  }
+
+  function isUrlValueTerminatorChar(ch) {
+    return (
+      ch === '?' ||
+      ch === '&' ||
+      ch === '#' ||
+      ch === ';' ||
+      ch === '"' ||
+      ch === "'" ||
+      ch === '\\' ||
+      ch === '<' ||
+      ch === '>' ||
+      /\s/.test(ch)
+    );
   }
 
   function redactMixedUrlParams(text, { stopOnEncodedSpace = true } = {}) {
     let out = '';
     let lastIdx = 0;
-    URL_PARAM_DELIM_RE.lastIndex = 0;
+    const delimRe = new RegExp(URL_PARAM_DELIM_SOURCE, 'g');
     let match;
-    while ((match = URL_PARAM_DELIM_RE.exec(text)) !== null) {
+    while ((match = delimRe.exec(text)) !== null) {
       const start = match.index;
       if (start < lastIdx) continue;
       const keyStart = start + match[0].length;
       const parsedKey = readEncodedUrlParamKey(text, keyStart);
-      if (!parsedKey) continue;
+      if (!parsedKey.ok) {
+        delimRe.lastIndex = Math.max(keyStart, parsedKey.failPos);
+        continue;
+      }
       const { decodedKey, prefixEnd } = parsedKey;
       let end = prefixEnd;
       while (end < text.length) {
         const ch = text[end];
-        if (
-          ch === '&' ||
-          ch === '#' ||
-          ch === '"' ||
-          ch === "'" ||
-          ch === '\\' ||
-          ch === '<' ||
-          ch === '>' ||
-          /\s/.test(ch)
-        ) {
-          break;
-        }
+        if (isUrlValueTerminatorChar(ch)) break;
         if (ch === '%' && isPercentEncodedDelimiter(text, end, { stopOnEncodedSpace })) {
           break;
         }
@@ -472,10 +535,8 @@
         out += text.slice(lastIdx, prefixEnd);
         out += 'REDACTED';
         lastIdx = end;
-        URL_PARAM_DELIM_RE.lastIndex = end;
-      } else {
-        URL_PARAM_DELIM_RE.lastIndex = prefixEnd;
       }
+      delimRe.lastIndex = end;
     }
     out += text.slice(lastIdx);
     return out;
@@ -529,28 +590,37 @@
     return { valueEnd: i, matchedClose: '' };
   }
 
-  function redactQuotedKeyValues(text) {
+  function resolveRedactedQuotedValue(key, rawVal, depth) {
+    if (isSensitiveKeyValue(key, rawVal, { isUrlParam: false })) {
+      if (!isAuthHeaderKey(key)) return 'REDACTED';
+      const schemeInfo = readAuthScheme(rawVal, 0);
+      return schemeInfo ? `${schemeInfo.scheme} REDACTED` : 'REDACTED';
+    }
+    if (depth < 4 && (rawVal.includes('"') || rawVal.includes("'"))) {
+      const nested = redactQuotedKeyValues(rawVal, depth + 1);
+      return nested !== rawVal ? nested : null;
+    }
+    return null;
+  }
+
+  function redactQuotedKeyValues(text, depth = 0) {
     let out = '';
     let lastIdx = 0;
-    QUOTED_KV_PREFIX_RE.lastIndex = 0;
+    const prefixRe = new RegExp(QUOTED_KV_PREFIX_SOURCE, 'g');
     let match;
-    while ((match = QUOTED_KV_PREFIX_RE.exec(text)) !== null) {
+    while ((match = prefixRe.exec(text)) !== null) {
       const start = match.index;
       if (start < lastIdx) continue;
       const key = match[2] || match[3];
-      const openQuote = match[4];
       const valStart = start + match[0].length;
-      const { valueEnd, matchedClose } = findQuotedValueEnd(text, valStart, openQuote);
-      const rawVal = text.slice(valStart, valueEnd);
-      const endIdx = matchedClose ? valueEnd + matchedClose.length : valueEnd;
-      if (isSensitiveKeyValue(key, rawVal, { isUrlParam: false })) {
-        const schemeInfo = isAuthHeaderKey(key) ? readAuthScheme(rawVal, 0) : null;
-        out += text.slice(lastIdx, valStart);
-        out += schemeInfo ? `${schemeInfo.scheme} REDACTED` : 'REDACTED';
-        if (matchedClose) out += matchedClose;
+      const { valueEnd, matchedClose } = findQuotedValueEnd(text, valStart, match[4]);
+      const endIdx = valueEnd + matchedClose.length;
+      const replacement = resolveRedactedQuotedValue(key, text.slice(valStart, valueEnd), depth);
+      if (replacement !== null) {
+        out += `${text.slice(lastIdx, valStart)}${replacement}${matchedClose}`;
         lastIdx = endIdx;
-        QUOTED_KV_PREFIX_RE.lastIndex = endIdx;
       }
+      prefixRe.lastIndex = endIdx;
     }
     out += text.slice(lastIdx);
     return out;
@@ -578,7 +648,7 @@
       }
       for (const [key, val] of [...parsed.searchParams.entries()]) {
         if (isSensitiveKeyValue(key, val, { isUrlParam: true })) {
-          parsed.searchParams.set(key, 'REDACTED');
+          if (val !== 'REDACTED') parsed.searchParams.set(key, 'REDACTED');
         } else if (
           val &&
           (/^[a-z][a-z0-9+.-]*:\/\//i.test(val) || /%(?:25)*3[dD]|=/.test(val) || ENCODED_SCHEME_TEST_RE.test(val))
@@ -586,7 +656,7 @@
           const nextVal = /^[a-z][a-z0-9+.-]*:\/\//i.test(val)
             ? redactUrlInternal(val, depth + 1)
             : redactEmbeddedCredentials(redactMixedUrlParams(val, { stopOnEncodedSpace: false }));
-          parsed.searchParams.set(key, nextVal);
+          if (nextVal !== val) parsed.searchParams.set(key, nextVal);
         }
       }
       if (parsed.hash) {
@@ -632,26 +702,6 @@
     return (code >= 65 && code <= 90) || (code >= 97 && code <= 122);
   }
 
-  function isBasicTokenChar(code) {
-    return (
-      isAsciiLetter(code) ||
-      (code >= 48 && code <= 57) ||
-      code === 43 ||
-      code === 47 ||
-      code === 61
-    );
-  }
-
-  function isBearerTokenChar(code) {
-    return (
-      isBasicTokenChar(code) ||
-      code === 45 ||
-      code === 46 ||
-      code === 95 ||
-      code === 126
-    );
-  }
-
   function isAuthParamKeyChar(code) {
     return (
       isAsciiLetter(code) ||
@@ -675,7 +725,7 @@
   function readAuthScheme(text, cursor) {
     if (cursor >= text.length || !isAsciiLetter(text.charCodeAt(cursor))) return null;
     let p = cursor + 1;
-    while (p < text.length && isAuthSchemeChar(text.charCodeAt(p))) p += 1;
+    while (p < text.length && p - cursor < 128 && isAuthSchemeChar(text.charCodeAt(p))) p += 1;
     if (p - cursor < 2 || p >= text.length || (text[p] !== ' ' && text[p] !== '\t')) {
       return null;
     }
@@ -689,26 +739,17 @@
   function redactSchemeTokens(text) {
     let out = '';
     let lastIdx = 0;
-    BEARER_BASIC_PREFIX_RE.lastIndex = 0;
+    const prefixRe = new RegExp(BEARER_BASIC_PREFIX_SOURCE, 'gi');
     let match;
-    while ((match = BEARER_BASIC_PREFIX_RE.exec(text)) !== null) {
+    while ((match = prefixRe.exec(text)) !== null) {
       const start = match.index;
       if (start < lastIdx) continue;
       const valStart = start + match[0].length;
-      if (valStart >= text.length) break;
-      const openQuote = readLeadingQuote(text, valStart);
-      let end = valStart;
-      if (openQuote) {
-        const { valueEnd, matchedClose } = findQuotedValueEnd(text, valStart + openQuote.length, openQuote);
-        end = matchedClose ? valueEnd + matchedClose.length : valueEnd;
-      } else {
-        const checkChar = match[1].slice(0, 6).toLowerCase() === 'bearer' ? isBearerTokenChar : isBasicTokenChar;
-        while (end < text.length && checkChar(text.charCodeAt(end))) end += 1;
-      }
+      const end = valStart < text.length ? scanQuotedOrBareToken(text, valStart) : valStart;
       if (end > valStart) {
         out += `${text.slice(lastIdx, valStart)}REDACTED`;
         lastIdx = end;
-        BEARER_BASIC_PREFIX_RE.lastIndex = end;
+        prefixRe.lastIndex = end;
       }
     }
     out += text.slice(lastIdx);
@@ -782,43 +823,59 @@
     return null;
   }
 
+  function scanBareKvValue(text, start) {
+    if (readLeadingQuote(text, start)) return start;
+    let end = start;
+    while (end < text.length) {
+      const ch = text[end];
+      if (/[\s&"'<>},;]/.test(ch)) break;
+      if (ch === '\\') {
+        let j = end;
+        while (j < text.length && text[j] === '\\') j += 1;
+        if (j < text.length && (text[j] === '"' || text[j] === "'")) break;
+        end = j;
+        continue;
+      }
+      end += 1;
+    }
+    return end;
+  }
+
+  function getAlreadyRedactedAuthEnd(text, valStart) {
+    if (readLeadingQuote(text, valStart)) return -1;
+    const authScan = scanAuthValue(text, valStart);
+    if (!authScan || text.slice(valStart, authScan.end) !== authScan.replacement) return -1;
+    return authScan.end;
+  }
+
   function redactBareKeyValues(text) {
     let out = '';
     let lastIdx = 0;
-    BARE_KV_RE.lastIndex = 0;
+    const prefixRe = new RegExp(BARE_KV_PREFIX_SOURCE, 'g');
     let match;
-    while ((match = BARE_KV_RE.exec(text)) !== null) {
+    while ((match = prefixRe.exec(text)) !== null) {
       const start = match.index;
       if (start < lastIdx) continue;
-      const prefix = match[1];
-      const key = match[3] || match[4];
-      const rawVal = match[5];
-      let valEnd = rawVal.length;
-      while (valEnd > 0 && rawVal.charCodeAt(valEnd - 1) === 44) valEnd -= 1;
-      const cleanVal = rawVal.slice(0, valEnd);
-      const trailingCommas = rawVal.slice(valEnd);
+      const key = match[2] || match[3];
+      const valStart = start + match[0].length;
       if (isAuthHeaderKey(key)) {
-        const afterSpaces = skipHorizontalSpaces(text, start + match[0].length);
-        if (afterSpaces > start + match[0].length && text.startsWith('REDACTED', afterSpaces)) {
-          BARE_KV_RE.lastIndex = afterSpaces + 8;
-          continue;
-        }
-        const authScan = scanAuthValue(text, start + prefix.length);
-        if (authScan) {
-          out += `${text.slice(lastIdx, start + prefix.length)}${authScan.replacement}`;
-          lastIdx = authScan.end;
-          BARE_KV_RE.lastIndex = authScan.end;
+        const skippedEnd = getAlreadyRedactedAuthEnd(text, valStart);
+        if (skippedEnd !== -1) {
+          prefixRe.lastIndex = skippedEnd;
           continue;
         }
       }
-      if (isSensitiveKeyValue(key, cleanVal, { isUrlParam: false })) {
-        out += text.slice(lastIdx, start + prefix.length);
-        out += `REDACTED${trailingCommas}`;
-        lastIdx = start + match[0].length;
-        BARE_KV_RE.lastIndex = lastIdx;
+      if (!isPotentiallySensitiveKey(key, { isUrlParam: false })) {
+        prefixRe.lastIndex = valStart;
+        continue;
+      }
+      const valEnd = scanBareKvValue(text, valStart);
+      if (valEnd > valStart && isSensitiveKeyValue(key, text.slice(valStart, valEnd), { isUrlParam: false })) {
+        out += `${text.slice(lastIdx, valStart)}REDACTED`;
+        lastIdx = valEnd;
+        prefixRe.lastIndex = valEnd;
       } else {
-        // Do not swallow a following `sensitive_key: secret` inside a non-sensitive label like `log: access_token: ...`
-        BARE_KV_RE.lastIndex = start + prefix.length;
+        prefixRe.lastIndex = valStart;
       }
     }
     out += text.slice(lastIdx);
@@ -828,21 +885,24 @@
   function redactAuthHeaders(text) {
     let out = '';
     let lastIdx = 0;
-    AUTH_HEADER_PREFIX_RE.lastIndex = 0;
+    const prefixRe = new RegExp(BARE_KV_PREFIX_SOURCE, 'g');
     let match;
-    while ((match = AUTH_HEADER_PREFIX_RE.exec(text)) !== null) {
+    while ((match = prefixRe.exec(text)) !== null) {
       const start = match.index;
       if (start < lastIdx) continue;
+      const key = match[2] || match[3];
       const cursor = start + match[0].length;
-      const leadingQuote = readLeadingQuote(text, cursor);
-      if (leadingQuote && leadingQuote.length - 1 <= 3) {
+      if (!isAuthHeaderKey(key) || readLeadingQuote(text, cursor)) {
+        prefixRe.lastIndex = cursor;
         continue;
       }
       const authScan = scanAuthValue(text, cursor);
       if (authScan) {
         out += `${text.slice(lastIdx, cursor)}${authScan.replacement}`;
         lastIdx = authScan.end;
-        AUTH_HEADER_PREFIX_RE.lastIndex = authScan.end;
+        prefixRe.lastIndex = authScan.end;
+      } else {
+        prefixRe.lastIndex = cursor;
       }
     }
     out += text.slice(lastIdx);
@@ -3438,7 +3498,7 @@
     const v3 = assertAddonContextV3(ctx);
     const pluginId = String(v3.meta.pluginId || 'antigravity-mcp-manager');
     const displayName = String(v3.meta.displayName || 'Antigravity MCP Manager');
-    const version = String(v3.meta.version || '4.11.1');
+    const version = String(v3.meta.version || '4.11.2');
     const trustLevel = String(v3.meta.trustLevel || 'restricted');
     const surface = v3.env.surface === 'remote-web' ? 'remote-web' : 'desktop';
     const hostVersion =
@@ -5064,10 +5124,22 @@
       runtime.showToast?.({ message: msg, variant: 'success' });
     }
 
-    function markRemoteBridgeDisconnected() {
+    function markRemoteBridgeDisconnected({ notifyShell = true } = {}) {
+      if (disposed) return;
+      snapshotRequestSeq += 1;
+      const alreadyCleanDisconnected =
+        remoteBridgeDisconnected &&
+        !editorState &&
+        !oauthFlowState &&
+        !pendingStdioConfirm &&
+        !smartPasteOpen &&
+        !backupsPanelOpen &&
+        !snapshot &&
+        !bannerState;
       stopOAuthPoll();
       stopServerRefreshPoll();
       refreshBusyServer = null;
+      authBusyServer = null;
       scrubSensitiveState({ keepRawIfMalformed: false, clearSnapshot: true });
       smartPasteOpen = false;
       backupsPanelOpen = false;
@@ -5077,9 +5149,11 @@
       busy = false;
       remoteBridgeDisconnected = true;
       bannerState = null;
-      syncStaticLabels();
-      renderAll();
-      if (typeof onRemoteBridgeDisconnect === 'function') {
+      if (!alreadyCleanDisconnected) {
+        syncStaticLabels();
+        renderAll();
+      }
+      if (notifyShell && typeof onRemoteBridgeDisconnect === 'function') {
         try {
           onRemoteBridgeDisconnect();
         } catch {}
@@ -7593,6 +7667,7 @@
       syncLang,
       refresh: () => loadSnapshot(activeTab === 'raw'),
       handleEscape,
+      notifyRemoteBridgeDisconnected: () => markRemoteBridgeDisconnected({ notifyShell: false }),
       dispose,
     });
   }
@@ -8680,14 +8755,38 @@
       if (settingsCanvasPanel) settingsCanvasPanel.syncLang();
     }
 
+    function propagateRemoteDisconnectedToPanels() {
+      if (fullModalPanel && typeof fullModalPanel.notifyRemoteBridgeDisconnected === 'function') {
+        fullModalPanel.notifyRemoteBridgeDisconnected();
+      }
+      if (settingsCanvasPanel && typeof settingsCanvasPanel.notifyRemoteBridgeDisconnected === 'function') {
+        settingsCanvasPanel.notifyRemoteBridgeDisconnected();
+      }
+    }
+
+    function applyShellRemoteDisconnected({ showToast = false, syncAll = false } = {}) {
+      if (disposed) return;
+      stopQuickRefreshPoll();
+      refreshBusyServer = null;
+      remoteBridgeDisconnected = true;
+      latestSnapshot = null;
+      latestError = '';
+      propagateRemoteDisconnectedToPanels();
+      if (showToast) {
+        runtime.showToast({ message: dict().remoteBridgeDisconnectedNotice, variant: 'warning' });
+      }
+      if (syncAll) {
+        syncAllUi();
+      } else {
+        syncStatusItem();
+        syncQuickPanel();
+      }
+    }
+
     async function refreshSnapshot() {
       if (disposed) return null;
       if (runtime.getConfigStoreMode() === 'remote-bridge-disconnected') {
-        remoteBridgeDisconnected = true;
-        latestSnapshot = null;
-        latestError = '';
-        syncStatusItem();
-        syncQuickPanel();
+        applyShellRemoteDisconnected();
         return null;
       }
       try {
@@ -8700,22 +8799,18 @@
         } else {
           const joinedErr = (Array.isArray(snap?.errors) && snap.errors.length ? snap.errors.join(' ') : '') || dict().loadErrorAlert;
           if (isRemoteBridgeDisconnectedReason(snap?.code || joinedErr)) {
-            remoteBridgeDisconnected = true;
-            latestSnapshot = null;
-            latestError = '';
-          } else {
-            latestError = joinedErr;
+            applyShellRemoteDisconnected();
+            return null;
           }
+          latestError = joinedErr;
         }
       } catch (err) {
         if (disposed) return null;
         if (isRemoteBridgeDisconnectedReason(err)) {
-          remoteBridgeDisconnected = true;
-          latestSnapshot = null;
-          latestError = '';
-        } else {
-          latestError = redactText(err?.message || '') || dict().loadErrorAlert;
+          applyShellRemoteDisconnected();
+          return null;
         }
+        latestError = redactText(err?.message || '') || dict().loadErrorAlert;
       }
       syncStatusItem();
       syncQuickPanel();
@@ -8783,16 +8878,7 @@
     }
 
     function markQuickRemoteDisconnected({ showToast = true } = {}) {
-      if (disposed) return;
-      stopQuickRefreshPoll();
-      refreshBusyServer = null;
-      remoteBridgeDisconnected = true;
-      latestSnapshot = null;
-      latestError = '';
-      if (showToast) {
-        runtime.showToast({ message: dict().remoteBridgeDisconnectedNotice, variant: 'warning' });
-      }
-      syncAllUi();
+      applyShellRemoteDisconnected({ showToast, syncAll: true });
     }
 
     async function handleQuickRefreshServer(payload) {
@@ -8956,6 +9042,7 @@
         syncLang: panel.syncLang,
         refresh: panel.refresh,
         handleEscape: panel.handleEscape,
+        notifyRemoteBridgeDisconnected: panel.notifyRemoteBridgeDisconnected,
         dispose: () => {
           if (typeof removeEscape === 'function') {
             try {

@@ -1030,10 +1030,22 @@ export function createNativeMcpPanel({
     runtime.showToast?.({ message: msg, variant: 'success' });
   }
 
-  function markRemoteBridgeDisconnected() {
+  function markRemoteBridgeDisconnected({ notifyShell = true } = {}) {
+    if (disposed) return;
+    snapshotRequestSeq += 1;
+    const alreadyCleanDisconnected =
+      remoteBridgeDisconnected &&
+      !editorState &&
+      !oauthFlowState &&
+      !pendingStdioConfirm &&
+      !smartPasteOpen &&
+      !backupsPanelOpen &&
+      !snapshot &&
+      !bannerState;
     stopOAuthPoll();
     stopServerRefreshPoll();
     refreshBusyServer = null;
+    authBusyServer = null;
     scrubSensitiveState({ keepRawIfMalformed: false, clearSnapshot: true });
     smartPasteOpen = false;
     backupsPanelOpen = false;
@@ -1043,9 +1055,11 @@ export function createNativeMcpPanel({
     busy = false;
     remoteBridgeDisconnected = true;
     bannerState = null;
-    syncStaticLabels();
-    renderAll();
-    if (typeof onRemoteBridgeDisconnect === 'function') {
+    if (!alreadyCleanDisconnected) {
+      syncStaticLabels();
+      renderAll();
+    }
+    if (notifyShell && typeof onRemoteBridgeDisconnect === 'function') {
       try {
         onRemoteBridgeDisconnect();
       } catch {}
@@ -3559,6 +3573,7 @@ export function createNativeMcpPanel({
     syncLang,
     refresh: () => loadSnapshot(activeTab === 'raw'),
     handleEscape,
+    notifyRemoteBridgeDisconnected: () => markRemoteBridgeDisconnected({ notifyShell: false }),
     dispose,
   });
 }

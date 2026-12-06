@@ -4,6 +4,17 @@ All notable changes to **Antigravity MCP Manager** are documented in this file.
 This changelog follows [Keep a Changelog 1.1.0](https://keepachangelog.com/en/1.1.0/) and [Semantic Versioning](https://semver.org/).
 For the Korean edition, see [CHANGELOG.ko.md](./CHANGELOG.ko.md).
 
+## [4.11.2] - 2026-12-06
+
+### Security
+- Hardened linear-time error and URL redaction to isolate string-literal boundaries across multi-field payloads, normalize indexed and delimited nested key segments, mask credentials containing internal delimiters while preserving authentication scheme names, and process alternative URL parameter delimiters in linear time.
+
+### Fixed
+- Synchronized Remote Host Bridge disconnect transitions bidirectionally between the addon shell and all open full modal or inline Settings panels so disconnects detected from any surface immediately switch open panels to the disconnected view, stop active polling timers, and clear transient drafts.
+
+### Documentation
+- Updated historical `v4.10.4` and `v4.10.5` changelog entries and GitHub Release notes to accurately reflect version-specific redaction and disconnect-propagation scope and point known-issue upgrade guidance to `v4.11.2`.
+
 ## [4.11.1] - 2026-12-06
 
 ### Fixed
@@ -26,11 +37,11 @@ For the Korean edition, see [CHANGELOG.ko.md](./CHANGELOG.ko.md).
 ## [4.10.5] - 2026-12-06
 
 ### Security
-- Hardened linear-time error message redaction to consistently mask authorization credentials across formatting variations, custom authentication schemes, and key-value notations while preserving scheme names, and extended nested bracketed sensitive key masking consistently across URL, bare key-value, and quoted key-value contexts.
+- Extended error message redaction for escaped quoted authorization credentials, spaced multi-parameter authentication headers, custom authentication scheme key-value pairs, and basic bracketed sensitive keys across URL, bare key-value, and quoted key-value contexts. *(Known issue in v4.10.5: redaction and linear-time processing may remain incomplete for certain multi-field payloads, indexed or delimited nested keys, delimiter-containing credentials, and alternative URL parameter separators; upgrade to v4.11.2 or later.)*
 
 ### Fixed
 - Fixed full-panel host refresh disconnect handling so disconnect errors while re-reading configuration immediately transition the panel to the disconnected state, cancel active OAuth polling timers, scrub transient drafts, and suppress false-positive success notifications.
-- Propagated Remote Host Bridge disconnect detection from the full modal and inline Settings canvas to the addon shell so the status bar badge updates immediately to `!` and the Quick Panel reflects the disconnected notice until connectivity recovers.
+- Propagated Remote Host Bridge disconnect detection from the full modal and inline Settings canvas to the addon shell so the status bar badge updates immediately to `!` and the Quick Panel reflects the disconnected notice until connectivity recovers. *(Reverse propagation from shell or Quick Panel disconnect detection to already-open full panels is added in v4.11.2.)*
 
 ### Documentation
 - Clarified historical `v4.10.3` and `v4.10.4` changelog entries and GitHub Release notes with known-issue guidance pointing to `v4.10.5`, and added test case documentation for shell-panel disconnect propagation.
@@ -38,7 +49,7 @@ For the Korean edition, see [CHANGELOG.ko.md](./CHANGELOG.ko.md).
 ## [4.10.4] - 2026-12-03
 
 ### Security
-- Extended authorization header and query parameter redaction to mask standard quoted credentials, standard multi-parameter authentication headers, and bracketed nested query parameters (both literal and percent-encoded) in linear time. *(Known issue in v4.10.4: redaction may remain incomplete for certain authorization header formatting variations in error messages; upgrade to v4.10.5 or later.)*
+- Extended authorization header and query parameter redaction to mask standard quoted credentials, standard multi-parameter authentication headers, and bracketed nested query parameters (both literal and percent-encoded) in linear time. *(Known issue in v4.10.4: redaction may remain incomplete for certain authorization header formatting variations in error messages; upgrade to v4.11.2 or later.)*
 - Hardened sensitive draft scrubbing across the native panel and standalone UI so closing the editor, hiding Smart Paste, or tearing down the panel consistently clears preview caches, draft inputs, and cached snapshots from memory.
 
 ### Fixed
@@ -341,6 +352,7 @@ For the Korean edition, see [CHANGELOG.ko.md](./CHANGELOG.ko.md).
 ### Removed
 - Removed legacy v1.x binary patching and DOM scraping code.
 
+[4.11.2]: https://github.com/jaeseongs95/antigravity-mcp-manager/compare/v4.11.1...v4.11.2
 [4.11.1]: https://github.com/jaeseongs95/antigravity-mcp-manager/compare/v4.11.0...v4.11.1
 [4.11.0]: https://github.com/jaeseongs95/antigravity-mcp-manager/compare/v4.10.5...v4.11.0
 [4.10.5]: https://github.com/jaeseongs95/antigravity-mcp-manager/compare/v4.10.4...v4.10.5

@@ -1889,6 +1889,177 @@ test('NMCP-TC-069 (Path Safety, JSON Parse Error Redaction & Nested Secret Redac
   assert.ok(Date.now() - tBws < 1000, 'Escaped BWS Digest redaction must run in linear time');
   assert.equal(redBwsStress.includes('BWS_STRESS_END'), false);
 
+  // 9d. Multi-field quote-boundary isolation, numeric/quoted/spaced bracket segments,
+  //     delimiter-containing scheme/bare tokens (|, :, \), and semicolon/plus O(N) URL parameter redaction
+  const multiFieldAndDelimiterCases = [
+    // Multi-field JSON & log quote-boundary isolation (0x..3x escaped, single & double quotes, nested JSON)
+    {
+      input: '{"error": "missing token:", "secret": "SEC_VAL_A1"}',
+      secrets: ['SEC_VAL_A1'],
+      expectContains: '"error": "missing token:", "secret": "REDACTED"',
+    },
+    {
+      input: '{"url": "https://a.com?token=", "secret": "SEC_DESYNC_URL"}',
+      secrets: ['SEC_DESYNC_URL'],
+      expectContains: '"secret": "REDACTED"',
+    },
+    {
+      input: '{"err": "missing token:", "Authorization": "Token \\"SEC_94_2\\""}',
+      secrets: ['SEC_94_2'],
+      expectContains: '"Authorization": "Token REDACTED"',
+    },
+    {
+      input: '{"error": "bad password:", "auth[token]": "SEC_VAL_A3"}',
+      secrets: ['SEC_VAL_A3'],
+      expectContains: '"auth[token]": "REDACTED"',
+    },
+    {
+      input: "{'error': 'missing token=', 'Authorization': 'Token \"SEC_SQ_A4\"', 'auth[token]': 'SEC_SQ_A5'}",
+      secrets: ['SEC_SQ_A4', 'SEC_SQ_A5'],
+      expectContains: "'Authorization': 'Token REDACTED'",
+    },
+    {
+      input: '{"err": "missing Authorization:", "Authorization": "Digest username=\\"alice\\", response=\\"SEC_AUTH_DESYNC_A6\\""}',
+      secrets: ['alice', 'SEC_AUTH_DESYNC_A6'],
+      expectContains: '"Authorization": "Digest REDACTED"',
+    },
+    {
+      input: '{"err": "missing Authorization:", "Authorization": Token SEC_BARE_DESYNC_A7}',
+      secrets: ['SEC_BARE_DESYNC_A7'],
+      expectContains: '"Authorization": Token REDACTED',
+    },
+    {
+      input: 'err="missing token:" secret="SEC_LOG_UNQUOTED_A8"',
+      secrets: ['SEC_LOG_UNQUOTED_A8'],
+      expectContains: 'err="missing token:" secret="REDACTED"',
+    },
+    {
+      input: JSON.stringify({ err: 'missing token:', Authorization: 'Token "SEC_1X_A9"', 'auth[token]': 'SEC_1X_A10' }),
+      secrets: ['SEC_1X_A9', 'SEC_1X_A10'],
+    },
+    {
+      input: JSON.stringify(JSON.stringify({ err: 'missing token:', Authorization: 'Token "SEC_2X_A11"', secret: 'SEC_2X_A12' })),
+      secrets: ['SEC_2X_A11', 'SEC_2X_A12'],
+    },
+    {
+      input: JSON.stringify(JSON.stringify(JSON.stringify({ err: 'missing token:', secret: 'SEC_3X_A13' }))),
+      secrets: ['SEC_3X_A13'],
+    },
+    {
+      input: JSON.stringify({ outer: JSON.stringify({ err: 'missing token:', secret: 'SEC_INNER_A14' }), api_key: 'SEC_OUTER_A15' }),
+      secrets: ['SEC_INNER_A14', 'SEC_OUTER_A15'],
+    },
+    // Numeric array indices ([0], [][12][], ['0'], %5B0%5D) & quoted/spaced bracket segments
+    {
+      input: 'a[b][code][0]=SEC_CODE_IDX_1 "a[b][code][0]": "SEC_CODE_IDX_2" a[b][code][][12][]=SEC_CODE_IDX_3 a[b][code][\'0\']=SEC_CODE_IDX_4',
+      secrets: ['SEC_CODE_IDX_1', 'SEC_CODE_IDX_2', 'SEC_CODE_IDX_3', 'SEC_CODE_IDX_4'],
+      expectContains: '"a[b][code][0]": "REDACTED"',
+    },
+    {
+      input: 'headers[Authorization][0]=Token SEC_VAL_B4',
+      secrets: ['SEC_VAL_B4'],
+      expectContains: 'headers[Authorization][0]=Token REDACTED',
+    },
+    {
+      input: 'headers[Authorization][0]: Digest username="alice", response="SEC_VAL_B5"',
+      secrets: ['alice', 'SEC_VAL_B5'],
+      expectContains: 'headers[Authorization][0]: Digest REDACTED',
+    },
+    {
+      input: '"headers[Authorization][0]": "Token SEC_AUTH_Q2"',
+      secrets: ['SEC_AUTH_Q2'],
+      expectContains: '"headers[Authorization][0]": "Token REDACTED"',
+    },
+    {
+      input: '"auth[\'token\']": "SEC_VAL_E3", "auth[access token]": "SEC_VAL_E2", \'auth["api key"][0]\': \'SEC_VAL_E4\'',
+      secrets: ['SEC_VAL_E3', 'SEC_VAL_E2', 'SEC_VAL_E4'],
+      expectContains: '"auth[access token]": "REDACTED"',
+    },
+    // Bearer/Basic | and : internal delimiters, percent-encoded Authorization keys, and bare backslash values
+    {
+      input: '"headers[Authorization]": Bearer 1|SEC_VAL_B1',
+      secrets: ['SEC_VAL_B1'],
+      expectContains: '"headers[Authorization]": Bearer REDACTED',
+    },
+    {
+      input: '"headers[Authorization]": Basic admin:SEC_VAL_B2',
+      secrets: ['admin', 'SEC_VAL_B2'],
+      expectContains: '"headers[Authorization]": Basic REDACTED',
+    },
+    {
+      input: 'headers%5BAuthorization%5D: Bearer 1|SEC_VAL_B3',
+      secrets: ['SEC_VAL_B3'],
+      expectContains: 'headers%5BAuthorization%5D: Bearer REDACTED',
+    },
+    {
+      input: 'upstream rejected Bearer 1|SEC_VAL_B6 and Basic admin:SEC_VAL_B7',
+      secrets: ['SEC_VAL_B6', 'admin', 'SEC_VAL_B7'],
+      expectContains: 'Bearer REDACTED and Basic REDACTED',
+    },
+    {
+      input: 'password=SEC_\\VAL_E1&safe=1 {"msg":"password=SEC_\\VAL_E1_ESC\\""} Bearer SEC_\\BEARER_BS_2 Authorization: Token SEC_\\AUTH_BS_3 %61pi_key=SEC_PCT_KEY_1',
+      secrets: ['SEC_', 'VAL_E1', 'VAL_E1_ESC', 'BEARER_BS_2', 'AUTH_BS_3', 'SEC_PCT_KEY_1'],
+      expectContains: 'password=REDACTED&safe=1',
+    },
+  ];
+  for (const c of multiFieldAndDelimiterCases) {
+    const out = redactErrorMessage(c.input);
+    for (const s of c.secrets) {
+      assert.equal(out.includes(s), false, `Redaction leaked ${s} in: ${out}`);
+    }
+    if (c.expectContains) {
+      assert.ok(out.includes(c.expectContains), `Expected "${c.expectContains}" in: ${out}`);
+    }
+  }
+  const preservedIndexedNonSensitive = redactErrorMessage(
+    'items[0]=ok error[code][0]=ERR_TIMEOUT filter[page][0]=2 "items[0]": "ok"'
+  );
+  assert.equal(
+    preservedIndexedNonSensitive,
+    'items[0]=ok error[code][0]=ERR_TIMEOUT filter[page][0]=2 "items[0]": "ok"'
+  );
+
+  // Semicolon (; / %3B / %253B) query & matrix params and plus (+ / %2B) keys across redactUrl & redactErrorMessage
+  const semicolonAndPlusUrlCases = [
+    { input: 'https://api.example.com/mcp?foo=1;access_token=SEC_VAL_D1', secrets: ['SEC_VAL_D1'], keep: 'foo=1' },
+    { input: 'https://h/x;auth[token]=SEC_MATRIX_2', secrets: ['SEC_MATRIX_2'] },
+    { input: 'https://api.example.com/mcp?foo=1%3Baccess_token%3DSEC_VAL_D3', secrets: ['SEC_VAL_D3'], keep: 'foo=1' },
+    {
+      input: 'https://api.example.com/mcp?next=https%3A%2F%2Fa.test%2Fcb%253Bclient_secret%253DSEC_VAL_D4%253Bstate%253Dok',
+      secrets: ['SEC_VAL_D4'],
+      keep: 'ok',
+    },
+    { input: 'https://api.example.com/callback?api+key=SEC_VAL_D10&safe+name=keep_plus', secrets: ['SEC_VAL_D10'], keep: 'keep_plus' },
+    { input: 'https://api.example.com/callback?api%2Bkey=SEC_VAL_D11&a[b][code][0]=SEC_VAL_D12&??token=SEC_VAL_D13', secrets: ['SEC_VAL_D11', 'SEC_VAL_D12', 'SEC_VAL_D13'] },
+    { input: 'https://api.example.com/callback?auth[%27token%27][0]=SEC_VAL_D14&auth[access%20token]=SEC_VAL_D15', secrets: ['SEC_VAL_D14', 'SEC_VAL_D15'] },
+  ];
+  for (const c of semicolonAndPlusUrlCases) {
+    const redM = redactErrorMessage(c.input);
+    const redU = redactUrl(c.input);
+    for (const s of c.secrets) {
+      assert.equal(redM.includes(s), false, `redactErrorMessage leaked ${s} in: ${redM}`);
+      assert.equal(redU.includes(s), false, `redactUrl leaked ${s} in: ${redU}`);
+    }
+    if (c.keep) {
+      assert.ok(redM.includes(c.keep), `redactErrorMessage must preserve ${c.keep} in: ${redM}`);
+      assert.ok(redU.includes(c.keep), `redactUrl must preserve ${c.keep} in: ${redU}`);
+    }
+  }
+
+  // Linear-time O(N) guard on 100KB repeated ?a=1 / ;a=1 / multi-field JSON inputs
+  const repeatedQuery100k = `${'?a=1'.repeat(25000)}&access_token=LINEAR_100K_SEC`;
+  const tQ0 = Date.now();
+  const redQErr = redactErrorMessage(repeatedQuery100k);
+  const redQMs = Date.now() - tQ0;
+  assert.ok(redQMs < 300, `redactErrorMessage on 100KB '?a=1' must run in O(N), took ${redQMs}ms`);
+  assert.equal(redQErr.includes('LINEAR_100K_SEC'), false);
+
+  const tU0 = Date.now();
+  const redQUrl = redactUrl(`https://api.example.com/mcp${repeatedQuery100k}`);
+  const redUMs = Date.now() - tU0;
+  assert.ok(redUMs < 300, `redactUrl on 100KB '?a=1' must run in O(N), took ${redUMs}ms`);
+  assert.equal(redQUrl.includes('LINEAR_100K_SEC'), false);
+
   // 10. Public hygiene: sonar-project.properties must not hardcode internal sonar.host.url
   const sonarProps = fs.readFileSync(path.resolve(process.cwd(), 'sonar-project.properties'), 'utf8');
   assert.equal(/^\s*sonar\.host\.url\s*=/m.test(sonarProps), false, 'sonar-project.properties must not hardcode internal sonar.host.url');
