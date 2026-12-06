@@ -4,21 +4,33 @@ All notable changes to **Antigravity MCP Manager** are documented in this file.
 This changelog follows [Keep a Changelog 1.1.0](https://keepachangelog.com/en/1.1.0/) and [Semantic Versioning](https://semver.org/).
 For the Korean edition, see [CHANGELOG.ko.md](./CHANGELOG.ko.md).
 
+## [4.10.5] - 2026-12-06
+
+### Security
+- Hardened linear-time error message redaction to consistently mask authorization credentials across formatting variations, custom authentication schemes, and key-value notations while preserving scheme names, and extended nested bracketed sensitive key masking consistently across URL, bare key-value, and quoted key-value contexts.
+
+### Fixed
+- Fixed full-panel host refresh disconnect handling so disconnect errors while re-reading configuration immediately transition the panel to the disconnected state, cancel active OAuth polling timers, scrub transient drafts, and suppress false-positive success notifications.
+- Propagated Remote Host Bridge disconnect detection from the full modal and inline Settings canvas to the addon shell so the status bar badge updates immediately to `!` and the Quick Panel reflects the disconnected notice until connectivity recovers.
+
+### Documentation
+- Clarified historical `v4.10.3` and `v4.10.4` changelog entries and GitHub Release notes with known-issue guidance pointing to `v4.10.5`, and added test case documentation for shell-panel disconnect propagation.
+
 ## [4.10.4] - 2026-12-03
 
 ### Security
-- Extended authorization header and query parameter redaction to mask quoted credentials, multi-parameter authentication headers, and bracketed nested query parameters (both literal and percent-encoded) in linear time.
+- Extended authorization header and query parameter redaction to mask standard quoted credentials, standard multi-parameter authentication headers, and bracketed nested query parameters (both literal and percent-encoded) in linear time. *(Known issue in v4.10.4: redaction may remain incomplete for certain authorization header formatting variations in error messages; upgrade to v4.10.5 or later.)*
 - Hardened sensitive draft scrubbing across the native panel and standalone UI so closing the editor, hiding Smart Paste, or tearing down the panel consistently clears preview caches, draft inputs, and cached snapshots from memory.
 
 ### Fixed
-- Fixed Remote Host Bridge disconnect detection during host refresh notifications in both the full panel and the Quick Panel so disconnected responses and errors immediately transition the UI to the disconnected state and stop active OAuth polling timers.
+- Improved Remote Host Bridge disconnect detection during host refresh notifications in the Quick Panel and on direct host refresh failures in the full panel so affected paths transition to the disconnected state and stop active OAuth polling timers. *(Known issue in v4.10.4: if a disconnect error occurs while re-reading configuration immediately after a successful host refresh in the full panel, the panel may not transition immediately, active OAuth polling may continue, and a success notification may still appear; upgrade to v4.10.5 or later.)*
 - Strengthened OS temporary-directory alias tests to verify symlinked and junctioned temporary directories across Windows, Linux, and macOS.
 
 ## [4.10.3] - 2026-12-03
 
 ### Security
 - Extended URL and JSON error redaction to mask sensitive parameters with percent-encoded parameter names (single/multi-level and nested URLs) and deeply escaped JSON payloads in linear time.
-- Ensured closing the server editor via `Esc`, closing Smart Paste, or transitioning to a disconnected Remote Host Bridge state consistently clears transient sensitive drafts from memory and cancels active OAuth polling timers.
+- Improved transient sensitive draft cleanup and OAuth polling cancellation in the native panel when closing the server editor via `Esc`, closing Smart Paste, or entering the disconnected Remote Host Bridge state. *(Known issue in v4.10.3: disconnects during host refresh notifications in the full panel may not immediately transition to the disconnected state or stop active OAuth polling, and hiding Smart Paste in the standalone UI may retain the pasted draft in memory; upgrade to v4.10.5 or later.)*
 
 ### Fixed
 - Fixed server deletion confirmation previews so Stdio commands/arguments and HTTP endpoint URLs are read from nested server specifications and displayed with secret redaction at runtime.
@@ -310,6 +322,7 @@ For the Korean edition, see [CHANGELOG.ko.md](./CHANGELOG.ko.md).
 ### Removed
 - Removed legacy v1.x binary patching and DOM scraping code.
 
+[4.10.5]: https://github.com/jaeseongs95/antigravity-mcp-manager/compare/v4.10.4...v4.10.5
 [4.10.4]: https://github.com/jaeseongs95/antigravity-mcp-manager/compare/v4.10.3...v4.10.4
 [4.10.3]: https://github.com/jaeseongs95/antigravity-mcp-manager/compare/v4.10.2...v4.10.3
 [4.10.2]: https://github.com/jaeseongs95/antigravity-mcp-manager/compare/v4.10.1...v4.10.2

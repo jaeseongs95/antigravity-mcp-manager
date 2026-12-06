@@ -433,6 +433,7 @@ export function createNativeMcpPanel({
   showLangSwitch = false,
   onLangChange = () => {},
   onSnapshotChange = () => {},
+  onRemoteBridgeDisconnect = () => {},
   doc = document,
   win: winOverride = null,
   oauthPollIntervalMs = 2000,
@@ -893,6 +894,11 @@ export function createNativeMcpPanel({
     bannerState = null;
     syncStaticLabels();
     renderAll();
+    if (typeof onRemoteBridgeDisconnect === 'function') {
+      try {
+        onRemoteBridgeDisconnect();
+      } catch {}
+    }
   }
 
   function formatOAuthFailureReason(res) {
@@ -1354,7 +1360,17 @@ export function createNativeMcpPanel({
       return false;
     }
     if (hr?.ok && hr?.hostRefreshed === true) {
-      const fresh = await service.getSnapshot({ includeRawText: activeTab === 'raw' }).catch(() => null);
+      let fresh = null;
+      try {
+        fresh = await service.getSnapshot({ includeRawText: activeTab === 'raw' });
+      } catch (err) {
+        if (disposed || seq !== snapshotRequestSeq) return false;
+        if (isRemoteBridgeDisconnectedReason(err)) {
+          markRemoteBridgeDisconnected();
+          return false;
+        }
+        fresh = null;
+      }
       if (disposed || seq !== snapshotRequestSeq) return false;
       if (fresh && !fresh.ok && isRemoteBridgeDisconnectedReason(fresh.code || (fresh.errors || []).join(' '))) {
         markRemoteBridgeDisconnected();

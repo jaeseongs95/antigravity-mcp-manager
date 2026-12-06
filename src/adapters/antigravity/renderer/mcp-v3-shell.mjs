@@ -584,11 +584,14 @@ export function createMcpV3Shell({
     }
   }
 
-  function markQuickRemoteDisconnected() {
+  function markQuickRemoteDisconnected({ showToast = true } = {}) {
+    if (disposed) return;
     remoteBridgeDisconnected = true;
     latestSnapshot = null;
     latestError = '';
-    runtime.showToast({ message: dict().remoteBridgeDisconnectedNotice, variant: 'warning' });
+    if (showToast) {
+      runtime.showToast({ message: dict().remoteBridgeDisconnectedNotice, variant: 'warning' });
+    }
     syncAllUi();
   }
 
@@ -694,6 +697,7 @@ export function createMcpV3Shell({
         syncStatusItem();
         syncQuickPanel();
       },
+      onRemoteBridgeDisconnect: () => markQuickRemoteDisconnected({ showToast: false }),
     });
     canvasRoot.appendChild(panel.element);
     let removeEscape = null;

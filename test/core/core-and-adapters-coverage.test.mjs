@@ -1720,6 +1720,175 @@ test('NMCP-TC-069 (Path Safety, JSON Parse Error Redaction & Nested Secret Redac
     if (c.keep) assert.ok(redM.includes(c.keep), `Non-sensitive bracket param ${c.keep} must remain intact: ${redM}`);
   }
 
+  // 9c. RFC 7235 BWS Digest, long auth schemes, JSON-escaped quoted Authorization credentials,
+  //     Authorization KV (=, :, quoted keys), and non-URL/quoted bracketed nested sensitive keys
+  const extendedAuthCases = [
+    // RFC 7235 BWS (spaces around '=') in Digest headers (both quoted & unquoted) + long auth schemes
+    {
+      input: 'Authorization: Digest username = "alice", response = "BWS_DIGEST_RESP_1"; status=401',
+      secrets: ['alice', 'BWS_DIGEST_RESP_1'],
+      expectContains: 'Authorization: Digest REDACTED; status=401',
+    },
+    {
+      input: 'Proxy-Authorization: Digest username = bob , realm = "corp", response = BWS_DIGEST_BARE_2',
+      secrets: ['bob', 'BWS_DIGEST_BARE_2'],
+      expectContains: 'Proxy-Authorization: Digest REDACTED',
+    },
+    {
+      input: 'Authorization: VeryLongCustomAuthScheme123456 LONG_SCHEME_SECRET_3',
+      secrets: ['LONG_SCHEME_SECRET_3'],
+      expectContains: 'Authorization: VeryLongCustomAuthScheme123456 REDACTED',
+    },
+    {
+      input: 'Authorization: AWS4-HMAC-SHA256 Credential=AKIA_FAKE_KEY_1/20261206/us-east-1/s3/aws4_request, Signature=AWS_SIG_SECRET_4',
+      secrets: ['AKIA_FAKE_KEY_1', 'AWS_SIG_SECRET_4'],
+      expectContains: 'Authorization: AWS4-HMAC-SHA256 REDACTED',
+    },
+    // JSON-escaped (1x \", 2x \\\", 3x \\\\\\") Authorization credentials across Bearer/Basic/Token/Digest
+    {
+      input: '{"msg":"Authorization: Bearer \\"ESC_BEARER_SECRET_7\\""}',
+      secrets: ['ESC_BEARER_SECRET_7'],
+      expectContains: '{"msg":"Authorization: Bearer REDACTED"}',
+    },
+    {
+      input: '{"msg":"Proxy-Authorization: Basic \\"dXNlcjpwYXNzX2VzYw==\\""}',
+      secrets: ['dXNlcjpwYXNzX2VzYw=='],
+      expectContains: '{"msg":"Proxy-Authorization: Basic REDACTED"}',
+    },
+    {
+      input: '{"msg":"Authorization: Token \\"ESC_TOKEN_SECRET_8\\""}',
+      secrets: ['ESC_TOKEN_SECRET_8'],
+      expectContains: '{"msg":"Authorization: Token REDACTED"}',
+    },
+    {
+      input: '{"msg":"Authorization: Digest username=\\"alice\\", response=\\"ESC_DIGEST_RESP_9\\""}',
+      secrets: ['alice', 'ESC_DIGEST_RESP_9'],
+      expectContains: '{"msg":"Authorization: Digest REDACTED"}',
+    },
+    {
+      input: '{"msg":"Authorization: Digest username = \\"alice\\", response = \\"ESC_BWS_DIGEST_10\\""}',
+      secrets: ['alice', 'ESC_BWS_DIGEST_10'],
+      expectContains: '{"msg":"Authorization: Digest REDACTED"}',
+    },
+    {
+      input: JSON.stringify(JSON.stringify({ msg: 'Authorization: Bearer "DBL_ESC_BEARER_11"' })),
+      secrets: ['DBL_ESC_BEARER_11'],
+      expectContains: 'Authorization: Bearer REDACTED',
+    },
+    {
+      input: JSON.stringify(JSON.stringify({ msg: 'Authorization: Digest username="alice", response="DBL_ESC_DIGEST_12"' })),
+      secrets: ['alice', 'DBL_ESC_DIGEST_12'],
+      expectContains: 'Authorization: Digest REDACTED',
+    },
+    {
+      input: JSON.stringify(JSON.stringify(JSON.stringify('Authorization: Token "TRIPLE_ESC_TOK_13"'))),
+      secrets: ['TRIPLE_ESC_TOK_13'],
+      expectContains: 'Authorization: Token REDACTED',
+    },
+    {
+      input: '{"msg":"Bearer \\"STANDALONE_ESC_B_14\\" Basic \\"c3RhbmRhbG9uZV9lc2M=\\""}',
+      secrets: ['STANDALONE_ESC_B_14', 'c3RhbmRhbG9uZV9lc2M='],
+      expectContains: 'Bearer REDACTED Basic REDACTED',
+    },
+    // KV format Authorization=<scheme> <token> / Digest / Custom schemes & quoted keys
+    {
+      input: 'Authorization=Token KV_TOK_SECRET_22',
+      secrets: ['KV_TOK_SECRET_22'],
+      expectContains: 'Authorization=Token REDACTED',
+    },
+    {
+      input: 'Proxy-Authorization=Negotiate KV_NEG_SECRET_23&safe=ok',
+      secrets: ['KV_NEG_SECRET_23'],
+      expectContains: 'Proxy-Authorization=Negotiate REDACTED&safe=ok',
+    },
+    {
+      input: 'Authorization=Digest username="alice", response="KV_DIGEST_SECRET_24"; status=401',
+      secrets: ['alice', 'KV_DIGEST_SECRET_24'],
+      expectContains: 'Authorization=Digest REDACTED; status=401',
+    },
+    {
+      input: 'Authorization=CustomAuthScheme KV_CUSTOM_SECRET_25 status=401',
+      secrets: ['KV_CUSTOM_SECRET_25'],
+      expectContains: 'Authorization=CustomAuthScheme REDACTED status=401',
+    },
+    {
+      input: '{"Authorization": "Token JSON_QUOTED_TOK_26", "Proxy-Authorization": "Digest username=\\"alice\\", response=\\"JSON_QUOTED_DIGEST_27\\""}',
+      secrets: ['JSON_QUOTED_TOK_26', 'alice', 'JSON_QUOTED_DIGEST_27'],
+      expectContains: '"Authorization": "Token REDACTED"',
+    },
+    {
+      input: '{"Authorization": "Token JSON_QUOTED_TOK_26", "Proxy-Authorization": "Digest username=\\"alice\\", response=\\"JSON_QUOTED_DIGEST_27\\""}',
+      secrets: ['JSON_QUOTED_TOK_26', 'alice', 'JSON_QUOTED_DIGEST_27'],
+      expectContains: '"Proxy-Authorization": "Digest REDACTED"',
+    },
+    {
+      input: '"Authorization": Token QKEY_BARE_TOK_28',
+      secrets: ['QKEY_BARE_TOK_28'],
+      expectContains: '"Authorization": Token REDACTED',
+    },
+    {
+      input: 'headers[Authorization]=Token BRACKET_AUTH_TOK_29',
+      secrets: ['BRACKET_AUTH_TOK_29'],
+      expectContains: 'headers[Authorization]=Token REDACTED',
+    },
+    {
+      input: 'Authorization: Digest foo=, response="AFTER_EMPTY_PARAM_30"',
+      secrets: ['AFTER_EMPTY_PARAM_30'],
+      expectContains: 'Authorization: Digest REDACTED',
+    },
+    {
+      input: 'Authorization: username = "alice", response = "SCHEMELESS_BWS_31"',
+      secrets: ['alice', 'SCHEMELESS_BWS_31'],
+      expectContains: 'Authorization: REDACTED',
+    },
+    {
+      input: 'Authorization: Token <empty>',
+      secrets: [],
+      expectContains: 'Authorization: REDACTED <empty>',
+    },
+  ];
+  for (const c of extendedAuthCases) {
+    const out = redactErrorMessage(c.input);
+    for (const s of c.secrets) {
+      assert.equal(out.includes(s), false, `Extended auth redaction leaked ${s}: ${out}`);
+    }
+    if (c.expectContains) {
+      assert.ok(out.includes(c.expectContains), `Expected "${c.expectContains}" in: ${out}`);
+    }
+  }
+
+  // Non-URL & quoted bracketed nested sensitive keys (BARE_KV_RE & QUOTED_KV_PREFIX_RE)
+  const nestedBracketKvCases = [
+    { input: 'body auth[token]=NONURL_SEC_5&x=1', secret: 'NONURL_SEC_5', keep: 'x=1' },
+    { input: 'form client[secret]=NONURL_SEC_8', secret: 'NONURL_SEC_8' },
+    { input: 'GET https://h/x;auth[token]=NONURL_SEC_9', secret: 'NONURL_SEC_9' },
+    { input: 'auth[token]: NONURL_SEC_12', secret: 'NONURL_SEC_12' },
+    { input: 'data[0][password]=NONURL_PW_13 a[b][code]=NONURL_CODE_14', secret: 'NONURL_PW_13' },
+    { input: 'data[0][password]=NONURL_PW_13 a[b][code]=NONURL_CODE_14', secret: 'NONURL_CODE_14' },
+    { input: 'body auth%5Btoken%5D=NONURL_ENC_15&filter[page]=2', secret: 'NONURL_ENC_15', keep: 'filter[page]=2' },
+    { input: '"auth[token]": "QUOTED_BRACKET_SEC_11", "filter[page]": "2"', secret: 'QUOTED_BRACKET_SEC_11', keep: '"filter[page]": "2"' },
+    { input: '{\\"auth[token]\\": \\"ESC_BRACKET_SEC_16\\", \\"filter[page]\\": \\"2\\"}', secret: 'ESC_BRACKET_SEC_16', keep: '\\"filter[page]\\": \\"2\\"' },
+    { input: '"data[0][password]": "QUOTED_DEEP_PW_17", "a[b][code]": "QUOTED_DEEP_CODE_18"', secret: 'QUOTED_DEEP_PW_17' },
+    { input: '"data[0][password]": "QUOTED_DEEP_PW_17", "a[b][code]": "QUOTED_DEEP_CODE_18"', secret: 'QUOTED_DEEP_CODE_18' },
+    { input: '"auth[token]": QUOTED_KEY_BARE_VAL_19', secret: 'QUOTED_KEY_BARE_VAL_19' },
+    { input: '{\\"auth[token]\\": ESC_KEY_BARE_VAL_20}', secret: 'ESC_KEY_BARE_VAL_20' },
+    { input: 'auth[code][]=PHP_ARR_CODE_SEC_21', secret: 'PHP_ARR_CODE_SEC_21' },
+  ];
+  for (const c of nestedBracketKvCases) {
+    const out = redactErrorMessage(c.input);
+    assert.equal(out.includes(c.secret), false, `Nested bracket KV leaked ${c.secret}: ${out}`);
+    if (c.keep) assert.ok(out.includes(c.keep), `Non-sensitive bracket KV ${c.keep} must remain intact: ${out}`);
+  }
+  const nonSensitiveNested = redactErrorMessage('filter[page]=2 filter[sort]: asc error[code]=ERR_TIMEOUT "filter[page]": "2"');
+  assert.equal(nonSensitiveNested, 'filter[page]=2 filter[sort]: asc error[code]=ERR_TIMEOUT "filter[page]": "2"');
+
+  // Linear-time stress check on RFC 7235 BWS & escaped quotes & bracket keys
+  const bwsStress = `Authorization: Digest ${Array.from({ length: 300 }, (_, i) => `k${i} = \\"v${i}\\"`).join(', ')}, response = \\"BWS_STRESS_END\\"`;
+  const tBws = Date.now();
+  const redBwsStress = redactErrorMessage(bwsStress);
+  assert.ok(Date.now() - tBws < 1000, 'Escaped BWS Digest redaction must run in linear time');
+  assert.equal(redBwsStress.includes('BWS_STRESS_END'), false);
+
   // 10. Public hygiene: sonar-project.properties must not hardcode internal sonar.host.url
   const sonarProps = fs.readFileSync(path.resolve(process.cwd(), 'sonar-project.properties'), 'utf8');
   assert.equal(/^\s*sonar\.host\.url\s*=/m.test(sonarProps), false, 'sonar-project.properties must not hardcode internal sonar.host.url');
