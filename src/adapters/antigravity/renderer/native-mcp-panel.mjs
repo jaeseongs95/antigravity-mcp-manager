@@ -624,33 +624,63 @@ export function createNativeMcpPanel({
     node.className = parts.join(' ');
   }
 
+  const SAFE_EL_ATTR_MAP = Object.freeze({
+    accept: 'accept',
+    autocomplete: 'autocomplete',
+    href: 'href',
+    placeholder: 'placeholder',
+    rel: 'rel',
+    role: 'role',
+    rows: 'rows',
+    selected: 'selected',
+    target: 'target',
+    title: 'title',
+    type: 'type',
+  });
+
+  function setSafeElementAttr(node, key, attrVal) {
+    if (key.startsWith('data-')) {
+      node.setAttribute(`data-${key.slice(5)}`, attrVal);
+    } else if (key.startsWith('aria-')) {
+      node.setAttribute(`aria-${key.slice(5)}`, attrVal);
+    } else if (Object.hasOwn(SAFE_EL_ATTR_MAP, key)) {
+      node.setAttribute(SAFE_EL_ATTR_MAP[key], attrVal);
+    }
+  }
+
   function toDataAttrName(camelKey) {
     return `data-${String(camelKey).replace(/[A-Z]/g, (ch) => `-${ch.toLowerCase()}`)}`;
   }
 
-  function el(tag, props, ...children) {
-    const node = doc.createElement(tag);
-    let deferredValue;
-    if (props) {
-      for (const [k, v] of Object.entries(props)) {
-        if (v === undefined || v === null || v === false) continue;
-        if (k === 'className') node.className = String(v);
-        else if (k === 'value') deferredValue = String(v);
-        else if (k === 'checked') node.checked = Boolean(v);
-        else if (k === 'disabled') node.disabled = Boolean(v);
-        else if (k === 'dataset' && typeof v === 'object') {
-          for (const [dk, dv] of Object.entries(v)) {
-            if (dv !== undefined && dv !== null) {
-              node.setAttribute(toDataAttrName(dk), String(dv));
-            }
-          }
-        } else if (k.startsWith('on') && typeof v === 'function') {
-          node.addEventListener(k.slice(2).toLowerCase(), v);
-        } else {
-          node.setAttribute(k, v === true ? '' : String(v));
-        }
+  function applyElementDataset(node, datasetObj) {
+    for (const [dk, dv] of Object.entries(datasetObj)) {
+      if (dv !== undefined && dv !== null) {
+        node.setAttribute(toDataAttrName(dk), String(dv));
       }
     }
+  }
+
+  function applyElementProps(node, props) {
+    let deferredValue;
+    for (const [k, v] of Object.entries(props)) {
+      if (v === undefined || v === null || v === false) continue;
+      if (k === 'className') node.className = String(v);
+      else if (k === 'value') deferredValue = String(v);
+      else if (k === 'checked') node.checked = Boolean(v);
+      else if (k === 'disabled') node.disabled = Boolean(v);
+      else if (k === 'dataset' && typeof v === 'object') applyElementDataset(node, v);
+      else if (k.startsWith('on')) {
+        if (typeof v === 'function') node.addEventListener(k.slice(2).toLowerCase(), v);
+      } else {
+        setSafeElementAttr(node, k, v === true ? '' : String(v));
+      }
+    }
+    return deferredValue;
+  }
+
+  function el(tag, props, ...children) {
+    const node = doc.createElement(tag);
+    const deferredValue = props ? applyElementProps(node, props) : undefined;
     const flatChildren = [];
     for (const child of children) {
       if (child === null || child === undefined || child === false) continue;

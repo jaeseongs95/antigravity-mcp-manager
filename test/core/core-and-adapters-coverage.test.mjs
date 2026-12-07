@@ -1595,7 +1595,7 @@ test('NMCP-TC-069 (Path Safety, JSON Parse Error Redaction & Nested Secret Redac
     { input: 'https%3A%2F%2Falice%3AMIX_PASS_5@evil.com/path', secrets: ['alice', 'MIX_PASS_5'] },
     { input: 'https://alice%3AMIX_PASS_6%40evil.com/path', secrets: ['alice', 'MIX_PASS_6'] },
     { input: 'https://alice:pa%40ss_7@evil.com/path', secrets: ['alice', 'pa%40ss_7'] },
-    { input: 'https://example.com/cb?token%3DMIX_SPACE%20SECRET_8', secrets: ['MIX_SPACE', 'SECRET_8'], urlOnly: true },
+    { input: 'https://example.com/cb?token%3DMIX_SPACE%20SECRET_8', secrets: ['MIX_SPACE', 'SECRET_8'] },
   ];
   for (const c of mixedUrlCases) {
     const redU = redactUrl(c.input);
@@ -2252,6 +2252,170 @@ test('NMCP-TC-069 (Path Safety, JSON Parse Error Redaction & Nested Secret Redac
   const redUMs = Date.now() - tU0;
   assert.ok(redUMs < 300, `redactUrl on 100KB '?a=1' must run in O(N), took ${redUMs}ms`);
   assert.equal(redQUrl.includes('LINEAR_100K_SEC'), false);
+
+  // 9c. Colon/equals-followed quoted bodies, %20/%09 encoded URL params, URL path-segment KVs,
+  //     RFC 3986 sub-delim userinfo before KVs, multi-challenge Authorization, Cookie=/Set-Cookie=,
+  //     unmatched quote/possessive resync on non-word keys, escaped JSON excerpts, and deep/long bracket keys
+  const hardenedScannerCases = [
+    // Quoted bodies followed by ':' or '='
+    { input: 'HTTP 401 "Bearer SEC_Q1": unauthorized', secrets: ['SEC_Q1'], keep: 'unauthorized' },
+    { input: 'Failed on "Authorization: Token SEC_Q2": HTTP 401', secrets: ['SEC_Q2'] },
+    { input: 'Failed "{\\"token\\": \\"SEC_Q3\\"}": bad payload', secrets: ['SEC_Q3'] },
+    { input: 'Error "password=SEC_Q4A": "SEC_Q4B"', secrets: ['SEC_Q4A', 'SEC_Q4B'] },
+    { input: 'Error "Bearer SEC_Q5A": "token=SEC_Q5B"', secrets: ['SEC_Q5A', 'SEC_Q5B'] },
+    { input: 'Error "https://alice:SEC_Q6$token=1@db.example.com/prod": 500', secrets: ['alice', 'SEC_Q6'] },
+    // Percent-encoded %20/%2520 and %09/%0A/%0D URL params (literal prose after space preserved)
+    {
+      input: 'https://a.com/cb?redirect=https%3A%2F%2Fb.com%3Fauthorization%3DBearer%20SEC_P1 trailing_prose',
+      secrets: ['SEC_P1'],
+      keep: 'trailing_prose',
+    },
+    {
+      input: 'https://a.com/cb?redirect=https%253A%252F%252Fb.com%253Fauthorization%253DBearer%2520SEC_P2 ok',
+      secrets: ['SEC_P2'],
+      keep: 'ok',
+    },
+    { input: 'https://a.com/cb?token=SEC_P3A%20SEC_P3B keep_tail', secrets: ['SEC_P3A', 'SEC_P3B'], keep: 'keep_tail' },
+    { input: 'https://a.com/cb?auth%5Btoken%5D%3DBearer%20SEC_P4 keep_tail', secrets: ['SEC_P4'], keep: 'keep_tail' },
+    { input: 'https://a.com/cb?a=1%09token%3DSEC_P5&b=2%2509auth%255Btoken%255D%253DSEC_P6', secrets: ['SEC_P5', 'SEC_P6'] },
+    { input: 'https://a.com/cb?a=1%20token%3DSEC_P7', secrets: ['SEC_P7'] },
+    // RFC 3986 sub-delim userinfo containing KV patterns
+    {
+      input: 'https://alice:SEC_U1$token=1@db.example.com/prod?ok=1',
+      secrets: ['alice', 'SEC_U1'],
+      keep: 'https://REDACTED:REDACTED@db.example.com/prod?ok=1',
+    },
+    {
+      input: 'https://alice:SEC_U2!secret:abc@db.example.com/prod',
+      secrets: ['alice', 'SEC_U2'],
+      keep: 'https://REDACTED:REDACTED@db.example.com/prod',
+    },
+    {
+      input: 'https%3A%2F%2Falice%3ASEC_U3%24token%3D1%40db.example.com%2Fprod',
+      secrets: ['alice', 'SEC_U3'],
+    },
+    // Multi-challenge & positional+parameter Authorization headers (: and =)
+    {
+      input: 'Authorization: Bearer SEC_A1A, Digest username="alice", response="SEC_A1B"; status=401',
+      secrets: ['SEC_A1A', 'alice', 'SEC_A1B'],
+      keep: 'Authorization: Bearer REDACTED; status=401',
+    },
+    {
+      input: 'Authorization: Hawk abc123, mac="SEC_A2"; status=401',
+      secrets: ['abc123', 'SEC_A2'],
+      keep: 'Authorization: Hawk REDACTED; status=401',
+    },
+    {
+      input: 'Authorization=Bearer SEC_A3A, Digest username="alice", response="SEC_A3B"; status=401',
+      secrets: ['SEC_A3A', 'alice', 'SEC_A3B'],
+      keep: 'Authorization=Bearer REDACTED; status=401',
+    },
+    {
+      input: 'Authorization=Hawk abc123, mac="SEC_A4"; status=401',
+      secrets: ['abc123', 'SEC_A4'],
+      keep: 'Authorization=Hawk REDACTED; status=401',
+    },
+    {
+      input: 'Authorization: Bearer SEC_A5A, MAC id="h480" ts="1336" mac="SEC_A5B"',
+      secrets: ['SEC_A5A', 'h480', 'SEC_A5B'],
+    },
+    {
+      input: 'Authorization: Bearer SEC_A6A, CustomScheme param="SEC_A6B", 2FA SEC_A6C',
+      secrets: ['SEC_A6A', 'SEC_A6B', 'SEC_A6C'],
+    },
+    {
+      input: 'Authorization: Bearer SEC_A7, failed to connect',
+      secrets: ['SEC_A7'],
+      keep: 'failed to connect',
+    },
+    {
+      input: 'Authorization:\r\n  Token SEC_A8',
+      secrets: ['SEC_A8'],
+    },
+    // Cookie= and Set-Cookie= equality KV forms
+    { input: 'Cookie=a=1; csrf=SEC_C1; sid=SEC_C2', secrets: ['SEC_C1', 'SEC_C2'], keep: 'Cookie=REDACTED' },
+    { input: 'Set-Cookie=sid=SEC_C3; Path=/; HttpOnly', secrets: ['SEC_C3'], keep: 'Set-Cookie=REDACTED' },
+    { input: 'headers[nested[Cookie]]=a=1; csrf=SEC_C4', secrets: ['SEC_C4'] },
+    // Unmatched quote & plural possessive before non-word-starting quoted keys
+    { input: "Error: users' config: {'[token]': 'SEC_Q7'}", secrets: ['SEC_Q7'] },
+    { input: "Error: users' config: {' token': 'SEC_Q8'}", secrets: ['SEC_Q8'] },
+    { input: 'bad " msg: {"[token]": "SEC_Q9"}', secrets: ['SEC_Q9'] },
+    { input: 'bad " msg: {" token": "SEC_Q10"}', secrets: ['SEC_Q10'] },
+    { input: 'bad " msg: {":token": "SEC_Q11"}', secrets: ['SEC_Q11'] },
+    { input: 'bad " msg: {".token": "SEC_Q12"}', secrets: ['SEC_Q12'] },
+    { input: 'bad " msg: [" Bearer SEC_Q13 "]', secrets: ['SEC_Q13'] },
+    // Long (>65 chars) and balanced nested bracket keys
+    { input: `auth[${'x'.repeat(65)}_token]=SEC_B1`, secrets: ['SEC_B1'] },
+    { input: `auth[${'x'.repeat(240)}_token]=SEC_B2`, secrets: ['SEC_B2'] },
+    { input: 'auth[nested[token]]=SEC_B3', secrets: ['SEC_B3'] },
+    { input: 'auth[nested[code]]=SEC_B4', secrets: ['SEC_B4'] },
+    { input: 'headers[nested[Authorization]][0]=Token SEC_B5', secrets: ['SEC_B5'], keep: 'Token REDACTED' },
+    { input: 'auth[nested[code]][0]=ERR_TIMEOUT', secrets: [], keep: 'ERR_TIMEOUT' },
+  ];
+  for (const c of hardenedScannerCases) {
+    const out = redactErrorMessage(c.input);
+    for (const s of c.secrets) {
+      assert.equal(out.includes(s), false, `Hardened scanner leaked ${s} in: ${out}`);
+    }
+    if (c.keep) {
+      assert.ok(out.includes(c.keep), `Hardened scanner must preserve "${c.keep}" in: ${out}`);
+    }
+  }
+
+  // redactUrl parity for %09/%0A/%0D delimiters, path-segment KVs, and userinfo-before-KV ordering
+  const hardenedUrlCases = [
+    { input: 'https://a.com/cb?a=1%09token%3DSEC_URL1', secrets: ['SEC_URL1'] },
+    { input: 'https://a.com/cb?a=1%09auth%5Btoken%5D%3DSEC_URL2', secrets: ['SEC_URL2'] },
+    { input: 'https://a.com/cb?a=1%2509token%253DSEC_URL3', secrets: ['SEC_URL3'] },
+    { input: 'https://a.com/v1/token=SEC_URL4/items', secrets: ['SEC_URL4'], keep: 'https://a.com/v1/token=REDACTED/items' },
+    { input: 'https://a.com/v1/auth%5Btoken%5D%3DSEC_URL5/items', secrets: ['SEC_URL5'], keep: '/items' },
+    { input: 'https://a.com/v1/page=2/items', secrets: [], keep: 'https://a.com/v1/page=2/items' },
+    { input: 'https://a.com/?redirect=https%3A%2F%2Falice%3ASEC_URL6%3Btoken%3D1%40b.com%2Fp', secrets: ['alice', 'SEC_URL6'] },
+    { input: 'https://alice:SEC_URL7;token=1@db.example.com:badport/prod', secrets: ['alice', 'SEC_URL7'] },
+    { input: `https://a.com/${'a/'.repeat(70)}token=SEC_URL8/items`, secrets: ['SEC_URL8'], keep: '/items' },
+  ];
+  for (const c of hardenedUrlCases) {
+    const out = redactUrl(c.input);
+    for (const s of c.secrets) {
+      assert.equal(out.includes(s), false, `redactUrl leaked ${s} in: ${out}`);
+    }
+    if (c.keep) {
+      assert.ok(out.includes(c.keep), `redactUrl must preserve "${c.keep}" in: ${out}`);
+    }
+  }
+
+  // Escaped-quote JSON SyntaxError excerpts without "is not valid JSON" suffix
+  const escapedJsonSyntaxCases = [
+    { msg: 'Unexpected token "{\\"secret\\":\\"SEC_JEX1\\"}" at position 0', secret: 'SEC_JEX1', keep: 'Unexpected token at position 0' },
+    { msg: "Unexpected string 'it\\'s SEC_JEX2' at line 1", secret: 'SEC_JEX2', keep: 'Unexpected string at line 1' },
+    { msg: 'Unexpected identifier "foo\\\\\\"SEC_JEX3" at col 9', secret: 'SEC_JEX3', keep: 'Unexpected identifier at col 9' },
+    { msg: 'Unexpected token "foo\\\\" safe_tail', secret: 'foo', keep: 'safe_tail' },
+    { msg: 'Unexpected token "unterminated \\"SEC_JEX4', secret: 'SEC_JEX4' },
+    { msg: 'Unexpected character \\"a\\\\\\"SEC_JEX5\\" at 3', secret: 'SEC_JEX5' },
+  ];
+  for (const c of escapedJsonSyntaxCases) {
+    const out = sanitizeJsonParseErrorMessage(new SyntaxError(c.msg));
+    assert.equal(out.includes(c.secret), false, `sanitizeJsonParseErrorMessage leaked ${c.secret}: ${out}`);
+    if (c.keep) {
+      assert.ok(out.includes(c.keep), `sanitizeJsonParseErrorMessage must preserve "${c.keep}" in: ${out}`);
+    }
+  }
+
+  // Additional 256KB linear-time O(N) stress guards for brackets, %09, %20, encoded schemes, and multi-challenge auth
+  const extraStressInputs = [
+    ['open-brackets-256k', `${'['.repeat(262144)} token=LINEAR_256K_BR`, 'LINEAR_256K_BR'],
+    ['enc-tab-256k', `https://a.com/?a=1${'%09b=2'.repeat(43000)}%09token%3DLINEAR_256K_TAB`, 'LINEAR_256K_TAB'],
+    ['enc-space-256k', `https://a.com/?a=${'x%20'.repeat(65000)}token%3DLINEAR_256K_SP`, 'LINEAR_256K_SP'],
+    ['enc-scheme-256k', `${'a%3A%2F%2F'.repeat(26000)}https://u:LINEAR_256K_SC@h/p`, 'LINEAR_256K_SC'],
+    ['multi-auth-256k', `Authorization: ${'Bearer x, '.repeat(26000)}Digest response="LINEAR_256K_MA"`, 'LINEAR_256K_MA'],
+  ];
+  for (const [label, payload, secret] of extraStressInputs) {
+    const ts0 = Date.now();
+    const out = redactErrorMessage(payload);
+    const ms = Date.now() - ts0;
+    assert.ok(ms < 1500, `redactErrorMessage(${label}) must stay O(N), took ${ms}ms`);
+    assert.equal(out.includes(secret), false, `redactErrorMessage(${label}) leaked trailing secret`);
+  }
 
   // 10. Public hygiene: sonar-project.properties must not hardcode internal sonar.host.url
   const sonarProps = fs.readFileSync(path.resolve(process.cwd(), 'sonar-project.properties'), 'utf8');
