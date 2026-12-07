@@ -2,12 +2,12 @@
 /**
  * Zero-Dependency Deterministic Release Archive & SHA256SUMS Builder (`scripts/build-release-archive.mjs`).
  *
- * Emits Extenra v3.9.3+ trusted-asset-verifier / github-addon-installer compatible release assets:
+ * Emits Extenra v4.0.0+ trusted-asset-verifier / github-addon-installer compatible release assets:
  * - `antigravity-mcp-manager-v<version>.tar.gz` (deterministic POSIX USTAR tar + gzip)
  * - `SHA256SUMS.txt` (SHA-256 manifest for archive, renderer bundle, and userscript assets)
  *
  * Guarantees:
- * - Zero external dependencies (Node 22+ built-ins only).
+ * - Zero external dependencies (Node 24+ built-ins only).
  * - Windows FS safety: uses `lstatSync` directly (never `existsSync` precheck), rejects symlinks/junctions,
  *   traversal, UNC prefixes, NTFS ADS (`:`), and Windows reserved filenames.
  * - Cross-OS byte-exact determinism: sorted POSIX paths, fixed mtime=0, uid=0, gid=0, gzip OS byte=0x03.
@@ -19,6 +19,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import zlib from 'node:zlib';
+import { assertSupportedNodeVersion } from '../src/adapters/node-version-guard.mjs';
 import { assembleRendererSource } from './build-renderer.mjs';
 import { buildUserscriptArtifacts } from './build-userscript.mjs';
 import {
@@ -54,7 +55,7 @@ export const RELEASE_ROOT_FILES = Object.freeze([
 export const RELEASE_RECURSIVE_DIRS = Object.freeze(['src']);
 
 function sha256Hex(bufOrStr) {
-  return crypto.createHash('sha256').update(bufOrStr).digest('hex');
+  return crypto.hash('sha256', bufOrStr, 'hex');
 }
 
 function assertSafeRelativePosixPath(relPosix) {
@@ -104,7 +105,7 @@ function assertConfinedNoSymlink(realRoot, targetPath) {
 
 function collectFilesRecursively(realRoot, dirPath, outRelPaths) {
   const { resolved } = assertConfinedNoSymlink(realRoot, dirPath);
-  const entries = fs.readdirSync(resolved, { withFileTypes: true }).sort((a, b) => (a.name < b.name ? -1 : a.name > b.name ? 1 : 0));
+  const entries = fs.readdirSync(resolved, { withFileTypes: true }).toSorted((a, b) => (a.name < b.name ? -1 : a.name > b.name ? 1 : 0));
   for (const ent of entries) {
     const childPath = path.join(resolved, ent.name);
     const st = lstatSafeNoFollow(childPath);
@@ -122,6 +123,12 @@ function collectFilesRecursively(realRoot, dirPath, outRelPaths) {
   }
 }
 
+/**
+ * Collects and lexicographically sorts all validated POSIX relative paths included in the release tarball.
+ *
+ * @param {string} [rootDir=ROOT_DIR]
+ * @returns {string[]}
+ */
 export function collectReleaseFilePaths(rootDir = ROOT_DIR) {
   const realRoot = resolveSafeRootDir(rootDir);
   const relSet = new Set();
@@ -171,7 +178,7 @@ export function collectReleaseFilePaths(rootDir = ROOT_DIR) {
     }
   }
 
-  return Array.from(relSet).sort((a, b) => (a < b ? -1 : a > b ? 1 : 0));
+  return Array.from(relSet).toSorted((a, b) => (a < b ? -1 : a > b ? 1 : 0));
 }
 
 function splitUstarNameAndPrefix(posixPath) {
@@ -208,6 +215,14 @@ function writeTarOctal(buf, offset, length, num) {
   buf[offset + length - 1] = 0;
 }
 
+/**
+ * Encodes a 512-byte deterministic POSIX USTAR tar header with zeroed mtime/uid/gid.
+ *
+ * @param {string} entryPath
+ * @param {number} size
+ * @param {{ typeFlag?: string, mode?: number }} [options]
+ * @returns {Buffer}
+ */
 export function createUstarHeader(entryPath, size, { typeFlag = '0', mode = 0o644 } = {}) {
   const header = Buffer.alloc(512, 0);
   const { name, prefix } = splitUstarNameAndPrefix(entryPath);
@@ -239,9 +254,15 @@ export function createUstarHeader(entryPath, size, { typeFlag = '0', mode = 0o64
   return header;
 }
 
+/**
+ * Packs in-memory `{ path, data, mode? }` entries into a cross-OS byte-exact gzip-compressed USTAR archive.
+ *
+ * @param {Array<{ path: string, data: Buffer | string, mode?: number }>} entries
+ * @returns {Buffer}
+ */
 export function packDeterministicTarGz(entries) {
   const chunks = [];
-  const sorted = [...entries].sort((a, b) => (a.path < b.path ? -1 : a.path > b.path ? 1 : 0));
+  const sorted = entries.toSorted((a, b) => (a.path < b.path ? -1 : a.path > b.path ? 1 : 0));
   for (const ent of sorted) {
     assertSafeRelativePosixPath(ent.path);
     const dataBuf = Buffer.isBuffer(ent.data) ? ent.data : Buffer.from(ent.data || '');
@@ -272,6 +293,12 @@ export function packDeterministicTarGz(entries) {
   return gzBuf;
 }
 
+/**
+ * Formats lowercase SHA-256 checksum entries in standard `SHA256SUMS.txt` LF format.
+ *
+ * @param {Array<{ sha256: string, fileName: string }>} entries
+ * @returns {string}
+ */
 export function formatSha256Sums(entries) {
   return (
     entries
@@ -289,12 +316,20 @@ function safeReleaseOutputPath(realOutDir, fileName) {
   );
 }
 
+/**
+ * Builds deterministic release archive, renderer asset, optional userscript artifacts, and `SHA256SUMS.txt`.
+ *
+ * @param {{ rootDir?: string, outDir?: string, includeUserscript?: boolean, hostLibUrl?: string, nodeVersion?: string }} [options]
+ * @returns {Record<string, unknown>}
+ */
 export function buildReleaseArtifacts({
   rootDir = ROOT_DIR,
   outDir = DEFAULT_RELEASE_OUT_DIR,
   includeUserscript = true,
   hostLibUrl = '',
+  nodeVersion = process.versions.node,
 } = {}) {
+  assertSupportedNodeVersion(nodeVersion);
   const realRoot = resolveSafeRootDir(rootDir);
   assertSafeLocalDirPath(outDir, 'ERR_RELEASE_UNSAFE_OUT_DIR', 'ERR_RELEASE_SYMLINK_FORBIDDEN');
   // Validate all required files, parent directories (including bundle/), and src/** BEFORE reading any file bytes.
@@ -403,7 +438,14 @@ export function buildReleaseArtifacts({
   };
 }
 
-export function checkReleaseArtifacts({ rootDir = ROOT_DIR } = {}) {
+/**
+ * Verifies byte-exact release archive and `SHA256SUMS.txt` determinism across two isolated temp builds.
+ *
+ * @param {{ rootDir?: string, nodeVersion?: string }} [options]
+ * @returns {{ ok: true, archiveName: string, archiveSha256: string, archiveSize: number, fileCount: number, checksumsSha256: string, assetCount: number }}
+ */
+export function checkReleaseArtifacts({ rootDir = ROOT_DIR, nodeVersion = process.versions.node } = {}) {
+  assertSupportedNodeVersion(nodeVersion);
   const tmp1 = fs.mkdtempSync(path.join(os.tmpdir(), 'nmcp-release-check-1-'));
   const tmp2 = fs.mkdtempSync(path.join(os.tmpdir(), 'nmcp-release-check-2-'));
   try {
@@ -434,6 +476,12 @@ export function checkReleaseArtifacts({ rootDir = ROOT_DIR } = {}) {
   }
 }
 
+/**
+ * Parses CLI flags (`--check`, `--out-dir`) for `scripts/build-release-archive.mjs`.
+ *
+ * @param {string[]} argv
+ * @returns {{ check: boolean, outDir: string }}
+ */
 export function parseCliArgs(argv) {
   const args = { check: false, outDir: DEFAULT_RELEASE_OUT_DIR };
   for (let i = 0; i < argv.length; i += 1) {
@@ -449,14 +497,25 @@ export function parseCliArgs(argv) {
   return args;
 }
 
-export function runReleaseArchiveCli(argv = process.argv.slice(2), { log = console.log } = {}) {
+/**
+ * Executes the release archive builder CLI, failing fast on Node.js `< 24.0.0`.
+ *
+ * @param {string[]} [argv=process.argv.slice(2)]
+ * @param {{ log?: (line: string) => void, nodeVersion?: string }} [options]
+ * @returns {Record<string, unknown>}
+ */
+export function runReleaseArchiveCli(
+  argv = process.argv.slice(2),
+  { log = console.log, nodeVersion = process.versions.node } = {}
+) {
+  assertSupportedNodeVersion(nodeVersion);
   const cli = parseCliArgs(argv);
   if (cli.check) {
-    const res = checkReleaseArtifacts();
+    const res = checkReleaseArtifacts({ nodeVersion });
     log(JSON.stringify(res, null, 2));
     return res;
   }
-  const res = buildReleaseArtifacts({ outDir: cli.outDir });
+  const res = buildReleaseArtifacts({ outDir: cli.outDir, nodeVersion });
   const summary = {
     ok: true,
     pluginId: res.pluginId,

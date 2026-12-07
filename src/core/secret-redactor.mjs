@@ -493,51 +493,62 @@ function redactMixedUrlParams(text, { stopOnEncodedSpace = true, allowLeadingPar
 function redactUrlInternal(rawUrl, depth = 0) {
   if (typeof rawUrl !== 'string' || !rawUrl.trim()) return '';
   if (depth > 3) return redactEmbeddedCredentials(redactMixedUrlParams(rawUrl, { stopOnEncodedSpace: false }));
-  try {
-    const parsed = new URL(rawUrl.trim());
-    if (parsed.username) parsed.username = 'REDACTED';
-    if (parsed.password) parsed.password = 'REDACTED';
-    if (parsed.pathname && (parsed.pathname.includes('%') || parsed.pathname.includes('='))) {
-      parsed.pathname = redactEmbeddedCredentials(
-        redactMixedUrlParams(parsed.pathname, { stopOnEncodedSpace: false })
-      );
-    }
-    if (parsed.search) {
-      const redactedSearch = redactEmbeddedCredentials(
-        redactMixedUrlParams(parsed.search, { stopOnEncodedSpace: false })
-      );
-      if (redactedSearch !== parsed.search) {
-        parsed.search = redactedSearch;
-      }
-    }
-    for (const [key, val] of [...parsed.searchParams.entries()]) {
-      if (isSensitiveKeyValue(key, val, { isUrlParam: true })) {
-        if (val !== 'REDACTED') parsed.searchParams.set(key, 'REDACTED');
-      } else if (
-        val &&
-        (/^[a-z][a-z0-9+.-]*:\/\//i.test(val) || /%(?:25)*3[dD]|=/.test(val) || ENCODED_SCHEME_TEST_RE.test(val))
-      ) {
-        const nextVal = /^[a-z][a-z0-9+.-]*:\/\//i.test(val)
-          ? redactUrlInternal(val, depth + 1)
-          : redactEmbeddedCredentials(
-              redactMixedUrlParams(val, { stopOnEncodedSpace: false, allowLeadingParam: true })
-            );
-        if (nextVal !== val) parsed.searchParams.set(key, nextVal);
-      }
-    }
-    if (parsed.hash) {
-      parsed.hash = redactEmbeddedCredentials(redactMixedUrlParams(parsed.hash, { stopOnEncodedSpace: false }));
-    }
-    return parsed.href;
-  } catch {
+  const parsed = URL.parse(rawUrl.trim());
+  if (!parsed) {
     return redactEmbeddedCredentials(redactMixedUrlParams(rawUrl, { stopOnEncodedSpace: false }));
   }
+  if (parsed.username) parsed.username = 'REDACTED';
+  if (parsed.password) parsed.password = 'REDACTED';
+  if (parsed.pathname && (parsed.pathname.includes('%') || parsed.pathname.includes('='))) {
+    parsed.pathname = redactEmbeddedCredentials(
+      redactMixedUrlParams(parsed.pathname, { stopOnEncodedSpace: false })
+    );
+  }
+  if (parsed.search) {
+    const redactedSearch = redactEmbeddedCredentials(
+      redactMixedUrlParams(parsed.search, { stopOnEncodedSpace: false })
+    );
+    if (redactedSearch !== parsed.search) {
+      parsed.search = redactedSearch;
+    }
+  }
+  for (const [key, val] of [...parsed.searchParams.entries()]) {
+    if (isSensitiveKeyValue(key, val, { isUrlParam: true })) {
+      if (val !== 'REDACTED') parsed.searchParams.set(key, 'REDACTED');
+    } else if (
+      val &&
+      (/^[a-z][a-z0-9+.-]*:\/\//i.test(val) || /%(?:25)*3[dD]|=/.test(val) || ENCODED_SCHEME_TEST_RE.test(val))
+    ) {
+      const nextVal = /^[a-z][a-z0-9+.-]*:\/\//i.test(val)
+        ? redactUrlInternal(val, depth + 1)
+        : redactEmbeddedCredentials(
+            redactMixedUrlParams(val, { stopOnEncodedSpace: false, allowLeadingParam: true })
+          );
+      if (nextVal !== val) parsed.searchParams.set(key, nextVal);
+    }
+  }
+  if (parsed.hash) {
+    parsed.hash = redactEmbeddedCredentials(redactMixedUrlParams(parsed.hash, { stopOnEncodedSpace: false }));
+  }
+  return parsed.href;
 }
 
+/**
+ * Redacts embedded credentials and sensitive query/path/fragment parameters from a URL string.
+ *
+ * @param {string} rawUrl
+ * @returns {string}
+ */
 export function redactUrl(rawUrl) {
   return redactUrlInternal(rawUrl, 0);
 }
 
+/**
+ * Replaces every non-empty string value in a plain key-value map with `REDACTED_MASK`.
+ *
+ * @param {unknown} mapObj
+ * @returns {Record<string, string>}
+ */
 export function maskSecretMap(mapObj) {
   if (!isPlainObject(mapObj)) return {};
   const masked = {};
@@ -547,6 +558,12 @@ export function maskSecretMap(mapObj) {
   return masked;
 }
 
+/**
+ * Returns a redacted shallow copy of an MCP server specification suitable for UI and diagnostics.
+ *
+ * @param {unknown} spec
+ * @returns {unknown}
+ */
 export function redactServerSpec(spec) {
   if (!isPlainObject(spec)) return {};
   const out = {};
@@ -1210,6 +1227,12 @@ function redactStructuredSegment(text, depth = 0) {
   return out;
 }
 
+/**
+ * Runs single-pass linear-time structural redaction across an error or diagnostic message string.
+ *
+ * @param {unknown} message
+ * @returns {string}
+ */
 export function redactErrorMessage(message) {
   return redactStructuredSegment(String(message || ''), 0);
 }
@@ -1245,6 +1268,9 @@ function stripJsonSyntaxExcerpt(raw) {
  * Strips raw document excerpts from V8 `JSON.parse` `SyntaxError` messages
  * (including truncated `"..."... is not valid JSON` prefixes) in linear time
  * and redacts any remaining sensitive fragments so malformed JSON never leaks secrets.
+ *
+ * @param {unknown} err
+ * @returns {string}
  */
 export function sanitizeJsonParseErrorMessage(err) {
   const raw = String(err?.message || err || 'Invalid JSON');

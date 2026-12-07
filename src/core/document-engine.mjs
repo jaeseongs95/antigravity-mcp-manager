@@ -47,9 +47,27 @@ function hasForbiddenKeyRecursive(node) {
 }
 
 /**
+ * @typedef {object} ParsedConfigDocument
+ * @property {boolean} ok
+ * @property {string} [code]
+ * @property {boolean} exists
+ * @property {string | null} sha256
+ * @property {'\n' | '\r\n'} eol
+ * @property {Record<string, unknown> | null} doc
+ * @property {Record<string, Record<string, unknown>>} servers
+ * @property {string} rawText
+ * @property {{ message: string, line: number | null, column: number | null } | null} parseError
+ */
+
+/**
  * Parses `rawText` fail-closed.
  * - `exists === false` -> empty valid document `{ mcpServers: {} }` with `sha256: null`.
  * - `exists === true` and whitespace-only -> fail-closed `MALFORMED_JSON` (never silently overwrites empty/corrupt file).
+ *
+ * @param {string} rawText
+ * @param {boolean} [exists=true]
+ * @param {string} [serversRootKey='mcpServers']
+ * @returns {Promise<ParsedConfigDocument>}
  */
 export async function parseConfigDocument(rawText, exists = true, serversRootKey = 'mcpServers') {
   if (!exists) {
@@ -177,6 +195,13 @@ export async function parseConfigDocument(rawText, exists = true, serversRootKey
   };
 }
 
+/**
+ * Serializes a config document with 2-space indentation and preserves original EOL endings.
+ *
+ * @param {Record<string, unknown>} doc
+ * @param {'\n' | '\r\n'} [eol='\n']
+ * @returns {string}
+ */
 export function serializeConfigDocument(doc, eol = '\n') {
   const json = `${JSON.stringify(doc, null, 2)}\n`;
   return eol === '\r\n' ? json.replace(/\n/g, '\r\n') : json;
@@ -184,6 +209,10 @@ export function serializeConfigDocument(doc, eol = '\n') {
 
 /**
  * Losslessly merges updated known fields onto `existingSpec`, preserving unknown host/future keys.
+ *
+ * @param {Record<string, unknown> | null} existingSpec
+ * @param {Record<string, unknown>} nextSpec
+ * @returns {Record<string, unknown>}
  */
 export function mergeServerSpecLossless(existingSpec, nextSpec) {
   const base = isPlainObject(existingSpec) ? { ...existingSpec } : {};
@@ -225,12 +254,20 @@ export function mergeServerSpecLossless(existingSpec, nextSpec) {
   return base;
 }
 
+/**
+ * Applies a server upsert or rename losslessly to a parsed config document and returns serialized JSON.
+ *
+ * @param {ParsedConfigDocument} parsedDoc
+ * @param {{ name: string, originalName?: string | null, spec: Record<string, unknown> }} mutation
+ * @param {string} [serversRootKey='mcpServers']
+ * @returns {string}
+ */
 export function applyUpsertToDocument(parsedDoc, { name, originalName = null, spec }, serversRootKey = 'mcpServers') {
   const nextDoc = { ...parsedDoc.doc };
   const prevServers = isPlainObject(parsedDoc.doc[serversRootKey]) ? parsedDoc.doc[serversRootKey] : {};
   const nextServers = {};
   const targetLookup = originalName || name;
-  const existingSpec = Object.prototype.hasOwnProperty.call(prevServers, targetLookup)
+  const existingSpec = Object.hasOwn(prevServers, targetLookup)
     ? prevServers[targetLookup]
     : null;
   const merged = mergeServerSpecLossless(existingSpec, spec);
@@ -255,9 +292,18 @@ export function applyUpsertToDocument(parsedDoc, { name, originalName = null, sp
   return serializeConfigDocument(nextDoc, parsedDoc.eol);
 }
 
+/**
+ * Toggles the native `disabled` flag on an existing server entry, returning `null` if not found.
+ *
+ * @param {ParsedConfigDocument} parsedDoc
+ * @param {string} name
+ * @param {boolean} disabled
+ * @param {string} [serversRootKey='mcpServers']
+ * @returns {string | null}
+ */
 export function applyToggleDisabledToDocument(parsedDoc, name, disabled, serversRootKey = 'mcpServers') {
   const prevServers = isPlainObject(parsedDoc.doc[serversRootKey]) ? parsedDoc.doc[serversRootKey] : {};
-  if (!Object.prototype.hasOwnProperty.call(prevServers, name)) {
+  if (!Object.hasOwn(prevServers, name)) {
     return null;
   }
   const nextDoc = { ...parsedDoc.doc };
@@ -270,9 +316,17 @@ export function applyToggleDisabledToDocument(parsedDoc, name, disabled, servers
   return serializeConfigDocument(nextDoc, parsedDoc.eol);
 }
 
+/**
+ * Deletes an existing server entry from a parsed config document, returning `null` if not found.
+ *
+ * @param {ParsedConfigDocument} parsedDoc
+ * @param {string} name
+ * @param {string} [serversRootKey='mcpServers']
+ * @returns {string | null}
+ */
 export function applyDeleteFromDocument(parsedDoc, name, serversRootKey = 'mcpServers') {
   const prevServers = isPlainObject(parsedDoc.doc[serversRootKey]) ? parsedDoc.doc[serversRootKey] : {};
-  if (!Object.prototype.hasOwnProperty.call(prevServers, name)) {
+  if (!Object.hasOwn(prevServers, name)) {
     return null;
   }
   const nextDoc = { ...parsedDoc.doc };

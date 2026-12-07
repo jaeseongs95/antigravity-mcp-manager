@@ -14,27 +14,46 @@ const AUTH_ERROR_RE = /\b(?:unauthorized|unauthenticated|auth(?:entication|oriza
 
 function isSafeLoopbackAddress(lsAddress) {
   if (typeof lsAddress !== 'string' || !lsAddress.trim()) return false;
-  try {
-    const parsed = new URL(`http://${lsAddress.trim()}`);
-    if (parsed.username || parsed.password || parsed.pathname !== '/' || parsed.search || parsed.hash) return false;
-    return isLoopbackHostname(parsed.hostname);
-  } catch {
+  const parsed = URL.parse(`http://${lsAddress.trim()}`);
+  if (!parsed || parsed.username || parsed.password || parsed.pathname !== '/' || parsed.search || parsed.hash) {
     return false;
   }
+  return isLoopbackHostname(parsed.hostname);
 }
 
+/**
+ * Creates a read-only loopback Connect RPC runtime inspector for Antigravity Language Server states.
+ *
+ * @param {{ lsAddress?: string, csrfToken?: string, fetchImpl?: typeof globalThis.fetch, timeoutMs?: number }} [options]
+ * @returns {import('../../core/ports.mjs').RuntimeInspectorPort}
+ */
 export function createAntigravityLsInspector({
   lsAddress = process.env.ANTIGRAVITY_LS_ADDRESS || '',
   csrfToken = process.env.ANTIGRAVITY_CSRF_TOKEN || '',
   fetchImpl = globalThis.fetch,
   timeoutMs = 2500,
 } = {}) {
-  async function postLsReadRpc(method, bodyObj = {}) {
+  const effectiveTimeoutMs = Math.max(1, Number(timeoutMs) || 2500);
+
+  async function postLsReadRpc(method, bodyObj = {}, externalSignal = null) {
     if (!isSafeLoopbackAddress(lsAddress) || !csrfToken || typeof fetchImpl !== 'function') {
       return null;
     }
-    const controller = new AbortController();
-    const timer = setTimeout(() => controller.abort(), timeoutMs);
+    if (externalSignal?.aborted) {
+      return null;
+    }
+    const timeoutSignal = AbortSignal.timeout(effectiveTimeoutMs);
+    let signal = timeoutSignal;
+    let duckController = null;
+    let onDuckAbort = null;
+    if (externalSignal instanceof AbortSignal) {
+      signal = AbortSignal.any([timeoutSignal, externalSignal]);
+    } else if (externalSignal && typeof externalSignal.addEventListener === 'function') {
+      duckController = new AbortController();
+      onDuckAbort = () => duckController.abort();
+      externalSignal.addEventListener('abort', onDuckAbort, { once: true });
+      signal = AbortSignal.any([timeoutSignal, duckController.signal]);
+    }
     try {
       const url = `http://${lsAddress.trim()}${LS_SERVICE_PREFIX}/${method}`;
       const res = await fetchImpl(url, {
@@ -44,25 +63,35 @@ export function createAntigravityLsInspector({
           'x-codeium-csrf-token': csrfToken,
         },
         body: JSON.stringify(bodyObj),
-        signal: controller.signal,
+        signal,
       });
       if (!res.ok) return null;
       return await res.json();
     } catch {
       return null;
     } finally {
-      clearTimeout(timer);
+      if (onDuckAbort && externalSignal && typeof externalSignal.removeEventListener === 'function') {
+        try {
+          externalSignal.removeEventListener('abort', onDuckAbort);
+        } catch {
+          // Ignore teardown errors from mock signal implementations
+        }
+      }
     }
   }
 
-  async function inspectRuntime(workspaceUris = []) {
-    if (!lsAddress || !csrfToken) {
+  async function inspectRuntime(workspaceUris = [], { signal = null } = {}) {
+    if (!lsAddress || !csrfToken || signal?.aborted) {
       return { available: false, servers: {}, plugins: [] };
     }
 
     const [statesRes, pluginsRes] = await Promise.all([
-      postLsReadRpc('GetMcpServerStates', {}),
-      postLsReadRpc('GetAllPlugins', Array.isArray(workspaceUris) && workspaceUris.length > 0 ? { workspaceUris } : {}),
+      postLsReadRpc('GetMcpServerStates', {}, signal),
+      postLsReadRpc(
+        'GetAllPlugins',
+        Array.isArray(workspaceUris) && workspaceUris.length > 0 ? { workspaceUris } : {},
+        signal
+      ),
     ]);
 
     if (!statesRes && !pluginsRes) {

@@ -171,6 +171,12 @@ export const SHELL_I18N = Object.freeze({
   }),
 });
 
+/**
+ * Builds the declarative Tier-2 Quick Panel UI tree and state for `ctx.ui.openPanel` / `handle.update`.
+ *
+ * @param {Record<string, unknown>} options
+ * @returns {{ tree: Record<string, unknown>[], state: Record<string, unknown> }}
+ */
 export function buildQuickPanelSchema({
   snapshot,
   mode,
@@ -376,6 +382,13 @@ export function buildQuickPanelSchema({
   return { tree, state };
 }
 
+/**
+ * Creates the 3-Tier API-First `AddonContextV3` shell coordinating Section Action, Settings Page,
+ * Remote Web Status Item, Quick Panel, and Full Editor Modal lifecycles.
+ *
+ * @param {{ runtime: Record<string, unknown>, doc?: Document | null, win?: Window | null }} options
+ * @returns {Readonly<{ start: () => void, dispose: () => void, openQuickPanel: () => void, openFullModal: () => void }>}
+ */
 export function createMcpV3Shell({
   runtime,
   doc = typeof document !== 'undefined' ? document : null,

@@ -4,6 +4,24 @@ All notable changes to **Antigravity MCP Manager** are documented in this file.
 This changelog follows [Keep a Changelog 1.1.0](https://keepachangelog.com/en/1.1.0/) and [Semantic Versioning](https://semver.org/).
 For the Korean edition, see [CHANGELOG.ko.md](./CHANGELOG.ko.md).
 
+## [5.0.0] - 2026-12-07
+
+### Breaking Changes
+- Raised the minimum supported Extenra host version in `addon-manifest.json` (`compatibility.minHostVersion`) to **`4.0.0`** to align with Extenra `v4.0.0`'s Node.js 24 runtime baseline, isolated in-place plugin update staging, per-server `refresh-server` scope action, and verified least-privilege runtime boundaries.
+- Raised the minimum supported Node.js runtime for local CLI build/test scripts and the standalone loopback reference server to **Node.js `>= 24.0.0` (Active LTS)** (`engines.node: ">=24.0.0"`). Invoking build, test, or standalone server entry points on Node.js `< 24` now fails fast with `ERR_UNSUPPORTED_NODE_VERSION`.
+
+### Added
+- Added a zero-dependency Node.js runtime minimum-version guard (`src/adapters/node-version-guard.mjs`: `MIN_NODE_MAJOR`, `MIN_NODE_RANGE`, `parseNodeMajor`, `checkNodeVersion`, `assertSupportedNodeVersion`) enforced across renderer, userscript, release archive, test runner, and standalone loopback server entry points.
+- Added structured JSDoc (`@typedef`, `@param`, `@returns`) type contracts across all core, adapter, renderer, standalone UI, and build/test script modules with zero added build or runtime dependencies.
+- Added automated regression coverage (`NMCP-TC-076`) verifying fail-fast Node `< 24` guards, Node 24 native API equivalence (`URL.parse`, `crypto.hash`, `AbortSignal.timeout`/`AbortSignal.any`, `Object.hasOwn`, `Array.prototype.toSorted`), Extenra `v4.0.0` manifest/SRI/CI pinning, and 100% JSDoc contract coverage across `src/` and `scripts/`.
+
+### Changed
+- Updated the Remote Web modular userscript default `@require` host library pin to **Extenra `v4.0.0`** (`antigravity-remote-host.lib.js` verified by SHA-256 SRI) and updated 3-OS GitHub Actions CI to Node.js `24`, pinned `actions/checkout` and `actions/setup-node` `v7` commit SHAs, and pinned Extenra `v4.0.0` `@extenra/sdk` static checks and 0-skip parity tests.
+- Modernized core, adapter, renderer, and build/test modules onto Node.js 24 and ES2023+ standard APIs: one-shot `crypto.hash('sha256', ..., 'hex')`, non-throwing `URL.parse(...)`, native `AbortSignal.timeout(...)` / `AbortSignal.any(...)` composition (with duck-typed external signal fallback), `Object.hasOwn(...)`, and non-mutating `Array.prototype.toSorted(...)`, while preserving 100% browser/runtime purity in `src/core/`.
+
+### Documentation
+- Synchronized English and Korean `README`, `SECURITY` (`5.0.x` supported release line), installation, getting-started, OAuth/sync, configuration, errors/API, architecture overview, test case catalog, and release notes template to Extenra `v4.0.0+` and Node.js `>= 24.0.0`.
+
 ## [4.11.3] - 2026-12-07
 
 ### Security
@@ -365,6 +383,7 @@ For the Korean edition, see [CHANGELOG.ko.md](./CHANGELOG.ko.md).
 ### Removed
 - Removed legacy v1.x binary patching and DOM scraping code.
 
+[5.0.0]: https://github.com/jaeseongs95/antigravity-mcp-manager/compare/v4.11.3...v5.0.0
 [4.11.3]: https://github.com/jaeseongs95/antigravity-mcp-manager/compare/v4.11.2...v4.11.3
 [4.11.2]: https://github.com/jaeseongs95/antigravity-mcp-manager/compare/v4.11.1...v4.11.2
 [4.11.1]: https://github.com/jaeseongs95/antigravity-mcp-manager/compare/v4.11.0...v4.11.1

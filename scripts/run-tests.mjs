@@ -10,6 +10,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { spawnSync } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
+import { checkNodeVersion } from '../src/adapters/node-version-guard.mjs';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const ROOT_DIR = path.resolve(__dirname, '..');
@@ -21,6 +22,12 @@ function compareAscii(a, b) {
   return 0;
 }
 
+/**
+ * Recursively discovers `*.test.mjs` files under `dir` in deterministic ASCII lexicographic order.
+ *
+ * @param {string} dir
+ * @returns {string[]}
+ */
 export function collectTestFiles(dir) {
   if (!fs.existsSync(dir)) return [];
   const entries = fs.readdirSync(dir, { withFileTypes: true });
@@ -33,16 +40,29 @@ export function collectTestFiles(dir) {
       files.push(full);
     }
   }
-  return files.sort(compareAscii);
+  return files.toSorted(compareAscii);
 }
 
+/**
+ * Runs the full recursive `node --test` suite with bounded concurrency after enforcing Node.js `>= 24.0.0`.
+ *
+ * @param {string[]} [extraArgs=process.argv.slice(2)]
+ * @param {{ testRoot?: string, env?: NodeJS.ProcessEnv, stdio?: import('node:child_process').StdioOptions, nodeVersion?: string, stderr?: { write: (chunk: string) => unknown } }} [options]
+ * @returns {number}
+ */
 export function runAllTests(extraArgs = process.argv.slice(2), options = {}) {
+  const stderr = options.stderr || process.stderr;
+  const verCheck = checkNodeVersion(options.nodeVersion);
+  if (!verCheck.ok) {
+    stderr.write(`${verCheck.reason}: ${verCheck.message}\n`);
+    return 1;
+  }
   const testRoot = options.testRoot ? path.resolve(options.testRoot) : TEST_ROOT;
   const childEnv = options.env || process.env;
   const stdio = options.stdio || 'inherit';
   const testFiles = collectTestFiles(testRoot);
   if (testFiles.length === 0) {
-    process.stderr.write(`No *.test.mjs files found under ${testRoot}\n`);
+    stderr.write(`No *.test.mjs files found under ${testRoot}\n`);
     return 1;
   }
 

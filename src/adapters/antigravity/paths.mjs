@@ -20,6 +20,9 @@ const WINDOWS_RESERVED_BASE_RE = /^(?:con|prn|aux|nul|com[0-9]|lpt[0-9])$/i;
 /**
  * Rejects Windows trailing spaces/dots and Windows reserved DOS device names
  * (including space/dot-padded bases before the first dot, e.g. `CON `, `NUL .txt`, `COM0`).
+ *
+ * @param {unknown} seg
+ * @returns {boolean}
  */
 export function isUnsafeWindowsSegment(seg) {
   if (typeof seg !== 'string' || !seg) return true;
@@ -38,6 +41,9 @@ export function isUnsafeWindowsSegment(seg) {
  * Rejects UNC shares (including mixed-slash `\/host/share`, `/\host/share`),
  * Win32 device namespaces (`\\?\`, `\\.\`), drive-relative paths (`C:foo`),
  * control characters, trailing spaces/dots, and Windows reserved DOS device names.
+ *
+ * @param {unknown} rawPath
+ * @returns {boolean}
  */
 export function isUnsafeLocalPath(rawPath) {
   if (typeof rawPath !== 'string') return true;
@@ -65,18 +71,17 @@ export function isUnsafeLocalPath(rawPath) {
  * Converts a local `file://` workspace URI to a safe local filesystem path.
  * Fails closed (`null`) for any non-empty hostname (remote UNC SMB/NTLMv2 share)
  * or unsafe path pattern.
+ *
+ * @param {unknown} rawUri
+ * @returns {string | null}
  */
 export function workspaceUriToLocalPath(rawUri) {
   if (typeof rawUri !== 'string') return null;
   const trimmed = rawUri.trim();
   if (!trimmed || CONTROL_CHAR_RE.test(trimmed)) return null;
-  let parsed;
-  try {
-    parsed = new URL(trimmed);
-  } catch {
-    return null;
-  }
+  const parsed = URL.parse(trimmed);
   if (
+    !parsed ||
     parsed.protocol !== 'file:' ||
     parsed.hostname !== '' ||
     !LOCAL_FILE_URI_PREFIX_RE.test(trimmed)
@@ -92,6 +97,12 @@ export function workspaceUriToLocalPath(rawUri) {
   }
 }
 
+/**
+ * Resolves canonical Antigravity global config, read-only plugin roots, legacy config, and private backup paths.
+ *
+ * @param {{ homeDir?: string | null, workspaceUris?: string[] }} [options]
+ * @returns {{ configDir: string, globalConfigPath: string, pluginRoots: string[], legacyConfigPath: string, backupDir: string }}
+ */
 export function resolveAntigravityPaths({ homeDir = null, workspaceUris = [] } = {}) {
   const home = homeDir || process.env.USERPROFILE || process.env.HOME || os.homedir();
   if (isUnsafeLocalPath(home)) {

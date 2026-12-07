@@ -34,6 +34,13 @@ function extractDraftRawText(record) {
   return null;
 }
 
+/**
+ * Creates a `ConfigStorePort` storing offline browser MCP configuration drafts inside scoped `ctx.storage`.
+ *
+ * @param {{ get: (key: string) => Promise<unknown>, set: (key: string, value: unknown) => Promise<unknown>, compareAndSet?: (key: string, expected: unknown, next: unknown) => Promise<boolean> }} storage
+ * @param {{ key?: string }} [options]
+ * @returns {Readonly<import('../../../core/ports.mjs').ConfigStorePort>}
+ */
 export function createStorageDraftConfigStore(storage, { key = STORAGE_DRAFT_KEY } = {}) {
   if (!storage || typeof storage.get !== 'function' || typeof storage.set !== 'function') {
     throw new TypeError('Storage draft config store requires ctx.storage.get() and ctx.storage.set()');

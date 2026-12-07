@@ -23,6 +23,12 @@ import { STORAGE_DRAFT_KEY, createStorageDraftConfigStore } from './storage-draf
 export const LANG_STORAGE_KEY = 'lang';
 export const REMOTE_BRIDGE_CHANGED_EVENT = 'host:remote-bridge-changed';
 
+/**
+ * Normalizes a BCP-47 locale string into a supported UI language code (`"ko"`, `"en"`, or `""`).
+ *
+ * @param {unknown} raw
+ * @returns {'ko' | 'en' | ''}
+ */
 export function normalizeLangCode(raw) {
   const val = String(raw || '').trim().toLowerCase();
   if (val === 'ko' || val.startsWith('ko-') || val.startsWith('ko_')) return 'ko';
@@ -30,6 +36,12 @@ export function normalizeLangCode(raw) {
   return '';
 }
 
+/**
+ * Creates a visibility-aware bounded polling scheduler that pauses while hidden and resumes immediately when visible.
+ *
+ * @param {{ runtime?: Record<string, Function>, intervalMs?: number, maxAttempts?: number, isActive?: () => boolean, onTick: (ctx: { target: unknown, attempts: number, isLastAttempt: boolean, isCurrent: () => boolean }) => Promise<boolean> | boolean }} options
+ * @returns {Readonly<{ start: (nextTarget: unknown) => void, stop: () => void, onVisibility: (visible: boolean) => void }>}
+ */
 export function createVisibilityAwarePoller({
   runtime,
   intervalMs = 1500,
@@ -137,6 +149,12 @@ export function createVisibilityAwarePoller({
   return Object.freeze({ start, stop, onVisibility });
 }
 
+/**
+ * Validates that `ctx` conforms to the required `AddonContextV3` (`apiVersion === 3`) capability shape.
+ *
+ * @param {unknown} ctx
+ * @returns {Record<string, unknown>}
+ */
 export function assertAddonContextV3(ctx) {
   if (!ctx || typeof ctx !== 'object') {
     throw new Error('ERR_MISSING_ADDON_CONTEXT_V3');
@@ -165,11 +183,17 @@ export function assertAddonContextV3(ctx) {
   return ctx;
 }
 
+/**
+ * Creates the capability facade wrapping `AddonContextV3` for `mcp-v3-shell.mjs` and `native-mcp-panel.mjs`.
+ *
+ * @param {{ ctx: Record<string, unknown>, doc?: Document | null }} options
+ * @returns {Readonly<Record<string, unknown>>}
+ */
 export function createHostRuntime({ ctx, doc = typeof document !== 'undefined' ? document : null }) {
   const v3 = assertAddonContextV3(ctx);
   const pluginId = String(v3.meta.pluginId || 'antigravity-mcp-manager');
   const displayName = String(v3.meta.displayName || 'Antigravity MCP Manager');
-  const version = String(v3.meta.version || '4.11.3');
+  const version = String(v3.meta.version || '5.0.0');
   const trustLevel = String(v3.meta.trustLevel || 'restricted');
   const surface = v3.env.surface === 'remote-web' ? 'remote-web' : 'desktop';
   const hostVersion =

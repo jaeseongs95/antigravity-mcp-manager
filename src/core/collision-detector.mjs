@@ -3,6 +3,19 @@
  * Detects exact & case-insensitive duplicates inside global scope and across plugin scopes.
  */
 
+/**
+ * @typedef {object} CollisionReport
+ * @property {Array<{ existingName: string, conflictingName: string }>} globalCaseDuplicates
+ * @property {Array<{ serverName: string, globalName: string, pluginName: string, pluginDir: string, exactMatch: boolean }>} pluginCollisions
+ */
+
+/**
+ * Detects case-insensitive duplicates inside global servers and collisions against plugin servers.
+ *
+ * @param {string[]} [globalServerNames=[]]
+ * @param {Array<{ name?: string, pluginName?: string, pluginDir?: string }>} [pluginServers=[]]
+ * @returns {CollisionReport}
+ */
 export function detectCollisions(globalServerNames = [], pluginServers = []) {
   const globalCaseDuplicates = [];
   const seenGlobal = new Map();
@@ -39,6 +52,14 @@ export function detectCollisions(globalServerNames = [], pluginServers = []) {
   };
 }
 
+/**
+ * Finds an existing server name colliding case-insensitively with `candidateName`, ignoring `ignoreName`.
+ *
+ * @param {string[]} existingNames
+ * @param {string} candidateName
+ * @param {string | null} [ignoreName=null]
+ * @returns {string | null}
+ */
 export function findCaseInsensitiveConflict(existingNames, candidateName, ignoreName = null) {
   const targetLower = String(candidateName || '').toLowerCase();
   const ignoreLower = ignoreName ? String(ignoreName).toLowerCase() : null;

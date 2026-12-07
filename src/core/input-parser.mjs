@@ -12,14 +12,11 @@ import { sanitizeJsonParseErrorMessage } from './secret-redactor.mjs';
 import { isLegacySseUrl, validateServerName, validateServerSpec } from './validator.mjs';
 
 function deriveNameFromUrl(rawUrl) {
-  try {
-    const u = new URL(rawUrl);
-    const hostPart = u.hostname.replace(/^www\./i, '').split('.')[0] || 'remote-mcp';
-    const clean = hostPart.replace(/[^A-Za-z0-9._-]/g, '-').replace(/^[^A-Za-z0-9]+/, '');
-    return clean ? clean.slice(0, 48) : 'remote-mcp';
-  } catch {
-    return 'remote-mcp';
-  }
+  const u = URL.parse(rawUrl);
+  if (!u) return 'remote-mcp';
+  const hostPart = u.hostname.replace(/^www\./i, '').split('.')[0] || 'remote-mcp';
+  const clean = hostPart.replace(/[^A-Za-z0-9._-]/g, '-').replace(/^[^A-Za-z0-9]+/, '');
+  return clean ? clean.slice(0, 48) : 'remote-mcp';
 }
 
 function normalizeParsedSpec(rawSpec) {
@@ -33,13 +30,9 @@ function normalizeParsedSpec(rawSpec) {
 
 function resolveCanonicalHttpHref(rawUrl) {
   if (typeof rawUrl !== 'string' || /[\x00-\x20\x7f]/.test(rawUrl)) return null;
-  try {
-    const parsed = new URL(rawUrl);
-    if (parsed.protocol !== 'https:' && parsed.protocol !== 'http:') return null;
-    return parsed.href;
-  } catch {
-    return null;
-  }
+  const parsed = URL.parse(rawUrl);
+  if (!parsed || (parsed.protocol !== 'https:' && parsed.protocol !== 'http:')) return null;
+  return parsed.href;
 }
 
 function buildEntryPreview(name, rawSpec) {
@@ -78,6 +71,25 @@ function buildEntriesPreviewResult(sourceKind, entries) {
   };
 }
 
+/**
+ * @typedef {object} ParsedSmartPasteEntry
+ * @property {string} name
+ * @property {Record<string, unknown>} spec
+ * @property {import('./model.mjs').TransportKind | null} transport
+ * @property {boolean} legacySseDetected
+ * @property {{ command: string, args: string[] } | null} mcpRemotePreview
+ * @property {boolean} requiresStdioConfirmation
+ * @property {boolean} valid
+ * @property {string[]} errors
+ * @property {string[]} warnings
+ */
+
+/**
+ * Parses declarative Smart Paste input (absolute HTTP(S) URL or JSON configuration) without executing commands.
+ *
+ * @param {unknown} rawInput
+ * @returns {{ ok: boolean, sourceKind?: string, entries: ParsedSmartPasteEntry[], errors: string[], warnings: string[] }}
+ */
 export function parseDeclarativeInput(rawInput) {
   const text = String(rawInput ?? '').trim();
   if (!text) {

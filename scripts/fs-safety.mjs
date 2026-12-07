@@ -20,6 +20,12 @@ export const CONTROL_CHAR_RE = /[\x00-\x1f\x7f]/;
 export const PLUGIN_ID_RE = /^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$/;
 export const SAFE_VERSION_RE = /^[0-9]+\.[0-9]+\.[0-9]+(?:-[0-9A-Za-z.-]{1,48})?(?:\+[0-9A-Za-z.-]{1,48})?$/;
 
+/**
+ * Performs `fs.lstatSync` without following symlinks, returning `null` only on `ENOENT`.
+ *
+ * @param {string} targetPath
+ * @returns {import('node:fs').Stats | null}
+ */
 export function lstatSafeNoFollow(targetPath) {
   try {
     return fs.lstatSync(targetPath);
@@ -29,6 +35,12 @@ export function lstatSafeNoFollow(targetPath) {
   }
 }
 
+/**
+ * Normalizes OS temp directory aliases (such as macOS `/var` -> `/private/var`) to their real path.
+ *
+ * @param {string} absPath
+ * @returns {string}
+ */
 export function normalizeOsTempAlias(absPath) {
   const tmpPrefix = path.resolve(os.tmpdir());
   const realTmp = fs.realpathSync(tmpPrefix);
@@ -39,6 +51,12 @@ export function normalizeOsTempAlias(absPath) {
   return absPath;
 }
 
+/**
+ * Validates that `rawPluginId` is a safe plugin identifier without reserved Windows device names.
+ *
+ * @param {unknown} rawPluginId
+ * @returns {string}
+ */
 export function assertSafePluginId(rawPluginId) {
   if (
     typeof rawPluginId !== 'string' ||
@@ -50,6 +68,13 @@ export function assertSafePluginId(rawPluginId) {
   return rawPluginId;
 }
 
+/**
+ * Validates that `rawVersion` conforms to strict semantic version syntax.
+ *
+ * @param {unknown} rawVersion
+ * @param {string} [errCode='ERR_INVALID_VERSION']
+ * @returns {string}
+ */
 export function assertSafeVersion(rawVersion, errCode = 'ERR_INVALID_VERSION') {
   if (typeof rawVersion !== 'string' || !SAFE_VERSION_RE.test(rawVersion)) {
     throw new Error(`${errCode}:${rawVersion}`);
@@ -57,6 +82,13 @@ export function assertSafeVersion(rawVersion, errCode = 'ERR_INVALID_VERSION') {
   return rawVersion;
 }
 
+/**
+ * Validates that `fileName` is a single safe path segment without separators, colons, or reserved names.
+ *
+ * @param {unknown} fileName
+ * @param {string} [errCode='ERR_UNSAFE_FILE_NAME']
+ * @returns {string}
+ */
 export function assertSafeSingleFileName(fileName, errCode = 'ERR_UNSAFE_FILE_NAME') {
   if (
     typeof fileName !== 'string' ||
@@ -74,6 +106,14 @@ export function assertSafeSingleFileName(fileName, errCode = 'ERR_UNSAFE_FILE_NA
   return fileName;
 }
 
+/**
+ * Validates a local directory path and rejects symlinks/junctions on every existing ancestor segment.
+ *
+ * @param {string} rawDirPath
+ * @param {string} [errCode='ERR_UNSAFE_DIR']
+ * @param {string} [symlinkErrCode='ERR_SYMLINK_FORBIDDEN']
+ * @returns {string}
+ */
 export function assertSafeLocalDirPath(
   rawDirPath,
   errCode = 'ERR_UNSAFE_DIR',
@@ -100,6 +140,14 @@ export function assertSafeLocalDirPath(
   return target;
 }
 
+/**
+ * Validates an existing local directory path with zero symlink/junction ancestors and returns its realpath.
+ *
+ * @param {string} rawDirPath
+ * @param {string} [errCode='ERR_UNSAFE_DIR']
+ * @param {string} [symlinkErrCode='ERR_SYMLINK_FORBIDDEN']
+ * @returns {string}
+ */
 export function resolveSafeLocalDir(
   rawDirPath,
   errCode = 'ERR_UNSAFE_DIR',
@@ -113,6 +161,13 @@ export function resolveSafeLocalDir(
   return fs.realpathSync(safeDir);
 }
 
+/**
+ * Validates an existing regular local file path and every ancestor segment without following symlinks.
+ *
+ * @param {string} rawFilePath
+ * @param {{ unsafeErrCode?: string, notFoundErrCode?: string, symlinkErrCode?: string }} [codes]
+ * @returns {string}
+ */
 export function assertSafeLocalFilePath(
   rawFilePath,
   {
@@ -152,6 +207,12 @@ export function assertSafeLocalFilePath(
   return fs.realpathSync(target);
 }
 
+/**
+ * Reads a regular file using `O_NOFOLLOW` and `fstatSync` verification to prevent TOCTOU symlink swaps.
+ *
+ * @param {string} filePath
+ * @returns {Buffer}
+ */
 export function readRegularFileNoFollow(filePath) {
   const openFlags = fs.constants.O_RDONLY | (fs.constants.O_NOFOLLOW || 0);
   const fd = fs.openSync(filePath, openFlags);
@@ -166,6 +227,14 @@ export function readRegularFileNoFollow(filePath) {
   }
 }
 
+/**
+ * Safely creates (if absent) and resolves an output directory while verifying zero symlink/junction ancestors.
+ *
+ * @param {string} outDir
+ * @param {string} [errCode='ERR_UNSAFE_OUT_DIR']
+ * @param {string} [symlinkErrCode='ERR_SYMLINK_FORBIDDEN']
+ * @returns {string}
+ */
 export function prepareSafeOutputDir(
   outDir,
   errCode = 'ERR_UNSAFE_OUT_DIR',
@@ -177,6 +246,15 @@ export function prepareSafeOutputDir(
   return fs.realpathSync(safeOutTarget);
 }
 
+/**
+ * Resolves a single output filename confined strictly inside `realOutDir`, rejecting existing symlinks/directories.
+ *
+ * @param {string} realOutDir
+ * @param {string} fileName
+ * @param {string} [errCode='ERR_UNSAFE_OUTPUT_TARGET']
+ * @param {string} [symlinkErrCode='ERR_SYMLINK_FORBIDDEN']
+ * @returns {string}
+ */
 export function assertSafeOutputTarget(
   realOutDir,
   fileName,

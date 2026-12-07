@@ -7,7 +7,7 @@
 [![CI](https://img.shields.io/github/actions/workflow/status/jaeseongs95/antigravity-mcp-manager/ci.yml?branch=main&style=flat-square)](https://github.com/jaeseongs95/antigravity-mcp-manager/actions/workflows/ci.yml)
 [![Release](https://img.shields.io/github/v/release/jaeseongs95/antigravity-mcp-manager?style=flat-square)](https://github.com/jaeseongs95/antigravity-mcp-manager/releases)
 [![License](https://img.shields.io/github/license/jaeseongs95/antigravity-mcp-manager?style=flat-square)](LICENSE)
-[![Node.js](https://img.shields.io/badge/node-%3E%3D22.0.0-brightgreen?style=flat-square)](package.json)
+[![Node.js](https://img.shields.io/badge/node-%3E%3D24.0.0-brightgreen?style=flat-square)](package.json)
 
 ```mermaid
 flowchart LR
@@ -22,8 +22,8 @@ flowchart LR
 ## Features
 
 - **Lossless Global CRUD with Optimistic Concurrency**: Add, edit, toggle, delete, and repair servers in `~/.gemini/config/mcp_config.json` with SHA-256 compare-and-swap (CAS), unknown-key preservation, and automatic backup recovery.
-- **Live Authentication Status & Interactive OAuth**: Inspect per-server runtime and authentication badges (`Authenticated`, `Auth Required`, `Ready`, `Connecting…`, `Error`, `Disabled`) and run **Authenticate** or **Sign Out** flows directly from the full editor or Quick Panel (requires Extenra `v3.3.12+`).
-- **Immediate Host MCP Sync & Per-Server Metadata Refresh**: Trigger host MCP server list refresh automatically after saving changes—and reload any individual global MCP server's tools, schemas, and auth state on demand via per-server **Refresh** buttons in the full editor and Quick Panel (uses Extenra `v3.10.0+` `refresh-server` with automatic fallback on `v3.9.3+`).
+- **Live Authentication Status & Interactive OAuth**: Inspect per-server runtime and authentication badges (`Authenticated`, `Auth Required`, `Ready`, `Connecting…`, `Error`, `Disabled`) and run **Authenticate** or **Sign Out** flows directly from the full editor or Quick Panel.
+- **Immediate Host MCP Sync & Per-Server Metadata Refresh**: Trigger host MCP server list refresh automatically after saving changes—and reload any individual global MCP server's tools, schemas, and auth state on demand via per-server **Refresh** buttons in the full editor and Quick Panel (`refresh-server` scope action with automatic full-scope fallback).
 - **Declarative Smart Paste & Plugin Clone**: Paste JSON snippets or Streamable HTTP URLs to prefill server specs, inspect read-only plugin MCP inventories, clone plugin entries into global config while preserving secrets, or import legacy configs without mutating the source file.
 - **Desktop & Remote Web Parity**: Mounts natively in Desktop (**Customizations → MCP Servers** header button and inline **Settings** page) and Remote Web (header button, bottom-right status item, Unified Remote Host Bridge, and offline `ctx.storage` drafts with JSON import/copy/download).
 - **Zero Runtime Dependencies**: Pure ESM core and modular Extenra renderer bundle with strict least-privilege permissions and built-in English/Korean UI synced to the host locale switcher.
@@ -31,18 +31,15 @@ flowchart LR
 ## Prerequisites
 
 - **OS**: Windows, macOS, or Linux
-- **Antigravity Desktop Host**: [Extenra](https://github.com/jaeseongs95/extenra) `v3.9.3+`
-  - `v3.3.5+` ~ `v3.5.0+`: Base 3-Tier UI, Config Bridge CRUD, immediate host refresh, live OAuth sign-in/sign-out, backup restore, native clipboard/file I/O, and rich Quick Panel items
-  - `v3.7.0+` ~ `v3.9.3+`: `AddonManifest.v3.update` metadata, trusted release archive (`tar.gz` + `SHA256SUMS.txt`) installation, in-app **Check Updates** (`ctx.updates`) with host approval, pending trust & host restart guidance, clickable toast actions, visibility-aware OAuth polling, atomic `ctx.storage.compareAndSet` with live quota & persistence mode badges, interactive backup history & selective restore, danger/code-block delete & restore confirmations, layered `Esc` handling (`pushEscapeHandler`), `Alt+Shift+M` shortcut, `createDisposableStore` lifecycle teardown, mobile-first Remote Web & workspace iframe (`antigravity.static.usercontent.goog`) support, Host Bridge auto-updating userscript delivery, conversation-view DOM observer isolation, and verified least-privilege isolation under the Extenra `v3.9.3` runtime
-  - `v3.10.0+`: Targeted per-server MCP metadata reload (`antigravity:mcp-config` `refresh-server` scope action; older `v3.9.3+` hosts automatically fall back to full-scope `configBridge.refresh`)
+- **Antigravity Desktop Host**: [Extenra](https://github.com/jaeseongs95/extenra) `v4.0.0+` (Node.js `>= 24.0.0`, `AddonManifest.v3` + `AddonContextV3` 3-Tier UI, isolated in-place plugin update staging, `ctx.updates` trusted updates, per-server `refresh-server` scope action, live OAuth sign-in/sign-out, backup history & selective restore, atomic `ctx.storage.compareAndSet`, conversation-view DOM isolation, and verified least-privilege runtime boundaries)
 - **Antigravity Remote Web**: Violentmonkey / Tampermonkey (Desktop) or Userscripts (iOS/iPadOS Safari), or the Extenra Host Bridge Auto-Update URL
-- **Building from Source / Development**: Node.js `>= 22.0.0`
+- **Building from Source / Development**: Node.js `>= 24.0.0` (Active LTS)
 
 ## Installation
 
 ### Antigravity Desktop (via Extenra)
 
-1. Upgrade Extenra to `v3.9.3+`:
+1. Upgrade Extenra to `v4.0.0+` (requires Node.js `>= 24.0.0`):
 
 ```bash
 extenra --upgrade
@@ -83,7 +80,7 @@ Expected status check: `antigravity-mcp-manager` appears in active and approved 
    - **Customizations → MCP Servers** header button (**MCP Manager**)
    - **Settings → MCP Manager** inline page
 3. Select **Smart Paste** or **Add Server**, paste an MCP server URL or JSON object, review the preview, and save.
-4. For OAuth-protected servers on Extenra `v3.3.12+`, click **Authenticate** on the server card to complete sign-in.
+4. For OAuth-protected servers, click **Authenticate** on the server card to complete sign-in.
 
 For a complete step-by-step walkthrough, see the [Getting Started Tutorial](docs/tutorials/getting-started.md).
 

@@ -48,7 +48,7 @@ test('NMCP-TC-051 (Scripts Unit): covers build-userscript.mjs validation, SRI fi
 
     const fakeLib = path.join(tmpDir, 'host.lib.js');
     fs.writeFileSync(fakeLib, 'console.log("host");\n', 'utf8');
-    const libSha = crypto.createHash('sha256').update(fs.readFileSync(fakeLib)).digest('hex');
+    const libSha = crypto.hash('sha256', fs.readFileSync(fakeLib), 'hex');
     assert.equal(
       normalizeHostLibUrl(DEFAULT_HOST_LIB_BASE_URL, { hostLibFile: fakeLib }),
       `${DEFAULT_HOST_LIB_BASE_URL}#sha256=${libSha}`

@@ -2,7 +2,7 @@
  * Host Named-Scope Config Bridge Store Adapter (`src/adapters/antigravity/renderer/host-config-store.mjs`).
  *
  * SOLID Boundaries:
- * - SRP: Translates Extenra (`extenra`, v3.9.3+) `AddonContextV3` Named-Scope Config Bridge
+ * - SRP: Translates Extenra (`extenra`, v4.0.0+) `AddonContextV3` Named-Scope Config Bridge
  *   (`ctx.env.capabilities.hasConfigBridge`, `ctx.configBridge.scopes`, `ctx.configBridge.read`,
  *   `ctx.configBridge.write`) into the vendor-independent `ConfigStorePort` contract consumed by
  *   `src/core/manager-service.mjs`.
@@ -39,6 +39,12 @@ const REMOTE_BRIDGE_DISCONNECTED_REASONS = Object.freeze([
   'ERR_REMOTE_TRANSPORT_UNAVAILABLE',
 ]);
 
+/**
+ * Returns `true` when an error or reason code indicates the Remote Web Host Bridge is disconnected.
+ *
+ * @param {unknown} reasonOrError
+ * @returns {boolean}
+ */
 export function isRemoteBridgeDisconnectedReason(reasonOrError) {
   if (!reasonOrError) return false;
   const code = typeof reasonOrError === 'object' ? String(reasonOrError.code || '') : '';
@@ -140,6 +146,12 @@ function mapHostBridgeReasonToErrorCode(reason, fallbackCode = ERROR_CODES.IO_ER
   return SAFE_HOST_ERROR_CODE_RE.test(code) ? code : fallbackCode;
 }
 
+/**
+ * Resolves the writable `AddonContextV3` `configBridge` object when global MCP scope access is granted.
+ *
+ * @param {Record<string, unknown> | null | undefined} ctx
+ * @returns {Record<string, unknown> | null}
+ */
 export function resolveHostConfigBridge(ctx) {
   if (!ctx || typeof ctx !== 'object') return null;
   if (ctx.env?.capabilities?.hasConfigBridge !== true) return null;
@@ -154,6 +166,12 @@ export function resolveHostConfigBridge(ctx) {
   return bridge;
 }
 
+/**
+ * Creates a `ConfigStorePort` backed by Extenra `AddonContextV3` Named-Scope Config Bridge.
+ *
+ * @param {Record<string, unknown>} ctx
+ * @returns {Readonly<import('../../../core/ports.mjs').ConfigStorePort>}
+ */
 export function createHostBridgeConfigStore(ctx) {
   const bridge = resolveHostConfigBridge(ctx);
   if (!bridge) {
@@ -580,6 +598,12 @@ function normalizeHostRefreshFields(res) {
   return { hostRefreshed: res.hostRefreshed, hostRefreshReason };
 }
 
+/**
+ * Creates a `RuntimeInspectorPort` delegating to the `antigravity:mcp-config` `get-states` scope action.
+ *
+ * @param {Record<string, unknown>} ctx
+ * @returns {Readonly<import('../../../core/ports.mjs').RuntimeInspectorPort> | null}
+ */
 export function createHostBridgeRuntimeInspector(ctx) {
   const bridge = resolveHostConfigBridge(ctx);
   if (
@@ -623,6 +647,12 @@ export function createHostBridgeRuntimeInspector(ctx) {
   return Object.freeze({ inspectRuntime });
 }
 
+/**
+ * Creates an `McpOAuthPort` delegating to `start-oauth`, `complete-oauth`, and `disconnect-oauth` scope actions.
+ *
+ * @param {Record<string, unknown>} ctx
+ * @returns {Readonly<import('../../../core/ports.mjs').McpOAuthPort> | null}
+ */
 export function createHostBridgeOAuthPort(ctx) {
   const bridge = resolveHostConfigBridge(ctx);
   if (
