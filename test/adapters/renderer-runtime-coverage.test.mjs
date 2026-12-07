@@ -16,6 +16,7 @@ import {
   LANG_STORAGE_KEY,
   assertAddonContextV3,
   createHostRuntime,
+  createVisibilityAwarePoller,
   normalizeLangCode,
 } from '../../src/adapters/antigravity/renderer/host-runtime.mjs';
 import {
@@ -3269,4 +3270,103 @@ test('NMCP-TC-074B (Host Config Store refresh-server + Fallback + Quick Panel Pe
   visShell.dispose();
   assert.equal(visListeners.size, 0, 'Shell dispose() must unsubscribe runtime.onVisibilityChange listener');
   assert.equal(modalRefreshCount, 0);
+
+  // 8. createVisibilityAwarePoller generation-isolated inFlight guard across target switches & visibility resumes
+  let pollerTimerSeq = 1;
+  const pollerTimers = new Map();
+  let pollerVisible = true;
+  const pollerPending = new Map();
+  const pollerLog = [];
+  const poller = createVisibilityAwarePoller({
+    runtime: {
+      setTimeout: (fn) => {
+        const id = pollerTimerSeq++;
+        pollerTimers.set(id, fn);
+        return id;
+      },
+      clearTimeout: (id) => pollerTimers.delete(id),
+      isVisible: () => pollerVisible,
+    },
+    intervalMs: 100,
+    maxAttempts: 2,
+    onTick: async ({ target, attempts, isCurrent }) => {
+      pollerLog.push({ target, attempts, isCurrent: isCurrent() });
+      await new Promise((resolve) => {
+        pollerPending.set(`${target}#${attempts}`, resolve);
+      });
+      return false;
+    },
+  });
+  const fireNextPollerTimer = () => {
+    const nextEntry = [...pollerTimers.entries()][0];
+    assert.ok(nextEntry, 'Expected scheduled poller timer');
+    pollerTimers.delete(nextEntry[0]);
+    nextEntry[1]();
+  };
+
+  // Start srvA -> tick enters in-flight -> switch to srvB while srvA is still in-flight -> srvB timer fires immediately
+  poller.start('srvA');
+  fireNextPollerTimer();
+  await Promise.resolve();
+  poller.start('srvB');
+  fireNextPollerTimer();
+  await Promise.resolve();
+  assert.equal(
+    pollerLog.filter((e) => e.target === 'srvB').length,
+    1,
+    'Switching target while previous generation tick is in-flight must not starve the new target'
+  );
+
+  // Duplicate visibility cycle during same-generation srvB#1 in-flight must not start concurrent srvB#2
+  pollerVisible = false;
+  poller.onVisibility(false);
+  pollerVisible = true;
+  poller.onVisibility(true);
+  await Promise.resolve();
+  assert.equal(
+    pollerLog.filter((e) => e.target === 'srvB').length,
+    1,
+    'Same-generation inFlightGen guard must prevent duplicate concurrent ticks'
+  );
+
+  // Settling stale srvA#1 must neither clear srvB inFlightGen nor schedule stale timers
+  pollerPending.get('srvA#1')();
+  await flushAsync(2);
+  assert.equal(pollerTimers.size, 0, 'Stale generation settlement must not schedule a timer while srvB is in-flight');
+  pollerVisible = false;
+  poller.onVisibility(false);
+  pollerVisible = true;
+  poller.onVisibility(true);
+  await Promise.resolve();
+  assert.equal(
+    pollerLog.filter((e) => e.target === 'srvB').length,
+    1,
+    'Stale srvA#1 settlement must not clear srvB inFlightGen and allow concurrent srvB ticks'
+  );
+
+  // Settling srvB#1 schedules srvB#2; switching to srvC while srvB#2 is in-flight + onVisibility(true) ticks srvC immediately
+  pollerPending.get('srvB#1')();
+  await flushAsync(2);
+  assert.equal(pollerTimers.size, 1);
+  fireNextPollerTimer();
+  await Promise.resolve();
+  poller.start('srvC');
+  poller.onVisibility(true);
+  await Promise.resolve();
+  assert.equal(
+    pollerLog.filter((e) => e.target === 'srvC').length,
+    1,
+    'onVisibility(true) after switching to srvC while srvB is in-flight must execute srvC tick immediately'
+  );
+
+  pollerPending.get('srvB#2')();
+  pollerPending.get('srvC#1')();
+  await flushAsync(2);
+  assert.equal(pollerTimers.size, 1);
+  fireNextPollerTimer();
+  await Promise.resolve();
+  pollerPending.get('srvC#2')();
+  await flushAsync(2);
+  assert.equal(pollerTimers.size, 0, 'Poller must stop scheduling once attempts reach maxAttempts');
+  poller.stop();
 });

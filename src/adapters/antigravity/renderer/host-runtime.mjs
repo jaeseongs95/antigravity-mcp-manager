@@ -53,7 +53,7 @@ export function createVisibilityAwarePoller({
   let target = null;
   let attempts = 0;
   let paused = false;
-  let inFlight = false;
+  let inFlightGen = null;
   let generation = 0;
 
   function scheduleTimeout(fn, delayMs) {
@@ -81,6 +81,7 @@ export function createVisibilityAwarePoller({
     target = null;
     attempts = 0;
     paused = false;
+    inFlightGen = null;
   }
 
   function scheduleNext(expectedTarget, expectedGen) {
@@ -97,12 +98,19 @@ export function createVisibilityAwarePoller({
   }
 
   async function tick(expectedTarget, expectedGen) {
-    if (!isActive() || generation !== expectedGen || target !== expectedTarget || inFlight) return;
+    if (
+      !isActive() ||
+      generation !== expectedGen ||
+      target !== expectedTarget ||
+      inFlightGen === expectedGen
+    ) {
+      return;
+    }
     if (!isHostVisible()) {
       paused = true;
       return;
     }
-    inFlight = true;
+    inFlightGen = expectedGen;
     try {
       attempts += 1;
       const done = await onTick({
@@ -111,10 +119,20 @@ export function createVisibilityAwarePoller({
         isLastAttempt: attempts >= maxAttempts,
         isCurrent: () => isActive() && generation === expectedGen && target === expectedTarget,
       });
-      if (!isActive() || generation !== expectedGen || target !== expectedTarget || done) return;
+      if (
+        !isActive() ||
+        generation !== expectedGen ||
+        target !== expectedTarget ||
+        done ||
+        attempts >= maxAttempts
+      ) {
+        return;
+      }
       scheduleNext(expectedTarget, expectedGen);
     } finally {
-      inFlight = false;
+      if (inFlightGen === expectedGen) {
+        inFlightGen = null;
+      }
     }
   }
 
@@ -127,7 +145,7 @@ export function createVisibilityAwarePoller({
   }
 
   function onVisibility(visible) {
-    if (!isActive() || !target) return;
+    if (!isActive() || target === null) return;
     if (visible === false) {
       if (timer !== null) {
         cancelTimeout(timer);
@@ -193,7 +211,7 @@ export function createHostRuntime({ ctx, doc = typeof document !== 'undefined' ?
   const v3 = assertAddonContextV3(ctx);
   const pluginId = String(v3.meta.pluginId || 'antigravity-mcp-manager');
   const displayName = String(v3.meta.displayName || 'Antigravity MCP Manager');
-  const version = String(v3.meta.version || '5.0.0');
+  const version = String(v3.meta.version || '5.0.1');
   const trustLevel = String(v3.meta.trustLevel || 'restricted');
   const surface = v3.env.surface === 'remote-web' ? 'remote-web' : 'desktop';
   const hostVersion =

@@ -271,7 +271,7 @@ test('NMCP-TC-076C: Node >=24.0.0 metadata, Extenra v4.0.0 pins, CI workflow, bi
   const pluginJson = JSON.parse(fs.readFileSync(path.join(ROOT_DIR, 'plugin.json'), 'utf8'));
   const manifest = JSON.parse(fs.readFileSync(path.join(ROOT_DIR, 'addon-manifest.json'), 'utf8'));
 
-  assert.equal(rootPkg.version, '5.0.0');
+  assert.equal(rootPkg.version, '5.0.1');
   assert.equal(rootPkg.engines.node, '>=24.0.0');
   assert.equal(lockPkg.version, rootPkg.version);
   assert.equal(lockPkg.packages[''].version, rootPkg.version);
