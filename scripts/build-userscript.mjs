@@ -2,18 +2,18 @@
 /**
  * Zero-Dependency Modular Public HTTPS Userscript Builder (`scripts/build-userscript.mjs`).
  *
- * Emits Extenra (`extenra` v3.9.3+)-compatible modular `@require` Userscript artifacts:
+ * Emits Extenra (`extenra` v4.0.0+)-compatible modular `@require` Userscript artifacts:
  * - `antigravity-mcp-manager.user.js`
  * - `antigravity-mcp-manager.meta.js`
  * - `build-manifest.json`
  *
  * Guarantees:
- * - Zero external npm dependencies (Node 22+ built-ins only) so 3-OS CI passes standalone.
+ * - Zero external npm dependencies (Node 24+ built-ins only) so 3-OS CI passes standalone.
  * - Matches Extenra `extenra --build-addon-userscript` (`addon-host` alias) contract
  *   (`schemaVersion: 3`, `apiVersion: 3`, Remote-Web-sanitized `permissions` stripping
  *   desktop-only `configBridge`/`localLoopback`, fail-closed `trustLevel: "restricted"`,
  *   `@namespace https://github.com/jaeseongs95/extenra`,
- *   pinned `@require https://github.com/jaeseongs95/extenra/releases/download/v3.10.0/antigravity-remote-host.lib.js#sha256=<64hex>`,
+ *   pinned `@require https://github.com/jaeseongs95/extenra/releases/download/v4.0.0/antigravity-remote-host.lib.js#sha256=<64hex>`,
  *   `@inject-into content`, `GM_*` grants).
  * - Windows FS safety: validates all input and output paths with ancestor/leaf `lstatSync`
  *   (no `existsSync` precheck), blocking symlinks/NTFS junctions, UNC shares, NTFS ADS (`:`),
@@ -41,6 +41,7 @@ import {
   readRegularFileNoFollow,
   resolveSafeLocalDir,
 } from './fs-safety.mjs';
+import { assertSupportedNodeVersion } from '../src/adapters/node-version-guard.mjs';
 import { isUnsafeLocalPath } from '../src/adapters/antigravity/paths.mjs';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
@@ -48,9 +49,9 @@ export const ROOT_DIR = path.resolve(__dirname, '..');
 export const DEFAULT_OUT_DIR = path.join(ROOT_DIR, 'dist', 'userscript');
 export const DEFAULT_NAMESPACE = 'https://github.com/jaeseongs95/extenra';
 export const DEFAULT_HOST_LIB_SHA256 =
-  '216d6b6031bbd498d4af5ad8066c46747a582c6bed244d377de76812d4f708cf';
+  '8bf131b82f192ace5e956ef040e9d36f87fec257420462b0fd2090a8bf1b6370';
 export const DEFAULT_HOST_LIB_BASE_URL =
-  'https://github.com/jaeseongs95/extenra/releases/download/v3.10.0/antigravity-remote-host.lib.js';
+  'https://github.com/jaeseongs95/extenra/releases/download/v4.0.0/antigravity-remote-host.lib.js';
 export const DEFAULT_HOST_LIB_URL = `${DEFAULT_HOST_LIB_BASE_URL}#sha256=${DEFAULT_HOST_LIB_SHA256}`;
 export const DEFAULT_UPDATE_BASE_URL =
   'https://github.com/jaeseongs95/antigravity-mcp-manager/releases/latest/download';
@@ -87,7 +88,7 @@ function toLf(text) {
 }
 
 function sha256Hex(bufOrStr) {
-  return crypto.createHash('sha256').update(bufOrStr).digest('hex');
+  return crypto.hash('sha256', bufOrStr, 'hex');
 }
 
 function assertSafeNamespace(rawNamespace) {
@@ -123,10 +124,8 @@ function assertSafeHeaderLabel(rawLabel, errCode) {
 function normalizeHttpsUrl(rawUrl, errPrefix) {
   const value = String(rawUrl || '').trim();
   if (!value) throw new Error(`${errPrefix}:EMPTY`);
-  let parsed;
-  try {
-    parsed = new URL(value);
-  } catch {
+  const parsed = URL.parse(value);
+  if (!parsed) {
     throw new Error(`${errPrefix}:${rawUrl}`);
   }
   if (parsed.protocol !== 'https:') {
@@ -142,15 +141,20 @@ function normalizeHttpsUrl(rawUrl, errPrefix) {
   return href;
 }
 
+/**
+ * Validates and pins an HTTPS `@require` host runtime URL with `#sha256=<64-hex>` Subresource Integrity.
+ *
+ * @param {string} rawUrl
+ * @param {{ hostLibSha256?: string | null, hostLibFile?: string | null, allowUnpinned?: boolean }} [options]
+ * @returns {string}
+ */
 export function normalizeHostLibUrl(
   rawUrl,
   { hostLibSha256 = null, hostLibFile = null, allowUnpinned = false } = {}
 ) {
   const effective = typeof rawUrl === 'string' && rawUrl.trim() ? rawUrl.trim() : DEFAULT_HOST_LIB_URL;
-  let parsed;
-  try {
-    parsed = new URL(effective);
-  } catch {
+  const parsed = URL.parse(effective);
+  if (!parsed) {
     throw new Error(`ERR_INVALID_HOST_LIB_URL:${rawUrl}`);
   }
   if (parsed.protocol !== 'https:') {
@@ -297,6 +301,12 @@ function checkJsSyntaxWithNode(source) {
   }
 }
 
+/**
+ * Verifies generated Userscript syntax via `node --check` and scans for forbidden DOM/eval sinks.
+ *
+ * @param {string} code
+ * @returns {{ ok: boolean, violations: string[] }}
+ */
 export function verifyUserscriptSafety(code) {
   const violations = [];
   const source = toLf(code);
@@ -326,6 +336,12 @@ function safeUserscriptOutputPath(realOutDir, fileName) {
   );
 }
 
+/**
+ * Builds deterministic modular Remote Web Userscript artifacts (`*.user.js`, `*.meta.js`, `build-manifest.json`).
+ *
+ * @param {{ manifestPath?: string, pluginDir?: string, outDir?: string, hostLibUrl?: string, hostLibSha256?: string | null, hostLibFile?: string | null, updateBaseUrl?: string | null, namespace?: string, nodeVersion?: string }} [options]
+ * @returns {{ ok: true, buildManifest: Record<string, unknown>, userscriptPath: string, metaPath: string, buildManifestPath: string }}
+ */
 export function buildUserscriptArtifacts({
   manifestPath = path.join(ROOT_DIR, 'addon-manifest.json'),
   pluginDir = ROOT_DIR,
@@ -335,7 +351,9 @@ export function buildUserscriptArtifacts({
   hostLibFile = null,
   updateBaseUrl = DEFAULT_UPDATE_BASE_URL,
   namespace = DEFAULT_NAMESPACE,
+  nodeVersion = process.versions.node,
 } = {}) {
+  assertSupportedNodeVersion(nodeVersion);
   // Validate output directory and input paths BEFORE reading or writing any files.
   assertSafeLocalDirPath(outDir, 'ERR_USERSCRIPT_UNSAFE_OUT_DIR', 'ERR_USERSCRIPT_SYMLINK_FORBIDDEN');
   const safeManifestPath = assertSafeLocalFilePath(manifestPath, {
@@ -473,19 +491,19 @@ ${rendererSource}
     [metaFile]: Buffer.from(metaSource, 'utf8'),
     [userscriptFile]: Buffer.from(userscriptSource, 'utf8'),
   };
-  const fileNames = [metaFile, userscriptFile].sort((a, b) => {
+  const fileNames = [metaFile, userscriptFile].toSorted((a, b) => {
     if (a < b) return -1;
     if (a > b) return 1;
     return 0;
   });
   const fileHashes = {};
-  const rootHasher = crypto.createHash('sha256');
+  const rootLines = [];
   for (const name of fileNames) {
     const digest = sha256Hex(outputByName[name]);
     fileHashes[name] = digest;
-    rootHasher.update(`${name}\0${digest}\n`, 'utf8');
+    rootLines.push(`${name}\0${digest}\n`);
   }
-  const buildSha256 = rootHasher.digest('hex');
+  const buildSha256 = sha256Hex(rootLines.join(''));
   const buildSha8 = buildSha256.slice(0, 8);
 
   const buildManifest = {
@@ -545,6 +563,7 @@ function parseCliArgs(argv) {
 }
 
 if (process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {
+  assertSupportedNodeVersion();
   const opts = parseCliArgs(process.argv.slice(2));
   const actualRenderer = fs.readFileSync(RENDERER_OUTPUT_PATH, 'utf8');
   if (actualRenderer !== assembleRendererSource()) {

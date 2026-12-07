@@ -12,6 +12,11 @@
  *   zero `:has(`, zero unsafe URLs or `data:` URIs).
  */
 
+/**
+ * Builds the CSP-safe semantic `--ag-*` stylesheet for the Tier-3 `NativeMcpPanel` Shadow DOM canvas.
+ *
+ * @returns {string}
+ */
 export function buildNativePanelCss() {
   return [
     '[data-agy-mcp-native-panel="true"] {',

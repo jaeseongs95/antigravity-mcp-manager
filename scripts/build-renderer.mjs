@@ -4,13 +4,14 @@
  *
  * Assembles the modular SOLID renderer sources (`src/adapters/antigravity/renderer/*.mjs`)
  * into the single browser-executable `AddonManifest.v3` entry script
- * (`bundle/addon-renderer.js`) executed by Extenra (`extenra`, v3.9.3+)
+ * (`bundle/addon-renderer.js`) executed by Extenra (`extenra`, v4.0.0+)
  * (Desktop & Remote Web) inside `(function(addonHost){ ... })(__addonHandle)`.
  */
 
 import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { assertSupportedNodeVersion } from '../src/adapters/node-version-guard.mjs';
 import { isUnsafeLocalPath } from '../src/adapters/antigravity/paths.mjs';
 import {
   assertSafeLocalFilePath,
@@ -116,6 +117,12 @@ function stripModuleSyntax(sourceText) {
   return out.join('\n').trim();
 }
 
+/**
+ * Deterministically assembles pure core and renderer ESM modules into the `AddonManifest.v3` renderer source.
+ *
+ * @param {{ rootDir?: string }} [options]
+ * @returns {string}
+ */
 export function assembleRendererSource({ rootDir = ROOT_DIR } = {}) {
   const realRoot = resolveSafeLocalDir(
     rootDir,
@@ -158,7 +165,7 @@ export function assembleRendererSource({ rootDir = ROOT_DIR } = {}) {
     ' * AUTO-GENERATED AddonManifest.v3 Renderer Entry (`bundle/addon-renderer.js`).',
     ' * Source of truth: `src/adapters/antigravity/renderer/*.mjs` (run `npm run build:renderer`).',
     ' *',
-    ' * Executed by Extenra (`extenra`, v3.9.3+, Desktop & Remote Web) as',
+    ' * Executed by Extenra (`extenra`, v4.0.0+, Desktop & Remote Web) as',
     ' * `(function(addonHost){ ... })(__addonHandle)` with `AddonContextV3` (`apiVersion: 3`).',
     ' * ZERO unsafe DOM sinks, ZERO direct DOM scraping, 100% 3-Tier API-First.',
     ' */',
@@ -192,7 +199,18 @@ export function assembleRendererSource({ rootDir = ROOT_DIR } = {}) {
   ].join('\n');
 }
 
-export function buildRendererFile({ outputPath = RENDERER_OUTPUT_PATH, rootDir = ROOT_DIR } = {}) {
+/**
+ * Validates output paths and writes the assembled renderer bundle to disk.
+ *
+ * @param {{ outputPath?: string, rootDir?: string, nodeVersion?: string }} [options]
+ * @returns {{ outputPath: string, bytes: number }}
+ */
+export function buildRendererFile({
+  outputPath = RENDERER_OUTPUT_PATH,
+  rootDir = ROOT_DIR,
+  nodeVersion = process.versions.node,
+} = {}) {
+  assertSupportedNodeVersion(nodeVersion);
   if (
     typeof outputPath !== 'string' ||
     isUnsafeLocalPath(outputPath) ||
@@ -221,6 +239,7 @@ export function buildRendererFile({ outputPath = RENDERER_OUTPUT_PATH, rootDir =
 }
 
 if (process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {
+  assertSupportedNodeVersion();
   const result = buildRendererFile();
   process.stdout.write(`Built ${path.relative(ROOT_DIR, result.outputPath)} (${result.bytes} bytes)\n`);
 }

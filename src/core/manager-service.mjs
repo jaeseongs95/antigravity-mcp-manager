@@ -30,21 +30,17 @@ function sanitizeErrorCode(rawCode, fallbackCode) {
 
 function restoreMaskedUrlQuery(existingUrl, incomingUrl) {
   if (typeof existingUrl !== 'string' || typeof incomingUrl !== 'string') return incomingUrl;
-  try {
-    const prev = new URL(existingUrl.trim());
-    const next = new URL(incomingUrl.trim());
-    if (prev.origin === next.origin && prev.pathname === next.pathname) {
-      let changed = false;
-      for (const [k, v] of next.searchParams.entries()) {
-        if (v === 'REDACTED' && prev.searchParams.has(k)) {
-          next.searchParams.set(k, prev.searchParams.get(k));
-          changed = true;
-        }
+  const prev = URL.parse(existingUrl.trim());
+  const next = URL.parse(incomingUrl.trim());
+  if (prev && next && prev.origin === next.origin && prev.pathname === next.pathname) {
+    let changed = false;
+    for (const [k, v] of next.searchParams.entries()) {
+      if (v === 'REDACTED' && prev.searchParams.has(k)) {
+        next.searchParams.set(k, prev.searchParams.get(k));
+        changed = true;
       }
-      if (changed) return next.href;
     }
-  } catch {
-    // Keep incomingUrl as-is if non-URL
+    if (changed) return next.href;
   }
   return incomingUrl;
 }
@@ -107,6 +103,11 @@ function normalizeRuntimeServer(rt) {
 }
 
 export class McpManagerService {
+  /**
+   * Creates a vendor-independent MCP Manager service bound to hexagonal port adapters.
+   *
+   * @param {{ configStore: import('./ports.mjs').ConfigStorePort, dialect?: Partial<import('./ports.mjs').ConfigDialectPort>, runtimeInspector?: import('./ports.mjs').RuntimeInspectorPort | null, oauthPort?: import('./ports.mjs').McpOAuthPort | null }} deps
+   */
   constructor({ configStore, dialect = DEFAULT_GENERIC_DIALECT, runtimeInspector = null, oauthPort = null }) {
     assertConfigStorePort(configStore);
     this.configStore = configStore;
@@ -115,6 +116,12 @@ export class McpManagerService {
     this.oauthPort = oauthPort;
   }
 
+  /**
+   * Loads the redacted global, plugin, and legacy MCP configuration snapshot plus live runtime states.
+   *
+   * @param {{ workspaceUris?: string[], includeRawText?: boolean }} [options]
+   * @returns {Promise<Record<string, unknown>>}
+   */
   async getSnapshot({ workspaceUris = [], includeRawText = false } = {}) {
     const globalRead = await this.configStore.readGlobalConfig();
     const parsedGlobal = await parseConfigDocument(globalRead.rawText, globalRead.exists, this.dialect.serversRootKey);
@@ -269,6 +276,12 @@ export class McpManagerService {
     };
   }
 
+  /**
+   * Parses Smart Paste input into a declarative preview without persisting changes.
+   *
+   * @param {unknown} rawInput
+   * @returns {ReturnType<typeof parseDeclarativeInput>}
+   */
   previewSmartPaste(rawInput) {
     return parseDeclarativeInput(rawInput);
   }
@@ -317,6 +330,12 @@ export class McpManagerService {
     return { ok: true, sha256: writeRes.sha256, ...extraResult, ...extractHostRefreshMeta(writeRes) };
   }
 
+  /**
+   * Creates or updates a global MCP server with mandatory SHA-256 CAS and Stdio confirmation gating.
+   *
+   * @param {{ name: string, originalName?: string | null, spec: Record<string, unknown>, expectedSha256: string | null, confirmStdio?: boolean }} req
+   * @returns {Promise<Record<string, unknown>>}
+   */
   async upsertServer({ name, originalName = null, spec, expectedSha256, confirmStdio = false }) {
     if (expectedSha256 === undefined) {
       return { ok: false, code: ERROR_CODES.VALIDATION_ERROR, errors: ['expectedSha256 is required for CAS-protected saves (pass null only when creating a new file).'] };
@@ -417,7 +436,7 @@ export class McpManagerService {
       return { ok: false, code: ERROR_CODES.NOT_FOUND, errors: [`Plugin "${pluginId || pluginDir}" not found.`] };
     }
     const pParsed = await parseConfigDocument(targetPlugin.rawText, true, this.dialect.serversRootKey);
-    if (!pParsed.ok || !Object.prototype.hasOwnProperty.call(pParsed.servers, serverName)) {
+    if (!pParsed.ok || !Object.hasOwn(pParsed.servers, serverName)) {
       return { ok: false, code: ERROR_CODES.NOT_FOUND, errors: [`Server "${serverName}" not found in plugin "${pluginId || pluginDir}".`] };
     }
     return this.upsertServer({
@@ -436,7 +455,7 @@ export class McpManagerService {
       return { ok: false, code: ERROR_CODES.NOT_FOUND, errors: ['Legacy config file does not exist.'] };
     }
     const lParsed = await parseConfigDocument(legacyRead.rawText, true, this.dialect.serversRootKey);
-    if (!lParsed.ok || !Object.prototype.hasOwnProperty.call(lParsed.servers, serverName)) {
+    if (!lParsed.ok || !Object.hasOwn(lParsed.servers, serverName)) {
       return { ok: false, code: ERROR_CODES.NOT_FOUND, errors: [`Server "${serverName}" not found in legacy config.`] };
     }
     return this.upsertServer({

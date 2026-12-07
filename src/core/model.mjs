@@ -78,12 +78,28 @@ export const DANGEROUS_ENV_KEYS = Object.freeze(
 
 export const CAUTION_ENV_KEYS = Object.freeze(new Set(['PATH']));
 
+/**
+ * @typedef {'stdio' | 'streamable_http' | 'legacy_sse'} TransportKind
+ * @typedef {'MALFORMED_JSON' | 'CONFLICT' | 'VALIDATION_ERROR' | 'NOT_FOUND' | 'COLLISION' | 'CONFIRMATION_REQUIRED' | 'WRITE_JAIL_VIOLATION' | 'LOCK_BUSY' | 'IO_ERROR'} DomainErrorCode
+ */
+
+/**
+ * Returns `true` when `value` is a plain JSON-compatible object (with `Object.prototype` or `null` prototype).
+ *
+ * @param {unknown} value
+ * @returns {value is Record<string, unknown>}
+ */
 export function isPlainObject(value) {
   if (!value || typeof value !== 'object' || Array.isArray(value)) return false;
   const proto = Object.getPrototypeOf(value);
   return proto === Object.prototype || proto === null;
 }
 
+/**
+ * Creates a prototype-free dictionary object (`Object.create(null)`).
+ *
+ * @returns {Record<string, unknown>}
+ */
 export function createSafeRecord() {
   return Object.create(null);
 }

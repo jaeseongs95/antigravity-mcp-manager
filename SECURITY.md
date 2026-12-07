@@ -8,8 +8,8 @@ Security updates are provided for the versions listed below. Users on unsupporte
 
 | Version | Supported |
 | --- | :---: |
-| `4.11.x` | Yes |
-| `< 4.11.0` | No |
+| `5.0.x` | Yes |
+| `< 5.0.0` | No |
 
 ## Reporting a Vulnerability
 

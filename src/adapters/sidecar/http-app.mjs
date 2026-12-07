@@ -34,6 +34,12 @@ export const SECURITY_HEADERS = Object.freeze({
   'Referrer-Policy': 'no-referrer',
 });
 
+/**
+ * Maps a core domain error code to its corresponding HTTP status code for the loopback adapter.
+ *
+ * @param {string} code
+ * @returns {number}
+ */
 export function statusForErrorCode(code) {
   switch (code) {
     case ERROR_CODES.CONFLICT:
@@ -69,34 +75,31 @@ function isAllowedLoopbackHostHeader(hostHeader) {
   if (typeof hostHeader !== 'string') return false;
   const trimmed = hostHeader.trim();
   if (!trimmed || /[\s@/?#\\]/.test(trimmed)) return false;
-  try {
-    const parsed = new URL(`http://${trimmed}`);
-    if (parsed.username || parsed.password || parsed.pathname !== '/' || parsed.search || parsed.hash) {
-      return false;
-    }
-    return isLoopbackHostname(parsed.hostname);
-  } catch {
+  const parsed = URL.parse(`http://${trimmed}`);
+  if (!parsed || parsed.username || parsed.password || parsed.pathname !== '/' || parsed.search || parsed.hash) {
     return false;
   }
+  return isLoopbackHostname(parsed.hostname);
 }
 
 function isAllowedOriginHeader(originHeader, expectedHostHeader) {
   if (!originHeader || originHeader === 'null') return false;
   if (typeof expectedHostHeader !== 'string' || !expectedHostHeader.trim()) return false;
-  try {
-    const parsedOrigin = new URL(originHeader);
-    const parsedHost = new URL(`http://${expectedHostHeader.trim()}`);
-    if (parsedOrigin.protocol !== 'http:' && parsedOrigin.protocol !== 'https:') return false;
-    if (!isLoopbackHostname(parsedOrigin.hostname)) return false;
-    return parsedOrigin.host.toLowerCase() === parsedHost.host.toLowerCase();
-  } catch {
-    return false;
-  }
+  const parsedOrigin = URL.parse(originHeader);
+  const parsedHost = URL.parse(`http://${expectedHostHeader.trim()}`);
+  if (!parsedOrigin || !parsedHost) return false;
+  if (parsedOrigin.protocol !== 'http:' && parsedOrigin.protocol !== 'https:') return false;
+  if (!isLoopbackHostname(parsedOrigin.hostname)) return false;
+  return parsedOrigin.host.toLowerCase() === parsedHost.host.toLowerCase();
 }
 
 /**
  * Wraps the `http.Server` returned by `SidecarApp.run()` with Host/Origin/Sec-Fetch-Site,
  * fail-closed `timingSafeEqual` token verification, and `maxBodyBytes` guards.
+ *
+ * @param {import('node:http').Server} server
+ * @param {{ token?: string, maxBodyBytes?: number }} [options]
+ * @returns {import('node:http').Server}
  */
 export function attachSidecarSecurityMiddleware(server, { token = '', maxBodyBytes = DEFAULT_MAX_BODY_BYTES } = {}) {
   const expectedToken = typeof token === 'string' ? token.trim() : '';
@@ -199,6 +202,12 @@ export function attachSidecarSecurityMiddleware(server, { token = '', maxBodyByt
   return server;
 }
 
+/**
+ * Registers static UI routes and POST-only `/api/*` endpoints onto a sidecar or loopback app router.
+ *
+ * @param {{ app: { page: Function, api: Function }, ResponseClass: new (...args: unknown[]) => unknown, service: import('../../core/manager-service.mjs').McpManagerService, uiDir: string }} deps
+ * @returns {void}
+ */
 export function registerSidecarRoutes({ app, ResponseClass, service, uiDir }) {
   const jsonResponse = (payload, status = 200) =>
     new ResponseClass(JSON.stringify(payload), {

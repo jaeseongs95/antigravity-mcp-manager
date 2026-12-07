@@ -51,6 +51,12 @@ function assertCanonicalWriteTarget(globalConfigPath) {
   return resolved;
 }
 
+/**
+ * Resolves OS temporary directory aliases (e.g. macOS `/var` -> `/private/var`) to their real prefix.
+ *
+ * @param {string} absPath
+ * @returns {string}
+ */
 export function normalizeOsTempAlias(absPath) {
   const tmpPrefix = path.resolve(os.tmpdir());
   const realTmp = fs.realpathSync(tmpPrefix);
@@ -302,6 +308,13 @@ function resolveSafePluginRoot(root, pluginScope, explicitWsPath = null) {
   return fs.realpathSync(safeRoot);
 }
 
+/**
+ * Creates a write-jailed local filesystem `ConfigStorePort` enforcing symlink/junction guards,
+ * advisory locking, SHA-256 CAS, private backups, and same-filesystem atomic replacement.
+ *
+ * @param {{ globalConfigPath: string, pluginRoots?: string[], legacyConfigPath?: string | null, backupDir?: string | null }} options
+ * @returns {import('../core/ports.mjs').ConfigStorePort}
+ */
 export function createFsConfigStore({
   globalConfigPath,
   pluginRoots = [],
@@ -493,7 +506,7 @@ export function createFsConfigStore({
         }
       }
     }
-    return results.sort((a, b) => a.pluginId.localeCompare(b.pluginId));
+    return results.toSorted((a, b) => a.pluginId.localeCompare(b.pluginId));
   }
 
   async function readLegacyConfig() {

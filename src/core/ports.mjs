@@ -69,6 +69,12 @@ export const DEFAULT_GENERIC_DIALECT = Object.freeze({
   supportsDisabledTools: true,
 });
 
+/**
+ * Validates that an object implements the required `ConfigStorePort` read/write methods.
+ *
+ * @param {unknown} store
+ * @returns {void}
+ */
 export function assertConfigStorePort(store) {
   if (!store || typeof store.readGlobalConfig !== 'function' || typeof store.writeGlobalConfig !== 'function') {
     throw new TypeError('ConfigStorePort requires readGlobalConfig() and writeGlobalConfig()');

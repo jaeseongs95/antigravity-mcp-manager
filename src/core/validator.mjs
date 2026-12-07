@@ -21,40 +21,62 @@ const HEADER_VALUE_CONTROL_RE = /[\x00-\x1f\x7f-\x9f\u00ad\u061c\u180e\u200b-\u2
 const COMMAND_CONTROL_RE = /[\x00-\x1f\x7f-\x9f\u061c\u180e\u200b-\u200f\u2028-\u202f\u2060-\u206f\ufeff]/;
 const ARG_CONTROL_RE = /[\r\n\0\u061c\u200e\u200f\u2028-\u202e\u2066-\u2069]/;
 
+/**
+ * Returns `true` when `hostname` resolves to a local loopback address (`localhost`, `127.0.0.1`, or `::1`).
+ *
+ * @param {string} hostname
+ * @returns {boolean}
+ */
 export function isLoopbackHostname(hostname) {
   const clean = String(hostname || '').trim().toLowerCase().replace(/^\[|\]$/g, '');
   return clean === 'localhost' || clean === '127.0.0.1' || clean === '::1';
 }
 
+/**
+ * Normalizes and validates an OAuth authorization URL (`https:` or loopback `http:`, no embedded credentials).
+ *
+ * @param {unknown} rawUrl
+ * @returns {string | null}
+ */
 export function normalizeSafeOAuthUrl(rawUrl) {
   if (typeof rawUrl !== 'string' || !rawUrl) return null;
   if (RAW_URL_FORBIDDEN_CHAR_RE.test(rawUrl)) return null;
-  try {
-    const parsed = new URL(rawUrl);
-    if (parsed.username || parsed.password) return null;
-    if (parsed.protocol === 'https:') return parsed.href;
-    if (parsed.protocol === 'http:' && isLoopbackHostname(parsed.hostname)) {
-      return parsed.href;
-    }
-    return null;
-  } catch {
-    return null;
+  const parsed = URL.parse(rawUrl);
+  if (!parsed || parsed.username || parsed.password) return null;
+  if (parsed.protocol === 'https:') return parsed.href;
+  if (parsed.protocol === 'http:' && isLoopbackHostname(parsed.hostname)) {
+    return parsed.href;
   }
+  return null;
 }
 
+/**
+ * Returns `true` when `rawUrl` is a safe canonical OAuth URL.
+ *
+ * @param {unknown} rawUrl
+ * @returns {boolean}
+ */
 export function isSafeOAuthUrl(rawUrl) {
   return normalizeSafeOAuthUrl(rawUrl) !== null;
 }
 
+/**
+ * Returns `true` when `rawUrl` parses cleanly and its pathname ends with `/sse`.
+ *
+ * @param {string} rawUrl
+ * @returns {boolean}
+ */
 export function isLegacySseUrl(rawUrl) {
-  try {
-    const parsed = new URL(rawUrl);
-    return /\/sse\/?$/i.test(parsed.pathname);
-  } catch {
-    return false;
-  }
+  const parsed = URL.parse(rawUrl);
+  return parsed !== null && /\/sse\/?$/i.test(parsed.pathname);
 }
 
+/**
+ * Validates an MCP server identifier against naming, whitespace, and prototype-pollution rules.
+ *
+ * @param {unknown} name
+ * @returns {{ ok: boolean, errors: string[] }}
+ */
 export function validateServerName(name) {
   const errors = [];
   if (typeof name !== 'string' || !name.trim()) {
@@ -74,10 +96,16 @@ export function validateServerName(name) {
   return { ok: errors.length === 0, errors };
 }
 
+/**
+ * Extracts `url` or `serverUrl` from a server spec and flags conflicting dual values.
+ *
+ * @param {unknown} spec
+ * @returns {{ url: unknown, key: 'url' | 'serverUrl' | 'conflict' | null, conflict?: boolean }}
+ */
 export function extractUrlFromSpec(spec) {
   if (!isPlainObject(spec)) return { url: null, key: null };
-  const hasUrl = Object.prototype.hasOwnProperty.call(spec, 'url') && spec.url !== undefined;
-  const hasServerUrl = Object.prototype.hasOwnProperty.call(spec, 'serverUrl') && spec.serverUrl !== undefined;
+  const hasUrl = Object.hasOwn(spec, 'url') && spec.url !== undefined;
+  const hasServerUrl = Object.hasOwn(spec, 'serverUrl') && spec.serverUrl !== undefined;
   if (hasUrl && hasServerUrl && spec.url !== spec.serverUrl) {
     return { url: null, key: 'conflict', conflict: true };
   }
@@ -136,6 +164,21 @@ function validateHeadersMap(headers, errors) {
   }
 }
 
+/**
+ * @typedef {object} ServerSpecValidationResult
+ * @property {boolean} ok
+ * @property {import('./model.mjs').TransportKind | null} transport
+ * @property {string[]} errors
+ * @property {string[]} warnings
+ * @property {boolean} requiresStdioConfirmation
+ */
+
+/**
+ * Statically validates an MCP server configuration specification without executing any commands or network calls.
+ *
+ * @param {unknown} spec
+ * @returns {ServerSpecValidationResult}
+ */
 export function validateServerSpec(spec) {
   const errors = [];
   const warnings = [];
@@ -158,7 +201,7 @@ export function validateServerSpec(spec) {
     }
   }
 
-  const hasCommand = Object.prototype.hasOwnProperty.call(spec, 'command') && spec.command !== undefined;
+  const hasCommand = Object.hasOwn(spec, 'command') && spec.command !== undefined;
   const urlInfo = extractUrlFromSpec(spec);
   if (urlInfo.conflict) {
     errors.push('Spec cannot define both "url" and "serverUrl" with different values.');
@@ -202,10 +245,8 @@ export function validateServerSpec(spec) {
     } else if (RAW_URL_FORBIDDEN_CHAR_RE.test(urlInfo.url)) {
       errors.push(`"${urlInfo.key}" must not contain control characters or unencoded whitespace.`);
     } else {
-      let parsed = null;
-      try {
-        parsed = new URL(urlInfo.url);
-      } catch {
+      const parsed = URL.parse(urlInfo.url);
+      if (!parsed) {
         errors.push(`"${urlInfo.key}" must be a valid absolute http(s) URL.`);
       }
       if (parsed) {

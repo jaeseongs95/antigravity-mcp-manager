@@ -15,7 +15,7 @@ This reference defines the exact manifest contract, permission scopes, UI surfac
 | `trustLevel` | `trusted` | Requires SHA-256 trust pin approval on Desktop |
 | `compatibility.surfaces` | `["desktop", "remote-web"]` | Supported host surfaces |
 | `compatibility.hostProfiles` | `["antigravity-desktop", "antigravity-remote-web"]` | Supported Extenra host profiles |
-| `compatibility.minHostVersion` | `"3.9.3"` | Minimum Extenra host version |
+| `compatibility.minHostVersion` | `"4.0.0"` | Minimum Extenra host version |
 | `update` | `{ github: "jaeseongs95/antigravity-mcp-manager", checksumAsset: "SHA256SUMS.txt", channel: "stable" }` | Trusted GitHub release update metadata (`ctx.updates`) |
 | `entry.rendererScript` | `"bundle/addon-renderer.js"` | Assembled renderer entry point |
 | `loadOrder` | `60` | Host load priority |
@@ -89,7 +89,7 @@ Entries containing any of the following environment variable keys are rejected w
 | `check:userscript` | `node scripts/build-userscript.mjs --check` | Verifies renderer sync, syntax, forbidden sinks, and byte-exact build determinism |
 | `build:release` | `node scripts/build-release-archive.mjs` | Emits deterministic release archive (`antigravity-mcp-manager-v<version>.tar.gz`), `addon-renderer.js`, userscript artifacts, and `SHA256SUMS.txt` |
 | `check:release` | `node scripts/build-release-archive.mjs --check` | Verifies byte-exact release archive and `SHA256SUMS.txt` build determinism in isolated temporary directories |
-| `test` | `node scripts/run-tests.mjs` | Runs the complete automated test suite on Node.js `>= 22.0.0` |
+| `test` | `node scripts/run-tests.mjs` | Runs the complete automated test suite on Node.js `>= 24.0.0` |
 
 ### Userscript Build CLI Options
 

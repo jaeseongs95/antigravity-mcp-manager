@@ -34,10 +34,11 @@
 | `ERR_OAUTH_DISCONNECT_FAILED` | OAuth | 호스트가 대상 서버의 OAuth 로그아웃/세션 해제에 실패함 |
 | `ERR_MISSING_ADDON_CONTEXT_V3` | 런타임 | 유효한 `AddonContextV3` 객체 없이 애드온이 초기화됨 |
 | `ERR_UNSUPPORTED_ADDON_API_VERSION:<v>` | 런타임 | 호스트가 지원하지 않는 `apiVersion`을 전달함(기대값 `3`) |
+| `ERR_UNSUPPORTED_NODE_VERSION` | 런타임 / CLI | 로컬 Node.js 빌드·테스트 스크립트 또는 단독 서버가 Node.js `24.0.0` 미만에서 실행됨 |
 
 ## Extenra `configBridge` 스코프 액션 (`antigravity:mcp-config`)
 
-Extenra `v3.3.12+`에서 `ctx.configBridge.invokeAction('antigravity:mcp-config', action, payload)`로 호출하는 액션입니다:
+Extenra `v4.0.0+`(및 구버전 `v3.3.12+`)에서 `ctx.configBridge.invokeAction('antigravity:mcp-config', action, payload)`로 호출하는 액션입니다:
 
 | 액션 | 페이로드 | 용도 |
 | --- | --- | --- |

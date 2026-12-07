@@ -4,6 +4,24 @@
 이 문서는 [Keep a Changelog 1.1.0](https://keepachangelog.com/ko/1.1.0/) 및 [유의적 버전(Semantic Versioning)](https://semver.org/lang/ko/) 기준을 따릅니다.
 영문 변경 이력은 [CHANGELOG.md](./CHANGELOG.md)를 참조하세요.
 
+## [5.0.0] - 2026-12-07
+
+### 주요 호환성 변경 (Breaking Changes)
+- `addon-manifest.json`의 최소 지원 Extenra 호스트 버전(`compatibility.minHostVersion`)을 **`4.0.0`**으로 상향하여, Extenra `v4.0.0`의 Node.js 24 런타임 기준·격리된 인플레이스 플러그인 업데이트 스테이징·서버별 `refresh-server` 스코프 액션 및 최소 권한 런타임 경계와 정렬했습니다.
+- 로컬 빌드·테스트 CLI 스크립트 및 단독 루프백 참조 서버의 최소 지원 Node.js 런타임을 **Node.js `>= 24.0.0` (Active LTS)**(`engines.node: ">=24.0.0"`)으로 상향했습니다. Node.js `24` 미만 환경에서 실행하면 명확한 `ERR_UNSUPPORTED_NODE_VERSION` 진단과 함께 즉시 중단(fail-fast)됩니다.
+
+### 신규 기능
+- 무의존성 Node.js 최소 버전 가드(`src/adapters/node-version-guard.mjs`: `MIN_NODE_MAJOR`, `MIN_NODE_RANGE`, `parseNodeMajor`, `checkNodeVersion`, `assertSupportedNodeVersion`)를 추가해 렌더러·유저스크립트·릴리즈 아카이브·테스트 러너·단독 루프백 서버 진입점 전반에 적용했습니다.
+- 코어·어댑터·렌더러·단독 UI·빌드/테스트 스크립트 전 모듈에 구조화된 JSDoc(`@typedef`, `@param`, `@returns`) 타입 계약을 추가해 추가 빌드·런타임 의존성 없이 IDE 자동완성과 계약 명확성을 높였습니다.
+- Node `< 24` fail-fast 가드, Node 24 네이티브 API 동등성(`URL.parse`, `crypto.hash`, `AbortSignal.timeout`/`AbortSignal.any`, `Object.hasOwn`, `Array.prototype.toSorted`), Extenra `v4.0.0` 매니페스트·SRI·CI 고정 및 `src/`·`scripts/` 전 모듈 JSDoc 계약을 검증하는 자동화 회귀 테스트(`NMCP-TC-076`)를 추가했습니다.
+
+### 변경
+- 원격 웹 모듈형 유저스크립트 기본 `@require` 호스트 라이브러리 핀을 **Extenra `v4.0.0`**(`antigravity-remote-host.lib.js` SHA-256 SRI 검증 고정)으로 갱신하고, 3-OS GitHub Actions CI를 Node.js `24`, 40자리 커밋 SHA로 고정된 `actions/checkout`·`actions/setup-node` `v7`, Extenra `v4.0.0` `@extenra/sdk` 정적 검사 및 0-skip 패리티 테스트 기준으로 업데이트했습니다.
+- `src/core/`의 브라우저·런타임 무의존 순수성을 그대로 유지하면서 코어·어댑터·렌더러·빌드/테스트 모듈 전반을 Node.js 24 및 ES2023+ 표준 API(원샷 `crypto.hash('sha256', ..., 'hex')`, 비예외 `URL.parse(...)`, 표준 `AbortSignal.timeout(...)` / `AbortSignal.any(...)` 결합 및 덕-타이핑 모의 시그널 호환, `Object.hasOwn(...)`, 비변이 `Array.prototype.toSorted(...)`)로 현대화했습니다.
+
+### 문서
+- 영문·한글 `README`, `SECURITY`(`5.0.x` 지원 라인), 설치·시작하기·OAuth/동기화·설정·오류/API·아키텍처 개요·테스트 케이스 명세 및 릴리즈 노트 템플릿을 Extenra `v4.0.0+` 및 Node.js `>= 24.0.0` 기준으로 동기화했습니다.
+
 ## [4.11.3] - 2026-12-07
 
 ### 보안 강화
@@ -365,6 +383,7 @@
 ### 제거
 - 구 v1.x 바이너리 패치 및 DOM 스크래핑 코드를 제거했습니다.
 
+[5.0.0]: https://github.com/jaeseongs95/antigravity-mcp-manager/compare/v4.11.3...v5.0.0
 [4.11.3]: https://github.com/jaeseongs95/antigravity-mcp-manager/compare/v4.11.2...v4.11.3
 [4.11.2]: https://github.com/jaeseongs95/antigravity-mcp-manager/compare/v4.11.1...v4.11.2
 [4.11.1]: https://github.com/jaeseongs95/antigravity-mcp-manager/compare/v4.11.0...v4.11.1

@@ -6,9 +6,8 @@ This guide shows how to authenticate or sign out of OAuth-protected MCP servers 
 
 ## Prerequisites
 
-- **Live Host Refresh**: Extenra `v3.3.11+`
-- **Live Auth Badges & Interactive OAuth**: Extenra `v3.3.12+`
-- On older hosts (`v3.3.5`–`v3.3.10`), servers display the fallback `Configured` status and configuration writes still succeed without automatic host reload.
+- **Desktop & Remote Host Bridge**: [Extenra](https://github.com/jaeseongs95/extenra) `v4.0.0+` (includes live host refresh, per-server `refresh-server` reload, live auth badges, and interactive OAuth)
+- In offline Remote Web draft mode (or when a bridge omits scope actions), servers display the fallback `Configured` status while configuration writes still succeed.
 
 ## Check Live Server Status Badges
 
@@ -40,7 +39,7 @@ Open MCP Manager (Full Editor or Quick Panel) to inspect live runtime and authen
 
 ## Verify or Retry Immediate Host MCP Refresh
 
-Whenever you add, edit, toggle, delete, import, or restore servers on Extenra `v3.3.11+`:
+Whenever you add, edit, toggle, delete, import, or restore servers on Extenra `v4.0.0+`:
 
 1. Check the status banner at the top of MCP Manager (or the Quick Panel toast):
    - **Synced**: `mcp_config.json` was saved and the host refreshed its MCP server list.

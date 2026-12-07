@@ -34,10 +34,11 @@ This reference lists core domain error codes, Host Bridge and OAuth action error
 | `ERR_OAUTH_DISCONNECT_FAILED` | OAuth | Host failed to sign out / revoke cached OAuth credentials for the server |
 | `ERR_MISSING_ADDON_CONTEXT_V3` | Runtime | Addon initialized without a valid `AddonContextV3` object |
 | `ERR_UNSUPPORTED_ADDON_API_VERSION:<v>` | Runtime | Host provided an unsupported `apiVersion` (expected `3`) |
+| `ERR_UNSUPPORTED_NODE_VERSION` | Runtime / CLI | Local Node.js CLI scripts or standalone server launched on Node.js `< 24.0.0` |
 
 ## Extenra `configBridge` Scope Actions (`antigravity:mcp-config`)
 
-Available on Extenra `v3.3.12+` through `ctx.configBridge.invokeAction('antigravity:mcp-config', action, payload)`:
+Available on Extenra `v4.0.0+` (and `v3.3.12+` legacy hosts) through `ctx.configBridge.invokeAction('antigravity:mcp-config', action, payload)`:
 
 | Action | Payload | Purpose |
 | --- | --- | --- |

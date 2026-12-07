@@ -7,7 +7,7 @@
 ## 사전 요구사항
 
 - Windows, macOS 또는 Linux에 설치된 Antigravity Desktop
-- [Extenra](https://github.com/jaeseongs95/extenra) `v3.9.3+` (신뢰 업데이트·모바일 우선 Remote Web·백업 복원·OAuth 및 즉시 갱신 지원)
+- [Extenra](https://github.com/jaeseongs95/extenra) `v4.0.0+` (Node.js `>= 24.0.0` 필요; 격리된 플러그인 업데이트·신뢰 업데이트·서버별 갱신·모바일 우선 Remote Web·백업 복원·OAuth 및 즉시 갱신 지원)
 - 저장소를 복제할 Git
 
 ## 1단계: 애드온 배치
@@ -56,7 +56,7 @@ extenra --doctor
 ## 6단계: 저장 및 동기화 확인
 
 1. **전역 서버** 목록에 새 서버 카드가 활성 상태로 표시되는지 확인합니다.
-2. Extenra `v3.3.11+` 환경에서는 동기화 배너에 호스트 MCP 목록 갱신 완료 메시지가 표시되는지 확인합니다.
+2. 동기화 배너에 호스트 MCP 목록 갱신 완료 메시지가 표시되는지 확인합니다.
 3. 서버 토글 스위치를 한 번 꺼서 비활성화한 뒤 다시 켜 실시간 반영을 확인합니다.
 
 ## 다음 단계

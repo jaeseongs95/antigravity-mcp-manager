@@ -1886,7 +1886,7 @@ test('NMCP-TC-063 (@extenra/sdk v3.5.0 Full-Stack Parity): assembled addon-rende
   assert.equal(loadingHost.disposePlugin(manifest.pluginId), true);
 });
 
-test('NMCP-TC-066 (@extenra/sdk v3.10.0 Updates, Static Check, Least-Privilege Isolation & Manifest Validation Parity): addon-manifest.json passes real Extenra v3.10.0 manifest-validator and ag-addon check, rejects older hosts below 3.9.3, preserves ctx.net === undefined, syncs central ctx.i18n.setLocale, works with ctx.env.onRemoteBridgeChange without permissions.events, Desktop ctx.updates check/requestUpdate/requiresHostApproval/emitUpdateStatus work end-to-end, and Remote Web guards ERR_UPDATE_DESKTOP_ONLY', async (t) => {
+test('NMCP-TC-066 (@extenra/sdk v4.0.0 Updates, Static Check, Least-Privilege Isolation & Manifest Validation Parity): addon-manifest.json passes real Extenra v4.0.0 manifest-validator and ag-addon check, rejects older hosts below 4.0.0, preserves ctx.net === undefined, syncs central ctx.i18n.setLocale, works with ctx.env.onRemoteBridgeChange without permissions.events, Desktop ctx.updates check/requestUpdate/requiresHostApproval/emitUpdateStatus work end-to-end, and Remote Web guards ERR_UPDATE_DESKTOP_ONLY', async (t) => {
   const sdk = loadAddonHostSdk();
   if (!sdk) {
     if (process.env.CI === 'true') {
@@ -1898,7 +1898,7 @@ test('NMCP-TC-066 (@extenra/sdk v3.10.0 Updates, Static Check, Least-Privilege I
 
   const manifest = JSON.parse(fs.readFileSync(MANIFEST_PATH, 'utf8'));
 
-  // 1. Validate addon-manifest.json against real Extenra v3.9.3 manifest-validator.js & ag-addon check
+  // 1. Validate addon-manifest.json against real Extenra v4.0.0 manifest-validator.js & ag-addon check
   const extenraRoot = resolveExtenraRoot();
   if (extenraRoot) {
     const validatorPath = path.join(extenraRoot, 'src', 'core', 'manifest-validator.js');
@@ -1907,7 +1907,7 @@ test('NMCP-TC-066 (@extenra/sdk v3.10.0 Updates, Static Check, Least-Privilege I
       const { createManifestValidator } = require(validatorPath);
       const validator = createManifestValidator();
       const validation = validator.validate(manifest, {
-        hostVersion: '3.10.0',
+        hostVersion: '4.0.0',
         hostProfileId: 'antigravity-desktop',
         compatibleHostProfiles: ['antigravity-desktop', 'antigravity-remote-web'],
         checkFilesExist: false,
@@ -1915,21 +1915,21 @@ test('NMCP-TC-066 (@extenra/sdk v3.10.0 Updates, Static Check, Least-Privilege I
       assert.equal(
         validation.ok,
         true,
-        `addon-manifest.json must pass Extenra v3.10.0 validator: ${JSON.stringify(validation)}`
+        `addon-manifest.json must pass Extenra v4.0.0 validator: ${JSON.stringify(validation)}`
       );
-      const minValidation = validator.validate(manifest, {
-        hostVersion: '3.9.3',
+      const newerValidation = validator.validate(manifest, {
+        hostVersion: '4.1.0',
         hostProfileId: 'antigravity-desktop',
         compatibleHostProfiles: ['antigravity-desktop', 'antigravity-remote-web'],
         checkFilesExist: false,
       });
       assert.equal(
-        minValidation.ok,
+        newerValidation.ok,
         true,
-        `addon-manifest.json must remain compatible with minHostVersion 3.9.3: ${JSON.stringify(minValidation)}`
+        `addon-manifest.json must remain compatible with Extenra v4.1.0+: ${JSON.stringify(newerValidation)}`
       );
       const belowMin = validator.validate(manifest, {
-        hostVersion: '3.9.2',
+        hostVersion: '3.10.3',
         hostProfileId: 'antigravity-desktop',
         compatibleHostProfiles: ['antigravity-desktop', 'antigravity-remote-web'],
         checkFilesExist: false,
@@ -1937,7 +1937,7 @@ test('NMCP-TC-066 (@extenra/sdk v3.10.0 Updates, Static Check, Least-Privilege I
       assert.equal(
         belowMin.ok,
         false,
-        `addon-manifest.json must reject hosts below minHostVersion 3.9.3: ${JSON.stringify(belowMin)}`
+        `addon-manifest.json must reject hosts below minHostVersion 4.0.0: ${JSON.stringify(belowMin)}`
       );
     }
     const agAddonBin = path.join(extenraRoot, 'packages', 'sdk', 'bin', 'ag-addon.js');
@@ -1954,11 +1954,11 @@ test('NMCP-TC-066 (@extenra/sdk v3.10.0 Updates, Static Check, Least-Privilege I
     }
   }
 
-  // 2. Desktop v3.10.0 host with ctx.updates + emitUpdateStatus + requestUpdate + central setLocale + least-privilege ctx.net isolation
+  // 2. Desktop v4.0.0 host with ctx.updates + emitUpdateStatus + requestUpdate + central setLocale + least-privilege ctx.net isolation
   const updateRequests = [];
   const desktopHost = sdk.createTestHost({
     surface: 'desktop',
-    hostVersion: '3.10.0',
+    hostVersion: '4.0.0',
     initialPortAllocations: {
       'other-plugin': { companion: { port: 41234 } },
     },
@@ -1968,10 +1968,10 @@ test('NMCP-TC-066 (@extenra/sdk v3.10.0 Updates, Static Check, Least-Privilege I
     updateState: {
       [manifest.pluginId]: {
         currentVersion: manifest.version,
-        latestVersion: '4.9.0',
+        latestVersion: '5.1.0',
         updateAvailable: true,
-        releaseTag: 'v4.9.0',
-        releaseUrl: 'https://github.com/jaeseongs95/antigravity-mcp-manager/releases/tag/v4.9.0',
+        releaseTag: 'v5.1.0',
+        releaseUrl: 'https://github.com/jaeseongs95/antigravity-mcp-manager/releases/tag/v5.1.0',
         source: 'jaeseongs95/antigravity-mcp-manager',
         trustedSource: true,
       },
@@ -1984,7 +1984,7 @@ test('NMCP-TC-066 (@extenra/sdk v3.10.0 Updates, Static Check, Least-Privilege I
         applied: false,
         requiresHostApproval: true,
         pluginId: pid,
-        version: '4.9.0',
+        version: '5.1.0',
         requiresTrustApproval: false,
         liveRendererSha256: null,
         verifiedTier: null,
@@ -2004,20 +2004,20 @@ test('NMCP-TC-066 (@extenra/sdk v3.10.0 Updates, Static Check, Least-Privilege I
     'NMCP-TC-066 desktopHost mounted'
   );
 
-  assert.equal(mountedCtx.net, undefined, 'Extenra v3.9.5 must keep ctx.net undefined when permissions.net is omitted');
+  assert.equal(mountedCtx.net, undefined, 'Extenra v4.0.0 must keep ctx.net undefined when permissions.net is omitted');
   const rtDesktop = createHostRuntime({ ctx: mountedCtx, doc: desktopHost.doc });
   assert.equal(rtDesktop.writeSavedLang('ko'), true, 'writeSavedLang must sync central Extenra i18n locale');
   assert.equal(mountedCtx.i18n.getLanguage(), 'ko', 'Extenra central ctx.i18n.setLocale must reflect writeSavedLang');
-  assert.equal(rtDesktop.hasUpdates(), true, 'Desktop v3.9.5 host must expose ctx.updates');
+  assert.equal(rtDesktop.hasUpdates(), true, 'Desktop v4.0.0 host must expose ctx.updates');
   const st = await rtDesktop.getUpdateStatus();
   assert.equal(st.ok, true);
   assert.equal(st.supported, true);
   assert.equal(st.updateAvailable, true);
-  assert.equal(st.latestVersion, '4.9.0');
+  assert.equal(st.latestVersion, '5.1.0');
 
   const checked = await rtDesktop.checkForUpdates();
   assert.equal(checked.ok, true);
-  assert.equal(checked.latestVersion, '4.9.0');
+  assert.equal(checked.latestVersion, '5.1.0');
 
   const applied = await rtDesktop.requestSelfUpdate();
   assert.equal(applied.ok, false);
@@ -2031,14 +2031,14 @@ test('NMCP-TC-066 (@extenra/sdk v3.10.0 Updates, Static Check, Least-Privilege I
     ok: true,
     supported: true,
     currentVersion: manifest.version,
-    latestVersion: '4.9.1',
+    latestVersion: '5.1.1',
     updateAvailable: true,
   });
   desktopHost.emitUpdateStatus(manifest.pluginId, {
     ok: true,
     supported: true,
     currentVersion: manifest.version,
-    latestVersion: '4.9.1',
+    latestVersion: '5.1.1',
     updateAvailable: true,
   });
   const readDesktopToastText = () => {
@@ -2046,11 +2046,11 @@ test('NMCP-TC-066 (@extenra/sdk v3.10.0 Updates, Static Check, Least-Privilege I
     return root?.shadowRoot?.textContent || root?.textContent || '';
   };
   await waitForCondition(
-    () => readDesktopToastText().includes('4.9.1'),
+    () => readDesktopToastText().includes('5.1.1'),
     'NMCP-TC-066 update status toast emitted'
   );
   const toastText = readDesktopToastText();
-  const toastHits = toastText.split('4.9.1').length - 1;
+  const toastHits = toastText.split('5.1.1').length - 1;
   assert.equal(toastHits, 1, `Shell must emit exactly one toast per newly available version, got: ${toastText}`);
   assert.equal(typeof mountedCtx.lifecycle.createDisposableStore, 'function');
   assert.equal(typeof mountedCtx.lifecycle.onVisibilityChange, 'function');
@@ -2059,10 +2059,10 @@ test('NMCP-TC-066 (@extenra/sdk v3.10.0 Updates, Static Check, Least-Privilege I
   assert.equal(desktopHost.kernel.getErrors().length, 0);
   assert.equal(desktopHost.disposePlugin(manifest.pluginId), true);
 
-  // 3. Remote Web v3.10.0 host must report supported: false / ERR_UPDATE_DESKTOP_ONLY, keep ctx.net undefined, expose native onRemoteBridgeChange without permissions.events, and expose real storage quota + atomic CAS
+  // 3. Remote Web v4.0.0 host must report supported: false / ERR_UPDATE_DESKTOP_ONLY, keep ctx.net undefined, expose native onRemoteBridgeChange without permissions.events, and expose real storage quota + atomic CAS
   const remoteHost = sdk.createTestHost({
     surface: 'remote-web',
-    hostVersion: '3.10.0',
+    hostVersion: '4.0.0',
     uiSectionTargets: {
       'customizations.mcp-servers.header': { headingTexts: ['MCP Servers'] },
     },
@@ -2076,13 +2076,13 @@ test('NMCP-TC-066 (@extenra/sdk v3.10.0 Updates, Static Check, Least-Privilege I
     () => remoteHost.getStatusItems().length === 1,
     'NMCP-TC-066 remoteHost mounted'
   );
-  assert.equal(remoteCtx.net, undefined, 'Remote Web Extenra v3.9.5 must keep ctx.net undefined when permissions.net is omitted');
+  assert.equal(remoteCtx.net, undefined, 'Remote Web Extenra v4.0.0 must keep ctx.net undefined when permissions.net is omitted');
   const rtRemote = createHostRuntime({ ctx: remoteCtx, doc: remoteHost.doc });
   const unsubRemoteBridge = rtRemote.onRemoteBridgeChange(() => {});
   assert.equal(typeof unsubRemoteBridge, 'function', 'ctx.env.onRemoteBridgeChange must work without permissions.events');
   unsubRemoteBridge();
   const remoteQuota = await rtRemote.getStorageQuota();
-  assert.ok(remoteQuota && remoteQuota.maxBytes > 0, 'Real Extenra v3.9.5 remote host must return valid storage quota');
+  assert.ok(remoteQuota && remoteQuota.maxBytes > 0, 'Real Extenra v4.0.0 remote host must return valid storage quota');
   const remoteService = rtRemote.createConfigService();
   const draftSnap = await remoteService.getSnapshot();
   const draftSave = await remoteService.upsertServer({
@@ -2099,7 +2099,7 @@ test('NMCP-TC-066 (@extenra/sdk v3.10.0 Updates, Static Check, Least-Privilege I
   assert.equal(remoteHost.disposePlugin(manifest.pluginId), true);
 });
 
-test('NMCP-TC-075 (@extenra/sdk v3.10.0 Per-Server Refresh End-to-End Parity): real Extenra v3.10.0 createTestHost routes refresh-server through built-in scopeAction to onConfigScopeRefresh(kind: "refresh-server"), updates live tool count via get-states, and gracefully falls back to configBridge.refresh on <3.10.0 Desktop & Remote Web hosts', async (t) => {
+test('NMCP-TC-075 (@extenra/sdk v4.0.0 Per-Server Refresh End-to-End Parity): real Extenra v4.0.0 createTestHost routes refresh-server through built-in scopeAction to onConfigScopeRefresh(kind: "refresh-server"), updates live tool count via get-states, and gracefully falls back to configBridge.refresh when refresh-server is omitted or unsupported', async (t) => {
   const sdk = loadAddonHostSdk();
   if (!sdk) {
     if (process.env.CI === 'true') {
@@ -2117,11 +2117,11 @@ test('NMCP-TC-075 (@extenra/sdk v3.10.0 Per-Server Refresh End-to-End Parity): r
     },
   };
 
-  // 1. Desktop v3.10.0 with built-in refresh-server scopeAction
+  // 1. Desktop v4.0.0 with built-in refresh-server scopeAction
   const desktopRefreshEvents = [];
   const desktopHost = sdk.createTestHost({
     surface: 'desktop',
-    hostVersion: '3.10.0',
+    hostVersion: '4.0.0',
     configScopes: {
       'antigravity:mcp-config': {
         data: mcpData,
@@ -2192,11 +2192,11 @@ test('NMCP-TC-075 (@extenra/sdk v3.10.0 Per-Server Refresh End-to-End Parity): r
   assert.equal(desktopHost.kernel.getErrors().length, 0);
   assert.equal(desktopHost.disposePlugin(manifest.pluginId), true);
 
-  // 2. Desktop < 3.10.0 (actions omits refresh-server) -> falls back to configBridge.refresh (kind: "refresh")
+  // 2. Desktop omitting refresh-server from scopes[].actions -> falls back to configBridge.refresh (kind: "refresh")
   const legacyDesktopEvents = [];
   const legacyDesktopHost = sdk.createTestHost({
     surface: 'desktop',
-    hostVersion: '3.9.5',
+    hostVersion: '4.0.0',
     configScopes: {
       'antigravity:mcp-config': {
         data: mcpData,
@@ -2240,12 +2240,12 @@ test('NMCP-TC-075 (@extenra/sdk v3.10.0 Per-Server Refresh End-to-End Parity): r
   assert.equal(legacyDesktopHost.kernel.getErrors().length, 0);
   assert.equal(legacyDesktopHost.disposePlugin(manifest.pluginId), true);
 
-  // 3. Remote Web connected to Desktop < 3.10.0 (ERR_CONFIG_ACTION_NOT_SUPPORTED) -> falls back to refresh and updates live toolCount via get-states
+  // 3. Remote Web connected to bridge returning ERR_CONFIG_ACTION_NOT_SUPPORTED -> falls back to refresh and updates live toolCount via get-states
   let liveToolCount = 27;
   const remoteEvents = [];
   const remoteHost = sdk.createTestHost({
     surface: 'remote-web',
-    hostVersion: '3.10.0',
+    hostVersion: '4.0.0',
     remoteBridgeConnected: true,
     configScopes: {
       'antigravity:mcp-config': {

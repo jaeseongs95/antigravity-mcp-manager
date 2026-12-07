@@ -33,7 +33,7 @@ test('NMCP-TC-022 (Contract & SOLID Parity): addon-manifest.json satisfies Addon
   assert.equal(manifest.schemaVersion, 3);
   assert.equal(manifest.apiVersion, 3);
   assert.equal(manifest.pluginId, 'antigravity-mcp-manager');
-  assert.equal(manifest.version, '4.11.3');
+  assert.equal(manifest.version, '5.0.0');
   const fallbackRt = createHostRuntime({
     ctx: {
       apiVersion: 3,
@@ -69,7 +69,7 @@ test('NMCP-TC-022 (Contract & SOLID Parity): addon-manifest.json satisfies Addon
   assert.deepEqual(manifest.compatibility, {
     surfaces: ['desktop', 'remote-web'],
     hostProfiles: ['antigravity-desktop', 'antigravity-remote-web'],
-    minHostVersion: '3.9.3',
+    minHostVersion: '4.0.0',
   });
   assert.deepEqual(manifest.update, {
     github: 'jaeseongs95/antigravity-mcp-manager',

@@ -392,6 +392,13 @@ export const NATIVE_PANEL_I18N = Object.freeze(buildBilingualI18n({
   closeBtn: ['Close', '닫기'],
 }));
 
+/**
+ * Maps a server's live runtime and OAuth state into a localized badge label, tone, and action flags.
+ *
+ * @param {Record<string, unknown>} server
+ * @param {(key: string, ...args: unknown[]) => string} t
+ * @returns {Record<string, unknown>}
+ */
 export function resolveRuntimeStatusPresentation(server, t) {
   if (server?.disabled) {
     return {
@@ -461,6 +468,12 @@ export function resolveRuntimeStatusPresentation(server, t) {
   };
 }
 
+/**
+ * Mounts the full Tier-3 Shadow DOM MCP Manager CRUD panel onto a host-managed canvas container.
+ *
+ * @param {{ container: HTMLElement, runtime: Record<string, unknown>, doc?: Document, win?: Window | null, onChanged?: () => void, mode?: 'modal' | 'inline-settings', overlayHandle?: Record<string, unknown> | null }} options
+ * @returns {{ reload: () => Promise<void>, refreshLocale: () => void, destroy: () => void }}
+ */
 export function createNativeMcpPanel({
   runtime,
   service,
@@ -553,13 +566,9 @@ export function createNativeMcpPanel({
 
   function normalizeSafeHttpsUrl(rawUrl) {
     if (typeof rawUrl !== 'string' || !rawUrl.trim()) return null;
-    try {
-      const parsed = new URL(rawUrl.trim());
-      if (parsed.protocol !== 'https:' || parsed.username || parsed.password) return null;
-      return parsed.href;
-    } catch {
-      return null;
-    }
+    const parsed = URL.parse(rawUrl.trim());
+    if (!parsed || parsed.protocol !== 'https:' || parsed.username || parsed.password) return null;
+    return parsed.href;
   }
 
   function getLang() {

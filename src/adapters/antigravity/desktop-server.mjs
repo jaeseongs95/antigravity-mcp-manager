@@ -14,6 +14,7 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { McpManagerService } from '../../core/manager-service.mjs';
 import { createFsConfigStore } from '../fs-config-store.mjs';
+import { assertSupportedNodeVersion } from '../node-version-guard.mjs';
 import { ANTIGRAVITY_DIALECT } from './dialect.mjs';
 import { resolveAntigravityPaths } from './paths.mjs';
 import { createAntigravityLsInspector } from './ls-inspector.mjs';
@@ -54,6 +55,13 @@ function sendAsyncResponse(res, producer, fallbackError) {
     });
 }
 
+/**
+ * Starts the standalone loopback HTTP reference server bound to `127.0.0.1` with session token authentication.
+ * Fails fast with `ERR_UNSUPPORTED_NODE_VERSION` when invoked on Node.js `< 24.0.0`.
+ *
+ * @param {{ homeDir?: string, lsAddress?: string, csrfToken?: string, token?: string, port?: number, uiDir?: string, nodeVersion?: string }} [options]
+ * @returns {Promise<{ server: import('node:http').Server, port: number, token: string, url: string, close: () => Promise<void> }>}
+ */
 export async function startDesktopMcpServer({
   homeDir = process.env.AGY_MCP_HOME_OVERRIDE || undefined,
   lsAddress = process.env.ANTIGRAVITY_LS_ADDRESS || '',
@@ -61,7 +69,9 @@ export async function startDesktopMcpServer({
   token = crypto.randomBytes(32).toString('hex'),
   port = 0,
   uiDir = DEFAULT_UI_DIR,
+  nodeVersion = process.versions.node,
 } = {}) {
+  assertSupportedNodeVersion(nodeVersion);
   const paths = resolveAntigravityPaths({ homeDir });
   const configStore = createFsConfigStore({
     globalConfigPath: paths.globalConfigPath,
@@ -101,14 +111,13 @@ export async function startDesktopMcpServer({
   );
 
   const server = http.createServer((req, res) => {
-    let pathname;
-    try {
-      pathname = new URL(req.url || '/', 'http://127.0.0.1').pathname;
-    } catch {
+    const parsedUrl = URL.parse(req.url || '/', 'http://127.0.0.1');
+    if (!parsedUrl) {
       res.writeHead(400, { 'Content-Type': 'application/json; charset=utf-8', ...SECURITY_HEADERS });
       res.end(JSON.stringify({ ok: false, error: 'Bad Request' }));
       return;
     }
+    const { pathname } = parsedUrl;
 
     if (req.method === 'GET' && pages.has(pathname)) {
       sendAsyncResponse(res, () => pages.get(pathname)(), 'Failed to serve page');

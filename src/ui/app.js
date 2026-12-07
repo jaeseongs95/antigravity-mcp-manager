@@ -10,6 +10,8 @@
  * 5. Raw JSON save requires explicit user confirmation when Stdio commands exist (no hardcoded bypass).
  * 6. Korean/CJK IME guard (`e.isComposing || e.keyCode === 229`) on Enter/Escape handlers.
  * 7. Validates `event.source === window.parent` on postMessage workspace updates.
+ *
+ * @typedef {Record<string, unknown>} StandaloneUiSnapshot
  */
 
 (function () {
@@ -19,16 +21,18 @@
   const hashParams = new URLSearchParams(String(window.location.hash || '').replace(/^#/, ''));
   const token = hashParams.get('token') || urlParams.get('token') || '';
   if ((hashParams.has('token') || urlParams.has('token')) && window.history && typeof window.history.replaceState === 'function') {
-    try {
-      const cleanUrl = new URL(window.location.href);
+    const cleanUrl = URL.parse(window.location.href);
+    if (cleanUrl) {
       cleanUrl.searchParams.delete('token');
       if (hashParams.has('token')) {
         hashParams.delete('token');
         const nextHash = hashParams.toString();
         cleanUrl.hash = nextHash ? `#${nextHash}` : '';
       }
-      window.history.replaceState(null, '', cleanUrl.pathname + cleanUrl.search + cleanUrl.hash);
-    } catch {}
+      try {
+        window.history.replaceState(null, '', cleanUrl.pathname + cleanUrl.search + cleanUrl.hash);
+      } catch {}
+    }
   }
   const isSettingsMode = urlParams.get('hostMode') === 'settings';
   (() => {

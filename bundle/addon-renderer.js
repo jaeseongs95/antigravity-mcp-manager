@@ -2,7 +2,7 @@
  * AUTO-GENERATED AddonManifest.v3 Renderer Entry (`bundle/addon-renderer.js`).
  * Source of truth: `src/adapters/antigravity/renderer/*.mjs` (run `npm run build:renderer`).
  *
- * Executed by Extenra (`extenra`, v3.9.3+, Desktop & Remote Web) as
+ * Executed by Extenra (`extenra`, v4.0.0+, Desktop & Remote Web) as
  * `(function(addonHost){ ... })(__addonHandle)` with `AddonContextV3` (`apiVersion: 3`).
  * ZERO unsafe DOM sinks, ZERO direct DOM scraping, 100% 3-Tier API-First.
  */
@@ -95,12 +95,28 @@
 
   const CAUTION_ENV_KEYS = Object.freeze(new Set(['PATH']));
 
+  /**
+   * @typedef {'stdio' | 'streamable_http' | 'legacy_sse'} TransportKind
+   * @typedef {'MALFORMED_JSON' | 'CONFLICT' | 'VALIDATION_ERROR' | 'NOT_FOUND' | 'COLLISION' | 'CONFIRMATION_REQUIRED' | 'WRITE_JAIL_VIOLATION' | 'LOCK_BUSY' | 'IO_ERROR'} DomainErrorCode
+   */
+
+  /**
+   * Returns `true` when `value` is a plain JSON-compatible object (with `Object.prototype` or `null` prototype).
+   *
+   * @param {unknown} value
+   * @returns {value is Record<string, unknown>}
+   */
   function isPlainObject(value) {
     if (!value || typeof value !== 'object' || Array.isArray(value)) return false;
     const proto = Object.getPrototypeOf(value);
     return proto === Object.prototype || proto === null;
   }
 
+  /**
+   * Creates a prototype-free dictionary object (`Object.create(null)`).
+   *
+   * @returns {Record<string, unknown>}
+   */
   function createSafeRecord() {
     return Object.create(null);
   }
@@ -109,12 +125,18 @@
   /**
    * Standard Web Crypto API SHA-256 over UTF-8 (`src/core/sha256.mjs`).
    * Uses runtime-standard `TextEncoder` + `globalThis.crypto.subtle.digest('SHA-256', ...)`
-   * (available natively in Node 22+, Deno, Bun, and modern browsers) with zero hand-rolled
+   * (available natively in Node 24+, Deno, Bun, and modern browsers) with zero hand-rolled
    * cryptography and zero `node:*` imports.
    */
 
   const UTF8_ENCODER = new TextEncoder();
 
+  /**
+   * Computes the lowercase hexadecimal SHA-256 digest of a UTF-8 string using Web Crypto.
+   *
+   * @param {string} input
+   * @returns {Promise<string>}
+   */
   async function sha256Hex(input) {
     const bytes = UTF8_ENCODER.encode(String(input ?? ''));
     const digest = await globalThis.crypto.subtle.digest('SHA-256', bytes);
@@ -193,6 +215,12 @@
     supportsDisabledTools: true,
   });
 
+  /**
+   * Validates that an object implements the required `ConfigStorePort` read/write methods.
+   *
+   * @param {unknown} store
+   * @returns {void}
+   */
   function assertConfigStorePort(store) {
     if (!store || typeof store.readGlobalConfig !== 'function' || typeof store.writeGlobalConfig !== 'function') {
       throw new TypeError('ConfigStorePort requires readGlobalConfig() and writeGlobalConfig()');
@@ -694,51 +722,62 @@
   function redactUrlInternal(rawUrl, depth = 0) {
     if (typeof rawUrl !== 'string' || !rawUrl.trim()) return '';
     if (depth > 3) return redactEmbeddedCredentials(redactMixedUrlParams(rawUrl, { stopOnEncodedSpace: false }));
-    try {
-      const parsed = new URL(rawUrl.trim());
-      if (parsed.username) parsed.username = 'REDACTED';
-      if (parsed.password) parsed.password = 'REDACTED';
-      if (parsed.pathname && (parsed.pathname.includes('%') || parsed.pathname.includes('='))) {
-        parsed.pathname = redactEmbeddedCredentials(
-          redactMixedUrlParams(parsed.pathname, { stopOnEncodedSpace: false })
-        );
-      }
-      if (parsed.search) {
-        const redactedSearch = redactEmbeddedCredentials(
-          redactMixedUrlParams(parsed.search, { stopOnEncodedSpace: false })
-        );
-        if (redactedSearch !== parsed.search) {
-          parsed.search = redactedSearch;
-        }
-      }
-      for (const [key, val] of [...parsed.searchParams.entries()]) {
-        if (isSensitiveKeyValue(key, val, { isUrlParam: true })) {
-          if (val !== 'REDACTED') parsed.searchParams.set(key, 'REDACTED');
-        } else if (
-          val &&
-          (/^[a-z][a-z0-9+.-]*:\/\//i.test(val) || /%(?:25)*3[dD]|=/.test(val) || ENCODED_SCHEME_TEST_RE.test(val))
-        ) {
-          const nextVal = /^[a-z][a-z0-9+.-]*:\/\//i.test(val)
-            ? redactUrlInternal(val, depth + 1)
-            : redactEmbeddedCredentials(
-                redactMixedUrlParams(val, { stopOnEncodedSpace: false, allowLeadingParam: true })
-              );
-          if (nextVal !== val) parsed.searchParams.set(key, nextVal);
-        }
-      }
-      if (parsed.hash) {
-        parsed.hash = redactEmbeddedCredentials(redactMixedUrlParams(parsed.hash, { stopOnEncodedSpace: false }));
-      }
-      return parsed.href;
-    } catch {
+    const parsed = URL.parse(rawUrl.trim());
+    if (!parsed) {
       return redactEmbeddedCredentials(redactMixedUrlParams(rawUrl, { stopOnEncodedSpace: false }));
     }
+    if (parsed.username) parsed.username = 'REDACTED';
+    if (parsed.password) parsed.password = 'REDACTED';
+    if (parsed.pathname && (parsed.pathname.includes('%') || parsed.pathname.includes('='))) {
+      parsed.pathname = redactEmbeddedCredentials(
+        redactMixedUrlParams(parsed.pathname, { stopOnEncodedSpace: false })
+      );
+    }
+    if (parsed.search) {
+      const redactedSearch = redactEmbeddedCredentials(
+        redactMixedUrlParams(parsed.search, { stopOnEncodedSpace: false })
+      );
+      if (redactedSearch !== parsed.search) {
+        parsed.search = redactedSearch;
+      }
+    }
+    for (const [key, val] of [...parsed.searchParams.entries()]) {
+      if (isSensitiveKeyValue(key, val, { isUrlParam: true })) {
+        if (val !== 'REDACTED') parsed.searchParams.set(key, 'REDACTED');
+      } else if (
+        val &&
+        (/^[a-z][a-z0-9+.-]*:\/\//i.test(val) || /%(?:25)*3[dD]|=/.test(val) || ENCODED_SCHEME_TEST_RE.test(val))
+      ) {
+        const nextVal = /^[a-z][a-z0-9+.-]*:\/\//i.test(val)
+          ? redactUrlInternal(val, depth + 1)
+          : redactEmbeddedCredentials(
+              redactMixedUrlParams(val, { stopOnEncodedSpace: false, allowLeadingParam: true })
+            );
+        if (nextVal !== val) parsed.searchParams.set(key, nextVal);
+      }
+    }
+    if (parsed.hash) {
+      parsed.hash = redactEmbeddedCredentials(redactMixedUrlParams(parsed.hash, { stopOnEncodedSpace: false }));
+    }
+    return parsed.href;
   }
 
+  /**
+   * Redacts embedded credentials and sensitive query/path/fragment parameters from a URL string.
+   *
+   * @param {string} rawUrl
+   * @returns {string}
+   */
   function redactUrl(rawUrl) {
     return redactUrlInternal(rawUrl, 0);
   }
 
+  /**
+   * Replaces every non-empty string value in a plain key-value map with `REDACTED_MASK`.
+   *
+   * @param {unknown} mapObj
+   * @returns {Record<string, string>}
+   */
   function maskSecretMap(mapObj) {
     if (!isPlainObject(mapObj)) return {};
     const masked = {};
@@ -748,6 +787,12 @@
     return masked;
   }
 
+  /**
+   * Returns a redacted shallow copy of an MCP server specification suitable for UI and diagnostics.
+   *
+   * @param {unknown} spec
+   * @returns {unknown}
+   */
   function redactServerSpec(spec) {
     if (!isPlainObject(spec)) return {};
     const out = {};
@@ -1411,6 +1456,12 @@
     return out;
   }
 
+  /**
+   * Runs single-pass linear-time structural redaction across an error or diagnostic message string.
+   *
+   * @param {unknown} message
+   * @returns {string}
+   */
   function redactErrorMessage(message) {
     return redactStructuredSegment(String(message || ''), 0);
   }
@@ -1446,6 +1497,9 @@
    * Strips raw document excerpts from V8 `JSON.parse` `SyntaxError` messages
    * (including truncated `"..."... is not valid JSON` prefixes) in linear time
    * and redacts any remaining sensitive fragments so malformed JSON never leaks secrets.
+   *
+   * @param {unknown} err
+   * @returns {string}
    */
   function sanitizeJsonParseErrorMessage(err) {
     const raw = String(err?.message || err || 'Invalid JSON');
@@ -1459,6 +1513,19 @@
    * Detects exact & case-insensitive duplicates inside global scope and across plugin scopes.
    */
 
+  /**
+   * @typedef {object} CollisionReport
+   * @property {Array<{ existingName: string, conflictingName: string }>} globalCaseDuplicates
+   * @property {Array<{ serverName: string, globalName: string, pluginName: string, pluginDir: string, exactMatch: boolean }>} pluginCollisions
+   */
+
+  /**
+   * Detects case-insensitive duplicates inside global servers and collisions against plugin servers.
+   *
+   * @param {string[]} [globalServerNames=[]]
+   * @param {Array<{ name?: string, pluginName?: string, pluginDir?: string }>} [pluginServers=[]]
+   * @returns {CollisionReport}
+   */
   function detectCollisions(globalServerNames = [], pluginServers = []) {
     const globalCaseDuplicates = [];
     const seenGlobal = new Map();
@@ -1495,6 +1562,14 @@
     };
   }
 
+  /**
+   * Finds an existing server name colliding case-insensitively with `candidateName`, ignoring `ignoreName`.
+   *
+   * @param {string[]} existingNames
+   * @param {string} candidateName
+   * @param {string | null} [ignoreName=null]
+   * @returns {string | null}
+   */
   function findCaseInsensitiveConflict(existingNames, candidateName, ignoreName = null) {
     const targetLower = String(candidateName || '').toLowerCase();
     const ignoreLower = ignoreName ? String(ignoreName).toLowerCase() : null;
@@ -1525,40 +1600,62 @@
   const COMMAND_CONTROL_RE = /[\x00-\x1f\x7f-\x9f\u061c\u180e\u200b-\u200f\u2028-\u202f\u2060-\u206f\ufeff]/;
   const ARG_CONTROL_RE = /[\r\n\0\u061c\u200e\u200f\u2028-\u202e\u2066-\u2069]/;
 
+  /**
+   * Returns `true` when `hostname` resolves to a local loopback address (`localhost`, `127.0.0.1`, or `::1`).
+   *
+   * @param {string} hostname
+   * @returns {boolean}
+   */
   function isLoopbackHostname(hostname) {
     const clean = String(hostname || '').trim().toLowerCase().replace(/^\[|\]$/g, '');
     return clean === 'localhost' || clean === '127.0.0.1' || clean === '::1';
   }
 
+  /**
+   * Normalizes and validates an OAuth authorization URL (`https:` or loopback `http:`, no embedded credentials).
+   *
+   * @param {unknown} rawUrl
+   * @returns {string | null}
+   */
   function normalizeSafeOAuthUrl(rawUrl) {
     if (typeof rawUrl !== 'string' || !rawUrl) return null;
     if (RAW_URL_FORBIDDEN_CHAR_RE.test(rawUrl)) return null;
-    try {
-      const parsed = new URL(rawUrl);
-      if (parsed.username || parsed.password) return null;
-      if (parsed.protocol === 'https:') return parsed.href;
-      if (parsed.protocol === 'http:' && isLoopbackHostname(parsed.hostname)) {
-        return parsed.href;
-      }
-      return null;
-    } catch {
-      return null;
+    const parsed = URL.parse(rawUrl);
+    if (!parsed || parsed.username || parsed.password) return null;
+    if (parsed.protocol === 'https:') return parsed.href;
+    if (parsed.protocol === 'http:' && isLoopbackHostname(parsed.hostname)) {
+      return parsed.href;
     }
+    return null;
   }
 
+  /**
+   * Returns `true` when `rawUrl` is a safe canonical OAuth URL.
+   *
+   * @param {unknown} rawUrl
+   * @returns {boolean}
+   */
   function isSafeOAuthUrl(rawUrl) {
     return normalizeSafeOAuthUrl(rawUrl) !== null;
   }
 
+  /**
+   * Returns `true` when `rawUrl` parses cleanly and its pathname ends with `/sse`.
+   *
+   * @param {string} rawUrl
+   * @returns {boolean}
+   */
   function isLegacySseUrl(rawUrl) {
-    try {
-      const parsed = new URL(rawUrl);
-      return /\/sse\/?$/i.test(parsed.pathname);
-    } catch {
-      return false;
-    }
+    const parsed = URL.parse(rawUrl);
+    return parsed !== null && /\/sse\/?$/i.test(parsed.pathname);
   }
 
+  /**
+   * Validates an MCP server identifier against naming, whitespace, and prototype-pollution rules.
+   *
+   * @param {unknown} name
+   * @returns {{ ok: boolean, errors: string[] }}
+   */
   function validateServerName(name) {
     const errors = [];
     if (typeof name !== 'string' || !name.trim()) {
@@ -1578,10 +1675,16 @@
     return { ok: errors.length === 0, errors };
   }
 
+  /**
+   * Extracts `url` or `serverUrl` from a server spec and flags conflicting dual values.
+   *
+   * @param {unknown} spec
+   * @returns {{ url: unknown, key: 'url' | 'serverUrl' | 'conflict' | null, conflict?: boolean }}
+   */
   function extractUrlFromSpec(spec) {
     if (!isPlainObject(spec)) return { url: null, key: null };
-    const hasUrl = Object.prototype.hasOwnProperty.call(spec, 'url') && spec.url !== undefined;
-    const hasServerUrl = Object.prototype.hasOwnProperty.call(spec, 'serverUrl') && spec.serverUrl !== undefined;
+    const hasUrl = Object.hasOwn(spec, 'url') && spec.url !== undefined;
+    const hasServerUrl = Object.hasOwn(spec, 'serverUrl') && spec.serverUrl !== undefined;
     if (hasUrl && hasServerUrl && spec.url !== spec.serverUrl) {
       return { url: null, key: 'conflict', conflict: true };
     }
@@ -1640,6 +1743,21 @@
     }
   }
 
+  /**
+   * @typedef {object} ServerSpecValidationResult
+   * @property {boolean} ok
+   * @property {import('./model.mjs').TransportKind | null} transport
+   * @property {string[]} errors
+   * @property {string[]} warnings
+   * @property {boolean} requiresStdioConfirmation
+   */
+
+  /**
+   * Statically validates an MCP server configuration specification without executing any commands or network calls.
+   *
+   * @param {unknown} spec
+   * @returns {ServerSpecValidationResult}
+   */
   function validateServerSpec(spec) {
     const errors = [];
     const warnings = [];
@@ -1662,7 +1780,7 @@
       }
     }
 
-    const hasCommand = Object.prototype.hasOwnProperty.call(spec, 'command') && spec.command !== undefined;
+    const hasCommand = Object.hasOwn(spec, 'command') && spec.command !== undefined;
     const urlInfo = extractUrlFromSpec(spec);
     if (urlInfo.conflict) {
       errors.push('Spec cannot define both "url" and "serverUrl" with different values.');
@@ -1706,10 +1824,8 @@
       } else if (RAW_URL_FORBIDDEN_CHAR_RE.test(urlInfo.url)) {
         errors.push(`"${urlInfo.key}" must not contain control characters or unencoded whitespace.`);
       } else {
-        let parsed = null;
-        try {
-          parsed = new URL(urlInfo.url);
-        } catch {
+        const parsed = URL.parse(urlInfo.url);
+        if (!parsed) {
           errors.push(`"${urlInfo.key}" must be a valid absolute http(s) URL.`);
         }
         if (parsed) {
@@ -1816,9 +1932,27 @@
   }
 
   /**
+   * @typedef {object} ParsedConfigDocument
+   * @property {boolean} ok
+   * @property {string} [code]
+   * @property {boolean} exists
+   * @property {string | null} sha256
+   * @property {'\n' | '\r\n'} eol
+   * @property {Record<string, unknown> | null} doc
+   * @property {Record<string, Record<string, unknown>>} servers
+   * @property {string} rawText
+   * @property {{ message: string, line: number | null, column: number | null } | null} parseError
+   */
+
+  /**
    * Parses `rawText` fail-closed.
    * - `exists === false` -> empty valid document `{ mcpServers: {} }` with `sha256: null`.
    * - `exists === true` and whitespace-only -> fail-closed `MALFORMED_JSON` (never silently overwrites empty/corrupt file).
+   *
+   * @param {string} rawText
+   * @param {boolean} [exists=true]
+   * @param {string} [serversRootKey='mcpServers']
+   * @returns {Promise<ParsedConfigDocument>}
    */
   async function parseConfigDocument(rawText, exists = true, serversRootKey = 'mcpServers') {
     if (!exists) {
@@ -1946,6 +2080,13 @@
     };
   }
 
+  /**
+   * Serializes a config document with 2-space indentation and preserves original EOL endings.
+   *
+   * @param {Record<string, unknown>} doc
+   * @param {'\n' | '\r\n'} [eol='\n']
+   * @returns {string}
+   */
   function serializeConfigDocument(doc, eol = '\n') {
     const json = `${JSON.stringify(doc, null, 2)}\n`;
     return eol === '\r\n' ? json.replace(/\n/g, '\r\n') : json;
@@ -1953,6 +2094,10 @@
 
   /**
    * Losslessly merges updated known fields onto `existingSpec`, preserving unknown host/future keys.
+   *
+   * @param {Record<string, unknown> | null} existingSpec
+   * @param {Record<string, unknown>} nextSpec
+   * @returns {Record<string, unknown>}
    */
   function mergeServerSpecLossless(existingSpec, nextSpec) {
     const base = isPlainObject(existingSpec) ? { ...existingSpec } : {};
@@ -1994,12 +2139,20 @@
     return base;
   }
 
+  /**
+   * Applies a server upsert or rename losslessly to a parsed config document and returns serialized JSON.
+   *
+   * @param {ParsedConfigDocument} parsedDoc
+   * @param {{ name: string, originalName?: string | null, spec: Record<string, unknown> }} mutation
+   * @param {string} [serversRootKey='mcpServers']
+   * @returns {string}
+   */
   function applyUpsertToDocument(parsedDoc, { name, originalName = null, spec }, serversRootKey = 'mcpServers') {
     const nextDoc = { ...parsedDoc.doc };
     const prevServers = isPlainObject(parsedDoc.doc[serversRootKey]) ? parsedDoc.doc[serversRootKey] : {};
     const nextServers = {};
     const targetLookup = originalName || name;
-    const existingSpec = Object.prototype.hasOwnProperty.call(prevServers, targetLookup)
+    const existingSpec = Object.hasOwn(prevServers, targetLookup)
       ? prevServers[targetLookup]
       : null;
     const merged = mergeServerSpecLossless(existingSpec, spec);
@@ -2024,9 +2177,18 @@
     return serializeConfigDocument(nextDoc, parsedDoc.eol);
   }
 
+  /**
+   * Toggles the native `disabled` flag on an existing server entry, returning `null` if not found.
+   *
+   * @param {ParsedConfigDocument} parsedDoc
+   * @param {string} name
+   * @param {boolean} disabled
+   * @param {string} [serversRootKey='mcpServers']
+   * @returns {string | null}
+   */
   function applyToggleDisabledToDocument(parsedDoc, name, disabled, serversRootKey = 'mcpServers') {
     const prevServers = isPlainObject(parsedDoc.doc[serversRootKey]) ? parsedDoc.doc[serversRootKey] : {};
-    if (!Object.prototype.hasOwnProperty.call(prevServers, name)) {
+    if (!Object.hasOwn(prevServers, name)) {
       return null;
     }
     const nextDoc = { ...parsedDoc.doc };
@@ -2039,9 +2201,17 @@
     return serializeConfigDocument(nextDoc, parsedDoc.eol);
   }
 
+  /**
+   * Deletes an existing server entry from a parsed config document, returning `null` if not found.
+   *
+   * @param {ParsedConfigDocument} parsedDoc
+   * @param {string} name
+   * @param {string} [serversRootKey='mcpServers']
+   * @returns {string | null}
+   */
   function applyDeleteFromDocument(parsedDoc, name, serversRootKey = 'mcpServers') {
     const prevServers = isPlainObject(parsedDoc.doc[serversRootKey]) ? parsedDoc.doc[serversRootKey] : {};
-    if (!Object.prototype.hasOwnProperty.call(prevServers, name)) {
+    if (!Object.hasOwn(prevServers, name)) {
       return null;
     }
     const nextDoc = { ...parsedDoc.doc };
@@ -2065,14 +2235,11 @@
 
 
   function deriveNameFromUrl(rawUrl) {
-    try {
-      const u = new URL(rawUrl);
-      const hostPart = u.hostname.replace(/^www\./i, '').split('.')[0] || 'remote-mcp';
-      const clean = hostPart.replace(/[^A-Za-z0-9._-]/g, '-').replace(/^[^A-Za-z0-9]+/, '');
-      return clean ? clean.slice(0, 48) : 'remote-mcp';
-    } catch {
-      return 'remote-mcp';
-    }
+    const u = URL.parse(rawUrl);
+    if (!u) return 'remote-mcp';
+    const hostPart = u.hostname.replace(/^www\./i, '').split('.')[0] || 'remote-mcp';
+    const clean = hostPart.replace(/[^A-Za-z0-9._-]/g, '-').replace(/^[^A-Za-z0-9]+/, '');
+    return clean ? clean.slice(0, 48) : 'remote-mcp';
   }
 
   function normalizeParsedSpec(rawSpec) {
@@ -2086,13 +2253,9 @@
 
   function resolveCanonicalHttpHref(rawUrl) {
     if (typeof rawUrl !== 'string' || /[\x00-\x20\x7f]/.test(rawUrl)) return null;
-    try {
-      const parsed = new URL(rawUrl);
-      if (parsed.protocol !== 'https:' && parsed.protocol !== 'http:') return null;
-      return parsed.href;
-    } catch {
-      return null;
-    }
+    const parsed = URL.parse(rawUrl);
+    if (!parsed || (parsed.protocol !== 'https:' && parsed.protocol !== 'http:')) return null;
+    return parsed.href;
   }
 
   function buildEntryPreview(name, rawSpec) {
@@ -2131,6 +2294,25 @@
     };
   }
 
+  /**
+   * @typedef {object} ParsedSmartPasteEntry
+   * @property {string} name
+   * @property {Record<string, unknown>} spec
+   * @property {import('./model.mjs').TransportKind | null} transport
+   * @property {boolean} legacySseDetected
+   * @property {{ command: string, args: string[] } | null} mcpRemotePreview
+   * @property {boolean} requiresStdioConfirmation
+   * @property {boolean} valid
+   * @property {string[]} errors
+   * @property {string[]} warnings
+   */
+
+  /**
+   * Parses declarative Smart Paste input (absolute HTTP(S) URL or JSON configuration) without executing commands.
+   *
+   * @param {unknown} rawInput
+   * @returns {{ ok: boolean, sourceKind?: string, entries: ParsedSmartPasteEntry[], errors: string[], warnings: string[] }}
+   */
   function parseDeclarativeInput(rawInput) {
     const text = String(rawInput ?? '').trim();
     if (!text) {
@@ -2255,21 +2437,17 @@
 
   function restoreMaskedUrlQuery(existingUrl, incomingUrl) {
     if (typeof existingUrl !== 'string' || typeof incomingUrl !== 'string') return incomingUrl;
-    try {
-      const prev = new URL(existingUrl.trim());
-      const next = new URL(incomingUrl.trim());
-      if (prev.origin === next.origin && prev.pathname === next.pathname) {
-        let changed = false;
-        for (const [k, v] of next.searchParams.entries()) {
-          if (v === 'REDACTED' && prev.searchParams.has(k)) {
-            next.searchParams.set(k, prev.searchParams.get(k));
-            changed = true;
-          }
+    const prev = URL.parse(existingUrl.trim());
+    const next = URL.parse(incomingUrl.trim());
+    if (prev && next && prev.origin === next.origin && prev.pathname === next.pathname) {
+      let changed = false;
+      for (const [k, v] of next.searchParams.entries()) {
+        if (v === 'REDACTED' && prev.searchParams.has(k)) {
+          next.searchParams.set(k, prev.searchParams.get(k));
+          changed = true;
         }
-        if (changed) return next.href;
       }
-    } catch {
-      // Keep incomingUrl as-is if non-URL
+      if (changed) return next.href;
     }
     return incomingUrl;
   }
@@ -2332,6 +2510,11 @@
   }
 
   class McpManagerService {
+    /**
+     * Creates a vendor-independent MCP Manager service bound to hexagonal port adapters.
+     *
+     * @param {{ configStore: import('./ports.mjs').ConfigStorePort, dialect?: Partial<import('./ports.mjs').ConfigDialectPort>, runtimeInspector?: import('./ports.mjs').RuntimeInspectorPort | null, oauthPort?: import('./ports.mjs').McpOAuthPort | null }} deps
+     */
     constructor({ configStore, dialect = DEFAULT_GENERIC_DIALECT, runtimeInspector = null, oauthPort = null }) {
       assertConfigStorePort(configStore);
       this.configStore = configStore;
@@ -2340,6 +2523,12 @@
       this.oauthPort = oauthPort;
     }
 
+    /**
+     * Loads the redacted global, plugin, and legacy MCP configuration snapshot plus live runtime states.
+     *
+     * @param {{ workspaceUris?: string[], includeRawText?: boolean }} [options]
+     * @returns {Promise<Record<string, unknown>>}
+     */
     async getSnapshot({ workspaceUris = [], includeRawText = false } = {}) {
       const globalRead = await this.configStore.readGlobalConfig();
       const parsedGlobal = await parseConfigDocument(globalRead.rawText, globalRead.exists, this.dialect.serversRootKey);
@@ -2494,6 +2683,12 @@
       };
     }
 
+    /**
+     * Parses Smart Paste input into a declarative preview without persisting changes.
+     *
+     * @param {unknown} rawInput
+     * @returns {ReturnType<typeof parseDeclarativeInput>}
+     */
     previewSmartPaste(rawInput) {
       return parseDeclarativeInput(rawInput);
     }
@@ -2542,6 +2737,12 @@
       return { ok: true, sha256: writeRes.sha256, ...extraResult, ...extractHostRefreshMeta(writeRes) };
     }
 
+    /**
+     * Creates or updates a global MCP server with mandatory SHA-256 CAS and Stdio confirmation gating.
+     *
+     * @param {{ name: string, originalName?: string | null, spec: Record<string, unknown>, expectedSha256: string | null, confirmStdio?: boolean }} req
+     * @returns {Promise<Record<string, unknown>>}
+     */
     async upsertServer({ name, originalName = null, spec, expectedSha256, confirmStdio = false }) {
       if (expectedSha256 === undefined) {
         return { ok: false, code: ERROR_CODES.VALIDATION_ERROR, errors: ['expectedSha256 is required for CAS-protected saves (pass null only when creating a new file).'] };
@@ -2642,7 +2843,7 @@
         return { ok: false, code: ERROR_CODES.NOT_FOUND, errors: [`Plugin "${pluginId || pluginDir}" not found.`] };
       }
       const pParsed = await parseConfigDocument(targetPlugin.rawText, true, this.dialect.serversRootKey);
-      if (!pParsed.ok || !Object.prototype.hasOwnProperty.call(pParsed.servers, serverName)) {
+      if (!pParsed.ok || !Object.hasOwn(pParsed.servers, serverName)) {
         return { ok: false, code: ERROR_CODES.NOT_FOUND, errors: [`Server "${serverName}" not found in plugin "${pluginId || pluginDir}".`] };
       }
       return this.upsertServer({
@@ -2661,7 +2862,7 @@
         return { ok: false, code: ERROR_CODES.NOT_FOUND, errors: ['Legacy config file does not exist.'] };
       }
       const lParsed = await parseConfigDocument(legacyRead.rawText, true, this.dialect.serversRootKey);
-      if (!lParsed.ok || !Object.prototype.hasOwnProperty.call(lParsed.servers, serverName)) {
+      if (!lParsed.ok || !Object.hasOwn(lParsed.servers, serverName)) {
         return { ok: false, code: ERROR_CODES.NOT_FOUND, errors: [`Server "${serverName}" not found in legacy config.`] };
       }
       return this.upsertServer({
@@ -3056,7 +3257,7 @@
    * Host Named-Scope Config Bridge Store Adapter (`src/adapters/antigravity/renderer/host-config-store.mjs`).
    *
    * SOLID Boundaries:
-   * - SRP: Translates Extenra (`extenra`, v3.9.3+) `AddonContextV3` Named-Scope Config Bridge
+   * - SRP: Translates Extenra (`extenra`, v4.0.0+) `AddonContextV3` Named-Scope Config Bridge
    *   (`ctx.env.capabilities.hasConfigBridge`, `ctx.configBridge.scopes`, `ctx.configBridge.read`,
    *   `ctx.configBridge.write`) into the vendor-independent `ConfigStorePort` contract consumed by
    *   `src/core/manager-service.mjs`.
@@ -3089,6 +3290,12 @@
     'ERR_REMOTE_TRANSPORT_UNAVAILABLE',
   ]);
 
+  /**
+   * Returns `true` when an error or reason code indicates the Remote Web Host Bridge is disconnected.
+   *
+   * @param {unknown} reasonOrError
+   * @returns {boolean}
+   */
   function isRemoteBridgeDisconnectedReason(reasonOrError) {
     if (!reasonOrError) return false;
     const code = typeof reasonOrError === 'object' ? String(reasonOrError.code || '') : '';
@@ -3190,6 +3397,12 @@
     return SAFE_HOST_ERROR_CODE_RE.test(code) ? code : fallbackCode;
   }
 
+  /**
+   * Resolves the writable `AddonContextV3` `configBridge` object when global MCP scope access is granted.
+   *
+   * @param {Record<string, unknown> | null | undefined} ctx
+   * @returns {Record<string, unknown> | null}
+   */
   function resolveHostConfigBridge(ctx) {
     if (!ctx || typeof ctx !== 'object') return null;
     if (ctx.env?.capabilities?.hasConfigBridge !== true) return null;
@@ -3204,6 +3417,12 @@
     return bridge;
   }
 
+  /**
+   * Creates a `ConfigStorePort` backed by Extenra `AddonContextV3` Named-Scope Config Bridge.
+   *
+   * @param {Record<string, unknown>} ctx
+   * @returns {Readonly<import('../../../core/ports.mjs').ConfigStorePort>}
+   */
   function createHostBridgeConfigStore(ctx) {
     const bridge = resolveHostConfigBridge(ctx);
     if (!bridge) {
@@ -3630,6 +3849,12 @@
     return { hostRefreshed: res.hostRefreshed, hostRefreshReason };
   }
 
+  /**
+   * Creates a `RuntimeInspectorPort` delegating to the `antigravity:mcp-config` `get-states` scope action.
+   *
+   * @param {Record<string, unknown>} ctx
+   * @returns {Readonly<import('../../../core/ports.mjs').RuntimeInspectorPort> | null}
+   */
   function createHostBridgeRuntimeInspector(ctx) {
     const bridge = resolveHostConfigBridge(ctx);
     if (
@@ -3673,6 +3898,12 @@
     return Object.freeze({ inspectRuntime });
   }
 
+  /**
+   * Creates an `McpOAuthPort` delegating to `start-oauth`, `complete-oauth`, and `disconnect-oauth` scope actions.
+   *
+   * @param {Record<string, unknown>} ctx
+   * @returns {Readonly<import('../../../core/ports.mjs').McpOAuthPort> | null}
+   */
   function createHostBridgeOAuthPort(ctx) {
     const bridge = resolveHostConfigBridge(ctx);
     if (
@@ -3807,6 +4038,13 @@
     return null;
   }
 
+  /**
+   * Creates a `ConfigStorePort` storing offline browser MCP configuration drafts inside scoped `ctx.storage`.
+   *
+   * @param {{ get: (key: string) => Promise<unknown>, set: (key: string, value: unknown) => Promise<unknown>, compareAndSet?: (key: string, expected: unknown, next: unknown) => Promise<boolean> }} storage
+   * @param {{ key?: string }} [options]
+   * @returns {Readonly<import('../../../core/ports.mjs').ConfigStorePort>}
+   */
   function createStorageDraftConfigStore(storage, { key = STORAGE_DRAFT_KEY } = {}) {
     if (!storage || typeof storage.get !== 'function' || typeof storage.set !== 'function') {
       throw new TypeError('Storage draft config store requires ctx.storage.get() and ctx.storage.set()');
@@ -3951,6 +4189,12 @@
   const LANG_STORAGE_KEY = 'lang';
   const REMOTE_BRIDGE_CHANGED_EVENT = 'host:remote-bridge-changed';
 
+  /**
+   * Normalizes a BCP-47 locale string into a supported UI language code (`"ko"`, `"en"`, or `""`).
+   *
+   * @param {unknown} raw
+   * @returns {'ko' | 'en' | ''}
+   */
   function normalizeLangCode(raw) {
     const val = String(raw || '').trim().toLowerCase();
     if (val === 'ko' || val.startsWith('ko-') || val.startsWith('ko_')) return 'ko';
@@ -3958,6 +4202,12 @@
     return '';
   }
 
+  /**
+   * Creates a visibility-aware bounded polling scheduler that pauses while hidden and resumes immediately when visible.
+   *
+   * @param {{ runtime?: Record<string, Function>, intervalMs?: number, maxAttempts?: number, isActive?: () => boolean, onTick: (ctx: { target: unknown, attempts: number, isLastAttempt: boolean, isCurrent: () => boolean }) => Promise<boolean> | boolean }} options
+   * @returns {Readonly<{ start: (nextTarget: unknown) => void, stop: () => void, onVisibility: (visible: boolean) => void }>}
+   */
   function createVisibilityAwarePoller({
     runtime,
     intervalMs = 1500,
@@ -4065,6 +4315,12 @@
     return Object.freeze({ start, stop, onVisibility });
   }
 
+  /**
+   * Validates that `ctx` conforms to the required `AddonContextV3` (`apiVersion === 3`) capability shape.
+   *
+   * @param {unknown} ctx
+   * @returns {Record<string, unknown>}
+   */
   function assertAddonContextV3(ctx) {
     if (!ctx || typeof ctx !== 'object') {
       throw new Error('ERR_MISSING_ADDON_CONTEXT_V3');
@@ -4093,11 +4349,17 @@
     return ctx;
   }
 
+  /**
+   * Creates the capability facade wrapping `AddonContextV3` for `mcp-v3-shell.mjs` and `native-mcp-panel.mjs`.
+   *
+   * @param {{ ctx: Record<string, unknown>, doc?: Document | null }} options
+   * @returns {Readonly<Record<string, unknown>>}
+   */
   function createHostRuntime({ ctx, doc = typeof document !== 'undefined' ? document : null }) {
     const v3 = assertAddonContextV3(ctx);
     const pluginId = String(v3.meta.pluginId || 'antigravity-mcp-manager');
     const displayName = String(v3.meta.displayName || 'Antigravity MCP Manager');
-    const version = String(v3.meta.version || '4.11.3');
+    const version = String(v3.meta.version || '5.0.0');
     const trustLevel = String(v3.meta.trustLevel || 'restricted');
     const surface = v3.env.surface === 'remote-web' ? 'remote-web' : 'desktop';
     const hostVersion =
@@ -5084,6 +5346,13 @@
     closeBtn: ['Close', '닫기'],
   }));
 
+  /**
+   * Maps a server's live runtime and OAuth state into a localized badge label, tone, and action flags.
+   *
+   * @param {Record<string, unknown>} server
+   * @param {(key: string, ...args: unknown[]) => string} t
+   * @returns {Record<string, unknown>}
+   */
   function resolveRuntimeStatusPresentation(server, t) {
     if (server?.disabled) {
       return {
@@ -5153,6 +5422,12 @@
     };
   }
 
+  /**
+   * Mounts the full Tier-3 Shadow DOM MCP Manager CRUD panel onto a host-managed canvas container.
+   *
+   * @param {{ container: HTMLElement, runtime: Record<string, unknown>, doc?: Document, win?: Window | null, onChanged?: () => void, mode?: 'modal' | 'inline-settings', overlayHandle?: Record<string, unknown> | null }} options
+   * @returns {{ reload: () => Promise<void>, refreshLocale: () => void, destroy: () => void }}
+   */
   function createNativeMcpPanel({
     runtime,
     service,
@@ -5245,13 +5520,9 @@
 
     function normalizeSafeHttpsUrl(rawUrl) {
       if (typeof rawUrl !== 'string' || !rawUrl.trim()) return null;
-      try {
-        const parsed = new URL(rawUrl.trim());
-        if (parsed.protocol !== 'https:' || parsed.username || parsed.password) return null;
-        return parsed.href;
-      } catch {
-        return null;
-      }
+      const parsed = URL.parse(rawUrl.trim());
+      if (!parsed || parsed.protocol !== 'https:' || parsed.username || parsed.password) return null;
+      return parsed.href;
     }
 
     function getLang() {
@@ -8217,6 +8488,11 @@
    *   zero `:has(`, zero unsafe URLs or `data:` URIs).
    */
 
+  /**
+   * Builds the CSP-safe semantic `--ag-*` stylesheet for the Tier-3 `NativeMcpPanel` Shadow DOM canvas.
+   *
+   * @returns {string}
+   */
   function buildNativePanelCss() {
     return [
       '[data-agy-mcp-native-panel="true"] {',
@@ -8833,6 +9109,12 @@
     }),
   });
 
+  /**
+   * Builds the declarative Tier-2 Quick Panel UI tree and state for `ctx.ui.openPanel` / `handle.update`.
+   *
+   * @param {Record<string, unknown>} options
+   * @returns {{ tree: Record<string, unknown>[], state: Record<string, unknown> }}
+   */
   function buildQuickPanelSchema({
     snapshot,
     mode,
@@ -9038,6 +9320,13 @@
     return { tree, state };
   }
 
+  /**
+   * Creates the 3-Tier API-First `AddonContextV3` shell coordinating Section Action, Settings Page,
+   * Remote Web Status Item, Quick Panel, and Full Editor Modal lifecycles.
+   *
+   * @param {{ runtime: Record<string, unknown>, doc?: Document | null, win?: Window | null }} options
+   * @returns {Readonly<{ start: () => void, dispose: () => void, openQuickPanel: () => void, openFullModal: () => void }>}
+   */
   function createMcpV3Shell({
     runtime,
     doc = typeof document !== 'undefined' ? document : null,
