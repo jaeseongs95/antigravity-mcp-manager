@@ -399,17 +399,23 @@ test('NMCP-TC-026 (Real Chromium + Real Extenra Kernel CDP): AddonContextV3 swit
           const btn = sr?.querySelector('[data-addon-host-lang="ko"]');
           if (!btn) return false;
           const rect = btn.getBoundingClientRect();
-          return rect.width > 0 && rect.height > 0;
+          if (rect.width <= 0 || rect.height <= 0) return false;
+          const cx = rect.left + rect.width / 2;
+          const cy = rect.top + rect.height / 2;
+          const hit = sr.elementFromPoint ? sr.elementFromPoint(cx, cy) : btn;
+          return hit === btn || btn.contains(hit);
         })()`)
       ),
       true
     );
-    const koBtnPos = await evalMain(`(() => {
-      const sr = document.querySelector('dialog[data-addon-host-v3-overlay="modal"]').firstElementChild.shadowRoot;
-      const btn = sr.querySelector('[data-addon-host-lang="ko"]');
-      const rect = btn.getBoundingClientRect();
-      return { x: rect.left + rect.width / 2, y: rect.top + rect.height / 2 };
-    })()`);
+    const koBtnPos = await evalMain(`new Promise((resolve) => {
+      requestAnimationFrame(() => requestAnimationFrame(() => {
+        const sr = document.querySelector('dialog[data-addon-host-v3-overlay="modal"]').firstElementChild.shadowRoot;
+        const btn = sr.querySelector('[data-addon-host-lang="ko"]');
+        const rect = btn.getBoundingClientRect();
+        resolve({ x: rect.left + rect.width / 2, y: rect.top + rect.height / 2 });
+      }));
+    })`);
     await cdp('Input.dispatchMouseEvent', { type: 'mouseMoved', x: koBtnPos.x, y: koBtnPos.y, button: 'none' });
     await cdp('Input.dispatchMouseEvent', { type: 'mousePressed', x: koBtnPos.x, y: koBtnPos.y, button: 'left', clickCount: 1 });
     await cdp('Input.dispatchMouseEvent', { type: 'mouseReleased', x: koBtnPos.x, y: koBtnPos.y, button: 'left', clickCount: 1 });

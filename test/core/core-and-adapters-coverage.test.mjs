@@ -2046,14 +2046,207 @@ test('NMCP-TC-069 (Path Safety, JSON Parse Error Redaction & Nested Secret Redac
     }
   }
 
-  // Linear-time O(N) guard on 100KB repeated ?a=1 / ;a=1 / multi-field JSON inputs
-  const repeatedQuery100k = `${'?a=1'.repeat(25000)}&access_token=LINEAR_100K_SEC`;
-  const tQ0 = Date.now();
-  const redQErr = redactErrorMessage(repeatedQuery100k);
-  const redQMs = Date.now() - tQ0;
-  assert.ok(redQMs < 300, `redactErrorMessage on 100KB '?a=1' must run in O(N), took ${redQMs}ms`);
-  assert.equal(redQErr.includes('LINEAR_100K_SEC'), false);
+  // Single-pass structural scanner regression suite: quote-boundary isolation, non-word & escaped-ws boundaries,
+  // Auth/API-Key scheme & continuation delimiters, arbitrary backslash quotes, nested URL/RFC3986 userinfo, and namespace/bracket keys
+  const structuralScannerCases = [
+    // Quote-boundary isolation for arrays, prose, nested inner Bearer/Basic/KV
+    {
+      input: '["Bearer SEC_A1", "next_safe"]',
+      secrets: ['SEC_A1'],
+      expectContains: '["Bearer REDACTED", "next_safe"]',
+    },
+    {
+      input: '["Basic dXNlcjpwYXNz", "safe_item"]',
+      secrets: ['dXNlcjpwYXNz'],
+      expectContains: '["Basic REDACTED", "safe_item"]',
+    },
+    {
+      input: '["Authorization: Bearer SEC_A3", "keep_ok"]',
+      secrets: ['SEC_A3'],
+      expectContains: '["Authorization: Bearer REDACTED", "keep_ok"]',
+    },
+    {
+      input: '{"msg":"token: SEC_A4","ok":true}',
+      secrets: ['SEC_A4'],
+      expectContains: '"ok":true',
+    },
+    {
+      input: '{"a": "prefix Bearer SEC_B1", "b": "keep_b1"}',
+      secrets: ['SEC_B1'],
+      expectContains: '{"a": "prefix Bearer REDACTED", "b": "keep_b1"}',
+    },
+    {
+      input: '{"a": "prefix Basic dXNlcjpwYXNz", "b": "keep_b2"}',
+      secrets: ['dXNlcjpwYXNz'],
+      expectContains: '{"a": "prefix Basic REDACTED", "b": "keep_b2"}',
+    },
+    {
+      input: '{"a": "use token=SEC_B3 and Bearer SEC_B4", "b": "keep_b3"}',
+      secrets: ['SEC_B3', 'SEC_B4'],
+      expectContains: '"b": "keep_b3"',
+    },
+    {
+      input: "don't expose Bearer SEC_APOS_1 or token=SEC_APOS_2",
+      secrets: ['SEC_APOS_1', 'SEC_APOS_2'],
+      expectContains: "don't expose Bearer REDACTED or token=REDACTED",
+    },
+    {
+      input: 'missing " before {"token": "SEC_UNCLOSED_1"}',
+      secrets: ['SEC_UNCLOSED_1'],
+      expectContains: '"token": "REDACTED"',
+    },
+    // Non-word delimiters and JSON escaped whitespace (\n, \r\n, \t across nesting depths)
+    {
+      input: 'pipe|token=SEC_NW1 colon:api_key=SEC_NW2 slash/secret=SEC_NW3 <password=SEC_NW4> $Bearer SEC_NW5',
+      secrets: ['SEC_NW1', 'SEC_NW2', 'SEC_NW3', 'SEC_NW4', 'SEC_NW5'],
+      expectContains: 'pipe|token=REDACTED colon:api_key=REDACTED slash/secret=REDACTED <password=REDACTED> $Bearer REDACTED',
+    },
+    {
+      input: JSON.stringify({ msg: 'HTTP 401\r\nAuthorization: Token SEC_CRLF_1\ntoken=SEC_LF_2\tapi_key=SEC_TAB_3' }),
+      secrets: ['SEC_CRLF_1', 'SEC_LF_2', 'SEC_TAB_3'],
+    },
+    {
+      input: JSON.stringify(JSON.stringify({ msg: 'err\nAuthorization: Bearer SEC_DBL_NL_1\ncode=SEC_DBL_NL_2' })),
+      secrets: ['SEC_DBL_NL_1', 'SEC_DBL_NL_2'],
+    },
+    {
+      input: '{"a":"err \\nAuthorization: Token SEC_R2_8","b":"err \\ncode=SEC_R2_9"}',
+      secrets: ['SEC_R2_8', 'SEC_R2_9'],
+    },
+    {
+      input: 'prefix[0]Cookie: session=SEC_IDX_COOK1 prefix[0]X-API-Key: SEC_IDX_AK1',
+      secrets: ['SEC_IDX_COOK1', 'SEC_IDX_AK1'],
+    },
+    // Auth schemes (1-char, digit-leading, 130+ chars), semicolons, MAC, obs-fold, X-API-Key custom schemes, bare KV schemes
+    {
+      input: 'Authorization: X SEC_AUTH_1CH; Authorization: 2FA SEC_AUTH_DIG',
+      secrets: ['SEC_AUTH_1CH', 'SEC_AUTH_DIG'],
+    },
+    {
+      input: `Authorization: ${'A'.repeat(130)} SEC_AUTH_LONG_SCHEME`,
+      secrets: ['SEC_AUTH_LONG_SCHEME'],
+    },
+    {
+      input: 'Authorization: AWS4-HMAC-SHA256 Credential=AKIA_SEC/20261207/us-east-1/s3/aws4_request, SignedHeaders=host;x-amz-date, Signature=SIG_HEX_9999; status=401',
+      secrets: ['AKIA_SEC', 'SIG_HEX_9999'],
+      expectContains: '; status=401',
+    },
+    {
+      input: 'Authorization: Digest username="u1", realm="a;b", response="DIG_RESP_777"; status=401',
+      secrets: ['u1', 'DIG_RESP_777'],
+      expectContains: '; status=401',
+    },
+    {
+      input: 'Authorization: Digest x=a;b;, response=DIG_TRAIL_888',
+      secrets: ['DIG_TRAIL_888'],
+    },
+    {
+      input: 'Authorization: MAC id="MAC_ID_1" ts="1700000" nonce="N1" mac="MAC_SIG_2"',
+      secrets: ['MAC_ID_1', 'MAC_SIG_2'],
+    },
+    {
+      input: 'Authorization: Digest username="obs_u",\r\n\tresponse="OBS_RESP_99"',
+      secrets: ['obs_u', 'OBS_RESP_99'],
+    },
+    {
+      input: JSON.stringify({ msg: 'Authorization: Digest username="obs_j",\r\n response="OBS_JSON_88"' }),
+      secrets: ['obs_j', 'OBS_JSON_88'],
+    },
+    {
+      input: 'X-API-Key: CustomUnknownScheme SEC_AK_CUSTOM1; X-API-Key: failed; "x-api-key": "ApiKey SEC_Q_AK1", "x-api-key": "SEC_Q_AK2"',
+      secrets: ['SEC_AK_CUSTOM1', 'SEC_Q_AK1', 'SEC_Q_AK2'],
+      expectContains: '"x-api-key": "ApiKey REDACTED", "x-api-key": "REDACTED"',
+    },
+    {
+      input: 'C:\\token=SEC_WIN_BS Bearer=safe_eq Basic:safe_col',
+      secrets: ['SEC_WIN_BS'],
+      expectContains: 'C:\\token=REDACTED Bearer=safe_eq Basic:safe_col',
+    },
+    {
+      input: 'token=Bearer SEC_KV_BEARER1 secret=Basic dXNlcjpwYXNz',
+      secrets: ['SEC_KV_BEARER1', 'dXNlcjpwYXNz'],
+    },
+    // Arbitrary backslash escape depths (4, 6, 8) and bsCount===2 trailing backslash
+    {
+      input: '{\\\\"a\\\\": \\\\"foo\\\\\\\\\\\\", \\\\"secret\\\\": \\\\"SEC_BS2_TRAIL\\\\"}',
+      secrets: ['SEC_BS2_TRAIL'],
+    },
+    {
+      input: JSON.stringify(JSON.stringify(JSON.stringify({ api_key: 'SEC_TRIPLE_JSON_1', token: 'Bearer SEC_TRIPLE_JSON_2' }))),
+      secrets: ['SEC_TRIPLE_JSON_1', 'SEC_TRIPLE_JSON_2'],
+    },
+    {
+      input: '{"x":"\\\\\\\\\\"token\\\\\\\\\\": \\\\\\\\\\"SEC_BS5_1\\\\\\\\\\""}',
+      secrets: ['SEC_BS5_1'],
+    },
+    // Namespace, space, and leading-bracket keys
+    {
+      input: '"auth:token": "SEC_NS1", "mcp/api_key": "SEC_NS2", "auth [token]": "SEC_NS3", "token ": "SEC_NS4", [token]=SEC_NS5, auth:code=SEC_NS6, headers:Authorization: Bearer SEC_NS7',
+      secrets: ['SEC_NS1', 'SEC_NS2', 'SEC_NS3', 'SEC_NS4', 'SEC_NS5', 'SEC_NS6', 'SEC_NS7'],
+    },
+    {
+      input: '"app:code": "SEC_NS_QCODE", "mcp/code": "SEC_NS_SCODE", "headers:Authorization": "Token SEC_NS_QAUTH"',
+      secrets: ['SEC_NS_QCODE', 'SEC_NS_SCODE', 'SEC_NS_QAUTH'],
+      expectContains: '"app:code": "REDACTED", "mcp/code": "REDACTED", "headers:Authorization": "Token REDACTED"',
+    },
+  ];
+  for (const c of structuralScannerCases) {
+    const out = redactErrorMessage(c.input);
+    for (const s of c.secrets) {
+      assert.equal(out.includes(s), false, `Structural scanner leaked ${s} in: ${out}`);
+    }
+    if (c.expectContains) {
+      assert.ok(out.includes(c.expectContains), `Expected "${c.expectContains}" in: ${out}`);
+    }
+  }
 
+  // Non-sensitive preservation: Windows paths and safe error/status namespace codes must remain intact
+  const preservedSafe = redactErrorMessage(
+    'file=C:\\temp\\notes.txt error:code=ERR_TIMEOUT http/status=401 "items[0]": "ok"'
+  );
+  assert.equal(
+    preservedSafe,
+    'file=C:\\temp\\notes.txt error:code=ERR_TIMEOUT http/status=401 "items[0]": "ok"'
+  );
+
+  // Nested encoded URL params, %20 in param keys, and RFC 3986 percent-encoded userinfo across BOTH redactUrl and redactErrorMessage
+  const nestedAndRfc3986UrlCases = [
+    { input: 'https://api.example.com/cb?state=access_token%3DSEC_NEST1%26ok%3D1', secrets: ['SEC_NEST1'], keep: 'ok%3D1' },
+    { input: 'https://api.example.com/cb?state=foo%253D1%2526client_secret%253DSEC_NEST2', secrets: ['SEC_NEST2'] },
+    { input: 'https://api.example.com/cb?api%20key=SEC_SPKEY1&access%20token=SEC_SPKEY2&safe%20name=keep_sp', secrets: ['SEC_SPKEY1', 'SEC_SPKEY2'], keep: 'keep_sp' },
+    { input: 'https://alice:p%2Fa%3Fs%23w%20d@api.example.com/mcp?ok=1', secrets: ['alice', 'p%2Fa%3Fs%23w%20d'], keep: 'ok=1' },
+    { input: 'https://api.example.com/proxy?next=https%3A%2F%2Fbob%3Ap%252Fass%40inner.example.com%2Fmcp', secrets: ['bob', 'p%252Fass'] },
+  ];
+  for (const c of nestedAndRfc3986UrlCases) {
+    const redM = redactErrorMessage(c.input);
+    const redU = redactUrl(c.input);
+    for (const s of c.secrets) {
+      assert.equal(redM.includes(s), false, `redactErrorMessage leaked ${s} in: ${redM}`);
+      assert.equal(redU.includes(s), false, `redactUrl leaked ${s} in: ${redU}`);
+    }
+    if (c.keep) {
+      assert.ok(redM.includes(c.keep), `redactErrorMessage must preserve ${c.keep} in: ${redM}`);
+      assert.ok(redU.includes(c.keep), `redactUrl must preserve ${c.keep} in: ${redU}`);
+    }
+  }
+
+  // Linear-time O(N) guard on 256KB pathological inputs (repeated ?a=1, backslashes, quotes, pipes, auth params)
+  const pathologicalInputs = [
+    ['query-256k', `${'?a=1'.repeat(64000)}&access_token=LINEAR_256K_Q`],
+    ['backslashes-256k', `${'\\'.repeat(256000)} token=LINEAR_256K_BS`],
+    ['quotes-256k', `${'"x",'.repeat(64000)} "token":"LINEAR_256K_QU"`],
+    ['pipes-256k', `${'|a'.repeat(128000)}|api_key=LINEAR_256K_PI`],
+    ['auth-256k', `Authorization: Digest ${'a=1,'.repeat(64000)} response=LINEAR_256K_AU`],
+  ];
+  for (const [label, payload] of pathologicalInputs) {
+    const t0 = Date.now();
+    const out = redactErrorMessage(payload);
+    const elapsed = Date.now() - t0;
+    assert.ok(elapsed < 1500, `redactErrorMessage(${label}) must run in O(N), took ${elapsed}ms`);
+    assert.equal(out.includes('LINEAR_256K_'), false, `redactErrorMessage(${label}) leaked trailing secret`);
+  }
+
+  const repeatedQuery100k = `${'?a=1'.repeat(25000)}&access_token=LINEAR_100K_SEC`;
   const tU0 = Date.now();
   const redQUrl = redactUrl(`https://api.example.com/mcp${repeatedQuery100k}`);
   const redUMs = Date.now() - tU0;

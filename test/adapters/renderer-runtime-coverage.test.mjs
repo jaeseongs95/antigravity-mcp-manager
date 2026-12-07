@@ -2258,6 +2258,10 @@ test('NMCP-TC-073 (Shell-Panel Remote Bridge Disconnect Propagation Regression):
   let settingsRender = null;
   let settingsOnClose = null;
   let globalReadMode = 'ok';
+  let globalReadCalls = 0;
+  let deferredGlobalRead = null;
+  let deferredStartOAuth = null;
+  let deferredRefreshServer = null;
   let writeDisconnected = false;
   let refreshDisconnected = false;
   let oauthStartDisconnected = false;
@@ -2282,6 +2286,12 @@ test('NMCP-TC-073 (Shell-Panel Remote Bridge Disconnect Propagation Regression):
       ],
       read: async (scopeId) => {
         if (scopeId !== HOST_CONFIG_SCOPES.GLOBAL_MCP) return { ok: true, status: 'missing' };
+        globalReadCalls += 1;
+        if (deferredGlobalRead) {
+          const waiter = deferredGlobalRead;
+          deferredGlobalRead = null;
+          return waiter.promise;
+        }
         if (globalReadMode === 'disconnected') {
           return { ok: false, status: 'unavailable', reason: REMOTE_HOST_NOT_CONNECTED_CODE };
         }
@@ -2314,6 +2324,11 @@ test('NMCP-TC-073 (Shell-Panel Remote Bridge Disconnect Propagation Regression):
           };
         }
         if (actionId === 'start-oauth') {
+          if (deferredStartOAuth) {
+            const waiter = deferredStartOAuth;
+            deferredStartOAuth = null;
+            return waiter.promise;
+          }
           if (oauthStartDisconnected) {
             return { ok: false, reason: REMOTE_HOST_NOT_CONNECTED_CODE };
           }
@@ -2323,6 +2338,11 @@ test('NMCP-TC-073 (Shell-Panel Remote Bridge Disconnect Propagation Regression):
             authUrl: 'https://auth.example.com/authorize?client_id=c1',
             opened: false,
           };
+        }
+        if (actionId === 'refresh-server' && deferredRefreshServer) {
+          const waiter = deferredRefreshServer;
+          deferredRefreshServer = null;
+          return waiter.promise;
         }
         return { ok: true, hostRefreshed: true };
       },
@@ -2398,6 +2418,7 @@ test('NMCP-TC-073 (Shell-Panel Remote Bridge Disconnect Propagation Regression):
       wrapped.getSnapshot = (opts) => trackShellOp(svc.getSnapshot(opts));
       wrapped.toggleServerDisabled = (opts) => trackShellOp(svc.toggleServerDisabled(opts));
       wrapped.refreshHostMcpServers = () => trackShellOp(svc.refreshHostMcpServers());
+      wrapped.refreshHostMcpServer = (opts) => trackShellOp(svc.refreshHostMcpServer(opts));
       wrapped.startServerOAuth = (opts) => trackShellOp(svc.startServerOAuth(opts));
       return wrapped;
     },
@@ -2545,6 +2566,105 @@ test('NMCP-TC-073 (Shell-Panel Remote Bridge Disconnect Propagation Regression):
   assert.equal(simulModalEl?.getAttribute('data-agy-mcp-mode'), 'remote-bridge-disconnected');
   assert.equal(settingsPanelEl?.getAttribute('data-agy-mcp-mode'), 'remote-bridge-disconnected');
   overrideStoreMode = null;
+
+  // 6) In-flight concurrency race fencing (disconnect epoch guards):
+  //    (a) Stale in-flight shell.refreshSnapshot() resolving after disconnect must NOT revert badge '!' / disconnected notice
+  const makeDeferred = () => {
+    let resolve;
+    const promise = new Promise((r) => {
+      resolve = r;
+    });
+    return { promise, resolve };
+  };
+  const waitForCond = async (fn, label, timeoutMs = 3000) => {
+    const deadline = Date.now() + timeoutMs;
+    while (Date.now() < deadline) {
+      if (fn()) return;
+      await new Promise((r) => setTimeout(r, 10));
+    }
+    assert.fail(`Timed out waiting for: ${label}`);
+  };
+  triggerClick(findByTestId(modalBody, 'btn-retry-remote-bridge'));
+  triggerClick(findByTestId(settingsRootRev, 'btn-retry-remote-bridge'));
+  await settleShellUi();
+  assert.equal(statusUpdates.at(-1)?.badge, '1');
+  assert.equal(simulModalEl?.getAttribute('data-agy-mcp-mode'), 'host-bridge');
+
+  const staleSnapDef = makeDeferred();
+  deferredGlobalRead = staleSnapDef;
+  const inflightShellSnap = shell.refreshSnapshot();
+  await waitForCond(() => deferredGlobalRead === null, 'in-flight shell.refreshSnapshot() entered read()');
+  // Disconnect occurs while shell.refreshSnapshot() is still in flight
+  refreshDisconnected = true;
+  quickPanelOnAction({ actionId: 'refresh' });
+  await waitForCond(
+    () => statusUpdates.at(-1)?.badge === '!' && quickPanelStates.at(-1)?.mode === 'remote-bridge-disconnected',
+    'disconnect propagated during in-flight shell.refreshSnapshot()'
+  );
+  refreshDisconnected = false;
+  assert.equal(statusUpdates.at(-1)?.badge, '!', 'Disconnect during in-flight refreshSnapshot must set badge "!"');
+  assert.equal(quickPanelStates.at(-1)?.mode, 'remote-bridge-disconnected');
+  // Now stale snapshot resolves with connected data -> epoch guard MUST drop it cleanly
+  staleSnapDef.resolve({ ok: true, status: 'ok', rawText: globalRaw, sha256: 'sha-srv1-stale' });
+  await inflightShellSnap;
+  await settleShellUi();
+  assert.equal(statusUpdates.at(-1)?.badge, '!', 'Stale in-flight shell.refreshSnapshot() must NOT revert badge from "!"');
+  assert.equal(quickPanelStates.at(-1)?.mode, 'remote-bridge-disconnected', 'Stale in-flight shell.refreshSnapshot() must NOT revert Quick Panel mode');
+  assert.equal(quickPanelStates.at(-1)?.showRemoteBridgeNotice, true);
+
+  //    (b) In-flight handleStartOAuth() resolving after reverse disconnect must NOT recreate oauth-flow-panel or restart OAuth poll timers
+  triggerClick(findByTestId(modalBody, 'btn-retry-remote-bridge'));
+  await settleShellUi();
+  assert.equal(simulModalEl?.getAttribute('data-agy-mcp-mode'), 'host-bridge');
+  const staleOAuthDef = makeDeferred();
+  deferredStartOAuth = staleOAuthDef;
+  triggerClick(findByTestId(modalBody, 'btn-auth-srv1'));
+  await waitForCond(() => deferredStartOAuth === null, 'in-flight handleStartOAuth() entered start-oauth');
+  refreshDisconnected = true;
+  quickPanelOnAction({ actionId: 'refresh' });
+  await waitForCond(
+    () => simulModalEl?.getAttribute('data-agy-mcp-mode') === 'remote-bridge-disconnected',
+    'reverse disconnect propagated during in-flight handleStartOAuth()'
+  );
+  refreshDisconnected = false;
+  assert.equal(simulModalEl?.getAttribute('data-agy-mcp-mode'), 'remote-bridge-disconnected');
+  staleOAuthDef.resolve({
+    ok: true,
+    mode: 'PLUGIN_AUTH_SIGN_IN_MODE_REDIRECT',
+    authUrl: 'https://auth.example.com/authorize?client_id=stale',
+    opened: false,
+  });
+  await settleShellUi();
+  assert.equal(simulModalEl?.getAttribute('data-agy-mcp-mode'), 'remote-bridge-disconnected');
+  assert.equal(findByTestId(modalBody, 'oauth-flow-panel'), null, 'Stale in-flight startServerOAuth must NOT resurrect OAuth flow card after disconnect');
+  assert.equal(activeTimerIds.size, 0, 'Stale in-flight startServerOAuth must NOT start zombie OAuth poll timers after disconnect');
+  // Reconnecting after the stale response must NOT surface a ghost OAuth card or zombie timer polluted during disconnect
+  triggerClick(findByTestId(modalBody, 'btn-retry-remote-bridge'));
+  await settleShellUi();
+  assert.equal(simulModalEl?.getAttribute('data-agy-mcp-mode'), 'host-bridge');
+  assert.equal(findByTestId(modalBody, 'oauth-flow-panel'), null, 'Ghost OAuth flow card from stale pre-disconnect request must NOT appear on reconnect');
+  assert.equal(activeTimerIds.size, 0, 'No zombie OAuth poll timers may survive across reconnect');
+
+  //    (c) In-flight handleRefreshServer() resolving after reverse disconnect (even after subsequent reconnect) must NOT start refresh poll timers or overwrite state
+  const staleRefreshDef = makeDeferred();
+  deferredRefreshServer = staleRefreshDef;
+  triggerClick(findByTestId(modalBody, 'btn-refresh-srv1'));
+  await waitForCond(() => deferredRefreshServer === null, 'in-flight handleRefreshServer() entered refresh-server');
+  refreshDisconnected = true;
+  quickPanelOnAction({ actionId: 'refresh' });
+  await waitForCond(
+    () => simulModalEl?.getAttribute('data-agy-mcp-mode') === 'remote-bridge-disconnected',
+    'reverse disconnect propagated during in-flight handleRefreshServer()'
+  );
+  refreshDisconnected = false;
+  assert.equal(simulModalEl?.getAttribute('data-agy-mcp-mode'), 'remote-bridge-disconnected');
+  const readsBeforeStaleRefresh = globalReadCalls;
+  staleRefreshDef.resolve({ ok: true, hostRefreshed: true });
+  await settleShellUi();
+  assert.equal(simulModalEl?.getAttribute('data-agy-mcp-mode'), 'remote-bridge-disconnected');
+  assert.equal(globalReadCalls, readsBeforeStaleRefresh, 'Stale in-flight refreshServer must NOT issue post-disconnect getSnapshot() calls');
+  assert.equal(activeTimerIds.size, 0, 'Stale in-flight refreshServer must NOT start zombie poll timers after disconnect');
+  assert.equal(findByTestId(modalBody, 'status-banner'), null, 'Stale in-flight refreshServer must NOT resurrect status banner after disconnect');
 
   simulModal.close();
   settingsOnClose();
@@ -2781,6 +2901,7 @@ test('NMCP-TC-074B (Host Config Store refresh-server + Fallback + Quick Panel Pe
   const shellRt = {
     getSurface: () => 'remote-web',
     readSavedLang: () => 'en',
+    loadSavedLang: async () => 'en',
     resolveEffectiveLang: () => 'en',
     writeSavedLang: () => {},
     getConfigStoreMode: () => 'host-bridge',
@@ -3047,5 +3168,105 @@ test('NMCP-TC-074B (Host Config Store refresh-server + Fallback + Quick Panel Pe
   assert.equal(legacyRefreshCalls, 1);
   assert.equal(legacyToasts.at(-1).variant, 'success');
   legacyShell.dispose();
+
+  // 7. Quick Panel visibility-aware polling (runtime.isVisible / onVisibilityChange pause, resume, and dispose cleanup)
+  let visVisible = false;
+  const visListeners = new Set();
+  const visTimers = new Map();
+  let visTimerSeq = 1;
+  const visToasts = [];
+  let visPanelOpts = null;
+  let visSnapCalls = 0;
+  let visSnapQueue = [];
+  const visPendingSnap = {
+    ok: true,
+    runtimeLoading: true,
+    globalConfig: {
+      sha256: 'sv1',
+      malformed: false,
+      servers: [{ name: 'veridger', transport: 'streamable_http', disabled: false, runtime: { status: 'MCP_SERVER_STATUS_PENDING', toolCount: 0, hasAuthToken: true, needsAuth: false } }],
+    },
+    pluginServers: [],
+  };
+  const visReadySnap = {
+    ok: true,
+    runtimeLoading: false,
+    globalConfig: {
+      sha256: 'sv1',
+      malformed: false,
+      servers: [{ name: 'veridger', transport: 'streamable_http', disabled: false, runtime: { status: 'MCP_SERVER_STATUS_READY', toolCount: 44, hasAuthToken: true, needsAuth: false } }],
+    },
+    pluginServers: [],
+  };
+  const visShell = createMcpV3Shell({
+    runtime: {
+      ...shellRt,
+      isVisible: () => visVisible,
+      onVisibilityChange: (fn) => {
+        visListeners.add(fn);
+        return () => visListeners.delete(fn);
+      },
+      showToast: (t) => visToasts.push(t),
+      setTimeout: (fn) => {
+        const id = visTimerSeq++;
+        visTimers.set(id, fn);
+        return id;
+      },
+      clearTimeout: (id) => visTimers.delete(id),
+      createConfigService: () => ({
+        getSnapshot: async () => {
+          visSnapCalls += 1;
+          return visSnapQueue.length > 0 ? visSnapQueue.shift() : visReadySnap;
+        },
+        supportsServerRefresh: () => true,
+        refreshHostMcpServer: async () => ({ ok: true, hostRefreshed: true, serverName: 'veridger' }),
+      }),
+      openPanel: (opts) => {
+        visPanelOpts = opts;
+        return { update: () => {}, setTitle: () => {}, close: () => opts.onClose?.() };
+      },
+    },
+    doc: makeFakeDoc(),
+    refreshPollIntervalMs: 10,
+    refreshPollMaxAttempts: 3,
+  });
+  visShell.start();
+  await flushAsync();
+  assert.equal(visListeners.size, 1, 'Shell start() must subscribe to runtime.onVisibilityChange');
+
+  // (a) Trigger refresh-server while hidden (isVisible === false): poller must pause with 0 timers scheduled
+  visShell.openQuickPanel();
+  await flushAsync();
+  visSnapQueue.push(visPendingSnap, visReadySnap);
+  visPanelOpts.onAction({ actionId: 'refresh-server', payload: { name: 'veridger' } });
+  await flushAsync();
+  assert.equal(visTimers.size, 0, 'Quick Panel refresh poller must NOT schedule timers while page is hidden');
+  const snapCallsWhileHidden = visSnapCalls;
+
+  // Becoming visible resumes the paused poller immediately and resolves the ready snapshot
+  visVisible = true;
+  for (const fn of [...visListeners]) fn({ visible: true });
+  await flushAsync();
+  assert.equal(visSnapCalls, snapCallsWhileHidden + 1, 'Returning to visible must immediately resume paused Quick Panel poll');
+  assert.equal(visTimers.size, 0);
+  assert.equal(visToasts.at(-1)?.variant, 'success');
+  assert.ok(visToasts.at(-1)?.message.includes('44 tools'));
+
+  // (b) Trigger refresh-server while visible -> timer scheduled -> hiding cancels timer -> showing resumes immediately
+  visSnapQueue.push(visPendingSnap, visReadySnap);
+  visPanelOpts.onAction({ actionId: 'refresh-server', payload: { name: 'veridger' } });
+  await flushAsync();
+  assert.equal(visTimers.size, 1, 'Visible Quick Panel loading poll must schedule a timer');
+  visVisible = false;
+  for (const fn of [...visListeners]) fn({ visible: false });
+  assert.equal(visTimers.size, 0, 'Hiding document must cancel scheduled Quick Panel refresh timer');
+  visVisible = true;
+  for (const fn of [...visListeners]) fn({ visible: true });
+  await flushAsync();
+  assert.equal(visTimers.size, 0);
+  assert.equal(visToasts.at(-1)?.variant, 'success');
+
+  visShell.dispose();
+  assert.equal(visListeners.size, 0, 'Shell dispose() must unsubscribe runtime.onVisibilityChange listener');
   assert.equal(modalRefreshCount, 0);
 });
