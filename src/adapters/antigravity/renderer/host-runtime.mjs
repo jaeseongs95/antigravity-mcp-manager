@@ -30,6 +30,113 @@ export function normalizeLangCode(raw) {
   return '';
 }
 
+export function createVisibilityAwarePoller({
+  runtime,
+  intervalMs = 1500,
+  maxAttempts = 6,
+  isActive = () => true,
+  onTick,
+}) {
+  let timer = null;
+  let target = null;
+  let attempts = 0;
+  let paused = false;
+  let inFlight = false;
+  let generation = 0;
+
+  function scheduleTimeout(fn, delayMs) {
+    return typeof runtime?.setTimeout === 'function' ? runtime.setTimeout(fn, delayMs) : setTimeout(fn, delayMs);
+  }
+
+  function cancelTimeout(id) {
+    if (typeof runtime?.clearTimeout === 'function') {
+      runtime.clearTimeout(id);
+    } else {
+      clearTimeout(id);
+    }
+  }
+
+  function isHostVisible() {
+    return typeof runtime?.isVisible === 'function' ? runtime.isVisible() !== false : true;
+  }
+
+  function stop() {
+    generation += 1;
+    if (timer !== null) {
+      cancelTimeout(timer);
+      timer = null;
+    }
+    target = null;
+    attempts = 0;
+    paused = false;
+  }
+
+  function scheduleNext(expectedTarget, expectedGen) {
+    if (!isActive() || generation !== expectedGen || target !== expectedTarget) return;
+    if (!isHostVisible()) {
+      paused = true;
+      return;
+    }
+    paused = false;
+    timer = scheduleTimeout(() => {
+      timer = null;
+      void tick(expectedTarget, expectedGen);
+    }, Math.max(10, Number(intervalMs) || 1500));
+  }
+
+  async function tick(expectedTarget, expectedGen) {
+    if (!isActive() || generation !== expectedGen || target !== expectedTarget || inFlight) return;
+    if (!isHostVisible()) {
+      paused = true;
+      return;
+    }
+    inFlight = true;
+    try {
+      attempts += 1;
+      const done = await onTick({
+        target: expectedTarget,
+        attempts,
+        isLastAttempt: attempts >= maxAttempts,
+        isCurrent: () => isActive() && generation === expectedGen && target === expectedTarget,
+      });
+      if (!isActive() || generation !== expectedGen || target !== expectedTarget || done) return;
+      scheduleNext(expectedTarget, expectedGen);
+    } finally {
+      inFlight = false;
+    }
+  }
+
+  function start(nextTarget) {
+    stop();
+    if (!isActive() || maxAttempts <= 0) return;
+    target = nextTarget;
+    attempts = 0;
+    scheduleNext(nextTarget, generation);
+  }
+
+  function onVisibility(visible) {
+    if (!isActive() || !target) return;
+    if (visible === false) {
+      if (timer !== null) {
+        cancelTimeout(timer);
+        timer = null;
+      }
+      paused = true;
+      return;
+    }
+    if (visible === true && (paused || timer !== null)) {
+      if (timer !== null) {
+        cancelTimeout(timer);
+        timer = null;
+      }
+      paused = false;
+      void tick(target, generation);
+    }
+  }
+
+  return Object.freeze({ start, stop, onVisibility });
+}
+
 export function assertAddonContextV3(ctx) {
   if (!ctx || typeof ctx !== 'object') {
     throw new Error('ERR_MISSING_ADDON_CONTEXT_V3');
@@ -62,7 +169,7 @@ export function createHostRuntime({ ctx, doc = typeof document !== 'undefined' ?
   const v3 = assertAddonContextV3(ctx);
   const pluginId = String(v3.meta.pluginId || 'antigravity-mcp-manager');
   const displayName = String(v3.meta.displayName || 'Antigravity MCP Manager');
-  const version = String(v3.meta.version || '4.11.2');
+  const version = String(v3.meta.version || '4.11.3');
   const trustLevel = String(v3.meta.trustLevel || 'restricted');
   const surface = v3.env.surface === 'remote-web' ? 'remote-web' : 'desktop';
   const hostVersion =

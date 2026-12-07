@@ -12,6 +12,7 @@
 
 import { redactErrorMessage } from '../../../core/secret-redactor.mjs';
 import { isRemoteBridgeDisconnectedReason, normalizeSafeOAuthUrl } from './host-config-store.mjs';
+import { createVisibilityAwarePoller } from './host-runtime.mjs';
 
 export const NATIVE_PANEL_ATTR = 'data-agy-mcp-native-panel';
 
@@ -524,6 +525,8 @@ export function createNativeMcpPanel({
   let rawDraft = '';
   let rawDraftDirty = false;
   let snapshotRequestSeq = 0;
+  let disconnectEpoch = 0;
+  let mutationToken = 0;
   let busy = false;
   let mutating = false;
   let authBusyServer = null;
@@ -789,117 +792,21 @@ export function createNativeMcpPanel({
   shell.appendChild(mainRegion);
   root.appendChild(shell);
 
-  function scheduleTimeout(fn, delayMs) {
-    return typeof runtime.setTimeout === 'function' ? runtime.setTimeout(fn, delayMs) : setTimeout(fn, delayMs);
-  }
-
-  function cancelTimeout(id) {
-    if (typeof runtime.clearTimeout === 'function') {
-      runtime.clearTimeout(id);
-    } else {
-      clearTimeout(id);
-    }
-  }
-
   function redactText(text) {
     return typeof runtime.redactText === 'function' ? runtime.redactText(text) : redactErrorMessage(text);
   }
 
-  function isHostVisible() {
-    return typeof runtime.isVisible === 'function' ? runtime.isVisible() !== false : true;
-  }
-
-  function createBoundedPoller({ intervalMs, maxAttempts, onTick }) {
-    let timer = null;
-    let target = null;
-    let attempts = 0;
-    let paused = false;
-    let inFlight = false;
-
-    function stop() {
-      if (timer !== null) {
-        cancelTimeout(timer);
-        timer = null;
-      }
-      target = null;
-      attempts = 0;
-      paused = false;
-    }
-
-    function scheduleNext(expectedTarget) {
-      if (disposed || target !== expectedTarget) return;
-      if (!isHostVisible()) {
-        paused = true;
-        return;
-      }
-      paused = false;
-      timer = scheduleTimeout(() => {
-        timer = null;
-        void tick(expectedTarget);
-      }, Math.max(10, Number(intervalMs) || 1500));
-    }
-
-    async function tick(expectedTarget) {
-      if (disposed || target !== expectedTarget || inFlight) return;
-      if (!isHostVisible()) {
-        paused = true;
-        return;
-      }
-      inFlight = true;
-      try {
-        attempts += 1;
-        const done = await onTick({
-          target: expectedTarget,
-          attempts,
-          isLastAttempt: attempts >= maxAttempts,
-          isCurrent: () => !disposed && target === expectedTarget,
-        });
-        if (disposed || target !== expectedTarget || done) return;
-        scheduleNext(expectedTarget);
-      } finally {
-        inFlight = false;
-      }
-    }
-
-    function start(nextTarget) {
-      stop();
-      if (disposed || maxAttempts <= 0) return;
-      target = nextTarget;
-      attempts = 0;
-      scheduleNext(nextTarget);
-    }
-
-    function onVisibility(visible) {
-      if (disposed || !target) return;
-      if (visible === false) {
-        if (timer !== null) {
-          cancelTimeout(timer);
-          timer = null;
-        }
-        paused = true;
-        return;
-      }
-      if (visible === true && (paused || timer !== null)) {
-        if (timer !== null) {
-          cancelTimeout(timer);
-          timer = null;
-        }
-        paused = false;
-        void tick(target);
-      }
-    }
-
-    return { start, stop, onVisibility };
-  }
-
-  const oauthPoller = createBoundedPoller({
+  const oauthPoller = createVisibilityAwarePoller({
+    runtime,
     intervalMs: oauthPollIntervalMs,
     maxAttempts: oauthPollMaxAttempts,
+    isActive: () => !disposed && !remoteBridgeDisconnected,
     onTick: async ({ target: serverName, isLastAttempt, isCurrent }) => {
+      const epoch = disconnectEpoch;
       if (!mutating) {
         await loadSnapshot(false);
       }
-      if (!isCurrent()) return true;
+      if (!isCurrent() || epoch !== disconnectEpoch || remoteBridgeDisconnected) return true;
       if (isServerAuthResolved(snapshot, serverName)) {
         oauthPoller.stop();
         scrubOAuthFlowState();
@@ -918,15 +825,18 @@ export function createNativeMcpPanel({
     },
   });
 
-  const serverRefreshPoller = createBoundedPoller({
+  const serverRefreshPoller = createVisibilityAwarePoller({
+    runtime,
     intervalMs: serverRefreshPollIntervalMs,
     maxAttempts: serverRefreshPollMaxAttempts,
+    isActive: () => !disposed && !remoteBridgeDisconnected,
     onTick: async ({ target: serverName, isLastAttempt, isCurrent }) => {
+      const epoch = disconnectEpoch;
       let freshOk = false;
       if (!mutating) {
         const seq = ++snapshotRequestSeq;
-        const freshRes = await fetchFreshSnapshotGuarded(seq);
-        if (!isCurrent() || freshRes.status === 'disconnected') return true;
+        const freshRes = await fetchFreshSnapshotGuarded(seq, epoch);
+        if (!isCurrent() || epoch !== disconnectEpoch || freshRes.status === 'disconnected') return true;
         freshOk = freshRes.status === 'ok';
       }
       if (freshOk && !isServerMetadataLoading(snapshot, serverName)) {
@@ -1032,7 +942,9 @@ export function createNativeMcpPanel({
 
   function markRemoteBridgeDisconnected({ notifyShell = true } = {}) {
     if (disposed) return;
+    disconnectEpoch += 1;
     snapshotRequestSeq += 1;
+    mutationToken += 1;
     const alreadyCleanDisconnected =
       remoteBridgeDisconnected &&
       !editorState &&
@@ -1053,6 +965,7 @@ export function createNativeMcpPanel({
     backupsList = [];
     backupsError = '';
     busy = false;
+    mutating = false;
     remoteBridgeDisconnected = true;
     bannerState = null;
     if (!alreadyCleanDisconnected) {
@@ -1071,11 +984,12 @@ export function createNativeMcpPanel({
   }
 
   async function runOAuthRequest(serverName, failureKey, { toastOnFailure = false } = {}, task) {
+    const epoch = disconnectEpoch;
     authBusyServer = serverName;
     renderAll();
     try {
       const res = await task();
-      if (disposed) return null;
+      if (disposed || epoch !== disconnectEpoch) return null;
       if (isRemoteBridgeDisconnectedReason(res?.code || (res?.errors || []).join(' '))) {
         markRemoteBridgeDisconnected();
         return null;
@@ -1088,7 +1002,7 @@ export function createNativeMcpPanel({
       }
       return res;
     } catch (err) {
-      if (disposed) return null;
+      if (disposed || epoch !== disconnectEpoch) return null;
       if (isRemoteBridgeDisconnectedReason(err)) {
         markRemoteBridgeDisconnected();
         return null;
@@ -1097,7 +1011,7 @@ export function createNativeMcpPanel({
       setBanner('error', t(failureKey, serverName, redactText(rawReason)));
       return null;
     } finally {
-      if (!disposed) {
+      if (!disposed && epoch === disconnectEpoch) {
         authBusyServer = null;
         renderAll();
       }
@@ -1107,13 +1021,14 @@ export function createNativeMcpPanel({
   async function handleStartOAuth(server) {
     if (!server?.name || disposed || authBusyServer || !canUseOAuth()) return;
     const serverName = server.name;
+    const epoch = disconnectEpoch;
     stopOAuthPoll();
     scrubOAuthFlowState();
     const isRemoteSurface = typeof runtime.getSurface === 'function' && runtime.getSurface() === 'remote-web';
     const res = await runOAuthRequest(serverName, 'oauthStartFailed', { toastOnFailure: true }, () =>
       service.startServerOAuth({ serverName, openBrowser: !isRemoteSurface })
     );
-    if (!res || disposed) return;
+    if (!res || disposed || epoch !== disconnectEpoch || remoteBridgeDisconnected) return;
 
     const safeUrl = normalizeSafeOAuthUrl(res.authUrl);
     const isPasteMode = res.mode === 'PLUGIN_AUTH_SIGN_IN_MODE_PASTE';
@@ -1154,8 +1069,9 @@ export function createNativeMcpPanel({
 
   async function handleCheckOAuthStatus(serverName) {
     if (disposed) return;
+    const epoch = disconnectEpoch;
     await loadSnapshot(false);
-    if (disposed) return;
+    if (disposed || epoch !== disconnectEpoch || remoteBridgeDisconnected) return;
     if (isServerAuthResolved(snapshot, serverName)) {
       stopOAuthPoll();
       scrubOAuthFlowState();
@@ -1169,6 +1085,7 @@ export function createNativeMcpPanel({
   async function handleCompleteOAuth() {
     if (!oauthFlowState || disposed || authBusyServer || typeof service.completeServerOAuth !== 'function') return;
     const serverName = oauthFlowState.serverName;
+    const epoch = disconnectEpoch;
     const code = String(oauthFlowState.codeDraft || '').trim();
     if (!code) {
       setBanner('warn', t('oauthCodeRequired'));
@@ -1177,7 +1094,7 @@ export function createNativeMcpPanel({
     const res = await runOAuthRequest(serverName, 'oauthCompleteFailed', {}, () =>
       service.completeServerOAuth({ serverName, authorizationCode: code })
     );
-    if (!res || disposed) return;
+    if (!res || disposed || epoch !== disconnectEpoch || remoteBridgeDisconnected) return;
     stopOAuthPoll();
     scrubOAuthFlowState();
     const msg = t('oauthCompletedNotice', serverName);
@@ -1189,6 +1106,7 @@ export function createNativeMcpPanel({
   async function handleDisconnectOAuth(server) {
     if (!server?.name || disposed || authBusyServer || typeof service.disconnectServerOAuth !== 'function') return;
     const serverName = server.name;
+    const epoch = disconnectEpoch;
     const confirmed = await runtime.confirm({
       title: t('oauthDisconnectConfirmTitle', serverName),
       message: t('oauthDisconnectConfirmMessage', serverName),
@@ -1198,13 +1116,13 @@ export function createNativeMcpPanel({
       confirmLabel: t('signOut'),
       cancelLabel: t('cancel'),
     });
-    if (!confirmed || disposed) return;
+    if (!confirmed || disposed || epoch !== disconnectEpoch || remoteBridgeDisconnected) return;
     stopOAuthPoll();
     scrubOAuthFlowState();
     const res = await runOAuthRequest(serverName, 'oauthDisconnectFailed', {}, () =>
       service.disconnectServerOAuth({ serverName })
     );
-    if (!res || disposed) return;
+    if (!res || disposed || epoch !== disconnectEpoch || remoteBridgeDisconnected) return;
     const msg = t('oauthDisconnectedNotice', serverName);
     setBanner('info', msg);
     runtime.showToast?.({ message: msg, variant: 'success' });
@@ -1353,19 +1271,19 @@ export function createNativeMcpPanel({
     return canRetryHostRefresh();
   }
 
-  async function fetchFreshSnapshotGuarded(seq) {
+  async function fetchFreshSnapshotGuarded(seq, expectedEpoch = disconnectEpoch) {
     let fresh = null;
     try {
       fresh = await service.getSnapshot({ includeRawText: activeTab === 'raw' });
     } catch (err) {
-      if (disposed || seq !== snapshotRequestSeq) return { status: 'stale' };
+      if (disposed || seq !== snapshotRequestSeq || expectedEpoch !== disconnectEpoch) return { status: 'stale' };
       if (isRemoteBridgeDisconnectedReason(err)) {
         markRemoteBridgeDisconnected();
         return { status: 'disconnected' };
       }
       return { status: 'error' };
     }
-    if (disposed || seq !== snapshotRequestSeq) return { status: 'stale' };
+    if (disposed || seq !== snapshotRequestSeq || expectedEpoch !== disconnectEpoch) return { status: 'stale' };
     if (fresh && !fresh.ok && isRemoteBridgeDisconnectedReason(fresh.code || (fresh.errors || []).join(' '))) {
       markRemoteBridgeDisconnected();
       return { status: 'disconnected' };
@@ -1410,6 +1328,7 @@ export function createNativeMcpPanel({
   async function handleRefreshServer(server) {
     if (!server?.name || disposed || refreshBusyServer || mutating || !canUseServerRefresh()) return;
     const serverName = server.name;
+    const epoch = disconnectEpoch;
     if (Array.isArray(snapshot?.globalConfig?.servers)) {
       const liveEntry = snapshot.globalConfig.servers.find((srv) => srv.name === serverName);
       if (!liveEntry || liveEntry.disabled) return;
@@ -1422,7 +1341,7 @@ export function createNativeMcpPanel({
         typeof service.refreshHostMcpServer === 'function'
           ? await service.refreshHostMcpServer({ serverName })
           : await service.refreshHostMcpServers();
-      if (disposed) return;
+      if (disposed || epoch !== disconnectEpoch) return;
       if (
         isRemoteBridgeDisconnectedReason(
           res?.code || res?.hostRefreshReason || (res?.errors || []).join(' ')
@@ -1439,8 +1358,8 @@ export function createNativeMcpPanel({
         return;
       }
       const seq = ++snapshotRequestSeq;
-      const freshRes = await fetchFreshSnapshotGuarded(seq);
-      if (freshRes.status === 'stale' || freshRes.status === 'disconnected') return;
+      const freshRes = await fetchFreshSnapshotGuarded(seq, epoch);
+      if (freshRes.status === 'stale' || freshRes.status === 'disconnected' || epoch !== disconnectEpoch) return;
       if (freshRes.status === 'error') {
         setServerRefreshFailureNotice(server, '', { withToastRetry: true });
         return;
@@ -1454,14 +1373,14 @@ export function createNativeMcpPanel({
       }
       emitServerRefreshResultFeedback(serverName, snapshot);
     } catch (err) {
-      if (disposed) return;
+      if (disposed || epoch !== disconnectEpoch) return;
       if (isRemoteBridgeDisconnectedReason(err)) {
         markRemoteBridgeDisconnected();
         return;
       }
       setServerRefreshFailureNotice(server, redactText(err?.code || err?.message || ''));
     } finally {
-      if (!disposed) {
+      if (!disposed && epoch === disconnectEpoch) {
         refreshBusyServer = null;
         renderAll();
       }
@@ -1516,10 +1435,12 @@ export function createNativeMcpPanel({
 
   async function handleRetryHostRefresh() {
     if (mutating || disposed || !canRetryHostRefresh()) return;
+    const epoch = disconnectEpoch;
+    const token = ++mutationToken;
     mutating = true;
     try {
       const res = await service.refreshHostMcpServers();
-      if (disposed) return;
+      if (disposed || epoch !== disconnectEpoch) return;
       if (isRemoteBridgeDisconnectedReason(res?.code || res?.hostRefreshReason || (res?.errors || []).join(' '))) {
         markRemoteBridgeDisconnected();
         return;
@@ -1538,7 +1459,7 @@ export function createNativeMcpPanel({
         runtime.showToast({ message: msg, variant: 'warning' });
       }
     } catch (err) {
-      if (disposed) return;
+      if (disposed || epoch !== disconnectEpoch) return;
       if (isRemoteBridgeDisconnectedReason(err)) {
         markRemoteBridgeDisconnected();
       } else {
@@ -1546,7 +1467,9 @@ export function createNativeMcpPanel({
         setBanner('warn', msg, buildRetryHostRefreshActions());
       }
     } finally {
-      mutating = false;
+      if (token === mutationToken) {
+        mutating = false;
+      }
     }
   }
 
@@ -1624,7 +1547,7 @@ export function createNativeMcpPanel({
     return spec;
   }
 
-  async function applyReloadNotifyBanner(count, seq) {
+  async function applyReloadNotifyBanner(count, seq, expectedEpoch = disconnectEpoch) {
     if (isRemoteDraftMode()) {
       const msg = t('reloadedDraftNotice', count);
       bannerState = { kind: 'info', message: msg, actions: [] };
@@ -1638,7 +1561,7 @@ export function createNativeMcpPanel({
       return true;
     }
     const hr = await service.refreshHostMcpServers();
-    if (disposed || seq !== snapshotRequestSeq) return false;
+    if (disposed || seq !== snapshotRequestSeq || expectedEpoch !== disconnectEpoch) return false;
     if (
       isRemoteBridgeDisconnectedReason(
         hr?.code || hr?.hostRefreshReason || (hr?.errors || []).join(' ')
@@ -1648,7 +1571,7 @@ export function createNativeMcpPanel({
       return false;
     }
     if (hr?.ok && hr?.hostRefreshed === true) {
-      const freshRes = await fetchFreshSnapshotGuarded(seq);
+      const freshRes = await fetchFreshSnapshotGuarded(seq, expectedEpoch);
       if (freshRes.status === 'stale' || freshRes.status === 'disconnected') return false;
       const freshCount = Array.isArray(snapshot?.globalConfig?.servers) ? snapshot.globalConfig.servers.length : count;
       const msg = t('reloadedAndHostRefreshedNotice', freshCount);
@@ -1674,6 +1597,7 @@ export function createNativeMcpPanel({
       stopServerRefreshPoll();
     }
     const seq = ++snapshotRequestSeq;
+    const epoch = disconnectEpoch;
     const liveMode =
       fixedMode || (typeof runtime.getConfigStoreMode === 'function' ? runtime.getConfigStoreMode() : 'host-bridge');
     if (liveMode === 'remote-bridge-disconnected') {
@@ -1684,7 +1608,7 @@ export function createNativeMcpPanel({
     syncStaticLabels();
     try {
       const data = await service.getSnapshot({ includeRawText });
-      if (disposed || seq !== snapshotRequestSeq) return;
+      if (disposed || seq !== snapshotRequestSeq || epoch !== disconnectEpoch) return;
       busy = false;
       if (!data || !data.ok) {
         const joinedErr = (data?.errors || [t('loadFailed')]).join(' ');
@@ -1712,7 +1636,7 @@ export function createNativeMcpPanel({
       }
       if (notifyUser) {
         const count = Array.isArray(data.globalConfig?.servers) ? data.globalConfig.servers.length : 0;
-        const stillCurrent = await applyReloadNotifyBanner(count, seq);
+        const stillCurrent = await applyReloadNotifyBanner(count, seq, epoch);
         if (!stillCurrent) return;
       }
       if (isRemoteDraftMode()) {
@@ -1721,7 +1645,7 @@ export function createNativeMcpPanel({
       syncStaticLabels();
       renderAll();
     } catch (err) {
-      if (disposed || seq !== snapshotRequestSeq) return;
+      if (disposed || seq !== snapshotRequestSeq || epoch !== disconnectEpoch) return;
       busy = false;
       if (isRemoteBridgeDisconnectedReason(err)) {
         markRemoteBridgeDisconnected();
@@ -1753,28 +1677,33 @@ export function createNativeMcpPanel({
 
   async function runMutation(fallbackErrorKey, task) {
     if (mutating || disposed) return;
+    const epoch = disconnectEpoch;
+    const token = ++mutationToken;
+    const isStale = () => disposed || epoch !== disconnectEpoch;
     mutating = true;
     try {
-      const reloadMode = await task();
-      if (disposed) return;
+      const reloadMode = await task(isStale);
+      if (isStale()) return;
       if (reloadMode) {
         await loadSnapshot(reloadMode === 'raw');
       }
     } catch (err) {
-      if (disposed) return;
+      if (isStale()) return;
       if (isRemoteBridgeDisconnectedReason(err)) {
         markRemoteBridgeDisconnected();
       } else {
         setBanner('error', redactText(err?.message || '') || t(fallbackErrorKey));
       }
     } finally {
-      mutating = false;
+      if (token === mutationToken) {
+        mutating = false;
+      }
     }
   }
 
   async function submitEditor(confirmStdio = false) {
     if (!editorState || !snapshot || disposed) return;
-    await runMutation('saveFailed', async () => {
+    await runMutation('saveFailed', async (isStale) => {
       const spec = buildSpecFromEditor();
       const payload = {
         name: editorState.name.trim(),
@@ -1784,7 +1713,7 @@ export function createNativeMcpPanel({
         confirmStdio,
       };
       const data = await service.upsertServer(payload);
-      if (disposed) return false;
+      if (isStale()) return false;
       if (data.code === 'CONFIRMATION_REQUIRED') {
         pendingStdioConfirm = {
           kind: 'upsert',
@@ -1810,7 +1739,7 @@ export function createNativeMcpPanel({
 
   async function submitClonePlugin(ps, confirmStdio = false) {
     if (!snapshot || disposed) return;
-    await runMutation('cloneFailed', async () => {
+    await runMutation('cloneFailed', async (isStale) => {
       const targetName = `${ps.name}-copy`;
       const payload = {
         pluginId: ps.pluginId || null,
@@ -1821,7 +1750,7 @@ export function createNativeMcpPanel({
         confirmStdio,
       };
       const data = await service.clonePluginServer(payload);
-      if (disposed) return false;
+      if (isStale()) return false;
       if (data.code === 'CONFIRMATION_REQUIRED') {
         pendingStdioConfirm = {
           kind: 'clone',
@@ -1847,14 +1776,14 @@ export function createNativeMcpPanel({
 
   async function submitImportLegacy(ls, confirmStdio = false) {
     if (!snapshot || disposed) return;
-    await runMutation('importFailed', async () => {
+    await runMutation('importFailed', async (isStale) => {
       const payload = {
         serverName: ls.name,
         expectedSha256: snapshot.globalConfig.sha256,
         confirmStdio,
       };
       const data = await service.importLegacyServer(payload);
-      if (disposed) return false;
+      if (isStale()) return false;
       if (data.code === 'CONFIRMATION_REQUIRED') {
         pendingStdioConfirm = {
           kind: 'legacy',
@@ -1880,7 +1809,7 @@ export function createNativeMcpPanel({
 
   async function submitRawJson(confirmStdio = false, rawTextOverride = null, successNoticeKey = null) {
     if (!snapshot || disposed) return;
-    await runMutation('rawSaveFailed', async () => {
+    await runMutation('rawSaveFailed', async (isStale) => {
       const nextRawText = typeof rawTextOverride === 'string' ? rawTextOverride : rawDraft;
       const payload = {
         rawText: nextRawText,
@@ -1888,7 +1817,7 @@ export function createNativeMcpPanel({
         confirmStdio,
       };
       const data = await service.saveRawJson(payload);
-      if (disposed) return false;
+      if (isStale()) return false;
       if (data.code === 'CONFIRMATION_REQUIRED') {
         pendingStdioConfirm = {
           kind: 'raw',
@@ -2194,13 +2123,13 @@ export function createNativeMcpPanel({
 
   async function handleToggleDisabled(server) {
     if (!snapshot || disposed) return;
-    await runMutation('toggleFailed', async () => {
+    await runMutation('toggleFailed', async (isStale) => {
       const data = await service.toggleServerDisabled({
         name: server.name,
         disabled: !server.disabled,
         expectedSha256: snapshot.globalConfig.sha256,
       });
-      if (disposed) return false;
+      if (isStale()) return false;
       if (!data.ok) {
         return handleMutationFailure(data, 'toggleFailed');
       }
@@ -2216,6 +2145,7 @@ export function createNativeMcpPanel({
 
   async function loadBackupsList() {
     if (disposed || !canListBackups()) return;
+    const epoch = disconnectEpoch;
     backupsLoading = true;
     backupsError = '';
     renderAll();
@@ -2224,7 +2154,7 @@ export function createNativeMcpPanel({
         typeof service.listBackups === 'function'
           ? await service.listBackups()
           : await service.configStore.listBackups();
-      if (disposed) return;
+      if (disposed || epoch !== disconnectEpoch) return;
       if (!res?.ok) {
         const joinedErr = (res?.errors || [res?.error]).filter(Boolean).join(' ');
         if (isRemoteBridgeDisconnectedReason(res?.code || joinedErr)) {
@@ -2239,7 +2169,7 @@ export function createNativeMcpPanel({
         backupsError = '';
       }
     } catch (err) {
-      if (!disposed) {
+      if (!disposed && epoch === disconnectEpoch) {
         if (isRemoteBridgeDisconnectedReason(err)) {
           backupsLoading = false;
           markRemoteBridgeDisconnected();
@@ -2249,7 +2179,7 @@ export function createNativeMcpPanel({
         backupsError = redactText(err?.message || '') || t('backupsLoadFailed');
       }
     } finally {
-      if (!disposed) {
+      if (!disposed && epoch === disconnectEpoch) {
         backupsLoading = false;
         renderAll();
       }
@@ -2275,6 +2205,7 @@ export function createNativeMcpPanel({
 
   async function handleDelete(server) {
     if (!snapshot || disposed) return;
+    const epoch = disconnectEpoch;
     if (typeof runtime.confirm === 'function') {
       const codeBlock = formatServerCodePreview(server);
       const ok = await runtime.confirm({
@@ -2287,14 +2218,14 @@ export function createNativeMcpPanel({
         confirmLabel: t('delete'),
         cancelLabel: t('cancel'),
       });
-      if (!ok || disposed) return;
+      if (!ok || disposed || epoch !== disconnectEpoch || !snapshot) return;
     }
-    await runMutation('deleteFailed', async () => {
+    await runMutation('deleteFailed', async (isStale) => {
       const data = await service.deleteServer({
         name: server.name,
         expectedSha256: snapshot.globalConfig.sha256,
       });
-      if (disposed) return false;
+      if (isStale()) return false;
       if (!data.ok) {
         return handleMutationFailure(data, 'deleteFailed');
       }
@@ -2305,6 +2236,7 @@ export function createNativeMcpPanel({
 
   async function handleRestoreBackup(backupFileName = null) {
     if (!snapshot || disposed) return;
+    const epoch = disconnectEpoch;
     if (typeof runtime.confirm === 'function') {
       const ok = await runtime.confirm({
         title: t('restoreConfirmTitle'),
@@ -2316,14 +2248,14 @@ export function createNativeMcpPanel({
         confirmLabel: t('restoreSelectedBackup'),
         cancelLabel: t('cancel'),
       });
-      if (!ok || disposed) return;
+      if (!ok || disposed || epoch !== disconnectEpoch || !snapshot) return;
     }
-    await runMutation('restoreFailed', async () => {
+    await runMutation('restoreFailed', async (isStale) => {
       const data = await service.restoreBackup({
         expectedSha256: snapshot.globalConfig.sha256,
         ...(backupFileName ? { backupFileName } : {}),
       });
-      if (disposed) return false;
+      if (isStale()) return false;
       if (!data.ok) {
         return handleMutationFailure(data, 'restoreFailed');
       }
