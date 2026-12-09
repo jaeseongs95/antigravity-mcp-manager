@@ -77,9 +77,11 @@
   /**
    * Closed set of OAuth sign-in flow modes.
    *
-   * @type {Readonly<{ HOST_OAUTH: 'host-oauth', MANUAL_URL: 'manual-url', NONE: 'none' }>}
+   * @type {Readonly<{ REDIRECT: 'PLUGIN_AUTH_SIGN_IN_MODE_REDIRECT', PASTE: 'PLUGIN_AUTH_SIGN_IN_MODE_PASTE', HOST_OAUTH: 'host-oauth', MANUAL_URL: 'manual-url', NONE: 'none' }>}
    */
   const OAUTH_SIGN_IN_MODES = Object.freeze({
+    REDIRECT: 'PLUGIN_AUTH_SIGN_IN_MODE_REDIRECT',
+    PASTE: 'PLUGIN_AUTH_SIGN_IN_MODE_PASTE',
     HOST_OAUTH: 'host-oauth',
     MANUAL_URL: 'manual-url',
     NONE: 'none',
@@ -523,16 +525,14 @@
         }
         if (ch === '@') {
           atIdx = p;
-          break;
-        }
-        if (ch === ':' && colonIdx === -1) {
+        } else if (ch === ':' && colonIdx === -1) {
           colonIdx = p;
         }
         p += 1;
       }
       if (atIdx !== -1 && atIdx > authStart) {
         out += text.slice(i, authStart);
-        out += colonIdx !== -1 ? 'REDACTED:REDACTED@' : 'REDACTED@';
+        out += colonIdx !== -1 && colonIdx < atIdx ? 'REDACTED:REDACTED@' : 'REDACTED@';
         i = atIdx + 1;
       } else {
         out += text.slice(i, authStart);
@@ -566,7 +566,12 @@
             changed = true;
           }
         }
-      } else if (token.includes('%3D') || token.includes('%3d')) {
+      } else if (
+        token.includes('%3D') ||
+        token.includes('%3d') ||
+        ((token.includes('%40') || token.includes('%2540')) &&
+          (/%3a%2f%2f/i.test(token) || /%253a%252f%252f/i.test(token)))
+      ) {
         const nextToken = redactPercentEncodedParams(token);
         if (nextToken !== token) {
           parts[i] = nextToken;
@@ -578,15 +583,21 @@
   }
 
   function redactPercentEncodedParams(token) {
-    try {
-      const decoded = decodeURIComponent(token);
-      if (decoded === token) return token;
-      const redacted = redactUrlSegment(decoded, 1);
-      if (redacted === decoded) return token;
-      return encodeURIComponent(redacted);
-    } catch {
-      return token;
+    let decoded = token;
+    for (let pass = 0; pass < 2; pass += 1) {
+      if (!/%[0-9a-fA-F]{2}/.test(decoded)) break;
+      try {
+        const next = decodeURIComponent(decoded);
+        if (next === decoded) break;
+        decoded = next;
+      } catch {
+        break;
+      }
     }
+    if (decoded === token) return token;
+    const redacted = redactUrlSegment(decoded, 1);
+    if (redacted === decoded) return token;
+    return encodeURIComponent(redacted);
   }
 
   function redactUrlSegment(segment, depth = 0) {
@@ -787,6 +798,17 @@
     return arg;
   }
 
+  function isSensitiveArgFlag(arg) {
+    const trimmed = arg.trim();
+    if (!trimmed || trimmed.includes('=')) return false;
+    if (SENSITIVE_ARG_FLAG_RE.test(trimmed)) return true;
+    if (/^--?[a-z0-9][a-z0-9._-]*$/i.test(trimmed)) {
+      const flagName = trimmed.replace(/^-+/, '');
+      if (flagName.length >= 2 && isSensitiveKeyName(flagName)) return true;
+    }
+    return false;
+  }
+
   /**
    * Redacts credentials across an array of Stdio CLI arguments (including flag + next-argument pairs).
    *
@@ -804,7 +826,7 @@
         redactNext = false;
         continue;
       }
-      if (SENSITIVE_ARG_FLAG_RE.test(str.trim())) {
+      if (isSensitiveArgFlag(str)) {
         out.push(str);
         redactNext = true;
         continue;
@@ -817,9 +839,8 @@
   function redactExtensionValue(value, depth = 0) {
     if (depth > 6 || value === null || value === undefined) return value;
     if (typeof value === 'string') {
-      if (/^[a-z][a-z0-9+.-]*:\/\//i.test(value.trim())) return redactUrl(value);
       if (AUTH_SCHEME_VALUE_RE.test(value.trim())) return REDACTED_MASK;
-      return value;
+      return redactCliArgValue(value);
     }
     if (Array.isArray(value)) {
       return value.map((item) => redactExtensionValue(item, depth + 1));
@@ -1395,7 +1416,7 @@
               isPlainObject(spec.headers) &&
               Object.keys(spec.headers).some((hk) => SENSITIVE_HEADER_RE.test(hk));
             const hasSensitiveQueryParam = [...parsed.searchParams.keys()].some((qk) =>
-              /token|api_?key|secret|auth|pass|code|sig/i.test(qk)
+              isSensitiveKeyName(qk)
             );
             if (parsed.protocol === 'http:' && !isLoopbackHostname(parsed.hostname)) {
               if (hasAuthHeader || hasSensitiveQueryParam) {
@@ -1992,10 +2013,14 @@
     const next = URL.parse(incomingUrl.trim());
     if (prev && next && prev.origin === next.origin && prev.pathname === next.pathname) {
       const restoredEntries = [];
+      const seenByKey = new Map();
       let changed = false;
       for (const [k, v] of next.searchParams.entries()) {
+        const occIdx = seenByKey.get(k) || 0;
+        seenByKey.set(k, occIdx + 1);
         if (prev.searchParams.has(k)) {
-          const prevVal = prev.searchParams.get(k);
+          const prevVals = prev.searchParams.getAll(k);
+          const prevVal = occIdx < prevVals.length ? prevVals[occIdx] : prevVals[prevVals.length - 1];
           if (v === 'REDACTED' || (typeof prevVal === 'string' && prevVal !== v && redactUrlParamValue(prevVal) === v)) {
             restoredEntries.push([k, prevVal]);
             changed = true;
@@ -2508,8 +2533,8 @@
         if (sc.requiresStdioConfirmation) {
           stdioServers.push({
             name: sName,
-            command: sSpec.command,
-            args: Array.isArray(sSpec.args) ? sSpec.args : [],
+            command: redactCliArgValue(sSpec.command),
+            args: Array.isArray(sSpec.args) ? redactArgsList(sSpec.args) : [],
             envKeys: isPlainObject(sSpec.env) ? Object.keys(sSpec.env) : [],
             warnings: sc.warnings,
           });
@@ -4096,7 +4121,7 @@
     }
 
     function getLayoutMode() {
-      return String(v3.env.layoutMode || 'desktop');
+      return String(v3.env.layoutMode || ADDON_SURFACES.DESKTOP);
     }
 
     function hasConfigBridge() {
@@ -5228,7 +5253,7 @@
 
     function shouldShowRemoteBridgeGuide() {
       if (isRemoteBridgeDisconnectedMode()) return true;
-      const isRemoteSurface = typeof runtime.getSurface === 'function' && runtime.getSurface() === 'remote-web';
+      const isRemoteSurface = typeof runtime.getSurface === 'function' && runtime.getSurface() === ADDON_SURFACES.REMOTE_WEB;
       const connected = typeof runtime.hasRemoteHostBridge === 'function' && runtime.hasRemoteHostBridge();
       return isRemoteSurface && !connected;
     }
@@ -5263,7 +5288,7 @@
     let unsubscribeVisibility = null;
 
     function canUseUpdates() {
-      const isRemoteSurface = typeof runtime.getSurface === 'function' && runtime.getSurface() === 'remote-web';
+      const isRemoteSurface = typeof runtime.getSurface === 'function' && runtime.getSurface() === ADDON_SURFACES.REMOTE_WEB;
       if (isRemoteSurface) return false;
       if (typeof runtime.hasUpdates !== 'function' || !runtime.hasUpdates()) return false;
       return updateStatus?.supported !== false;
@@ -5632,13 +5657,13 @@
       const entry = (snap?.globalConfig?.servers || []).find((srv) => srv.name === serverName);
       if (!entry?.runtime) return false;
       if (entry.runtime.hasAuthToken) return true;
-      return entry.runtime.status === 'MCP_SERVER_STATUS_READY' && !entry.runtime.needsAuth;
+      return entry.runtime.status === MCP_SERVER_STATUS.READY && !entry.runtime.needsAuth;
     }
 
     function isServerMetadataLoading(snap, serverName) {
       if (snap?.runtimeLoading === true) return true;
       const entry = (snap?.globalConfig?.servers || []).find((srv) => srv.name === serverName);
-      return entry?.runtime?.status === 'MCP_SERVER_STATUS_PENDING';
+      return entry?.runtime?.status === MCP_SERVER_STATUS.PENDING;
     }
 
     function emitServerRefreshResultFeedback(serverName, snap) {
@@ -5650,7 +5675,7 @@
         runtime.showToast?.({ message: msg, variant: 'warning' });
         return;
       }
-      if (rt?.status === 'MCP_SERVER_STATUS_ERROR') {
+      if (rt?.status === MCP_SERVER_STATUS.ERROR) {
         const reason = rt.error ? redactText(rt.error) : '';
         const msg = t('serverRefreshedErrorNotice', serverName, reason);
         setBanner('warn', msg);
@@ -5746,14 +5771,14 @@
       const epoch = disconnectEpoch;
       stopOAuthPoll();
       scrubOAuthFlowState();
-      const isRemoteSurface = typeof runtime.getSurface === 'function' && runtime.getSurface() === 'remote-web';
+      const isRemoteSurface = typeof runtime.getSurface === 'function' && runtime.getSurface() === ADDON_SURFACES.REMOTE_WEB;
       const res = await runOAuthRequest(serverName, 'oauthStartFailed', { toastOnFailure: true }, () =>
         service.startServerOAuth({ serverName, openBrowser: !isRemoteSurface })
       );
       if (!res || disposed || epoch !== disconnectEpoch || remoteBridgeDisconnected) return;
 
       const safeUrl = normalizeSafeOAuthUrl(res.authUrl);
-      const isPasteMode = res.mode === 'PLUGIN_AUTH_SIGN_IN_MODE_PASTE';
+      const isPasteMode = res.mode === OAUTH_SIGN_IN_MODES.PASTE;
       if (res.opened && !isPasteMode) {
         const msg = t('oauthBrowserOpenedNotice', serverName);
         setBanner('info', msg, [
@@ -5777,7 +5802,7 @@
       }
       oauthFlowState = {
         serverName,
-        mode: res.mode || 'PLUGIN_AUTH_SIGN_IN_MODE_REDIRECT',
+        mode: res.mode || OAUTH_SIGN_IN_MODES.REDIRECT,
         authUrl: safeUrl,
         opened: Boolean(res.opened),
         codeDraft: '',
@@ -5854,7 +5879,7 @@
     function renderOAuthFlowCard() {
       if (!oauthFlowState) return null;
       const flow = oauthFlowState;
-      const isPasteMode = flow.mode === 'PLUGIN_AUTH_SIGN_IN_MODE_PASTE';
+      const isPasteMode = flow.mode === OAUTH_SIGN_IN_MODES.PASTE;
       const isBusy = authBusyServer === flow.serverName;
       return el(
         'section',
@@ -6242,7 +6267,7 @@
         mode: isEdit ? 'edit' : 'create',
         originalName: isEdit ? serverEntry.name : null,
         name: isEdit ? serverEntry.name : '',
-        transport: isStdio ? 'stdio' : 'streamable_http',
+        transport: isStdio ? TRANSPORT_KINDS.STDIO : TRANSPORT_KINDS.STREAMABLE_HTTP,
         url: isEdit ? spec.url || spec.serverUrl || '' : '',
         command: isEdit ? spec.command || '' : '',
         argsText: isEdit ? safeArgs : '',
@@ -6257,7 +6282,7 @@
     function buildSpecFromEditor() {
       if (!editorState) return null;
       const spec = {};
-      if (editorState.transport === 'stdio') {
+      if (editorState.transport === TRANSPORT_KINDS.STDIO) {
         spec.command = editorState.command.trim();
         const args = editorState.argsText.split('\n').map((l) => l.trim()).filter(Boolean);
         if (args.length > 0) spec.args = args;
@@ -6324,8 +6349,8 @@
       const seq = ++snapshotRequestSeq;
       const epoch = disconnectEpoch;
       const liveMode =
-        fixedMode || (typeof runtime.getConfigStoreMode === 'function' ? runtime.getConfigStoreMode() : 'host-bridge');
-      if (liveMode === 'remote-bridge-disconnected') {
+        fixedMode || (typeof runtime.getConfigStoreMode === 'function' ? runtime.getConfigStoreMode() : CONFIG_STORE_MODES.HOST_BRIDGE);
+      if (liveMode === CONFIG_STORE_MODES.REMOTE_BRIDGE_DISCONNECTED) {
         markRemoteBridgeDisconnected();
         return;
       }
@@ -6941,7 +6966,7 @@
     function formatServerCodePreview(server) {
       if (!server) return '';
       const spec = server.spec && typeof server.spec === 'object' ? server.spec : server;
-      if (server.transport === 'stdio' || spec.command) {
+      if (server.transport === TRANSPORT_KINDS.STDIO || spec.command) {
         const cmd = typeof spec.command === 'string' ? spec.command : '';
         const args = Array.isArray(spec.args) ? spec.args : [];
         return [cmd, ...redactArgsList(args)].filter(Boolean).join(' ').trim();
@@ -7510,7 +7535,11 @@
     }
 
     function renderKvEditor(label, rows) {
-      const container = el('div', { className: 'mcp-field' }, el('label', null, label));
+      const container = el(
+        'fieldset',
+        { className: 'mcp-field mcp-kv-group' },
+        el('legend', { className: 'mcp-kv-legend' }, label)
+      );
       rows.forEach((row, idx) => {
         container.appendChild(
           el(
@@ -7520,6 +7549,7 @@
               type: 'text',
               className: 'mcp-input',
               placeholder: t('kvKeyPlaceholder'),
+              'aria-label': `${label} ${t('kvKeyPlaceholder')} ${idx + 1}`,
               value: row.key,
               onInput: (e) => {
                 row.key = e.target.value;
@@ -7530,6 +7560,7 @@
               className: 'mcp-input',
               autocomplete: 'off',
               placeholder: t('kvValuePlaceholder'),
+              'aria-label': `${label} ${t('kvValuePlaceholder')} ${idx + 1}`,
               value: row.value,
               dataset: { secretInput: 'true' },
               onInput: (e) => {
@@ -7570,7 +7601,7 @@
 
     function renderEditorCard() {
       if (!editorState) return null;
-      const isStdio = editorState.transport === 'stdio';
+      const isStdio = editorState.transport === TRANSPORT_KINDS.STDIO;
       return el(
         'section',
         {
@@ -7623,8 +7654,8 @@
                 renderAll();
               },
             },
-            el('option', { value: 'streamable_http', selected: !isStdio }, t('transportHttpOption')),
-            el('option', { value: 'stdio', selected: isStdio }, t('transportStdioOption'))
+            el('option', { value: TRANSPORT_KINDS.STREAMABLE_HTTP, selected: !isStdio }, t('transportHttpOption')),
+            el('option', { value: TRANSPORT_KINDS.STDIO, selected: isStdio }, t('transportStdioOption'))
           )
         ),
         isStdio
@@ -7904,7 +7935,7 @@
       }
 
       const formatTransport = (tr) =>
-        tr === 'streamable_http' ? 'HTTP' : tr === 'stdio' ? 'Stdio' : tr || t('transportUnknown');
+        tr === TRANSPORT_KINDS.STREAMABLE_HTTP ? 'HTTP' : tr === TRANSPORT_KINDS.STDIO ? 'Stdio' : tr || t('transportUnknown');
       const oauthSupported = canUseOAuth();
       const serverRefreshSupported = canUseServerRefresh();
       const globalServers = snapshot?.globalConfig?.servers || [];
@@ -8146,17 +8177,17 @@
       root.setAttribute('data-agy-mcp-mode', currentMode);
       if (titleEl) titleEl.textContent = t('appTitle');
       statusBadge.className =
-        currentMode === 'remote-bridge-disconnected'
+        currentMode === CONFIG_STORE_MODES.REMOTE_BRIDGE_DISCONNECTED
           ? 'mcp-badge mcp-badge-warn'
-          : currentMode === 'remote-draft'
+          : currentMode === CONFIG_STORE_MODES.REMOTE_DRAFT
             ? 'mcp-badge mcp-badge-info'
             : 'mcp-badge mcp-badge-ok';
       statusBadge.textContent =
         busy && !snapshot
           ? t('loading')
-          : currentMode === 'remote-bridge-disconnected'
+          : currentMode === CONFIG_STORE_MODES.REMOTE_BRIDGE_DISCONNECTED
             ? t('remoteBridgeDisconnectedBadge')
-            : currentMode === 'remote-draft'
+            : currentMode === CONFIG_STORE_MODES.REMOTE_DRAFT
               ? t('remoteDraftBadge')
               : t('bridgeConnected');
       if (showLangSwitch) {
@@ -8747,6 +8778,8 @@
       '  min-height: 220px;',
       '  resize: vertical;',
       '}',
+      '.mcp-kv-group { border: 0; padding: 0; margin: 0; min-width: 0; }',
+      '.mcp-kv-legend { font-size: 12px; font-weight: 600; color: var(--mcp-text-muted, #94a3b8); padding: 0; margin-bottom: 6px; }',
       '.mcp-kv-row {',
       '  display: grid;',
       '  grid-template-columns: 1fr 1fr auto;',
@@ -8988,10 +9021,10 @@
                 ? dict.authRequiredLabel
                 : isAuthenticated
                   ? dict.authenticatedLabel
-                  : s.transport === 'stdio'
+                  : s.transport === TRANSPORT_KINDS.STDIO
                     ? 'Stdio'
                     : 'HTTP';
-            const transportLabel = s.transport === 'stdio' ? 'Stdio' : 'Streamable HTTP';
+            const transportLabel = s.transport === TRANSPORT_KINDS.STDIO ? 'Stdio' : 'Streamable HTTP';
             const toolCount = Number(s.runtime?.toolCount || 0);
             const subtitle = toolCount > 0 ? `${transportLabel} · ${toolCount} tools` : transportLabel;
             const statusBadgeVariant = s.disabled
@@ -9003,7 +9036,7 @@
                   : 'default';
             const badges = [{ label: statusSuffix, variant: statusBadgeVariant }];
             const toggleAction = {
-              actionId: 'toggle-server',
+              actionId: QUICK_PANEL_ACTIONS.TOGGLE_SERVER,
               label: s.disabled ? dict.enableAction : dict.disableAction,
               variant: s.disabled ? 'primary' : 'default',
               payload: { name: s.name, disabled: !s.disabled },
@@ -9011,7 +9044,7 @@
             const refreshAction =
               !s.disabled && supportsServerRefresh
                 ? {
-                    actionId: 'refresh-server',
+                    actionId: QUICK_PANEL_ACTIONS.REFRESH_SERVER,
                     label: refreshBusyServer === s.name ? dict.refreshingServerAction : dict.refreshServerAction,
                     variant: 'default',
                     disabled: Boolean(refreshBusyServer),
@@ -9026,7 +9059,7 @@
                 badges,
                 actions: [
                   {
-                    actionId: 'start-oauth',
+                    actionId: QUICK_PANEL_ACTIONS.START_OAUTH,
                     label: dict.authenticateAction,
                     variant: 'primary',
                     payload: { name: s.name },
@@ -9034,7 +9067,7 @@
                   ...(refreshAction ? [refreshAction] : []),
                   toggleAction,
                 ],
-                actionId: 'start-oauth',
+                actionId: QUICK_PANEL_ACTIONS.START_OAUTH,
                 actionLabel: dict.authenticateAction,
                 payload: { name: s.name },
               };
@@ -9045,7 +9078,7 @@
               subtitle,
               badges,
               actions: [...(refreshAction ? [refreshAction] : []), toggleAction],
-              actionId: 'toggle-server',
+              actionId: QUICK_PANEL_ACTIONS.TOGGLE_SERVER,
               actionLabel: toggleAction.label,
               payload: toggleAction.payload,
             };
@@ -9132,14 +9165,14 @@
               label: dict.openEditorBtn,
               tooltip: dict.openEditorTooltip,
               variant: 'primary',
-              actionId: 'open-full-editor',
+              actionId: QUICK_PANEL_ACTIONS.OPEN_FULL_EDITOR,
             },
             {
               type: 'button',
               id: 'mcp-btn-refresh',
               label: dict.refreshBtn,
               tooltip: dict.refreshTooltip,
-              actionId: 'refresh',
+              actionId: QUICK_PANEL_ACTIONS.REFRESH,
             },
           ],
         },
@@ -9213,7 +9246,7 @@
     }
 
     function getMode() {
-      if (remoteBridgeDisconnected && surface === 'remote-web') {
+      if (remoteBridgeDisconnected && surface === ADDON_SURFACES.REMOTE_WEB) {
         return CONFIG_STORE_MODES.REMOTE_BRIDGE_DISCONNECTED;
       }
       return runtime.getConfigStoreMode();
@@ -9311,7 +9344,7 @@
     function isQuickServerLoading(snap, serverName) {
       if (snap?.runtimeLoading === true) return true;
       const entry = (snap?.globalConfig?.servers || []).find((srv) => srv.name === serverName);
-      return entry?.runtime?.status === 'MCP_SERVER_STATUS_PENDING';
+      return entry?.runtime?.status === MCP_SERVER_STATUS.PENDING;
     }
 
     function emitQuickServerRefreshToast(name, snap) {
@@ -9321,7 +9354,7 @@
         runtime.showToast({ message: dict().serverRefreshedAuthRequiredToast(name), variant: 'warning' });
         return;
       }
-      if (rt?.status === 'MCP_SERVER_STATUS_ERROR') {
+      if (rt?.status === MCP_SERVER_STATUS.ERROR) {
         runtime.showToast({ message: dict().serverRefreshedErrorToast(name), variant: 'warning' });
         return;
       }
@@ -9597,7 +9630,7 @@
       try {
         const res = await service.startServerOAuth({
           serverName: name,
-          openBrowser: surface !== 'remote-web',
+          openBrowser: surface !== ADDON_SURFACES.REMOTE_WEB,
         });
         if (disposed || epoch !== disconnectEpoch) return;
         if (isRemoteBridgeDisconnectedReason(res?.code || (res?.errors || []).join(' '))) {
@@ -9608,7 +9641,7 @@
           runtime.showToast({ message: dict().oauthStartFailedToast(name), variant: 'error' });
           return;
         }
-        if (res.opened && res.mode !== 'PLUGIN_AUTH_SIGN_IN_MODE_PASTE') {
+        if (res.opened && res.mode !== OAUTH_SIGN_IN_MODES.PASTE) {
           runtime.showToast({ message: dict().oauthBrowserOpenedToast(name), variant: 'info' });
           return;
         }
@@ -9801,20 +9834,20 @@
         },
         onAction: (ev) => {
           if (!ev) return;
-          if (ev.actionId === 'open-full-editor') {
+          if (ev.actionId === QUICK_PANEL_ACTIONS.OPEN_FULL_EDITOR) {
             if (quickPanelHandle) {
               try {
                 quickPanelHandle.close();
               } catch {}
             }
             openFullModal();
-          } else if (ev.actionId === 'refresh') {
+          } else if (ev.actionId === QUICK_PANEL_ACTIONS.REFRESH) {
             void handleQuickRefresh().catch(() => {});
-          } else if (ev.actionId === 'toggle-server') {
+          } else if (ev.actionId === QUICK_PANEL_ACTIONS.TOGGLE_SERVER) {
             void handleQuickToggle(ev.payload);
-          } else if (ev.actionId === 'start-oauth') {
+          } else if (ev.actionId === QUICK_PANEL_ACTIONS.START_OAUTH) {
             void handleQuickStartOAuth(ev.payload);
-          } else if (ev.actionId === 'refresh-server') {
+          } else if (ev.actionId === QUICK_PANEL_ACTIONS.REFRESH_SERVER) {
             void handleQuickRefreshServer(ev.payload);
           }
         },
@@ -9886,13 +9919,13 @@
       // Host v3.0.3 contract:
       // - Desktop renders inline inside Settings via registerSettingsPage() only (no status item).
       // - Remote Web registers registerStatusItem() for the bottom-right entry point.
-      if (surface === 'remote-web') {
+      if (surface === ADDON_SURFACES.REMOTE_WEB) {
         statusItemHandle = trackDisposable(
           runtime.registerStatusItem({
             id: V3_IDS.STATUS_ITEM,
             label: d.statusLabel,
             getLabel: () => dict().statusLabel,
-            surfaces: ['remote-web'],
+            surfaces: [ADDON_SURFACES.REMOTE_WEB],
             tooltip: d.statusTooltip(getMode(), 0),
             align: 'right',
             priority: 60,
@@ -9916,7 +9949,7 @@
             target: V3_IDS.SECTION_TARGET,
             label: d.title,
             getLabel: () => dict().title,
-            surfaces: ['desktop', 'remote-web'],
+            surfaces: [ADDON_SURFACES.DESKTOP, ADDON_SURFACES.REMOTE_WEB],
             tooltip: d.statusTooltip(getMode(), 0),
             order: 60,
             onClick: () => {

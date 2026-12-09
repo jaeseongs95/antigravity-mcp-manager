@@ -13,7 +13,7 @@
 
 import { redactErrorMessage } from '../../../core/secret-redactor.mjs';
 import { buildNativePanelCss } from './addon-styles.mjs';
-import { ADDON_SURFACES, CONFIG_STORE_MODES, ERROR_CODES } from '../../../core/model.mjs';
+import { ADDON_SURFACES, CONFIG_STORE_MODES, ERROR_CODES, MCP_SERVER_STATUS, OAUTH_SIGN_IN_MODES, QUICK_PANEL_ACTIONS, TRANSPORT_KINDS } from '../../../core/model.mjs';
 import {
   CONFIG_CORRUPT_DESKTOP_RECOVERY_REQUIRED_CODE,
   isRemoteBridgeDisconnectedReason,
@@ -229,10 +229,10 @@ export function buildQuickPanelSchema({
               ? dict.authRequiredLabel
               : isAuthenticated
                 ? dict.authenticatedLabel
-                : s.transport === 'stdio'
+                : s.transport === TRANSPORT_KINDS.STDIO
                   ? 'Stdio'
                   : 'HTTP';
-          const transportLabel = s.transport === 'stdio' ? 'Stdio' : 'Streamable HTTP';
+          const transportLabel = s.transport === TRANSPORT_KINDS.STDIO ? 'Stdio' : 'Streamable HTTP';
           const toolCount = Number(s.runtime?.toolCount || 0);
           const subtitle = toolCount > 0 ? `${transportLabel} · ${toolCount} tools` : transportLabel;
           const statusBadgeVariant = s.disabled
@@ -244,7 +244,7 @@ export function buildQuickPanelSchema({
                 : 'default';
           const badges = [{ label: statusSuffix, variant: statusBadgeVariant }];
           const toggleAction = {
-            actionId: 'toggle-server',
+            actionId: QUICK_PANEL_ACTIONS.TOGGLE_SERVER,
             label: s.disabled ? dict.enableAction : dict.disableAction,
             variant: s.disabled ? 'primary' : 'default',
             payload: { name: s.name, disabled: !s.disabled },
@@ -252,7 +252,7 @@ export function buildQuickPanelSchema({
           const refreshAction =
             !s.disabled && supportsServerRefresh
               ? {
-                  actionId: 'refresh-server',
+                  actionId: QUICK_PANEL_ACTIONS.REFRESH_SERVER,
                   label: refreshBusyServer === s.name ? dict.refreshingServerAction : dict.refreshServerAction,
                   variant: 'default',
                   disabled: Boolean(refreshBusyServer),
@@ -267,7 +267,7 @@ export function buildQuickPanelSchema({
               badges,
               actions: [
                 {
-                  actionId: 'start-oauth',
+                  actionId: QUICK_PANEL_ACTIONS.START_OAUTH,
                   label: dict.authenticateAction,
                   variant: 'primary',
                   payload: { name: s.name },
@@ -275,7 +275,7 @@ export function buildQuickPanelSchema({
                 ...(refreshAction ? [refreshAction] : []),
                 toggleAction,
               ],
-              actionId: 'start-oauth',
+              actionId: QUICK_PANEL_ACTIONS.START_OAUTH,
               actionLabel: dict.authenticateAction,
               payload: { name: s.name },
             };
@@ -286,7 +286,7 @@ export function buildQuickPanelSchema({
             subtitle,
             badges,
             actions: [...(refreshAction ? [refreshAction] : []), toggleAction],
-            actionId: 'toggle-server',
+            actionId: QUICK_PANEL_ACTIONS.TOGGLE_SERVER,
             actionLabel: toggleAction.label,
             payload: toggleAction.payload,
           };
@@ -373,14 +373,14 @@ export function buildQuickPanelSchema({
             label: dict.openEditorBtn,
             tooltip: dict.openEditorTooltip,
             variant: 'primary',
-            actionId: 'open-full-editor',
+            actionId: QUICK_PANEL_ACTIONS.OPEN_FULL_EDITOR,
           },
           {
             type: 'button',
             id: 'mcp-btn-refresh',
             label: dict.refreshBtn,
             tooltip: dict.refreshTooltip,
-            actionId: 'refresh',
+            actionId: QUICK_PANEL_ACTIONS.REFRESH,
           },
         ],
       },
@@ -454,7 +454,7 @@ export function createMcpV3Shell({
   }
 
   function getMode() {
-    if (remoteBridgeDisconnected && surface === 'remote-web') {
+    if (remoteBridgeDisconnected && surface === ADDON_SURFACES.REMOTE_WEB) {
       return CONFIG_STORE_MODES.REMOTE_BRIDGE_DISCONNECTED;
     }
     return runtime.getConfigStoreMode();
@@ -552,7 +552,7 @@ export function createMcpV3Shell({
   function isQuickServerLoading(snap, serverName) {
     if (snap?.runtimeLoading === true) return true;
     const entry = (snap?.globalConfig?.servers || []).find((srv) => srv.name === serverName);
-    return entry?.runtime?.status === 'MCP_SERVER_STATUS_PENDING';
+    return entry?.runtime?.status === MCP_SERVER_STATUS.PENDING;
   }
 
   function emitQuickServerRefreshToast(name, snap) {
@@ -562,7 +562,7 @@ export function createMcpV3Shell({
       runtime.showToast({ message: dict().serverRefreshedAuthRequiredToast(name), variant: 'warning' });
       return;
     }
-    if (rt?.status === 'MCP_SERVER_STATUS_ERROR') {
+    if (rt?.status === MCP_SERVER_STATUS.ERROR) {
       runtime.showToast({ message: dict().serverRefreshedErrorToast(name), variant: 'warning' });
       return;
     }
@@ -838,7 +838,7 @@ export function createMcpV3Shell({
     try {
       const res = await service.startServerOAuth({
         serverName: name,
-        openBrowser: surface !== 'remote-web',
+        openBrowser: surface !== ADDON_SURFACES.REMOTE_WEB,
       });
       if (disposed || epoch !== disconnectEpoch) return;
       if (isRemoteBridgeDisconnectedReason(res?.code || (res?.errors || []).join(' '))) {
@@ -849,7 +849,7 @@ export function createMcpV3Shell({
         runtime.showToast({ message: dict().oauthStartFailedToast(name), variant: 'error' });
         return;
       }
-      if (res.opened && res.mode !== 'PLUGIN_AUTH_SIGN_IN_MODE_PASTE') {
+      if (res.opened && res.mode !== OAUTH_SIGN_IN_MODES.PASTE) {
         runtime.showToast({ message: dict().oauthBrowserOpenedToast(name), variant: 'info' });
         return;
       }
@@ -1042,20 +1042,20 @@ export function createMcpV3Shell({
       },
       onAction: (ev) => {
         if (!ev) return;
-        if (ev.actionId === 'open-full-editor') {
+        if (ev.actionId === QUICK_PANEL_ACTIONS.OPEN_FULL_EDITOR) {
           if (quickPanelHandle) {
             try {
               quickPanelHandle.close();
             } catch {}
           }
           openFullModal();
-        } else if (ev.actionId === 'refresh') {
+        } else if (ev.actionId === QUICK_PANEL_ACTIONS.REFRESH) {
           void handleQuickRefresh().catch(() => {});
-        } else if (ev.actionId === 'toggle-server') {
+        } else if (ev.actionId === QUICK_PANEL_ACTIONS.TOGGLE_SERVER) {
           void handleQuickToggle(ev.payload);
-        } else if (ev.actionId === 'start-oauth') {
+        } else if (ev.actionId === QUICK_PANEL_ACTIONS.START_OAUTH) {
           void handleQuickStartOAuth(ev.payload);
-        } else if (ev.actionId === 'refresh-server') {
+        } else if (ev.actionId === QUICK_PANEL_ACTIONS.REFRESH_SERVER) {
           void handleQuickRefreshServer(ev.payload);
         }
       },
@@ -1127,13 +1127,13 @@ export function createMcpV3Shell({
     // Host v3.0.3 contract:
     // - Desktop renders inline inside Settings via registerSettingsPage() only (no status item).
     // - Remote Web registers registerStatusItem() for the bottom-right entry point.
-    if (surface === 'remote-web') {
+    if (surface === ADDON_SURFACES.REMOTE_WEB) {
       statusItemHandle = trackDisposable(
         runtime.registerStatusItem({
           id: V3_IDS.STATUS_ITEM,
           label: d.statusLabel,
           getLabel: () => dict().statusLabel,
-          surfaces: ['remote-web'],
+          surfaces: [ADDON_SURFACES.REMOTE_WEB],
           tooltip: d.statusTooltip(getMode(), 0),
           align: 'right',
           priority: 60,
@@ -1157,7 +1157,7 @@ export function createMcpV3Shell({
           target: V3_IDS.SECTION_TARGET,
           label: d.title,
           getLabel: () => dict().title,
-          surfaces: ['desktop', 'remote-web'],
+          surfaces: [ADDON_SURFACES.DESKTOP, ADDON_SURFACES.REMOTE_WEB],
           tooltip: d.statusTooltip(getMode(), 0),
           order: 60,
           onClick: () => {

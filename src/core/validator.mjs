@@ -11,6 +11,7 @@ import {
   TRANSPORT_KINDS,
   isPlainObject,
 } from './model.mjs';
+import { isSensitiveKeyName } from './secret-redactor.mjs';
 
 const SERVER_NAME_RE = /^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$/;
 const HEADER_NAME_RE = /^[!#$%&'*+\-.^_`|~0-9A-Za-z]+$/;
@@ -284,7 +285,7 @@ export function validateServerSpec(spec) {
             isPlainObject(spec.headers) &&
             Object.keys(spec.headers).some((hk) => SENSITIVE_HEADER_RE.test(hk));
           const hasSensitiveQueryParam = [...parsed.searchParams.keys()].some((qk) =>
-            /token|api_?key|secret|auth|pass|code|sig/i.test(qk)
+            isSensitiveKeyName(qk)
           );
           if (parsed.protocol === 'http:' && !isLoopbackHostname(parsed.hostname)) {
             if (hasAuthHeader || hasSensitiveQueryParam) {

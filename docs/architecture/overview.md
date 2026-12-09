@@ -1,6 +1,6 @@
 # Architecture & Trust Boundaries
 
-[한국어](overview.ko.md) · [Documentation Index](../guide.md)
+**English** | [한국어](overview.ko.md) · [Documentation Index](../guide.md)
 
 This document explains why Antigravity MCP Manager is structured around a vendor-independent core, Extenra's 3-Tier API-First UI model, and strict least-privilege trust boundaries.
 

@@ -1,6 +1,6 @@
 # Operations & Recovery Guide
 
-[한국어](operations.ko.md) · [Documentation Index](../guide.md)
+**English** | [한국어](operations.ko.md) · [Documentation Index](../guide.md)
 
 This guide covers day-to-day operational tasks: restoring backups, resolving optimistic concurrency (CAS) conflicts, repairing malformed JSON, cloning plugin servers, importing legacy configs, and troubleshooting common errors.
 

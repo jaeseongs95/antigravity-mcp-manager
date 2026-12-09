@@ -240,7 +240,7 @@ test('NMCP-TC-015 & NMCP-TC-016: Sidecar security middleware enforces Host/Origi
       await emptyTokenApp.close();
     }
 
-    // 2c. WRITE_JAIL_VIOLATION thrown by service maps to 403, untyped error maps to 500 IO_ERROR (NB5)
+    // 2c. WRITE_JAIL_VIOLATION thrown by service maps to 403, untyped error maps to 500 IO_ERROR
     const jailApp = new TestSidecarApp();
     let throwUntyped = false;
     const throwingService = {

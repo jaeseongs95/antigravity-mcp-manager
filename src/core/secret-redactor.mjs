@@ -208,16 +208,14 @@ function redactEmbeddedUserinfo(text) {
       }
       if (ch === '@') {
         atIdx = p;
-        break;
-      }
-      if (ch === ':' && colonIdx === -1) {
+      } else if (ch === ':' && colonIdx === -1) {
         colonIdx = p;
       }
       p += 1;
     }
     if (atIdx !== -1 && atIdx > authStart) {
       out += text.slice(i, authStart);
-      out += colonIdx !== -1 ? 'REDACTED:REDACTED@' : 'REDACTED@';
+      out += colonIdx !== -1 && colonIdx < atIdx ? 'REDACTED:REDACTED@' : 'REDACTED@';
       i = atIdx + 1;
     } else {
       out += text.slice(i, authStart);
@@ -251,7 +249,12 @@ function redactRawUrlParams(segment) {
           changed = true;
         }
       }
-    } else if (token.includes('%3D') || token.includes('%3d')) {
+    } else if (
+      token.includes('%3D') ||
+      token.includes('%3d') ||
+      ((token.includes('%40') || token.includes('%2540')) &&
+        (/%3a%2f%2f/i.test(token) || /%253a%252f%252f/i.test(token)))
+    ) {
       const nextToken = redactPercentEncodedParams(token);
       if (nextToken !== token) {
         parts[i] = nextToken;
@@ -263,15 +266,21 @@ function redactRawUrlParams(segment) {
 }
 
 function redactPercentEncodedParams(token) {
-  try {
-    const decoded = decodeURIComponent(token);
-    if (decoded === token) return token;
-    const redacted = redactUrlSegment(decoded, 1);
-    if (redacted === decoded) return token;
-    return encodeURIComponent(redacted);
-  } catch {
-    return token;
+  let decoded = token;
+  for (let pass = 0; pass < 2; pass += 1) {
+    if (!/%[0-9a-fA-F]{2}/.test(decoded)) break;
+    try {
+      const next = decodeURIComponent(decoded);
+      if (next === decoded) break;
+      decoded = next;
+    } catch {
+      break;
+    }
   }
+  if (decoded === token) return token;
+  const redacted = redactUrlSegment(decoded, 1);
+  if (redacted === decoded) return token;
+  return encodeURIComponent(redacted);
 }
 
 function redactUrlSegment(segment, depth = 0) {
@@ -472,6 +481,17 @@ export function redactCliArgValue(arg) {
   return arg;
 }
 
+function isSensitiveArgFlag(arg) {
+  const trimmed = arg.trim();
+  if (!trimmed || trimmed.includes('=')) return false;
+  if (SENSITIVE_ARG_FLAG_RE.test(trimmed)) return true;
+  if (/^--?[a-z0-9][a-z0-9._-]*$/i.test(trimmed)) {
+    const flagName = trimmed.replace(/^-+/, '');
+    if (flagName.length >= 2 && isSensitiveKeyName(flagName)) return true;
+  }
+  return false;
+}
+
 /**
  * Redacts credentials across an array of Stdio CLI arguments (including flag + next-argument pairs).
  *
@@ -489,7 +509,7 @@ export function redactArgsList(args) {
       redactNext = false;
       continue;
     }
-    if (SENSITIVE_ARG_FLAG_RE.test(str.trim())) {
+    if (isSensitiveArgFlag(str)) {
       out.push(str);
       redactNext = true;
       continue;
@@ -502,9 +522,8 @@ export function redactArgsList(args) {
 function redactExtensionValue(value, depth = 0) {
   if (depth > 6 || value === null || value === undefined) return value;
   if (typeof value === 'string') {
-    if (/^[a-z][a-z0-9+.-]*:\/\//i.test(value.trim())) return redactUrl(value);
     if (AUTH_SCHEME_VALUE_RE.test(value.trim())) return REDACTED_MASK;
-    return value;
+    return redactCliArgValue(value);
   }
   if (Array.isArray(value)) {
     return value.map((item) => redactExtensionValue(item, depth + 1));

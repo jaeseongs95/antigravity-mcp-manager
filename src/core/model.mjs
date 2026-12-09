@@ -60,9 +60,11 @@ export const CONFIG_STORE_MODES = Object.freeze({
 /**
  * Closed set of OAuth sign-in flow modes.
  *
- * @type {Readonly<{ HOST_OAUTH: 'host-oauth', MANUAL_URL: 'manual-url', NONE: 'none' }>}
+ * @type {Readonly<{ REDIRECT: 'PLUGIN_AUTH_SIGN_IN_MODE_REDIRECT', PASTE: 'PLUGIN_AUTH_SIGN_IN_MODE_PASTE', HOST_OAUTH: 'host-oauth', MANUAL_URL: 'manual-url', NONE: 'none' }>}
  */
 export const OAUTH_SIGN_IN_MODES = Object.freeze({
+  REDIRECT: 'PLUGIN_AUTH_SIGN_IN_MODE_REDIRECT',
+  PASTE: 'PLUGIN_AUTH_SIGN_IN_MODE_PASTE',
   HOST_OAUTH: 'host-oauth',
   MANUAL_URL: 'manual-url',
   NONE: 'none',

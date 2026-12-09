@@ -287,7 +287,7 @@ export function createHostRuntime({ ctx, doc = typeof document !== 'undefined' ?
   }
 
   function getLayoutMode() {
-    return String(v3.env.layoutMode || 'desktop');
+    return String(v3.env.layoutMode || ADDON_SURFACES.DESKTOP);
   }
 
   function hasConfigBridge() {

@@ -451,6 +451,8 @@ export function buildNativePanelCss() {
     '  min-height: 220px;',
     '  resize: vertical;',
     '}',
+    '.mcp-kv-group { border: 0; padding: 0; margin: 0; min-width: 0; }',
+    '.mcp-kv-legend { font-size: 12px; font-weight: 600; color: var(--mcp-text-muted, #94a3b8); padding: 0; margin-bottom: 6px; }',
     '.mcp-kv-row {',
     '  display: grid;',
     '  grid-template-columns: 1fr 1fr auto;',

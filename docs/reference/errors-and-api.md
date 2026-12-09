@@ -1,6 +1,6 @@
 # Errors & API Reference
 
-[한국어](errors-and-api.ko.md) · [Documentation Index](../guide.md)
+**English** | [한국어](errors-and-api.ko.md) · [Documentation Index](../guide.md)
 
 This reference lists core domain error codes, Host Bridge and OAuth action error codes, Extenra scope actions, and the retained standalone loopback HTTP API routes.
 
@@ -17,6 +17,8 @@ This reference lists core domain error codes, Host Bridge and OAuth action error
 | `LOCK_BUSY` | `423` | Yes | Another writer holds the advisory file lock |
 | `CONFIRMATION_REQUIRED` | `428` | Yes (with confirm) | Local Stdio server mutation requires explicit user confirmation with preview acknowledgement |
 | `IO_ERROR` | `500` | Yes | Filesystem or host bridge I/O operation failed |
+| `ERR_CONFIG_CORRUPT_DESKTOP_RECOVERY_REQUIRED` | `409` | No | Corrupted `mcp_config.json` detected; manual desktop recovery or backup restoration is required before structured writes |
+| `ERR_REMOTE_HOST_NOT_CONNECTED` | `503` | Yes | Remote Web Host Bridge is not paired, offline, read-only, or transport unavailable |
 
 ## Host Bridge, Refresh & OAuth Error Codes
 

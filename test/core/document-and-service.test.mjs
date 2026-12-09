@@ -161,7 +161,7 @@ test('NMCP-TC-008: fail-closed malformed JSON blocks structured edits and allows
   assert.equal(JSON.parse(store.state.rawText).mcpServers.good.url, 'https://mcp.example.com/mcp');
 });
 
-test('NMCP-TC-009: mandatory expectedSha256 CAS rejects undefined and stale digests, and blocks exact same-name create overwrite (F3)', async () => {
+test('NMCP-TC-009: mandatory expectedSha256 CAS rejects undefined and stale digests, and blocks exact same-name create overwrite', async () => {
   const store = createMemoryStore({
     initialRaw: '{\n  "mcpServers": { "existing": { "url": "https://existing.example.com/mcp" } }\n}\n',
   });
@@ -202,7 +202,7 @@ test('NMCP-TC-009: mandatory expectedSha256 CAS rejects undefined and stale dige
   assert.equal(conflict.code, ERROR_CODES.CONFLICT);
 });
 
-test('NMCP-TC-010: ManagerService preserves real secrets on clone/import, enforces Stdio gate, and surfaces runtime.plugins status (F2/F5)', async () => {
+test('NMCP-TC-010: ManagerService preserves real secrets on clone/import, enforces Stdio gate, and surfaces runtime.plugins status', async () => {
   const pluginRaw = JSON.stringify({
     mcpServers: {
       p1: {

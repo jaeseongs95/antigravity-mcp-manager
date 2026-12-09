@@ -11,7 +11,7 @@
  */
 
 import { redactArgsList, redactErrorMessage, redactUrl } from '../../../core/secret-redactor.mjs';
-import { CONFIG_STORE_MODES, ERROR_CODES, MCP_SERVER_STATUS } from '../../../core/model.mjs';
+import { ADDON_SURFACES, CONFIG_STORE_MODES, ERROR_CODES, MCP_SERVER_STATUS, OAUTH_SIGN_IN_MODES, TRANSPORT_KINDS } from '../../../core/model.mjs';
 import {
   CONFIG_CORRUPT_DESKTOP_RECOVERY_REQUIRED_CODE,
   isRemoteBridgeDisconnectedReason,
@@ -596,7 +596,7 @@ export function createNativeMcpPanel({
 
   function shouldShowRemoteBridgeGuide() {
     if (isRemoteBridgeDisconnectedMode()) return true;
-    const isRemoteSurface = typeof runtime.getSurface === 'function' && runtime.getSurface() === 'remote-web';
+    const isRemoteSurface = typeof runtime.getSurface === 'function' && runtime.getSurface() === ADDON_SURFACES.REMOTE_WEB;
     const connected = typeof runtime.hasRemoteHostBridge === 'function' && runtime.hasRemoteHostBridge();
     return isRemoteSurface && !connected;
   }
@@ -631,7 +631,7 @@ export function createNativeMcpPanel({
   let unsubscribeVisibility = null;
 
   function canUseUpdates() {
-    const isRemoteSurface = typeof runtime.getSurface === 'function' && runtime.getSurface() === 'remote-web';
+    const isRemoteSurface = typeof runtime.getSurface === 'function' && runtime.getSurface() === ADDON_SURFACES.REMOTE_WEB;
     if (isRemoteSurface) return false;
     if (typeof runtime.hasUpdates !== 'function' || !runtime.hasUpdates()) return false;
     return updateStatus?.supported !== false;
@@ -1000,13 +1000,13 @@ export function createNativeMcpPanel({
     const entry = (snap?.globalConfig?.servers || []).find((srv) => srv.name === serverName);
     if (!entry?.runtime) return false;
     if (entry.runtime.hasAuthToken) return true;
-    return entry.runtime.status === 'MCP_SERVER_STATUS_READY' && !entry.runtime.needsAuth;
+    return entry.runtime.status === MCP_SERVER_STATUS.READY && !entry.runtime.needsAuth;
   }
 
   function isServerMetadataLoading(snap, serverName) {
     if (snap?.runtimeLoading === true) return true;
     const entry = (snap?.globalConfig?.servers || []).find((srv) => srv.name === serverName);
-    return entry?.runtime?.status === 'MCP_SERVER_STATUS_PENDING';
+    return entry?.runtime?.status === MCP_SERVER_STATUS.PENDING;
   }
 
   function emitServerRefreshResultFeedback(serverName, snap) {
@@ -1018,7 +1018,7 @@ export function createNativeMcpPanel({
       runtime.showToast?.({ message: msg, variant: 'warning' });
       return;
     }
-    if (rt?.status === 'MCP_SERVER_STATUS_ERROR') {
+    if (rt?.status === MCP_SERVER_STATUS.ERROR) {
       const reason = rt.error ? redactText(rt.error) : '';
       const msg = t('serverRefreshedErrorNotice', serverName, reason);
       setBanner('warn', msg);
@@ -1114,14 +1114,14 @@ export function createNativeMcpPanel({
     const epoch = disconnectEpoch;
     stopOAuthPoll();
     scrubOAuthFlowState();
-    const isRemoteSurface = typeof runtime.getSurface === 'function' && runtime.getSurface() === 'remote-web';
+    const isRemoteSurface = typeof runtime.getSurface === 'function' && runtime.getSurface() === ADDON_SURFACES.REMOTE_WEB;
     const res = await runOAuthRequest(serverName, 'oauthStartFailed', { toastOnFailure: true }, () =>
       service.startServerOAuth({ serverName, openBrowser: !isRemoteSurface })
     );
     if (!res || disposed || epoch !== disconnectEpoch || remoteBridgeDisconnected) return;
 
     const safeUrl = normalizeSafeOAuthUrl(res.authUrl);
-    const isPasteMode = res.mode === 'PLUGIN_AUTH_SIGN_IN_MODE_PASTE';
+    const isPasteMode = res.mode === OAUTH_SIGN_IN_MODES.PASTE;
     if (res.opened && !isPasteMode) {
       const msg = t('oauthBrowserOpenedNotice', serverName);
       setBanner('info', msg, [
@@ -1145,7 +1145,7 @@ export function createNativeMcpPanel({
     }
     oauthFlowState = {
       serverName,
-      mode: res.mode || 'PLUGIN_AUTH_SIGN_IN_MODE_REDIRECT',
+      mode: res.mode || OAUTH_SIGN_IN_MODES.REDIRECT,
       authUrl: safeUrl,
       opened: Boolean(res.opened),
       codeDraft: '',
@@ -1222,7 +1222,7 @@ export function createNativeMcpPanel({
   function renderOAuthFlowCard() {
     if (!oauthFlowState) return null;
     const flow = oauthFlowState;
-    const isPasteMode = flow.mode === 'PLUGIN_AUTH_SIGN_IN_MODE_PASTE';
+    const isPasteMode = flow.mode === OAUTH_SIGN_IN_MODES.PASTE;
     const isBusy = authBusyServer === flow.serverName;
     return el(
       'section',
@@ -1610,7 +1610,7 @@ export function createNativeMcpPanel({
       mode: isEdit ? 'edit' : 'create',
       originalName: isEdit ? serverEntry.name : null,
       name: isEdit ? serverEntry.name : '',
-      transport: isStdio ? 'stdio' : 'streamable_http',
+      transport: isStdio ? TRANSPORT_KINDS.STDIO : TRANSPORT_KINDS.STREAMABLE_HTTP,
       url: isEdit ? spec.url || spec.serverUrl || '' : '',
       command: isEdit ? spec.command || '' : '',
       argsText: isEdit ? safeArgs : '',
@@ -1625,7 +1625,7 @@ export function createNativeMcpPanel({
   function buildSpecFromEditor() {
     if (!editorState) return null;
     const spec = {};
-    if (editorState.transport === 'stdio') {
+    if (editorState.transport === TRANSPORT_KINDS.STDIO) {
       spec.command = editorState.command.trim();
       const args = editorState.argsText.split('\n').map((l) => l.trim()).filter(Boolean);
       if (args.length > 0) spec.args = args;
@@ -1692,8 +1692,8 @@ export function createNativeMcpPanel({
     const seq = ++snapshotRequestSeq;
     const epoch = disconnectEpoch;
     const liveMode =
-      fixedMode || (typeof runtime.getConfigStoreMode === 'function' ? runtime.getConfigStoreMode() : 'host-bridge');
-    if (liveMode === 'remote-bridge-disconnected') {
+      fixedMode || (typeof runtime.getConfigStoreMode === 'function' ? runtime.getConfigStoreMode() : CONFIG_STORE_MODES.HOST_BRIDGE);
+    if (liveMode === CONFIG_STORE_MODES.REMOTE_BRIDGE_DISCONNECTED) {
       markRemoteBridgeDisconnected();
       return;
     }
@@ -2309,7 +2309,7 @@ export function createNativeMcpPanel({
   function formatServerCodePreview(server) {
     if (!server) return '';
     const spec = server.spec && typeof server.spec === 'object' ? server.spec : server;
-    if (server.transport === 'stdio' || spec.command) {
+    if (server.transport === TRANSPORT_KINDS.STDIO || spec.command) {
       const cmd = typeof spec.command === 'string' ? spec.command : '';
       const args = Array.isArray(spec.args) ? spec.args : [];
       return [cmd, ...redactArgsList(args)].filter(Boolean).join(' ').trim();
@@ -2878,7 +2878,11 @@ export function createNativeMcpPanel({
   }
 
   function renderKvEditor(label, rows) {
-    const container = el('div', { className: 'mcp-field' }, el('label', null, label));
+    const container = el(
+      'fieldset',
+      { className: 'mcp-field mcp-kv-group' },
+      el('legend', { className: 'mcp-kv-legend' }, label)
+    );
     rows.forEach((row, idx) => {
       container.appendChild(
         el(
@@ -2888,6 +2892,7 @@ export function createNativeMcpPanel({
             type: 'text',
             className: 'mcp-input',
             placeholder: t('kvKeyPlaceholder'),
+            'aria-label': `${label} ${t('kvKeyPlaceholder')} ${idx + 1}`,
             value: row.key,
             onInput: (e) => {
               row.key = e.target.value;
@@ -2898,6 +2903,7 @@ export function createNativeMcpPanel({
             className: 'mcp-input',
             autocomplete: 'off',
             placeholder: t('kvValuePlaceholder'),
+            'aria-label': `${label} ${t('kvValuePlaceholder')} ${idx + 1}`,
             value: row.value,
             dataset: { secretInput: 'true' },
             onInput: (e) => {
@@ -2938,7 +2944,7 @@ export function createNativeMcpPanel({
 
   function renderEditorCard() {
     if (!editorState) return null;
-    const isStdio = editorState.transport === 'stdio';
+    const isStdio = editorState.transport === TRANSPORT_KINDS.STDIO;
     return el(
       'section',
       {
@@ -2991,8 +2997,8 @@ export function createNativeMcpPanel({
               renderAll();
             },
           },
-          el('option', { value: 'streamable_http', selected: !isStdio }, t('transportHttpOption')),
-          el('option', { value: 'stdio', selected: isStdio }, t('transportStdioOption'))
+          el('option', { value: TRANSPORT_KINDS.STREAMABLE_HTTP, selected: !isStdio }, t('transportHttpOption')),
+          el('option', { value: TRANSPORT_KINDS.STDIO, selected: isStdio }, t('transportStdioOption'))
         )
       ),
       isStdio
@@ -3272,7 +3278,7 @@ export function createNativeMcpPanel({
     }
 
     const formatTransport = (tr) =>
-      tr === 'streamable_http' ? 'HTTP' : tr === 'stdio' ? 'Stdio' : tr || t('transportUnknown');
+      tr === TRANSPORT_KINDS.STREAMABLE_HTTP ? 'HTTP' : tr === TRANSPORT_KINDS.STDIO ? 'Stdio' : tr || t('transportUnknown');
     const oauthSupported = canUseOAuth();
     const serverRefreshSupported = canUseServerRefresh();
     const globalServers = snapshot?.globalConfig?.servers || [];
@@ -3514,17 +3520,17 @@ export function createNativeMcpPanel({
     root.setAttribute('data-agy-mcp-mode', currentMode);
     if (titleEl) titleEl.textContent = t('appTitle');
     statusBadge.className =
-      currentMode === 'remote-bridge-disconnected'
+      currentMode === CONFIG_STORE_MODES.REMOTE_BRIDGE_DISCONNECTED
         ? 'mcp-badge mcp-badge-warn'
-        : currentMode === 'remote-draft'
+        : currentMode === CONFIG_STORE_MODES.REMOTE_DRAFT
           ? 'mcp-badge mcp-badge-info'
           : 'mcp-badge mcp-badge-ok';
     statusBadge.textContent =
       busy && !snapshot
         ? t('loading')
-        : currentMode === 'remote-bridge-disconnected'
+        : currentMode === CONFIG_STORE_MODES.REMOTE_BRIDGE_DISCONNECTED
           ? t('remoteBridgeDisconnectedBadge')
-          : currentMode === 'remote-draft'
+          : currentMode === CONFIG_STORE_MODES.REMOTE_DRAFT
             ? t('remoteDraftBadge')
             : t('bridgeConnected');
     if (showLangSwitch) {

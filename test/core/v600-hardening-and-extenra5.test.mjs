@@ -390,3 +390,106 @@ test('NMCP-TC-080: Extenra v5.0.0 diagnostic consumption, ERR_CONFIG_CORRUPT_DES
     fs.rmSync(tmpHome, { recursive: true, force: true });
   }
 });
+
+
+test('NMCP-TC-081: Multi-@ authority redaction, percent-encoded path/hash userinfo, expanded HTTP query validation, saveRawJson preview masking, duplicate query restoration, and frozen OAuth/QuickPanel enums', async () => {
+  // Multi-@ password in embedded URL authority must redact through the last @ before host
+  const multiAt = redactUrl('https://proxy.example.com/fetch/https://alice:sec@ret123@internal.local/api');
+  assert.equal(multiAt.includes('ret123'), false);
+  assert.equal(multiAt.includes('alice'), false);
+  assert.equal(multiAt.includes('internal.local/api'), true);
+
+  // Percent-encoded embedded URL userinfo in pathname and hash
+  const encPath = redactUrl('https://proxy.example.com/fetch/https%3A%2F%2Fadmin%3ASuperSecret123%40internal.local/v1');
+  assert.equal(encPath.includes('SuperSecret123'), false);
+  assert.equal(encPath.includes('admin'), false);
+  const encHash = redactUrl('https://proxy.example.com/app#https%3A%2F%2Fadmin%3AHashSecret999%40internal.local/cb');
+  assert.equal(encHash.includes('HashSecret999'), false);
+
+  // Expanded non-loopback cleartext http:// credential query param blocking
+  for (const param of ['api-key=abc', 'jwt=eyJhbGciOiJIUzI1NiJ9', 'cookie=sid', 'session_id=xyz', 'bearer=tok']) {
+    const v = validateServerSpec({ serverUrl: `http://remote.example.com/mcp?${param}` });
+    assert.equal(v.ok, false, `Expected non-loopback http://?${param} to be blocked`);
+  }
+
+  // Prefixed CLI flags and non-sensitive extension strings with embedded URLs/headers/KVs
+  const redactedSpec = redactServerSpec({
+    command: 'npx',
+    args: ['--github-token', 'ghp_secret_arg_123', '--custom-api-key', 'key_secret_456', '--verbose'],
+    customNote: 'https://user:ext_secret_789@internal.local/api?token=ext_tok_000',
+    customHeader: 'Authorization: Bearer ext_bearer_111',
+  });
+  assert.equal(JSON.stringify(redactedSpec).includes('ghp_secret_arg_123'), false);
+  assert.equal(JSON.stringify(redactedSpec).includes('key_secret_456'), false);
+  assert.equal(JSON.stringify(redactedSpec).includes('ext_secret_789'), false);
+  assert.equal(JSON.stringify(redactedSpec).includes('ext_tok_000'), false);
+  assert.equal(JSON.stringify(redactedSpec).includes('ext_bearer_111'), false);
+  assert.equal(redactedSpec.args.includes('--verbose'), true);
+
+  // saveRawJson confirmationPreview redacts command and args credentials, and duplicate query keys restore per-occurrence
+  let storedRaw = JSON.stringify({
+    mcpServers: {
+      dup_http: {
+        serverUrl: 'https://gateway.example.com/mcp?token=FIRST_SECRET&token=SECOND_SECRET',
+      },
+    },
+  });
+  let sha = 'sha-dup-1';
+  const store = {
+    async readGlobalConfig() {
+      return { exists: true, rawText: storedRaw, sha256: sha, displayPath: 'mem://mcp_config.json' };
+    },
+    async writeGlobalConfig({ rawText }) {
+      storedRaw = rawText;
+      sha = 'sha-dup-2';
+      return { ok: true, sha256: sha };
+    },
+    async readPluginConfigs() {
+      return [];
+    },
+    async readLegacyConfig() {
+      return { exists: false, rawText: '', displayPath: '' };
+    },
+  };
+  const service = new McpManagerService({ configStore: store });
+  const snap = await service.getSnapshot({ includeRawText: false });
+  const dupSrv = snap.globalConfig.servers.find((s) => s.name === 'dup_http');
+  const maskedUrl = dupSrv.url || dupSrv.endpoint || dupSrv.spec?.serverUrl;
+  assert.equal(maskedUrl.includes('FIRST_SECRET'), false);
+  assert.equal(maskedUrl.includes('SECOND_SECRET'), false);
+
+  const upDup = await service.upsertServer({
+    name: 'dup_http',
+    originalName: 'dup_http',
+    spec: { serverUrl: maskedUrl },
+    expectedSha256: sha,
+  });
+  assert.equal(upDup.ok, true);
+  const savedDup = JSON.parse(storedRaw).mcpServers.dup_http;
+  const restoredUrl = savedDup.serverUrl || savedDup.url || '';
+  assert.equal(restoredUrl.includes('FIRST_SECRET'), true);
+  assert.equal(restoredUrl.includes('SECOND_SECRET'), true);
+
+  const rawConfirm = await service.saveRawJson({
+    rawText: JSON.stringify({
+      mcpServers: {
+        cli_raw: {
+          command: 'npx',
+          args: ['--github-token', 'RAW_CLI_SECRET_999', '--token=RAW_EQ_SECRET_888'],
+        },
+      },
+    }),
+    expectedSha256: sha,
+    confirmStdio: false,
+  });
+  assert.equal(rawConfirm.ok, false);
+  assert.equal(rawConfirm.code, ERROR_CODES.CONFIRMATION_REQUIRED);
+  const previewJson = JSON.stringify(rawConfirm.confirmationPreview);
+  assert.equal(previewJson.includes('RAW_CLI_SECRET_999'), false);
+  assert.equal(previewJson.includes('RAW_EQ_SECRET_888'), false);
+
+  // Frozen OAuth redirect/paste mode constants
+  assert.equal(OAUTH_SIGN_IN_MODES.REDIRECT, 'PLUGIN_AUTH_SIGN_IN_MODE_REDIRECT');
+  assert.equal(OAUTH_SIGN_IN_MODES.PASTE, 'PLUGIN_AUTH_SIGN_IN_MODE_PASTE');
+  assert.equal(QUICK_PANEL_ACTIONS.REFRESH_SERVER, 'refresh-server');
+});

@@ -1,6 +1,6 @@
 # 문서 목차
 
-[English](guide.md) · [README](../README.ko.md)
+[English](guide.md) | **한국어** · [README](../README.ko.md)
 
 Antigravity MCP Manager의 기술 문서를 Diátaxis 4분면 기준에 따라 목적별로 정리한 허브입니다.
 

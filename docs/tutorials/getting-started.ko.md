@@ -1,6 +1,6 @@
 # Antigravity MCP Manager 시작하기
 
-[English](getting-started.md) · [문서 목차](../guide.ko.md)
+[English](getting-started.md) | **한국어** · [문서 목차](../guide.ko.md)
 
 이 튜토리얼에서는 Antigravity Desktop에 Antigravity MCP Manager를 설치하고, Extenra 신뢰 승인을 완료한 뒤, 스마트 붙여넣기로 첫 MCP 서버를 추가하고 저장 상태를 확인합니다.
 

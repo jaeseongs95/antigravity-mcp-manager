@@ -1,6 +1,6 @@
 # 아키텍처 및 신뢰 경계
 
-[English](overview.md) · [문서 목차](../guide.ko.md)
+[English](overview.md) | **한국어** · [문서 목차](../guide.ko.md)
 
 Antigravity MCP Manager가 벤더 독립형 코어, Extenra 3-Tier API-First UI 모델, 최소 권한 신뢰 경계를 중심으로 설계된 배경과 구조적 트레이드오프를 설명합니다.
 

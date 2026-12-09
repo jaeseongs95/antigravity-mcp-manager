@@ -410,7 +410,7 @@ export function createFsConfigStore({
     }
 
     try {
-      // Re-verify symlink/junction chain inside the lock to close TOCTOU window (NB2)
+      // Re-verify symlink/junction chain inside the lock to close TOCTOU window
       safeTarget = verifyNoSymlinkInChain(canonicalTarget, { createParent: true });
       const { exists, rawText: currentText } = readRegularFileNoFollow(safeTarget);
       const currentSha = exists ? await sha256Hex(currentText) : null;
@@ -610,7 +610,7 @@ export function createFsConfigStore({
       return { ok: false, code: ERROR_CODES.LOCK_BUSY, error: 'Lock busy while restoring backup.' };
     }
     try {
-      // Re-verify symlink/junction chain inside the lock to close TOCTOU window (NB2)
+      // Re-verify symlink/junction chain inside the lock to close TOCTOU window
       safeTarget = verifyNoSymlinkInChain(canonicalTarget, { createParent: true });
       const { exists, rawText: currentText } = readRegularFileNoFollow(safeTarget);
       const currentSha = exists ? await sha256Hex(currentText) : null;

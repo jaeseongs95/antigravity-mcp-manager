@@ -1,6 +1,6 @@
 # Architecture Decision Records (ADR)
 
-[한국어](README.ko.md) · [Architecture Overview](../overview.md) · [Documentation Index](../../guide.md)
+**English** | [한국어](README.ko.md) · [Architecture Overview](../overview.md) · [Documentation Index](../../guide.md)
 
 This directory records significant architectural and security design decisions for Antigravity MCP Manager. Accepted ADRs are immutable historical records; later changes supersede an earlier ADR rather than rewriting it in place.
 

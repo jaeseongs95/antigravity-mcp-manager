@@ -1,6 +1,6 @@
 # 설정 레퍼런스
 
-[English](configuration.md) · [문서 목차](../guide.ko.md)
+[English](configuration.md) | **한국어** · [문서 목차](../guide.ko.md)
 
 매니페스트 계약, 선언 권한, `configBridge` 스코프, UI 표면 및 명령 ID, MCP 서버 스키마 검증 규칙, 환경 변수 제한 목록, Userscript 빌드 CLI 옵션의 정본 명세입니다.
 

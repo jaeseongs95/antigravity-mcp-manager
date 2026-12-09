@@ -273,7 +273,7 @@ test('NMCP-TC-019 & NMCP-TC-020 / NMCP-TC-020B (Real Headless Chromium/Edge CDP 
     const cloneSelector = '[data-testid="btn-clone-global-demo-psrv"]';
     assert.equal(await waitForSelector(cloneSelector), true, 'Real Chromium should render Clone to Global button with scoped pluginId');
 
-    // 1. Verify zero CSP violations, styles.css loaded, and serverUrl metadata rendered (F4)
+    // 1. Verify zero CSP violations, styles.css loaded, and serverUrl metadata rendered
     assert.equal(await evalJs('window.__cspViolations.length'), 0, 'Expected zero CSP violations in real Chromium');
     assert.ok((await evalJs('document.styleSheets.length')) >= 1, 'Expected styles.css stylesheet to load under strict CSP');
     const legacyMetaText = await evalJs(`document.querySelector('[data-testid="global-server-legacyMeta"] .server-meta')?.textContent || ''`);

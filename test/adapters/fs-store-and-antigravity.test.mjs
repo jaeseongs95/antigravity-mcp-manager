@@ -135,7 +135,7 @@ test('NMCP-TC-012: fs-config-store enforces atomic write, mandatory CAS, stale-l
     assert.equal(badBackupRestore.ok, false);
     assert.equal(badBackupRestore.code, ERROR_CODES.WRITE_JAIL_VIOLATION);
 
-    // backupDir inside /plugins/ MUST be rejected with WRITE_JAIL_VIOLATION (NB2)
+    // backupDir inside /plugins/ MUST be rejected with WRITE_JAIL_VIOLATION
     const pluginBackupStore = createFsConfigStore({
       globalConfigPath: targetPath,
       backupDir: path.join(dir, 'plugins', 'antigravity-mcp-manager', '.backups'),
@@ -148,7 +148,7 @@ test('NMCP-TC-012: fs-config-store enforces atomic write, mandatory CAS, stale-l
   }
 });
 
-test('NMCP-TC-013: Antigravity paths keep backups outside plugins/, and ls-inspector blocks non-loopback CSRF leakage (F4/F5)', async () => {
+test('NMCP-TC-013: Antigravity paths keep backups outside plugins/, and ls-inspector blocks non-loopback CSRF leakage', async () => {
   assert.equal(ANTIGRAVITY_DIALECT.serversRootKey, 'mcpServers');
   assert.equal(ANTIGRAVITY_DIALECT.supportsNativeDisabled, true);
 

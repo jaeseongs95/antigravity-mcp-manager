@@ -1,6 +1,6 @@
 # Installation & Upgrade Guide
 
-[한국어](installation.ko.md) · [Documentation Index](../guide.md)
+**English** | [한국어](installation.ko.md) · [Documentation Index](../guide.md)
 
 This guide covers installing Antigravity MCP Manager on Antigravity Desktop and Remote Web, pairing the Unified Remote Host Bridge, and upgrading across versions.
 

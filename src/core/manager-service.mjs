@@ -17,7 +17,7 @@ import {
 import { parseDeclarativeInput } from './input-parser.mjs';
 import { ERROR_CODES, isPlainObject } from './model.mjs';
 import { DEFAULT_GENERIC_DIALECT, assertConfigStorePort } from './ports.mjs';
-import { REDACTED_MASK, classifyDiagnostic, redactArgsList, redactErrorMessage, redactServerSpec, redactUrlParamValue } from './secret-redactor.mjs';
+import { REDACTED_MASK, classifyDiagnostic, redactArgsList, redactCliArgValue, redactErrorMessage, redactServerSpec, redactUrlParamValue } from './secret-redactor.mjs';
 import { sha256Hex } from './sha256.mjs';
 import { normalizeSafeOAuthUrl, validateServerName, validateServerSpec } from './validator.mjs';
 
@@ -34,10 +34,14 @@ function restoreMaskedUrlQuery(existingUrl, incomingUrl) {
   const next = URL.parse(incomingUrl.trim());
   if (prev && next && prev.origin === next.origin && prev.pathname === next.pathname) {
     const restoredEntries = [];
+    const seenByKey = new Map();
     let changed = false;
     for (const [k, v] of next.searchParams.entries()) {
+      const occIdx = seenByKey.get(k) || 0;
+      seenByKey.set(k, occIdx + 1);
       if (prev.searchParams.has(k)) {
-        const prevVal = prev.searchParams.get(k);
+        const prevVals = prev.searchParams.getAll(k);
+        const prevVal = occIdx < prevVals.length ? prevVals[occIdx] : prevVals[prevVals.length - 1];
         if (v === 'REDACTED' || (typeof prevVal === 'string' && prevVal !== v && redactUrlParamValue(prevVal) === v)) {
           restoredEntries.push([k, prevVal]);
           changed = true;
@@ -550,8 +554,8 @@ export class McpManagerService {
       if (sc.requiresStdioConfirmation) {
         stdioServers.push({
           name: sName,
-          command: sSpec.command,
-          args: Array.isArray(sSpec.args) ? sSpec.args : [],
+          command: redactCliArgValue(sSpec.command),
+          args: Array.isArray(sSpec.args) ? redactArgsList(sSpec.args) : [],
           envKeys: isPlainObject(sSpec.env) ? Object.keys(sSpec.env) : [],
           warnings: sc.warnings,
         });

@@ -1,6 +1,6 @@
 # Documentation Index
 
-[한국어](guide.ko.md) · [README](../README.md)
+**English** | [한국어](guide.ko.md) · [README](../README.md)
 
 This index organizes Antigravity MCP Manager documentation by purpose using the Diátaxis framework.
 

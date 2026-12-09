@@ -1,6 +1,6 @@
 # OAuth & Live Host Sync Guide
 
-[한국어](oauth-and-sync.ko.md) · [Documentation Index](../guide.md)
+**English** | [한국어](oauth-and-sync.ko.md) · [Documentation Index](../guide.md)
 
 This guide shows how to authenticate or sign out of OAuth-protected MCP servers and how to verify or retry immediate host MCP server list refresh.
 

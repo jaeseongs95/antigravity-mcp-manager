@@ -1,6 +1,6 @@
 # Getting Started with Antigravity MCP Manager
 
-[한국어](getting-started.ko.md) · [Documentation Index](../guide.md)
+**English** | [한국어](getting-started.ko.md) · [Documentation Index](../guide.md)
 
 In this tutorial, you install Antigravity MCP Manager on Antigravity Desktop, approve its trust pin in Extenra, add your first MCP server using Smart Paste, and verify that the configuration is saved.
 

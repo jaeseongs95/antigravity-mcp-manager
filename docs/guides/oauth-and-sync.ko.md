@@ -1,6 +1,6 @@
 # OAuth 및 실시간 동기화 가이드
 
-[English](oauth-and-sync.md) · [문서 목차](../guide.ko.md)
+[English](oauth-and-sync.md) | **한국어** · [문서 목차](../guide.ko.md)
 
 OAuth 인증이 필요한 MCP 서버에 로그인·로그아웃하는 방법과 저장 직후 호스트 MCP 서버 목록 갱신 상태를 확인·재시도하는 절차를 안내합니다.
 

@@ -1,6 +1,6 @@
 # Configuration Reference
 
-[한국어](configuration.ko.md) · [Documentation Index](../guide.md)
+**English** | [한국어](configuration.ko.md) · [Documentation Index](../guide.md)
 
 This reference defines the exact manifest contract, permission scopes, UI surfaces and commands, MCP server schema constraints, environment variable guardrails, and userscript build CLI flags.
 
