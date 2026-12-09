@@ -69,6 +69,7 @@
       rawSaveFailed: 'Raw JSON save failed',
       toggleFailed: 'Toggle failed',
       deleteFailed: 'Delete failed',
+      confirmDeleteServer: (name) => `Delete MCP server "${name || ''}"?`,
       restoreFailed: 'Restore failed',
       conflictMessage: 'mcp_config.json changed on disk (409 Conflict). Reload before retrying.',
       reloadLatest: 'Reload Latest',
@@ -142,6 +143,7 @@
       rawSaveFailed: '원본 JSON 저장에 실패했습니다.',
       toggleFailed: '상태 변경에 실패했습니다.',
       deleteFailed: '삭제에 실패했습니다.',
+      confirmDeleteServer: (name) => `MCP 서버 "${name || ''}"를 삭제하시겠습니까?`,
       restoreFailed: '백업 복원에 실패했습니다.',
       conflictMessage: '디스크의 mcp_config.json이 변경되었습니다 (409 충돌). 최신 상태를 불러온 뒤 다시 시도하세요.',
       reloadLatest: '최신 상태 불러오기',
@@ -700,6 +702,11 @@
   }
 
   async function handleDelete(server) {
+    if (typeof window !== 'undefined' && typeof window.confirm === 'function') {
+      if (!window.confirm(t('confirmDeleteServer', server.name))) {
+        return;
+      }
+    }
     const { status, data } = await apiPost('/api/delete', {
       name: server.name,
       expectedSha256: snapshot.globalConfig.sha256,

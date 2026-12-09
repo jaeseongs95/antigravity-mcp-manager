@@ -132,7 +132,7 @@ test('NMCP-TC-068 (Release Archive & Extenra v3.7.0 Trusted Asset Parity): deter
         repoUrl: 'https://github.com/jaeseongs95/antigravity-mcp-manager',
         addonsDir,
         pluginsRootDir,
-        hostVersion: '4.0.0',
+        hostVersion: '5.0.0',
         profile: {
           id: 'antigravity-desktop',
           compatibleHostProfiles: ['antigravity-desktop', 'antigravity-remote-web'],

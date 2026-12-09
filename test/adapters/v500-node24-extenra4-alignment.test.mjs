@@ -271,23 +271,23 @@ test('NMCP-TC-076C: Node >=24.0.0 metadata, Extenra v4.0.0 pins, CI workflow, bi
   const pluginJson = JSON.parse(fs.readFileSync(path.join(ROOT_DIR, 'plugin.json'), 'utf8'));
   const manifest = JSON.parse(fs.readFileSync(path.join(ROOT_DIR, 'addon-manifest.json'), 'utf8'));
 
-  assert.equal(rootPkg.version, '5.0.1');
+  assert.equal(rootPkg.version, '6.0.0');
   assert.equal(rootPkg.engines.node, '>=24.0.0');
   assert.equal(lockPkg.version, rootPkg.version);
   assert.equal(lockPkg.packages[''].version, rootPkg.version);
   assert.equal(lockPkg.packages[''].engines.node, '>=24.0.0');
   assert.equal(pluginJson.version, rootPkg.version);
   assert.equal(manifest.version, rootPkg.version);
-  assert.equal(manifest.compatibility.minHostVersion, '4.0.0');
+  assert.equal(manifest.compatibility.minHostVersion, '5.0.0');
 
   // Extenra v4.0.0 Userscript @require SRI pin
   assert.equal(
     DEFAULT_HOST_LIB_BASE_URL,
-    'https://github.com/jaeseongs95/extenra/releases/download/v4.0.0/antigravity-remote-host.lib.js'
+    'https://github.com/jaeseongs95/extenra/releases/download/v5.0.0/antigravity-remote-host.lib.js'
   );
   assert.equal(
     DEFAULT_HOST_LIB_SHA256,
-    '8bf131b82f192ace5e956ef040e9d36f87fec257420462b0fd2090a8bf1b6370'
+    '90de856905d1012be9931bcb72c3ecebb51cb279a811acd92602b3b0fdb4df76'
   );
   assert.equal(DEFAULT_HOST_LIB_URL, `${DEFAULT_HOST_LIB_BASE_URL}#sha256=${DEFAULT_HOST_LIB_SHA256}`);
 
@@ -298,7 +298,7 @@ test('NMCP-TC-076C: Node >=24.0.0 metadata, Extenra v4.0.0 pins, CI workflow, bi
   assert.match(ciYml, /actions\/checkout@[a-f0-9]{40}/);
   assert.match(ciYml, /actions\/setup-node@[a-f0-9]{40}/);
   assert.match(ciYml, /persist-credentials:\s*false/);
-  assert.match(ciYml, /9d20f95bde39e03356ac9de1e0a9296a0f4aa191/);
+  assert.match(ciYml, /cf5ad056472f429139abf709a83a8021748298b4/);
 
   // Primary bilingual docs & security policy synchronized to Node 24 / Extenra v4.0.0 / 5.0.x
   for (const rel of [
@@ -326,12 +326,12 @@ test('NMCP-TC-076C: Node >=24.0.0 metadata, Extenra v4.0.0 pins, CI workflow, bi
     'docs/architecture/overview.ko.md',
   ]) {
     const doc = fs.readFileSync(path.join(ROOT_DIR, rel), 'utf8');
-    assert.match(doc, /4\.0\.0/, `${rel} must document Extenra 4.0.0 requirement`);
+    assert.match(doc, /5\.0\.0/, `${rel} must document Extenra 5.0.0 requirement`);
   }
   for (const rel of ['SECURITY.md', 'SECURITY.ko.md']) {
     const sec = fs.readFileSync(path.join(ROOT_DIR, rel), 'utf8');
-    assert.match(sec, /`5\.0\.x`/);
-    assert.match(sec, /`< 5\.0\.0`/);
+    assert.match(sec, /`6\.0\.x`/);
+    assert.match(sec, /`< 6\.0\.0`/);
   }
 
   // 100% JSDoc type contract coverage across all src/ and scripts/ modules
@@ -348,5 +348,17 @@ test('NMCP-TC-076C: Node >=24.0.0 metadata, Extenra v4.0.0 pins, CI workflow, bi
       /@(?:param|returns|typedef|type)\b/,
       `${rel} must include structured JSDoc type annotations`
     );
+    // Non-vacuous check: every exported function/class declaration must be immediately preceded by a JSDoc block
+    const lines = content.split(/\r?\n/);
+    for (let i = 0; i < lines.length; i += 1) {
+      if (/^export\s+(?:async\s+)?(?:function|class)\s+([A-Za-z0-9_$]+)/.test(lines[i])) {
+        let j = i - 1;
+        while (j >= 0 && lines[j].trim() === '') j -= 1;
+        assert.ok(
+          j >= 0 && lines[j].trim().endsWith('*/'),
+          `${rel}:${i + 1} exported declaration must be preceded by a JSDoc block`
+        );
+      }
+    }
   }
 });

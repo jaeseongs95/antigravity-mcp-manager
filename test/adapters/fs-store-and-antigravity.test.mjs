@@ -158,7 +158,7 @@ test('NMCP-TC-013: Antigravity paths keep backups outside plugins/, and ls-inspe
     assert.equal(paths.globalConfigPath, path.join(dir, '.gemini', 'config', 'mcp_config.json'));
     assert.equal(paths.backupDir.replace(/\\/g, '/').includes('/plugins/'), false);
 
-    // Dynamic workspaceUris .agents/plugins discovery + same-basename global vs workspace pluginId isolation (R3 F2 + R4 F4)
+    // Dynamic workspaceUris .agents/plugins discovery + same-basename global vs workspace pluginId isolation
     const globalSameDir = path.join(dir, '.gemini', 'config', 'plugins', 'shared-name');
     fs.mkdirSync(globalSameDir, { recursive: true });
     fs.writeFileSync(
@@ -183,7 +183,7 @@ test('NMCP-TC-013: Antigravity paths keep backups outside plugins/, and ls-inspe
       pluginRoots: paths.pluginRoots,
       backupDir: paths.backupDir,
     });
-    // Route through REAL createAntigravityLsInspector() (no mock scope field) to verify isGlobal -> scope mapping (R5 F2)
+    // Route through REAL createAntigravityLsInspector() (no mock scope field) to verify isGlobal -> scope mapping
     const realLsInspector = createAntigravityLsInspector({
       lsAddress: '127.0.0.1:60538',
       csrfToken: 'test-csrf-token',

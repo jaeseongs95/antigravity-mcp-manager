@@ -110,7 +110,7 @@ test('NMCP-TC-007: lossless unknown-key preservation & masked secret + URL query
   assert.equal(t2.ok, true);
   assert.equal(JSON.parse(store.state.rawText).mcpServers.api.disabled, undefined);
 
-  // serverUrl query secret restoration symmetry (R4 F4)
+  // serverUrl query secret restoration symmetry
   const serverUrlInitial = JSON.stringify({
     mcpServers: {
       legacyRemote: { serverUrl: 'https://legacy.example.com/mcp?token=secret-srv-url' },

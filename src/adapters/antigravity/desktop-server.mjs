@@ -143,9 +143,18 @@ export async function startDesktopMcpServer({
       });
       req.on('end', async () => {
         if (res.headersSent) return;
+        let data = {};
         try {
           const rawBody = Buffer.concat(chunks).toString('utf8');
-          const data = rawBody ? JSON.parse(rawBody) : {};
+          data = rawBody ? JSON.parse(rawBody) : {};
+        } catch {
+          if (!res.headersSent) {
+            res.writeHead(400, { 'Content-Type': 'application/json; charset=utf-8', ...SECURITY_HEADERS });
+            res.end(JSON.stringify({ ok: false, error: 'Invalid JSON request body' }));
+          }
+          return;
+        }
+        try {
           const out = await methodMap.get(req.method)(data);
           if (!res.headersSent) {
             res.writeHead(out.status || 200, { 'Content-Type': out.contentType, ...out.headers });
@@ -153,8 +162,8 @@ export async function startDesktopMcpServer({
           }
         } catch {
           if (!res.headersSent) {
-            res.writeHead(400, { 'Content-Type': 'application/json; charset=utf-8', ...SECURITY_HEADERS });
-            res.end(JSON.stringify({ ok: false, error: 'Invalid JSON request body' }));
+            res.writeHead(500, { 'Content-Type': 'application/json; charset=utf-8', ...SECURITY_HEADERS });
+            res.end(JSON.stringify({ ok: false, error: 'Internal server error' }));
           }
         }
       });

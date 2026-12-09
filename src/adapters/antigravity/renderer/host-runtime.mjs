@@ -11,7 +11,9 @@
  */
 
 import { McpManagerService } from '../../../core/manager-service.mjs';
+import { ADDON_SURFACES, CONFIG_STORE_MODES } from '../../../core/model.mjs';
 import { redactErrorMessage } from '../../../core/secret-redactor.mjs';
+import { isStrictSemver } from '../../../core/validator.mjs';
 import {
   createHostBridgeConfigStore,
   createHostBridgeOAuthPort,
@@ -102,7 +104,8 @@ export function createVisibilityAwarePoller({
       !isActive() ||
       generation !== expectedGen ||
       target !== expectedTarget ||
-      inFlightGen === expectedGen
+      inFlightGen === expectedGen ||
+      attempts >= maxAttempts
     ) {
       return;
     }
@@ -113,19 +116,27 @@ export function createVisibilityAwarePoller({
     inFlightGen = expectedGen;
     try {
       attempts += 1;
-      const done = await onTick({
-        target: expectedTarget,
-        attempts,
-        isLastAttempt: attempts >= maxAttempts,
-        isCurrent: () => isActive() && generation === expectedGen && target === expectedTarget,
-      });
-      if (
-        !isActive() ||
-        generation !== expectedGen ||
-        target !== expectedTarget ||
-        done ||
-        attempts >= maxAttempts
-      ) {
+      let done = false;
+      try {
+        done = Boolean(
+          await onTick({
+            target: expectedTarget,
+            attempts,
+            isLastAttempt: attempts >= maxAttempts,
+            isCurrent: () => isActive() && generation === expectedGen && target === expectedTarget,
+          })
+        );
+      } catch {
+        if (generation === expectedGen && target === expectedTarget) {
+          stop();
+        }
+        return;
+      }
+      if (!isActive() || generation !== expectedGen || target !== expectedTarget) {
+        return;
+      }
+      if (done || attempts >= maxAttempts) {
+        stop();
         return;
       }
       scheduleNext(expectedTarget, expectedGen);
@@ -211,9 +222,9 @@ export function createHostRuntime({ ctx, doc = typeof document !== 'undefined' ?
   const v3 = assertAddonContextV3(ctx);
   const pluginId = String(v3.meta.pluginId || 'antigravity-mcp-manager');
   const displayName = String(v3.meta.displayName || 'Antigravity MCP Manager');
-  const version = String(v3.meta.version || '5.0.1');
+  const version = String(v3.meta.version || '6.0.0');
   const trustLevel = String(v3.meta.trustLevel || 'restricted');
-  const surface = v3.env.surface === 'remote-web' ? 'remote-web' : 'desktop';
+  const surface = v3.env.surface === ADDON_SURFACES.REMOTE_WEB ? ADDON_SURFACES.REMOTE_WEB : ADDON_SURFACES.DESKTOP;
   const hostVersion =
     typeof v3.env.hostVersion === 'string' && v3.env.hostVersion.trim() ? v3.env.hostVersion.trim() : null;
 
@@ -300,7 +311,7 @@ export function createHostRuntime({ ctx, doc = typeof document !== 'undefined' ?
     }
     const connected = Boolean(v3.env?.capabilities?.hasRemoteHostBridge === true);
     return {
-      available: surface === 'remote-web' && hasConfigBridge(),
+      available: surface === ADDON_SURFACES.REMOTE_WEB && hasConfigBridge(),
       connected,
       baseUrl: null,
     };
@@ -311,13 +322,13 @@ export function createHostRuntime({ ctx, doc = typeof document !== 'undefined' ?
   }
 
   function getConfigStoreMode() {
-    if (surface === 'remote-web') {
+    if (surface === ADDON_SURFACES.REMOTE_WEB) {
       if (hasConfigBridge()) {
-        return hasRemoteHostBridge() ? 'host-bridge' : 'remote-bridge-disconnected';
+        return hasRemoteHostBridge() ? CONFIG_STORE_MODES.HOST_BRIDGE : CONFIG_STORE_MODES.REMOTE_BRIDGE_DISCONNECTED;
       }
-      return 'remote-draft';
+      return CONFIG_STORE_MODES.REMOTE_DRAFT;
     }
-    return hasConfigBridge() ? 'host-bridge' : 'remote-draft';
+    return hasConfigBridge() ? CONFIG_STORE_MODES.HOST_BRIDGE : CONFIG_STORE_MODES.REMOTE_DRAFT;
   }
 
   function onRemoteBridgeChange(cb) {
@@ -432,14 +443,22 @@ export function createHostRuntime({ ctx, doc = typeof document !== 'undefined' ?
     return Boolean(v3.updates && typeof v3.updates.getStatus === 'function');
   }
 
+  function sanitizeHostVersion(rawVer) {
+    if (typeof rawVer !== 'string') return null;
+    const trimmed = rawVer.trim();
+    if (!trimmed) return null;
+    if (isStrictSemver(trimmed)) return trimmed;
+    return redactText(trimmed);
+  }
+
   function normalizeHostUpdateSummary(rawHost) {
     if (!rawHost || typeof rawHost !== 'object') return null;
     return {
-      currentVersion: typeof rawHost.currentVersion === 'string' ? redactText(rawHost.currentVersion) : null,
-      latestVersion: typeof rawHost.latestVersion === 'string' ? redactText(rawHost.latestVersion) : null,
+      currentVersion: sanitizeHostVersion(rawHost.currentVersion),
+      latestVersion: sanitizeHostVersion(rawHost.latestVersion),
       updateAvailable: Boolean(rawHost.updateAvailable),
       restartRequired: Boolean(rawHost.restartRequired),
-      stagedVersion: typeof rawHost.stagedVersion === 'string' ? redactText(rawHost.stagedVersion) : null,
+      stagedVersion: sanitizeHostVersion(rawHost.stagedVersion),
     };
   }
 
@@ -480,7 +499,7 @@ export function createHostRuntime({ ctx, doc = typeof document !== 'undefined' ?
       return normalizeUpdateStatus(res);
     } catch (err) {
       return normalizeUpdateStatus(
-        { ok: false, supported: getSurface() === 'desktop' },
+        { ok: false, supported: getSurface() === ADDON_SURFACES.DESKTOP },
         redactText(err?.message || failReason)
       );
     }
@@ -523,7 +542,10 @@ export function createHostRuntime({ ctx, doc = typeof document !== 'undefined' ?
         requiresTrustApproval: Boolean(raw.requiresTrustApproval),
         requiresHostApproval: Boolean(raw.requiresHostApproval),
         expandedPermissions: Array.isArray(raw.expandedPermissions)
-          ? raw.expandedPermissions.map((item) => redactText(item))
+          ? raw.expandedPermissions.map((item) => {
+              const s = String(item || '').trim();
+              return /^[A-Za-z0-9_.:/-]{1,80}$/.test(s) ? s : redactText(s);
+            })
           : [],
         liveRendererSha256: typeof raw.liveRendererSha256 === 'string' ? raw.liveRendererSha256 : null,
         verifiedTier: typeof raw.verifiedTier === 'string' ? raw.verifiedTier : null,
@@ -533,7 +555,7 @@ export function createHostRuntime({ ctx, doc = typeof document !== 'undefined' ?
     } catch (err) {
       return {
         ok: false,
-        supported: getSurface() === 'desktop',
+        supported: getSurface() === ADDON_SURFACES.DESKTOP,
         applied: false,
         pluginId,
         version: null,

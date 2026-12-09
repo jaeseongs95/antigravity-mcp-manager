@@ -2,7 +2,7 @@
  * Host Named-Scope Config Bridge Store Adapter (`src/adapters/antigravity/renderer/host-config-store.mjs`).
  *
  * SOLID Boundaries:
- * - SRP: Translates Extenra (`extenra`, v4.0.0+) `AddonContextV3` Named-Scope Config Bridge
+ * - SRP: Translates Extenra (`extenra`, v5.0.0+) `AddonContextV3` Named-Scope Config Bridge
  *   (`ctx.env.capabilities.hasConfigBridge`, `ctx.configBridge.scopes`, `ctx.configBridge.read`,
  *   `ctx.configBridge.write`) into the vendor-independent `ConfigStorePort` contract consumed by
  *   `src/core/manager-service.mjs`.
@@ -10,7 +10,7 @@
  *   never directly on Electron IPC or host-specific bridge methods.
  */
 
-import { ERROR_CODES, FORBIDDEN_OBJECT_KEYS } from '../../../core/model.mjs';
+import { ERROR_CODES, FORBIDDEN_OBJECT_KEYS, MCP_SERVER_STATUS } from '../../../core/model.mjs';
 import { redactErrorMessage } from '../../../core/secret-redactor.mjs';
 import { isSafeOAuthUrl, normalizeSafeOAuthUrl } from '../../../core/validator.mjs';
 
@@ -30,7 +30,8 @@ export const HOST_MCP_ACTIONS = Object.freeze({
   REFRESH_SERVER: 'refresh-server',
 });
 
-export const REMOTE_HOST_NOT_CONNECTED_CODE = 'ERR_REMOTE_HOST_NOT_CONNECTED';
+export const REMOTE_HOST_NOT_CONNECTED_CODE = ERROR_CODES.REMOTE_HOST_NOT_CONNECTED;
+export const CONFIG_CORRUPT_DESKTOP_RECOVERY_REQUIRED_CODE = ERROR_CODES.CONFIG_CORRUPT_DESKTOP_RECOVERY_REQUIRED;
 
 const REMOTE_BRIDGE_DISCONNECTED_REASONS = Object.freeze([
   'ERR_REMOTE_HOST_NOT_CONNECTED',
@@ -113,6 +114,9 @@ function mapHostBridgeReasonToErrorCode(reason, fallbackCode = ERROR_CODES.IO_ER
   if (isRemoteBridgeDisconnectedReason(code)) {
     return REMOTE_HOST_NOT_CONNECTED_CODE;
   }
+  if (code === ERROR_CODES.CONFIG_CORRUPT_DESKTOP_RECOVERY_REQUIRED) {
+    return ERROR_CODES.CONFIG_CORRUPT_DESKTOP_RECOVERY_REQUIRED;
+  }
   if (code === 'ERR_CONFIG_CAS_CONFLICT' || code === ERROR_CODES.CONFLICT) {
     return ERROR_CODES.CONFLICT;
   }
@@ -193,11 +197,19 @@ export function createHostBridgeConfigStore(ctx) {
         displayPath: resolveScopeDisplayPath(bridge, HOST_CONFIG_SCOPES.GLOBAL_MCP, res),
       };
     }
+    if (res.reason === ERROR_CODES.CONFIG_CORRUPT_DESKTOP_RECOVERY_REQUIRED || res.code === ERROR_CODES.CONFIG_CORRUPT_DESKTOP_RECOVERY_REQUIRED) {
+      const err = new Error(ERROR_CODES.CONFIG_CORRUPT_DESKTOP_RECOVERY_REQUIRED);
+      err.code = ERROR_CODES.CONFIG_CORRUPT_DESKTOP_RECOVERY_REQUIRED;
+      throw err;
+    }
     if (res.status === 'unavailable' || isRemoteBridgeDisconnectedReason(res.reason)) {
       throw createRemoteDisconnectedError(res.reason);
     }
     if (res.ok === false || res.status === 'error') {
-      throw new Error(String(res.reason || 'ERR_CONFIG_READ_FAILED'));
+      const reason = String(res.reason || 'ERR_CONFIG_READ_FAILED');
+      const err = new Error(reason);
+      err.code = mapHostBridgeReasonToErrorCode(reason, ERROR_CODES.IO_ERROR);
+      throw err;
     }
     const displayPath = resolveScopeDisplayPath(bridge, HOST_CONFIG_SCOPES.GLOBAL_MCP, res);
     const rawText = resolveSnapshotRawText(res);
@@ -228,30 +240,26 @@ export function createHostBridgeConfigStore(ctx) {
         };
       }
       if (!res.ok) {
+        const rawReason = String(res.reason || 'Failed to write mcp_config.json via Host Config Bridge.').trim();
         return {
           ok: false,
-          code: mapHostBridgeReasonToErrorCode(res.reason),
-          error: String(res.reason || 'Failed to write mcp_config.json via Host Config Bridge.'),
+          code: mapHostBridgeReasonToErrorCode(rawReason),
+          error: redactErrorMessage(rawReason),
           actualSha256: typeof res.currentSha256 === 'string' ? res.currentSha256 : null,
         };
       }
-      const hostRefreshed = typeof res.hostRefreshed === 'boolean' ? res.hostRefreshed : undefined;
-      const hostRefreshReason =
-        typeof res.hostRefreshReason === 'string' && res.hostRefreshReason.trim()
-          ? res.hostRefreshReason.trim()
-          : null;
       return {
         ok: true,
         sha256: typeof res.currentSha256 === 'string' ? res.currentSha256 : null,
         backupFileName: typeof res.backupFileName === 'string' ? res.backupFileName : null,
-        ...(hostRefreshed === undefined ? {} : { hostRefreshed, hostRefreshReason }),
+        ...normalizeHostRefreshFields(res),
       };
     } catch (err) {
       const rawReason = String(err?.code || err?.message || '').trim();
       return {
         ok: false,
         code: mapHostBridgeReasonToErrorCode(rawReason),
-        error: rawReason || 'Host Config Bridge write failed.',
+        error: rawReason ? redactErrorMessage(rawReason) : 'Host Config Bridge write failed.',
         actualSha256: null,
       };
     }
@@ -366,7 +374,11 @@ export function createHostBridgeConfigStore(ctx) {
         ...extra,
       };
     }
-    const rawReason = String(res.hostRefreshReason || res.reason || '').trim() || null;
+    const hostRefreshDiagnostic = normalizeDiagnosticObject(res.hostRefreshDiagnostic);
+    const rawReason =
+      (hostRefreshDiagnostic && (hostRefreshDiagnostic.code || hostRefreshDiagnostic.safeSummary)) ||
+      String(res.hostRefreshReason || res.reason || '').trim() ||
+      null;
     const refreshed = Boolean(res.ok && res.hostRefreshed === true);
     if (!refreshed) {
       const redactedReason = rawReason ? redactErrorMessage(rawReason) : 'ERR_HOST_REFRESH_REQUEST_FAILED';
@@ -375,11 +387,12 @@ export function createHostBridgeConfigStore(ctx) {
         supported: rawReason !== 'ERR_HOST_REFRESH_UNSUPPORTED',
         hostRefreshed: false,
         hostRefreshReason: redactedReason,
+        ...(hostRefreshDiagnostic ? { hostRefreshDiagnostic } : {}),
         code: mapHostBridgeReasonToErrorCode(
           rawReason || 'ERR_HOST_REFRESH_REQUEST_FAILED',
           'ERR_HOST_REFRESH_REQUEST_FAILED'
         ),
-        error: rawReason ? redactErrorMessage(rawReason) : fallbackMsg,
+        error: hostRefreshDiagnostic?.safeSummary || (rawReason ? redactErrorMessage(rawReason) : fallbackMsg),
         ...extra,
       };
     }
@@ -589,13 +602,34 @@ export function createHostBridgeConfigStore(ctx) {
   return Object.freeze(store);
 }
 
+function normalizeDiagnosticObject(raw) {
+  if (!raw || typeof raw !== 'object') return null;
+  const code = typeof raw.code === 'string' && raw.code.trim() ? raw.code.trim() : null;
+  const safeSummary =
+    typeof raw.safeSummary === 'string' && raw.safeSummary.trim()
+      ? raw.safeSummary.replace(/[\x00-\x1f\x7f]/g, ' ').trim().slice(0, 160)
+      : null;
+  if (!code && !safeSummary) return null;
+  return {
+    ...(code ? { code } : {}),
+    ...(safeSummary ? { safeSummary } : {}),
+    redacted: Boolean(raw.redacted ?? true),
+  };
+}
+
 function normalizeHostRefreshFields(res) {
   if (typeof res?.hostRefreshed !== 'boolean') return {};
+  const hostRefreshDiagnostic = normalizeDiagnosticObject(res.hostRefreshDiagnostic);
   const hostRefreshReason =
-    typeof res.hostRefreshReason === 'string' && res.hostRefreshReason.trim()
-      ? res.hostRefreshReason.trim()
-      : null;
-  return { hostRefreshed: res.hostRefreshed, hostRefreshReason };
+    (hostRefreshDiagnostic && (hostRefreshDiagnostic.code || hostRefreshDiagnostic.safeSummary)) ||
+    (typeof res.hostRefreshReason === 'string' && res.hostRefreshReason.trim()
+      ? redactErrorMessage(res.hostRefreshReason.trim())
+      : null);
+  return {
+    hostRefreshed: res.hostRefreshed,
+    hostRefreshReason,
+    ...(hostRefreshDiagnostic ? { hostRefreshDiagnostic } : {}),
+  };
 }
 
 /**
@@ -624,13 +658,18 @@ export function createHostBridgeRuntimeInspector(ctx) {
       const servers = Object.create(null);
       for (const [name, entry] of Object.entries(rawServers)) {
         if (!name || !entry || typeof entry !== 'object') continue;
+        const diagnostic = normalizeDiagnosticObject(entry.diagnostic);
+        const safeErr =
+          diagnostic?.safeSummary ||
+          (typeof entry.error === 'string' && entry.error.trim() ? redactErrorMessage(entry.error.trim()) : null);
         servers[name] = {
-          status: String(entry.status || 'UNKNOWN'),
+          status: String(entry.status || MCP_SERVER_STATUS.UNKNOWN),
           toolCount: Number.isFinite(Number(entry.toolCount)) ? Math.max(0, Number(entry.toolCount)) : 0,
           toolNames: [],
           hasAuthToken: Boolean(entry.hasAuthToken),
           needsAuth: Boolean(entry.needsAuth),
-          error: typeof entry.error === 'string' && entry.error.trim() ? redactErrorMessage(entry.error.trim()) : null,
+          ...(diagnostic ? { diagnostic } : {}),
+          error: safeErr,
         };
       }
       return {

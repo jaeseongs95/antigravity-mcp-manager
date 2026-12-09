@@ -4,6 +4,24 @@ All notable changes to **Antigravity MCP Manager** are documented in this file.
 This changelog follows [Keep a Changelog 1.1.0](https://keepachangelog.com/en/1.1.0/) and [Semantic Versioning](https://semver.org/).
 For the Korean edition, see [CHANGELOG.ko.md](./CHANGELOG.ko.md).
 
+## [6.0.0] - 2026-12-09
+
+### Security
+- Enforced fail-closed Zero-Raw-Echo diagnostic sanitization across core, host, and sidecar boundaries so free-text error strings are never echoed to UI or API responses.
+- Hardened URL, header, argument, and nested configuration redaction with bounded decoding and strict attribute allowlists on rendered links and form controls.
+- Replaced path-based configuration reads with descriptor-based regular-file reads (`O_NOFOLLOW`) and removed blocking event-loop waits in the file store and static asset server.
+
+### Added
+- Extenra v5.0.0 host compatibility (`minHostVersion: "5.0.0"`), including structured host diagnostic consumption and dedicated corrupted-config desktop recovery guidance (`ERR_CONFIG_CORRUPT_DESKTOP_RECOVERY_REQUIRED`).
+- Frozen core contract enums (`MCP_SERVER_STATUS`, `CONFIG_STORE_MODES`, `OAUTH_SIGN_IN_MODES`, `ADDON_SURFACES`, `QUICK_PANEL_ACTIONS`) and remote-host disconnection status handling (`ERR_REMOTE_HOST_NOT_CONNECTED`).
+
+### Changed
+- Bumped package, plugin, addon manifest, and pinned Extenra Userscript/CI references to `6.0.0` / Extenra `v5.0.0`.
+- Added confirmation prompts before server deletion in the sidecar UI and accessible `<label for>` bindings plus narrow-viewport responsive layout in the native panel.
+
+### Fixed
+- Resolved visibility-aware poller lifecycle edge cases, host refresh retry state synchronization, and HTTP 400 vs. 500 error classification in the desktop bridge server.
+
 ## [5.0.1] - 2026-12-07
 
 ### Security

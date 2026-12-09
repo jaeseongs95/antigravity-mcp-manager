@@ -1,0 +1,392 @@
+/**
+ * v6.0.0 Security Hardening, Concurrency, UI Accessibility & Extenra v5.0.0 Contract Regression Suite.
+ */
+
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import fs from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
+import { fileURLToPath } from 'node:url';
+
+import {
+  ADDON_SURFACES,
+  CONFIG_STORE_MODES,
+  ERROR_CODES,
+  MCP_SERVER_STATUS,
+  OAUTH_SIGN_IN_MODES,
+  QUICK_PANEL_ACTIONS,
+} from '../../src/core/model.mjs';
+import {
+  classifyDiagnostic,
+  decodeKeyForSensitivity,
+  redactArgsList,
+  redactErrorMessage,
+  redactServerSpec,
+  redactUrl,
+  sanitizeJsonParseErrorMessage,
+} from '../../src/core/secret-redactor.mjs';
+import { isStrictSemver, validateServerSpec } from '../../src/core/validator.mjs';
+import { McpManagerService } from '../../src/core/manager-service.mjs';
+import { createFsConfigStore } from '../../src/adapters/fs-config-store.mjs';
+import { startDesktopMcpServer } from '../../src/adapters/antigravity/desktop-server.mjs';
+import { createHostBridgeConfigStore, createHostBridgeRuntimeInspector } from '../../src/adapters/antigravity/renderer/host-config-store.mjs';
+import { createVisibilityAwarePoller } from '../../src/adapters/antigravity/renderer/host-runtime.mjs';
+import { buildQuickPanelSchema } from '../../src/adapters/antigravity/renderer/mcp-v3-shell.mjs';
+import { resolveRuntimeStatusPresentation, setSafeElementAttr } from '../../src/adapters/antigravity/renderer/native-mcp-panel.mjs';
+import { buildNativePanelCss } from '../../src/adapters/antigravity/renderer/addon-styles.mjs';
+
+const __dirname = path.dirname(fileURLToPath(import.meta.url));
+const ROOT_DIR = path.resolve(__dirname, '../..');
+
+test('NMCP-TC-077: Zero-Raw-Echo diagnostics, DOMException/throwing-getter immunity, O(N) redactUrl, and secret redactor boundary cases', () => {
+  // Closed contract enums are frozen
+  assert.equal(Object.isFrozen(MCP_SERVER_STATUS), true);
+  assert.equal(Object.isFrozen(CONFIG_STORE_MODES), true);
+  assert.equal(Object.isFrozen(OAUTH_SIGN_IN_MODES), true);
+  assert.equal(Object.isFrozen(ADDON_SURFACES), true);
+  assert.equal(Object.isFrozen(QUICK_PANEL_ACTIONS), true);
+  assert.equal(ERROR_CODES.CONFIG_CORRUPT_DESKTOP_RECOVERY_REQUIRED, 'ERR_CONFIG_CORRUPT_DESKTOP_RECOVERY_REQUIRED');
+  assert.equal(isStrictSemver('6.0.0'), true);
+  assert.equal(isStrictSemver('6.0.0;Bearer=secret'), false);
+
+  // Zero-Raw-Echo: raw secrets in arbitrary prose are never echoed
+  const leaked = redactErrorMessage('upstream failed with bearer_token=super_secret_val_999');
+  assert.equal(leaked.includes('super_secret_val_999'), false);
+  assert.equal(leaked.toLowerCase().includes('redacted'), true);
+
+  // Embedded ERR_* code extraction without echoing raw tail
+  const diag = classifyDiagnostic('ERR_HOST_REFRESH_TIMEOUT: Authorization: Bearer raw_secret_123');
+  assert.equal(diag.code, 'ERR_HOST_REFRESH_TIMEOUT');
+  assert.equal(diag.safeSummary, 'ERR_HOST_REFRESH_TIMEOUT');
+  assert.equal(diag.safeSummary.includes('raw_secret_123'), false);
+
+  // DOMException & throwing getter immunity
+  const domErr = new DOMException('Authorization: Bearer dom_secret_456', 'AbortError');
+  const domDiag = classifyDiagnostic(domErr);
+  assert.equal(domDiag.code, 'ERR_ABORTED');
+  assert.equal(domDiag.safeSummary.includes('dom_secret_456'), false);
+
+  const hostileErr = {
+    get message() {
+      throw new Error('getter explosion');
+    },
+    get code() {
+      throw new Error('code getter explosion');
+    },
+    get name() {
+      throw new Error('name getter explosion');
+    },
+  };
+  const hostileOut = redactErrorMessage(hostileErr);
+  assert.equal(typeof hostileOut, 'string');
+  assert.equal(hostileOut.includes('explosion'), false);
+
+  // Single-quote userinfo credential redaction in fallback URL scan
+  const singleQuoteUrl = "https://admin:pass'word@api.example.com/mcp?token=sec123";
+  const redactedSingleQuote = redactUrl(singleQuoteUrl);
+  assert.equal(redactedSingleQuote.includes("pass'word"), false);
+  assert.equal(redactedSingleQuote.includes('sec123'), false);
+
+  // Pathname @ / :// gate prevents secret leakage via embedded URLs in path segments
+  const pathUrl = 'https://proxy.example.com/forward/https://user:pass999@internal.example.com/api';
+  const redactedPathUrl = redactUrl(pathUrl);
+  assert.equal(redactedPathUrl.includes('pass999'), false);
+
+  // JSON \uXXXX escape decoding in key sensitivity check
+  assert.equal(decodeKeyForSensitivity('"\\u0074oken"'), 'token');
+  assert.equal(decodeKeyForSensitivity('[api_key]'), 'api_key');
+
+  // O(N) redactUrl performance with 250 query parameters
+  const manyParams = Array.from({ length: 250 }, (_, i) => (i % 5 === 0 ? `token_${i}=sec_${i}` : `k${i}=v${i}`)).join('&');
+  const t0 = performance.now();
+  const bigRedacted = redactUrl(`https://api.example.com/mcp?${manyParams}`);
+  const elapsedMs = performance.now() - t0;
+  assert.equal(bigRedacted.includes('sec_0'), false);
+  assert.equal(bigRedacted.includes('sec_245'), false);
+  assert.ok(elapsedMs < 250, `Expected O(N) redactUrl < 250ms, got ${elapsedMs}ms`);
+
+  // 3-engine closed allowlist for JSON parse error sanitization
+  assert.match(sanitizeJsonParseErrorMessage(new SyntaxError('Unexpected token } in JSON at position 12')), /Unexpected token in JSON at position 12/);
+  assert.equal(
+    sanitizeJsonParseErrorMessage(new SyntaxError('Unexpected token "sk_live_secret_999" at line 2 column 4')).includes('sk_live_secret_999'),
+    false
+  );
+
+  // redactArgsList & deep redactServerSpec mask CLI arg secrets & nested unknown fields
+  const maskedArgs = redactArgsList(['--api-key=secret_cli_1', '--token', 'secret_cli_2', '--verbose']);
+  assert.equal(maskedArgs.join(' ').includes('secret_cli_1'), false);
+  assert.equal(maskedArgs.join(' ').includes('secret_cli_2'), false);
+  assert.ok(maskedArgs.includes('--verbose'));
+
+  const maskedSpec = redactServerSpec({
+    command: 'npx',
+    args: ['-y', 'demo-mcp', '--api-key=secret_arg_777'],
+    customMeta: { clientSecret: 'oauth_cs_888', displayName: 'public-id' },
+  });
+  assert.equal(JSON.stringify(maskedSpec).includes('secret_arg_777'), false);
+  assert.equal(JSON.stringify(maskedSpec).includes('oauth_cs_888'), false);
+  assert.equal(maskedSpec.customMeta.displayName, 'public-id');
+});
+
+test('NMCP-TC-078: Validator blocks expanded sensitive headers on non-loopback HTTP & manager-service restores nested URL/arg secrets losslessly', async () => {
+  for (const hdr of ['X-Access-Token', 'X-Session-Token', 'X-Secret-Key', 'X-Authorization']) {
+    const res = validateServerSpec({
+      serverUrl: 'http://remote.example.com/mcp',
+      headers: { [hdr]: 'plain_secret_value' },
+    });
+    assert.equal(res.ok, false, `${hdr} over non-loopback http:// must be rejected`);
+  }
+
+  // Lossless nested URL query secret + Stdio args secret restoration
+  let storedRaw = JSON.stringify({
+    mcpServers: {
+      nested_http: {
+        serverUrl: 'https://gateway.example.com/mcp?next=https%3A%2F%2Fauth.example.com%2Fcb%3Ftoken%3Ddeep_secret_42',
+      },
+      cli_srv: {
+        command: 'npx',
+        args: ['-y', 'demo-tool', '--api-key=cli_secret_99'],
+      },
+    },
+  });
+  let sha = 'sha-v1';
+  const store = {
+    async readGlobalConfig() {
+      return { exists: true, rawText: storedRaw, sha256: sha, displayPath: 'mem://mcp_config.json' };
+    },
+    async writeGlobalConfig({ rawText }) {
+      storedRaw = rawText;
+      sha = 'sha-v2';
+      return { ok: true, sha256: sha };
+    },
+    async readPluginConfigs() {
+      return [];
+    },
+    async readLegacyConfig() {
+      return { exists: false, rawText: '', displayPath: '' };
+    },
+  };
+  const service = new McpManagerService({ configStore: store });
+  const snap = await service.getSnapshot({ includeRawText: false });
+  const httpSrv = snap.globalConfig.servers.find((s) => s.name === 'nested_http');
+  assert.equal((httpSrv.url || httpSrv.endpoint || httpSrv.spec?.serverUrl).includes('deep_secret_42'), false);
+
+  // Re-save with masked nested URL -> original secret must be restored verbatim
+  const upHttp = await service.upsertServer({
+    name: 'nested_http',
+    originalName: 'nested_http',
+    spec: { serverUrl: (httpSrv.url || httpSrv.endpoint || httpSrv.spec?.serverUrl) },
+    expectedSha256: sha,
+  });
+  assert.equal(upHttp.ok, true);
+  const savedEntry = JSON.parse(storedRaw).mcpServers.nested_http;
+  assert.equal((savedEntry.serverUrl || savedEntry.url || '').includes('deep_secret_42'), true);
+
+  // Stdio confirmationPreview masks args credentials
+  const cliConfirm = await service.upsertServer({
+    name: 'cli_new',
+    spec: { command: 'npx', args: ['-y', 'tool', '--token=preview_secret_55'] },
+    expectedSha256: sha,
+    confirmStdio: false,
+  });
+  assert.equal(cliConfirm.ok, false);
+  assert.equal(cliConfirm.code, ERROR_CODES.CONFIRMATION_REQUIRED);
+  assert.equal(JSON.stringify(cliConfirm.confirmationPreview.args).includes('preview_secret_55'), false);
+});
+
+test('NMCP-TC-079: setSafeElementAttr allowlist & createVisibilityAwarePoller resurrection/rejection guards', async () => {
+  const attrs = new Map();
+  const fakeNode = {
+    setAttribute(k, v) {
+      attrs.set(k, v);
+    },
+  };
+  assert.equal(setSafeElementAttr(fakeNode, 'data-testid', 'ok'), true);
+  assert.equal(setSafeElementAttr(fakeNode, 'aria-label', 'Close'), true);
+  assert.equal(setSafeElementAttr(fakeNode, 'for', 'mcp-server-name-input'), true);
+  assert.equal(setSafeElementAttr(fakeNode, 'id', 'mcp-server-name-input'), true);
+  assert.equal(setSafeElementAttr(fakeNode, 'href', 'https://auth.example.com/oauth'), true);
+  assert.equal(setSafeElementAttr(fakeNode, 'href', 'javascript:alert(1)'), false);
+  assert.equal(setSafeElementAttr(fakeNode, 'href', 'data:text/html,evil'), false);
+  assert.equal(setSafeElementAttr(fakeNode, 'onclick', 'alert(1)'), false);
+  assert.equal(setSafeElementAttr(fakeNode, 'onerror', 'alert(1)'), false);
+  assert.equal(setSafeElementAttr(fakeNode, 'style', 'color:red'), false);
+  assert.equal(setSafeElementAttr(fakeNode, 'srcdoc', '<script>1</script>'), false);
+  assert.equal(attrs.has('onclick'), false);
+  assert.equal(attrs.has('style'), false);
+  assert.equal(attrs.get('href'), 'https://auth.example.com/oauth');
+
+  // VisibilityAwarePoller: post-maxAttempts visibility resume must NOT resurrect
+  let tickCount = 0;
+  const scheduled = new Map();
+  let nextId = 1;
+  let visible = true;
+  const poller = createVisibilityAwarePoller({
+    runtime: {
+      setTimeout(fn) {
+        const id = nextId++;
+        scheduled.set(id, fn);
+        return id;
+      },
+      clearTimeout(id) {
+        scheduled.delete(id);
+      },
+      isVisible: () => visible,
+    },
+    intervalMs: 50,
+    maxAttempts: 2,
+    onTick: async () => {
+      tickCount += 1;
+      return false;
+    },
+  });
+  poller.start('srv1');
+  for (let i = 0; i < 2; i += 1) {
+    const [id, fn] = [...scheduled.entries()][0];
+    scheduled.delete(id);
+    fn();
+    await Promise.resolve();
+    await Promise.resolve();
+  }
+  assert.equal(tickCount, 2);
+  visible = false;
+  poller.onVisibility(false);
+  visible = true;
+  poller.onVisibility(true);
+  await Promise.resolve();
+  assert.equal(tickCount, 2, 'Exhausted poller must not resurrect on visibility resume');
+
+  // VisibilityAwarePoller: onTick rejection must be caught cleanly and stop poller
+  let rejectTicks = 0;
+  const rejectPoller = createVisibilityAwarePoller({
+    runtime: {
+      setTimeout(fn) {
+        const id = nextId++;
+        scheduled.set(id, fn);
+        return id;
+      },
+      clearTimeout(id) {
+        scheduled.delete(id);
+      },
+      isVisible: () => true,
+    },
+    intervalMs: 50,
+    maxAttempts: 3,
+    onTick: async () => {
+      rejectTicks += 1;
+      throw new Error('transient tick failure');
+    },
+  });
+  rejectPoller.start('srv2');
+  const [rid, rfn] = [...scheduled.entries()][0];
+  scheduled.delete(rid);
+  rfn();
+  await new Promise((r) => setTimeout(r, 10));
+  assert.equal(rejectTicks, 1);
+  assert.equal(scheduled.size, 0);
+});
+
+test('NMCP-TC-080: Extenra v5.0.0 diagnostic consumption, ERR_CONFIG_CORRUPT_DESKTOP_RECOVERY_REQUIRED UI, and adapter hygiene', async () => {
+  // Extenra v5.0.0 structured diagnostic preferred over raw error
+  const fakeCtx = {
+    env: { capabilities: { hasConfigBridge: true } },
+    configBridge: {
+      scopes: [{ scopeId: 'antigravity:mcp-config', access: 'rw', actions: ['get-states'] }],
+      async read() {
+        return { ok: false, status: 'error', reason: 'ERR_CONFIG_CORRUPT_DESKTOP_RECOVERY_REQUIRED' };
+      },
+      async write() {
+        return { ok: false, reason: 'Authorization: Bearer write_secret_321' };
+      },
+      async invokeAction() {
+        return {
+          ok: true,
+          servers: {
+            srv1: {
+              status: 'MCP_SERVER_STATUS_ERROR',
+              toolCount: 0,
+              diagnostic: { code: 'ERR_MCP_AUTH_EXPIRED', safeSummary: 'Authentication expired', redacted: true },
+              error: 'raw secret=should_not_appear',
+            },
+          },
+        };
+      },
+    },
+  };
+  const hostStore = createHostBridgeConfigStore(fakeCtx);
+  await assert.rejects(
+    () => hostStore.readGlobalConfig(),
+    (err) => err?.code === ERROR_CODES.CONFIG_CORRUPT_DESKTOP_RECOVERY_REQUIRED
+  );
+  const writeRes = await hostStore.writeGlobalConfig({ rawText: '{}', expectedSha256: null });
+  assert.equal(writeRes.ok, false);
+  assert.equal(writeRes.error.includes('write_secret_321'), false);
+
+  const inspector = createHostBridgeRuntimeInspector(fakeCtx);
+  const rt = await inspector.inspectRuntime();
+  assert.equal(rt.servers.srv1.diagnostic.code, 'ERR_MCP_AUTH_EXPIRED');
+  assert.equal(rt.servers.srv1.error, 'Authentication expired');
+
+  const pres = resolveRuntimeStatusPresentation({ disabled: false, runtime: rt.servers.srv1 }, (k) => k);
+  assert.equal(pres.errorText, 'Authentication expired');
+
+  // Quick Panel schema renders Desktop recovery alert in KO & EN
+  const qpKo = buildQuickPanelSchema({
+    snapshot: null,
+    mode: CONFIG_STORE_MODES.HOST_BRIDGE,
+    surface: ADDON_SURFACES.REMOTE_WEB,
+    lang: 'ko',
+    remoteBridgeConnected: true,
+    configCorruptDesktopRecovery: true,
+  });
+  assert.equal(qpKo.state.configCorruptDesktopRecovery, true);
+  assert.equal(qpKo.state.hasError, false);
+  assert.ok(qpKo.tree.children.some((c) => c.id === 'mcp-config-corrupt-desktop-alert'));
+
+  // Static hygiene checks across adapters & styles
+  const fsStoreSrc = fs.readFileSync(path.join(ROOT_DIR, 'src/adapters/fs-config-store.mjs'), 'utf8');
+  assert.equal(fsStoreSrc.includes('existsSync'), false);
+  assert.equal(fsStoreSrc.includes('Atomics.wait'), false);
+
+  const httpAppSrc = fs.readFileSync(path.join(ROOT_DIR, 'src/adapters/sidecar/http-app.mjs'), 'utf8');
+  assert.equal(httpAppSrc.includes('readFileSync'), false);
+  assert.equal(httpAppSrc.includes('req.connection'), false);
+
+  const css = buildNativePanelCss();
+  assert.ok(css.includes('.mcp-empty, .mcp-empty-row'));
+  assert.ok(css.includes('@media (max-width: 420px)'));
+
+  const bundleSrc = fs.readFileSync(path.join(ROOT_DIR, 'bundle/addon-renderer.js'), 'utf8');
+  assert.ok(bundleSrc.includes('whenDomReady().then(startShell).catch('));
+
+  // Desktop server splits 400 invalid JSON vs 500 handler error
+  const tmpHome = fs.mkdtempSync(path.join(os.tmpdir(), 'agymcp-v600-'));
+  const desktop = await startDesktopMcpServer({ homeDir: tmpHome, port: 0 });
+  try {
+    const badJsonRes = await fetch(`http://127.0.0.1:${desktop.port}/api/snapshot`, {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+        'x-sidecar-token': desktop.token,
+        Origin: `http://127.0.0.1:${desktop.port}`,
+      },
+      body: '{invalid-json',
+    });
+    assert.equal(badJsonRes.status, 400);
+
+    // fs-config-store O_NOFOLLOW + zero existsSync round-trip
+    const cfgPath = path.join(tmpHome, '.gemini', 'config', 'mcp_config.json');
+    const fsStore = createFsConfigStore({ globalConfigPath: cfgPath, backupDir: path.join(tmpHome, 'bkp') });
+    const r0 = await fsStore.readGlobalConfig();
+    assert.equal(r0.exists, false);
+    const w1 = await fsStore.writeGlobalConfig({ rawText: '{"mcpServers":{}}\n', expectedSha256: null });
+    assert.equal(w1.ok, true);
+    const r1 = await fsStore.readGlobalConfig();
+    assert.equal(r1.exists, true);
+    assert.equal(r1.sha256, w1.sha256);
+  } finally {
+    await desktop.close();
+    fs.rmSync(tmpHome, { recursive: true, force: true });
+  }
+});

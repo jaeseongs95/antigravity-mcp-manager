@@ -4,6 +4,24 @@
 이 문서는 [Keep a Changelog 1.1.0](https://keepachangelog.com/ko/1.1.0/) 및 [유의적 버전(Semantic Versioning)](https://semver.org/lang/ko/) 기준을 따릅니다.
 영문 변경 이력은 [CHANGELOG.md](./CHANGELOG.md)를 참조하세요.
 
+## [6.0.0] - 2026-12-09
+
+### 보안 강화 (Security)
+- 코어·호스트·사이드카 전 경계에 Fail-Closed Zero-Raw-Echo 진단 마스킹을 적용해 원시 오류 문자열이 UI나 API 응답으로 반사되지 않도록 강화했습니다.
+- URL·헤더·실행 인자·중첩 설정 마스킹의 제한적 디코딩과 렌더링된 링크 및 폼 요소의 엄격한 속성 허용 목록 검증을 강화했습니다.
+- 경로 기반 설정 읽기를 파일 디스크립터 기반 정규 파일 읽기(`O_NOFOLLOW`)로 전환하고 파일 저장소 및 정적 자산 서버의 이벤트 루프 블로킹 대기를 제거했습니다.
+
+### 신규 기능 (Added)
+- Extenra v5.0.0 호스트 호환성(`minHostVersion: "5.0.0"`)을 지원하며, 구조화된 호스트 진단 정보 활용 및 손상된 설정 파일의 Desktop 복구 안내(`ERR_CONFIG_CORRUPT_DESKTOP_RECOVERY_REQUIRED`)를 추가했습니다.
+- 코어 계약 열거형 상수(`MCP_SERVER_STATUS`, `CONFIG_STORE_MODES`, `OAUTH_SIGN_IN_MODES`, `ADDON_SURFACES`, `QUICK_PANEL_ACTIONS`)를 동결하고 원격 호스트 미연결 상태(`ERR_REMOTE_HOST_NOT_CONNECTED`) 처리를 추가했습니다.
+
+### 개선 및 변경 (Changed)
+- 패키지·플러그인·애드온 매니페스트 버전과 Userscript/CI의 Extenra 고정 참조를 `6.0.0` / Extenra `v5.0.0` 기준으로 갱신했습니다.
+- 사이드카 UI 서버 삭제 전 확인 대화상자, 네이티브 패널의 접근성 `<label for>` 연결 및 좁은 뷰포트 반응형 레이아웃을 추가했습니다.
+
+### 버그 수정 (Fixed)
+- 가시성 인식 폴러의 종료·재시작 경계 조건, 호스트 새로고침 재시도 후 상태 동기화, Desktop 브리지 서버의 HTTP 400/500 오류 분류를 바로잡았습니다.
+
 ## [5.0.1] - 2026-12-07
 
 ### 보안 강화

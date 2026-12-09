@@ -10,8 +10,13 @@
  *   `HostBridgeConfigStore`), remaining completely decoupled from Electron IPC or filesystem.
  */
 
-import { redactErrorMessage } from '../../../core/secret-redactor.mjs';
-import { isRemoteBridgeDisconnectedReason, normalizeSafeOAuthUrl } from './host-config-store.mjs';
+import { redactArgsList, redactErrorMessage, redactUrl } from '../../../core/secret-redactor.mjs';
+import { CONFIG_STORE_MODES, ERROR_CODES, MCP_SERVER_STATUS } from '../../../core/model.mjs';
+import {
+  CONFIG_CORRUPT_DESKTOP_RECOVERY_REQUIRED_CODE,
+  isRemoteBridgeDisconnectedReason,
+  normalizeSafeOAuthUrl,
+} from './host-config-store.mjs';
 import { createVisibilityAwarePoller } from './host-runtime.mjs';
 
 export const NATIVE_PANEL_ATTR = 'data-agy-mcp-native-panel';
@@ -176,6 +181,14 @@ export const NATIVE_PANEL_I18N = Object.freeze(buildBilingualI18n({
   brokenJsonFallback: [
     'File cannot be parsed as JSON. Structured edits are blocked to prevent data loss.',
     'JSON 구문 오류가 있어 데이터 손실을 막기 위해 구조화 편집이 차단되었습니다.',
+  ],
+  configCorruptDesktopRecoveryTitle: [
+    'Desktop Recovery Required for mcp_config.json',
+    'mcp_config.json Desktop 복구 필요',
+  ],
+  configCorruptDesktopRecoveryBody: [
+    'The Desktop host mcp_config.json is corrupt and cannot be overwritten from Remote Web. Open Antigravity Desktop to repair or restore from backup.',
+    'Desktop 호스트의 mcp_config.json이 손상되어 Remote Web에서 덮어쓸 수 없습니다. Antigravity Desktop에서 직접 복구하거나 백업을 복원하세요.',
   ],
   restoreBackup: ['Restore Last Good Backup', '마지막 정상 백업 복원'],
   smartPasteTitle: ['Declarative Smart Paste', '스마트 붙여넣기 (JSON / URL)'],
@@ -425,19 +438,23 @@ export function resolveRuntimeStatusPresentation(server, t) {
   }
   const isAuthenticated = Boolean(rt.hasAuthToken);
   const needsAuth = !isAuthenticated && Boolean(rt.needsAuth);
-  const errorText = typeof rt.error === 'string' && rt.error.trim() ? rt.error.trim() : null;
+  const diagSummary =
+    typeof rt.diagnostic?.safeSummary === 'string' && rt.diagnostic.safeSummary.trim()
+      ? rt.diagnostic.safeSummary.trim()
+      : null;
+  const errorText = diagSummary || (typeof rt.error === 'string' && rt.error.trim() ? rt.error.trim() : null);
 
   let statusText = null;
   let statusClass = 'mcp-badge-muted';
-  if (rt.status === 'MCP_SERVER_STATUS_READY') {
+  if (rt.status === MCP_SERVER_STATUS.READY) {
     statusText = `${t('statusReady')}${rt.toolCount ? t('toolsSuffix', rt.toolCount) : ''}`;
     statusClass = 'mcp-badge-ok';
-  } else if (rt.status === 'MCP_SERVER_STATUS_PENDING') {
+  } else if (rt.status === MCP_SERVER_STATUS.PENDING) {
     statusText = t('statusPending');
-  } else if (rt.status === 'MCP_SERVER_STATUS_DISABLED_BY_ADMIN') {
+  } else if (rt.status === MCP_SERVER_STATUS.DISABLED_BY_ADMIN) {
     statusText = t('statusDisabledByAdmin');
     statusClass = 'mcp-badge-warn';
-  } else if (rt.status === 'MCP_SERVER_STATUS_ERROR') {
+  } else if (rt.status === MCP_SERVER_STATUS.ERROR) {
     if (!needsAuth) {
       statusText = t('statusError');
       statusClass = 'mcp-badge-err';
@@ -468,11 +485,62 @@ export function resolveRuntimeStatusPresentation(server, t) {
   };
 }
 
+const SAFE_EL_ATTR_MAP = Object.freeze({
+  accept: 'accept',
+  autocomplete: 'autocomplete',
+  for: 'for',
+  href: 'href',
+  id: 'id',
+  placeholder: 'placeholder',
+  rel: 'rel',
+  role: 'role',
+  rows: 'rows',
+  selected: 'selected',
+  target: 'target',
+  title: 'title',
+  type: 'type',
+});
+
+/**
+ * Sets a DOM attribute strictly through the explicit allowlist, blocking unknown attributes,
+ * event-handler attributes, and unsafe `href` schemes.
+ *
+ * @param {{ setAttribute: (name: string, value: string) => void }} node
+ * @param {string} key
+ * @param {string} attrVal
+ * @returns {boolean}
+ */
+export function setSafeElementAttr(node, key, attrVal) {
+  if (!node || typeof node.setAttribute !== 'function' || typeof key !== 'string' || !key) {
+    return false;
+  }
+  if (key.startsWith('data-')) {
+    node.setAttribute(`data-${key.slice(5)}`, attrVal);
+    return true;
+  }
+  if (key.startsWith('aria-')) {
+    node.setAttribute(`aria-${key.slice(5)}`, attrVal);
+    return true;
+  }
+  if (!Object.hasOwn(SAFE_EL_ATTR_MAP, key)) {
+    return false;
+  }
+  const attrName = SAFE_EL_ATTR_MAP[key];
+  if (attrName === 'href') {
+    const safeHref = normalizeSafeOAuthUrl(attrVal);
+    if (!safeHref) return false;
+    node.setAttribute('href', safeHref);
+    return true;
+  }
+  node.setAttribute(attrName, attrVal);
+  return true;
+}
+
 /**
  * Mounts the full Tier-3 Shadow DOM MCP Manager CRUD panel onto a host-managed canvas container.
  *
- * @param {{ container: HTMLElement, runtime: Record<string, unknown>, doc?: Document, win?: Window | null, onChanged?: () => void, mode?: 'modal' | 'inline-settings', overlayHandle?: Record<string, unknown> | null }} options
- * @returns {{ reload: () => Promise<void>, refreshLocale: () => void, destroy: () => void }}
+ * @param {{ runtime: Record<string, unknown>, service: Record<string, unknown>, mode?: string | null, surface?: string, inline?: boolean, showLangSwitch?: boolean, onLangChange?: (lang: string) => void, onSnapshotChange?: (snapshot: Record<string, unknown>) => void, onRemoteBridgeDisconnect?: () => void, doc?: Document, win?: Window | null, oauthPollIntervalMs?: number, oauthPollMaxAttempts?: number, serverRefreshPollIntervalMs?: number, serverRefreshPollMaxAttempts?: number }} options
+ * @returns {Readonly<Record<string, unknown>>}
  */
 export function createNativeMcpPanel({
   runtime,
@@ -496,29 +564,34 @@ export function createNativeMcpPanel({
   }
 
   const fixedMode =
-    mode === 'remote-draft' || mode === 'host-bridge' || mode === 'remote-bridge-disconnected' ? mode : null;
+    mode === CONFIG_STORE_MODES.REMOTE_DRAFT ||
+    mode === CONFIG_STORE_MODES.HOST_BRIDGE ||
+    mode === CONFIG_STORE_MODES.REMOTE_BRIDGE_DISCONNECTED
+      ? mode
+      : null;
   const win = winOverride || doc?.defaultView || (typeof window !== 'undefined' ? window : null);
 
   let disposed = false;
   let remoteBridgeDisconnected = false;
+  let configCorruptDesktopRecovery = false;
   let activeTab = 'servers';
 
   function getPanelMode() {
     if (fixedMode) return fixedMode;
     const liveMode =
-      typeof runtime.getConfigStoreMode === 'function' ? runtime.getConfigStoreMode() : 'host-bridge';
-    if (remoteBridgeDisconnected && liveMode !== 'remote-draft') {
-      return 'remote-bridge-disconnected';
+      typeof runtime.getConfigStoreMode === 'function' ? runtime.getConfigStoreMode() : CONFIG_STORE_MODES.HOST_BRIDGE;
+    if (remoteBridgeDisconnected && liveMode !== CONFIG_STORE_MODES.REMOTE_DRAFT) {
+      return CONFIG_STORE_MODES.REMOTE_BRIDGE_DISCONNECTED;
     }
     return liveMode;
   }
 
   function isRemoteDraftMode() {
-    return getPanelMode() === 'remote-draft';
+    return getPanelMode() === CONFIG_STORE_MODES.REMOTE_DRAFT;
   }
 
   function isRemoteBridgeDisconnectedMode() {
-    return getPanelMode() === 'remote-bridge-disconnected';
+    return getPanelMode() === CONFIG_STORE_MODES.REMOTE_BRIDGE_DISCONNECTED;
   }
 
   function shouldShowRemoteBridgeGuide() {
@@ -624,29 +697,7 @@ export function createNativeMcpPanel({
     node.className = parts.join(' ');
   }
 
-  const SAFE_EL_ATTR_MAP = Object.freeze({
-    accept: 'accept',
-    autocomplete: 'autocomplete',
-    href: 'href',
-    placeholder: 'placeholder',
-    rel: 'rel',
-    role: 'role',
-    rows: 'rows',
-    selected: 'selected',
-    target: 'target',
-    title: 'title',
-    type: 'type',
-  });
 
-  function setSafeElementAttr(node, key, attrVal) {
-    if (key.startsWith('data-')) {
-      node.setAttribute(`data-${key.slice(5)}`, attrVal);
-    } else if (key.startsWith('aria-')) {
-      node.setAttribute(`aria-${key.slice(5)}`, attrVal);
-    } else if (Object.hasOwn(SAFE_EL_ATTR_MAP, key)) {
-      node.setAttribute(SAFE_EL_ATTR_MAP[key], attrVal);
-    }
-  }
 
   function toDataAttrName(camelKey) {
     return `data-${String(camelKey).replace(/[A-Z]/g, (ch) => `-${ch.toLowerCase()}`)}`;
@@ -1198,7 +1249,7 @@ export function createNativeMcpPanel({
             el(
               'a',
               {
-                href: flow.authUrl,
+                href: normalizeSafeOAuthUrl(flow.authUrl) || undefined,
                 target: '_blank',
                 rel: 'noopener noreferrer',
                 className: 'mcp-btn mcp-btn-primary mcp-btn-sm mcp-btn-link',
@@ -1225,8 +1276,9 @@ export function createNativeMcpPanel({
         ? el(
             'div',
             { className: 'mcp-field' },
-            el('label', null, t('oauthCodeLabel')),
+            el('label', { for: 'mcp-oauth-code-input' }, t('oauthCodeLabel')),
             el('input', {
+              id: 'mcp-oauth-code-input',
               type: 'password',
               className: 'mcp-input',
               autocomplete: 'off',
@@ -1486,6 +1538,8 @@ export function createNativeMcpPanel({
       }
       if (res?.ok && res?.hostRefreshed === true) {
         const msg = t('hostRefreshSucceededNotice');
+        await loadSnapshot(activeTab === 'raw', { notifyUser: false });
+        if (disposed || epoch !== disconnectEpoch) return;
         setBanner('info', msg);
         if (typeof runtime.showToast === 'function') {
           runtime.showToast({ message: msg, variant: 'success' });
@@ -1651,15 +1705,28 @@ export function createNativeMcpPanel({
       busy = false;
       if (!data || !data.ok) {
         const joinedErr = (data?.errors || [t('loadFailed')]).join(' ');
+        if (
+          data?.code === CONFIG_CORRUPT_DESKTOP_RECOVERY_REQUIRED_CODE ||
+          joinedErr.includes(ERROR_CODES.CONFIG_CORRUPT_DESKTOP_RECOVERY_REQUIRED)
+        ) {
+          configCorruptDesktopRecovery = true;
+          snapshot = null;
+          setBanner('error', t('configCorruptDesktopRecoveryBody'));
+          syncStaticLabels();
+          renderAll();
+          return;
+        }
         if (isRemoteBridgeDisconnectedReason(data?.code || joinedErr)) {
           markRemoteBridgeDisconnected();
           return;
         }
+        configCorruptDesktopRecovery = false;
         setBanner('error', joinedErr);
         syncStaticLabels();
         return;
       }
       remoteBridgeDisconnected = false;
+      configCorruptDesktopRecovery = false;
       snapshot = data;
       if (typeof data.globalConfig?.rawText === 'string' && (includeRawText || (!rawDraftDirty && !rawDraft))) {
         rawDraft = data.globalConfig.rawText;
@@ -1686,10 +1753,24 @@ export function createNativeMcpPanel({
     } catch (err) {
       if (disposed || seq !== snapshotRequestSeq || epoch !== disconnectEpoch) return;
       busy = false;
+      const errCode = String(err?.code || '');
+      const errMsg = String(err?.message || '');
+      if (
+        errCode === CONFIG_CORRUPT_DESKTOP_RECOVERY_REQUIRED_CODE ||
+        errMsg.includes(ERROR_CODES.CONFIG_CORRUPT_DESKTOP_RECOVERY_REQUIRED)
+      ) {
+        configCorruptDesktopRecovery = true;
+        snapshot = null;
+        setBanner('error', t('configCorruptDesktopRecoveryBody'));
+        syncStaticLabels();
+        renderAll();
+        return;
+      }
       if (isRemoteBridgeDisconnectedReason(err)) {
         markRemoteBridgeDisconnected();
         return;
       }
+      configCorruptDesktopRecovery = false;
       setBanner('error', redactText(err?.message || '') || t('loadFailed'));
       syncStaticLabels();
     }
@@ -2231,7 +2312,7 @@ export function createNativeMcpPanel({
     if (server.transport === 'stdio' || spec.command) {
       const cmd = typeof spec.command === 'string' ? spec.command : '';
       const args = Array.isArray(spec.args) ? spec.args : [];
-      return redactText([cmd, ...args].join(' ').trim());
+      return [cmd, ...redactArgsList(args)].filter(Boolean).join(' ').trim();
     }
     const endpoint =
       typeof spec.url === 'string' && spec.url
@@ -2239,7 +2320,7 @@ export function createNativeMcpPanel({
         : typeof spec.serverUrl === 'string'
           ? spec.serverUrl
           : '';
-    return redactText(endpoint);
+    return redactUrl(endpoint);
   }
 
   async function handleDelete(server) {
@@ -2881,8 +2962,9 @@ export function createNativeMcpPanel({
       el(
         'div',
         { className: 'mcp-field' },
-        el('label', null, t('serverNameLabel')),
+        el('label', { for: 'mcp-server-name-input' }, t('serverNameLabel')),
         el('input', {
+          id: 'mcp-server-name-input',
           type: 'text',
           className: 'mcp-input',
           value: editorState.name,
@@ -2895,10 +2977,11 @@ export function createNativeMcpPanel({
       el(
         'div',
         { className: 'mcp-field' },
-        el('label', null, t('transportLabel')),
+        el('label', { for: 'mcp-transport-select' }, t('transportLabel')),
         el(
           'select',
           {
+            id: 'mcp-transport-select',
             className: 'mcp-select',
             value: editorState.transport,
             dataset: { testid: 'select-transport' },
@@ -2917,8 +3000,9 @@ export function createNativeMcpPanel({
             el(
               'div',
               { className: 'mcp-field' },
-              el('label', null, t('commandLabel')),
+              el('label', { for: 'mcp-stdio-command-input' }, t('commandLabel')),
               el('input', {
+                id: 'mcp-stdio-command-input',
                 type: 'text',
                 className: 'mcp-input',
                 value: editorState.command,
@@ -2932,8 +3016,9 @@ export function createNativeMcpPanel({
             el(
               'div',
               { className: 'mcp-field' },
-              el('label', null, t('argsLabel')),
+              el('label', { for: 'mcp-stdio-args-input' }, t('argsLabel')),
               el('textarea', {
+                id: 'mcp-stdio-args-input',
                 rows: '3',
                 className: 'mcp-textarea',
                 value: editorState.argsText,
@@ -2949,8 +3034,9 @@ export function createNativeMcpPanel({
             el(
               'div',
               { className: 'mcp-field' },
-              el('label', null, t('endpointUrlLabel')),
+              el('label', { for: 'mcp-http-url-input' }, t('endpointUrlLabel')),
               el('input', {
+                id: 'mcp-http-url-input',
                 type: 'text',
                 className: 'mcp-input',
                 value: editorState.url,
@@ -3045,7 +3131,33 @@ export function createNativeMcpPanel({
     );
   }
 
+  function renderConfigCorruptDesktopRecoveryNotice() {
+    return el(
+      'section',
+      { className: 'mcp-card', dataset: { testid: 'config-corrupt-desktop-recovery-notice' } },
+      el('strong', null, t('configCorruptDesktopRecoveryTitle')),
+      el('div', { className: 'mcp-subtitle' }, t('configCorruptDesktopRecoveryBody')),
+      el(
+        'div',
+        { className: 'mcp-row-actions' },
+        el(
+          'button',
+          {
+            type: 'button',
+            className: 'mcp-btn mcp-btn-sm',
+            dataset: { testid: 'btn-retry-corrupt-config' },
+            onClick: () => void loadSnapshot(activeTab === 'raw'),
+          },
+          t('refresh')
+        )
+      )
+    );
+  }
+
   function renderServersTab() {
+    if (configCorruptDesktopRecovery) {
+      return [renderConfigCorruptDesktopRecoveryNotice()];
+    }
     if (isRemoteBridgeDisconnectedMode()) {
       return [renderRemoteBridgeDisconnectedNotice({ card: true })];
     }

@@ -271,7 +271,7 @@ test('NMCP-TC-015 & NMCP-TC-016: Sidecar security middleware enforces Host/Origi
       await jailApp.close();
     }
 
-    // 2d. Cross-origin iframe GET / with Sec-Fetch-Site: cross-site succeeds (200 + strict CSP) for AUX_PANE (R6 F1),
+    // 2d. Cross-origin iframe GET / with Sec-Fetch-Site: cross-site succeeds (200 + strict CSP) for AUX_PANE,
     // while GET / with attacker Host STILL fails with 403.
     const crossSiteGet = await sendRawHttpRequest({
       port,
@@ -299,7 +299,7 @@ test('NMCP-TC-015 & NMCP-TC-016: Sidecar security middleware enforces Host/Origi
     });
     assert.equal(unauth.status, 401);
 
-    // 4. Oversized body (> 1024 bytes) rejected with 413 — BOTH Content-Length AND Transfer-Encoding: chunked (R3 F3)
+    // 4. Oversized body (> 1024 bytes) rejected with 413 — BOTH Content-Length AND Transfer-Encoding: chunked
     const bigBody = JSON.stringify({ pad: 'A'.repeat(1500) });
     const tooLarge = await sendRawHttpRequest({
       port,
@@ -396,7 +396,7 @@ test('NMCP-TC-015B (Real Entrypoint): startDesktopMcpServer boots and serves src
 
   try {
     // Verify GET /, /styles.css, /app.js (strict CSP + nosniff) and /preload.js (200)
-    // including Sec-Fetch-Site: cross-site for cross-origin iframe embedding (R6 F1)
+    // including Sec-Fetch-Site: cross-site for cross-origin iframe embedding
     for (const assetPath of ['/', '/styles.css', '/app.js']) {
       const assetRes = await sendRawHttpRequest({
         port,

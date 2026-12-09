@@ -13,7 +13,11 @@
 
 import { redactErrorMessage } from '../../../core/secret-redactor.mjs';
 import { buildNativePanelCss } from './addon-styles.mjs';
-import { isRemoteBridgeDisconnectedReason } from './host-config-store.mjs';
+import { ADDON_SURFACES, CONFIG_STORE_MODES, ERROR_CODES } from '../../../core/model.mjs';
+import {
+  CONFIG_CORRUPT_DESKTOP_RECOVERY_REQUIRED_CODE,
+  isRemoteBridgeDisconnectedReason,
+} from './host-config-store.mjs';
 import { createNativeMcpPanel } from './native-mcp-panel.mjs';
 import { STORAGE_DRAFT_KEY } from './storage-draft-config-store.mjs';
 import { LANG_STORAGE_KEY, createVisibilityAwarePoller } from './host-runtime.mjs';
@@ -34,9 +38,9 @@ export const SHELL_I18N = Object.freeze({
     panelTitle: 'MCP Manager · Quick Overview',
     statusLabel: 'MCP',
     statusTooltip: (mode, count) =>
-      mode === 'host-bridge'
+      mode === CONFIG_STORE_MODES.HOST_BRIDGE
         ? `MCP Manager (Host Bridge · ${count} servers)`
-        : mode === 'remote-bridge-disconnected'
+        : mode === CONFIG_STORE_MODES.REMOTE_BRIDGE_DISCONNECTED
           ? 'MCP Manager (Host Bridge Disconnected)'
           : `MCP Manager (Remote Draft · ${count} servers)`,
     cmdOpenManager: 'Open MCP Manager',
@@ -51,6 +55,8 @@ export const SHELL_I18N = Object.freeze({
     summaryLine: (globalCount, enabledCount, pluginCount) =>
       `Global: ${globalCount} (${enabledCount} active) · Plugins: ${pluginCount}`,
     malformedAlert: 'Broken mcp_config.json detected. Open Full Editor -> Raw JSON to repair safely.',
+    configCorruptDesktopRecoveryNotice:
+      'The Desktop host mcp_config.json is corrupt and cannot be overwritten from Remote Web. Open Antigravity Desktop to repair or restore from backup.',
     loadErrorAlert: 'Failed to load MCP configuration.',
     quickListTitle: 'Global Servers',
     noServersItem: 'No global MCP servers configured yet.',
@@ -104,9 +110,9 @@ export const SHELL_I18N = Object.freeze({
     panelTitle: 'MCP 매니저 · 빠른 요약',
     statusLabel: 'MCP',
     statusTooltip: (mode, count) =>
-      mode === 'host-bridge'
+      mode === CONFIG_STORE_MODES.HOST_BRIDGE
         ? `MCP 매니저 (호스트 브리지 · 서버 ${count}개)`
-        : mode === 'remote-bridge-disconnected'
+        : mode === CONFIG_STORE_MODES.REMOTE_BRIDGE_DISCONNECTED
           ? 'MCP 매니저 (호스트 브리지 미연결)'
           : `MCP 매니저 (원격 초안 · 서버 ${count}개)`,
     cmdOpenManager: 'MCP 매니저 열기',
@@ -121,6 +127,8 @@ export const SHELL_I18N = Object.freeze({
     summaryLine: (globalCount, enabledCount, pluginCount) =>
       `전역: ${globalCount}개 (활성 ${enabledCount}개) · 플러그인: ${pluginCount}개`,
     malformedAlert: '손상된 mcp_config.json이 감지되었습니다. 전체 편집기의 원본 JSON 탭에서 안전하게 복구하세요.',
+    configCorruptDesktopRecoveryNotice:
+      'Desktop 호스트의 mcp_config.json이 손상되어 Remote Web에서 덮어쓸 수 없습니다. Antigravity Desktop에서 직접 복구하거나 백업을 복원하세요.',
     loadErrorAlert: 'MCP 설정을 불러오지 못했습니다.',
     quickListTitle: '전역 서버 목록',
     noServersItem: '등록된 전역 MCP 서버가 없습니다.',
@@ -184,6 +192,7 @@ export function buildQuickPanelSchema({
   lang,
   errorMessage = '',
   remoteBridgeConnected = false,
+  configCorruptDesktopRecovery = false,
   supportsOAuth = false,
   supportsServerRefresh = false,
   refreshBusyServer = null,
@@ -194,15 +203,20 @@ export function buildQuickPanelSchema({
   const pluginCount = (snapshot?.pluginServers || []).length;
   const malformed = Boolean(snapshot?.globalConfig?.malformed);
   const showRemoteBridgeNotice =
-    surface === 'remote-web' && (!remoteBridgeConnected || mode === 'remote-bridge-disconnected');
+    surface === ADDON_SURFACES.REMOTE_WEB &&
+    (!remoteBridgeConnected || mode === CONFIG_STORE_MODES.REMOTE_BRIDGE_DISCONNECTED);
   const modeBadgeText =
-    mode === 'host-bridge'
+    mode === CONFIG_STORE_MODES.HOST_BRIDGE
       ? dict.modeHostBridge
-      : mode === 'remote-bridge-disconnected'
+      : mode === CONFIG_STORE_MODES.REMOTE_BRIDGE_DISCONNECTED
         ? dict.modeRemoteBridgeDisconnected
         : dict.modeRemoteDraft;
   const modeBadgeVariant =
-    mode === 'host-bridge' ? 'success' : mode === 'remote-bridge-disconnected' ? 'warning' : 'default';
+    mode === CONFIG_STORE_MODES.HOST_BRIDGE
+      ? 'success'
+      : mode === CONFIG_STORE_MODES.REMOTE_BRIDGE_DISCONNECTED
+        ? 'warning'
+        : 'default';
 
   const serverItems =
     globalServers.length > 0
@@ -309,6 +323,13 @@ export function buildQuickPanelSchema({
       },
       {
         type: 'alert',
+        id: 'mcp-config-corrupt-desktop-alert',
+        variant: 'danger',
+        text: dict.configCorruptDesktopRecoveryNotice,
+        visibleWhen: { field: 'configCorruptDesktopRecovery', eq: true },
+      },
+      {
+        type: 'alert',
         id: 'mcp-malformed-alert',
         variant: 'danger',
         text: dict.malformedAlert,
@@ -375,8 +396,9 @@ export function buildQuickPanelSchema({
     serverCount: globalServers.length,
     enabledCount,
     pluginCount,
+    configCorruptDesktopRecovery: Boolean(configCorruptDesktopRecovery),
     malformed,
-    hasError: Boolean(errorMessage),
+    hasError: Boolean(errorMessage) && !configCorruptDesktopRecovery,
   };
 
   return { tree, state };
@@ -402,6 +424,7 @@ export function createMcpV3Shell({
   let disposed = false;
   let latestSnapshot = null;
   let latestError = '';
+  let configCorruptDesktopRecovery = false;
   let remoteBridgeDisconnected = false;
   let snapshotRequestSeq = 0;
   let disconnectEpoch = 0;
@@ -432,7 +455,7 @@ export function createMcpV3Shell({
 
   function getMode() {
     if (remoteBridgeDisconnected && surface === 'remote-web') {
-      return 'remote-bridge-disconnected';
+      return CONFIG_STORE_MODES.REMOTE_BRIDGE_DISCONNECTED;
     }
     return runtime.getConfigStoreMode();
   }
@@ -454,7 +477,7 @@ export function createMcpV3Shell({
       sectionActionHandle.update({
         label: d.title,
         tooltip: d.statusTooltip(mode, count),
-        badge: mode === 'remote-bridge-disconnected' ? '!' : null,
+        badge: mode === CONFIG_STORE_MODES.REMOTE_BRIDGE_DISCONNECTED ? '!' : null,
       });
     } catch {
       // Ignore updates during disposal
@@ -471,7 +494,7 @@ export function createMcpV3Shell({
       statusItemHandle.update({
         label: d.statusLabel,
         tooltip: d.statusTooltip(mode, count),
-        badge: mode === 'remote-bridge-disconnected' ? '!' : latestSnapshot ? String(count) : null,
+        badge: mode === CONFIG_STORE_MODES.REMOTE_BRIDGE_DISCONNECTED ? '!' : latestSnapshot ? String(count) : null,
       });
     } catch {
       // Ignore updates during disposal
@@ -480,7 +503,7 @@ export function createMcpV3Shell({
 
   function supportsOAuth() {
     return (
-      getMode() === 'host-bridge' &&
+      getMode() === CONFIG_STORE_MODES.HOST_BRIDGE &&
       typeof service.supportsOAuth === 'function' &&
       service.supportsOAuth() &&
       typeof service.startServerOAuth === 'function'
@@ -488,7 +511,7 @@ export function createMcpV3Shell({
   }
 
   function supportsServerRefresh() {
-    if (getMode() !== 'host-bridge') return false;
+    if (getMode() !== CONFIG_STORE_MODES.HOST_BRIDGE) return false;
     if (typeof service.supportsServerRefresh === 'function') {
       return Boolean(service.supportsServerRefresh()) && typeof service.refreshHostMcpServer === 'function';
     }
@@ -559,6 +582,7 @@ export function createMcpV3Shell({
       lang: getLang(),
       errorMessage: latestError,
       remoteBridgeConnected: isRemoteBridgeConnected(),
+      configCorruptDesktopRecovery,
       supportsOAuth: supportsOAuth(),
       supportsServerRefresh: supportsServerRefresh(),
       refreshBusyServer,
@@ -637,7 +661,7 @@ export function createMcpV3Shell({
 
   async function refreshSnapshot() {
     if (disposed) return null;
-    if (runtime.getConfigStoreMode() === 'remote-bridge-disconnected') {
+    if (runtime.getConfigStoreMode() === CONFIG_STORE_MODES.REMOTE_BRIDGE_DISCONNECTED) {
       applyShellRemoteDisconnected();
       return null;
     }
@@ -648,23 +672,44 @@ export function createMcpV3Shell({
       if (disposed || seq !== snapshotRequestSeq || epoch !== disconnectEpoch) return null;
       if (snap && snap.ok) {
         remoteBridgeDisconnected = false;
+        configCorruptDesktopRecovery = false;
         latestSnapshot = snap;
         latestError = '';
       } else {
         const joinedErr = (Array.isArray(snap?.errors) && snap.errors.length ? snap.errors.join(' ') : '') || dict().loadErrorAlert;
-        if (isRemoteBridgeDisconnectedReason(snap?.code || joinedErr)) {
+        if (
+          snap?.code === CONFIG_CORRUPT_DESKTOP_RECOVERY_REQUIRED_CODE ||
+          joinedErr.includes(ERROR_CODES.CONFIG_CORRUPT_DESKTOP_RECOVERY_REQUIRED)
+        ) {
+          configCorruptDesktopRecovery = true;
+          latestSnapshot = null;
+          latestError = dict().configCorruptDesktopRecoveryNotice;
+        } else if (isRemoteBridgeDisconnectedReason(snap?.code || joinedErr)) {
           applyShellRemoteDisconnected();
           return null;
+        } else {
+          configCorruptDesktopRecovery = false;
+          latestError = joinedErr;
         }
-        latestError = joinedErr;
       }
     } catch (err) {
       if (disposed || seq !== snapshotRequestSeq || epoch !== disconnectEpoch) return null;
-      if (isRemoteBridgeDisconnectedReason(err)) {
+      const errCode = String(err?.code || '');
+      const errMsg = String(err?.message || '');
+      if (
+        errCode === CONFIG_CORRUPT_DESKTOP_RECOVERY_REQUIRED_CODE ||
+        errMsg.includes(ERROR_CODES.CONFIG_CORRUPT_DESKTOP_RECOVERY_REQUIRED)
+      ) {
+        configCorruptDesktopRecovery = true;
+        latestSnapshot = null;
+        latestError = dict().configCorruptDesktopRecoveryNotice;
+      } else if (isRemoteBridgeDisconnectedReason(err)) {
         applyShellRemoteDisconnected();
         return null;
+      } else {
+        configCorruptDesktopRecovery = false;
+        latestError = redactText(err?.message || '') || dict().loadErrorAlert;
       }
-      latestError = redactText(err?.message || '') || dict().loadErrorAlert;
     }
     syncStatusItem();
     syncQuickPanel();
@@ -672,7 +717,7 @@ export function createMcpV3Shell({
   }
 
   function emitQuickToggleToast(name, disabled, res) {
-    if (getMode() !== 'host-bridge' || res?.hostRefreshed === true) {
+    if (getMode() !== CONFIG_STORE_MODES.HOST_BRIDGE || res?.hostRefreshed === true) {
       runtime.showToast({ message: dict().toggledToast(name, disabled), variant: 'success' });
       return;
     }
@@ -689,7 +734,7 @@ export function createMcpV3Shell({
     if (disposed || epoch !== disconnectEpoch || latestError || remoteBridgeDisconnected || !latestSnapshot?.ok) return;
     const count = Array.isArray(latestSnapshot.globalConfig?.servers) ? latestSnapshot.globalConfig.servers.length : 0;
     const canRefreshHost =
-      getMode() === 'host-bridge' &&
+      getMode() === CONFIG_STORE_MODES.HOST_BRIDGE &&
       typeof service.supportsHostRefresh === 'function' &&
       service.supportsHostRefresh() &&
       typeof service.refreshHostMcpServers === 'function';
@@ -1209,7 +1254,7 @@ export function createMcpV3Shell({
       trackDisposable(
         runtime.onRemoteBridgeChange(() => {
           if (disposed) return;
-          if (runtime.getConfigStoreMode() === 'remote-bridge-disconnected') {
+          if (runtime.getConfigStoreMode() === CONFIG_STORE_MODES.REMOTE_BRIDGE_DISCONNECTED) {
             applyShellRemoteDisconnected({ showToast: false, syncAll: true });
             return;
           }

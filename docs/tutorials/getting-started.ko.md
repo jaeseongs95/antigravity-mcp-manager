@@ -7,7 +7,7 @@
 ## 사전 요구사항
 
 - Windows, macOS 또는 Linux에 설치된 Antigravity Desktop
-- [Extenra](https://github.com/jaeseongs95/extenra) `v4.0.0+` (Node.js `>= 24.0.0` 필요; 격리된 플러그인 업데이트·신뢰 업데이트·서버별 갱신·모바일 우선 Remote Web·백업 복원·OAuth 및 즉시 갱신 지원)
+- [Extenra](https://github.com/jaeseongs95/extenra) `v5.0.0+` (Node.js `>= 24.0.0` 필요; 격리된 플러그인 업데이트·신뢰 업데이트·서버별 갱신·모바일 우선 Remote Web·백업 복원·OAuth 및 즉시 갱신 지원)
 - 저장소를 복제할 Git
 
 ## 1단계: 애드온 배치

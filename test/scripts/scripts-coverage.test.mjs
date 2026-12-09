@@ -70,7 +70,7 @@ test('NMCP-TC-051 (Scripts Unit): covers build-userscript.mjs validation, SRI fi
       DEFAULT_HOST_LIB_BASE_URL
     );
 
-    // SEC-02: invalid pluginId, missing renderer, and symlink escape confinement
+    // Invalid pluginId, missing renderer, and symlink escape confinement
     const badIdDir = path.join(tmpDir, 'bad-id-plugin');
     fs.mkdirSync(badIdDir, { recursive: true });
     fs.writeFileSync(path.join(badIdDir, 'r.js'), 'const x = 1;\n', 'utf8');
