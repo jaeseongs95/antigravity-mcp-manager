@@ -6,6 +6,7 @@
  * and never exposes CSRF tokens, env maps, or header secrets in returned DTOs.
  */
 
+import { MCP_SERVER_STATUS } from '../../core/model.mjs';
 import { redactErrorMessage } from '../../core/secret-redactor.mjs';
 import { isLoopbackHostname } from '../../core/validator.mjs';
 
@@ -117,7 +118,7 @@ export function createAntigravityLsInspector({
       const needsAuth = hasAuthUrl || (!hasAuthToken && Boolean(rawErr && AUTH_ERROR_RE.test(rawErr)));
 
       servers[name] = {
-        status: String(st.status || 'UNKNOWN'),
+        status: String(st.status || MCP_SERVER_STATUS.UNKNOWN),
         toolCount: tools.length,
         toolNames,
         error: rawErr ? redactErrorMessage(rawErr) : null,

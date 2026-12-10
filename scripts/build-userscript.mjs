@@ -2,7 +2,7 @@
 /**
  * Zero-Dependency Modular Public HTTPS Userscript Builder (`scripts/build-userscript.mjs`).
  *
- * Emits Extenra (`extenra` v4.0.0+)-compatible modular `@require` Userscript artifacts:
+ * Emits Extenra (`extenra` v5.0.0+)-compatible modular `@require` Userscript artifacts:
  * - `antigravity-mcp-manager.user.js`
  * - `antigravity-mcp-manager.meta.js`
  * - `build-manifest.json`
@@ -13,7 +13,7 @@
  *   (`schemaVersion: 3`, `apiVersion: 3`, Remote-Web-sanitized `permissions` stripping
  *   desktop-only `configBridge`/`localLoopback`, fail-closed `trustLevel: "restricted"`,
  *   `@namespace https://github.com/jaeseongs95/extenra`,
- *   pinned `@require https://github.com/jaeseongs95/extenra/releases/download/v4.0.0/antigravity-remote-host.lib.js#sha256=<64hex>`,
+ *   pinned `@require https://github.com/jaeseongs95/extenra/releases/download/v5.0.0/antigravity-remote-host.lib.js#sha256=<64hex>`,
  *   `@inject-into content`, `GM_*` grants).
  * - Windows FS safety: validates all input and output paths with ancestor/leaf `lstatSync`
  *   (no `existsSync` precheck), blocking symlinks/NTFS junctions, UNC shares, NTFS ADS (`:`),
@@ -49,9 +49,9 @@ export const ROOT_DIR = path.resolve(__dirname, '..');
 export const DEFAULT_OUT_DIR = path.join(ROOT_DIR, 'dist', 'userscript');
 export const DEFAULT_NAMESPACE = 'https://github.com/jaeseongs95/extenra';
 export const DEFAULT_HOST_LIB_SHA256 =
-  '8bf131b82f192ace5e956ef040e9d36f87fec257420462b0fd2090a8bf1b6370';
+  '90de856905d1012be9931bcb72c3ecebb51cb279a811acd92602b3b0fdb4df76';
 export const DEFAULT_HOST_LIB_BASE_URL =
-  'https://github.com/jaeseongs95/extenra/releases/download/v4.0.0/antigravity-remote-host.lib.js';
+  'https://github.com/jaeseongs95/extenra/releases/download/v5.0.0/antigravity-remote-host.lib.js';
 export const DEFAULT_HOST_LIB_URL = `${DEFAULT_HOST_LIB_BASE_URL}#sha256=${DEFAULT_HOST_LIB_SHA256}`;
 export const DEFAULT_UPDATE_BASE_URL =
   'https://github.com/jaeseongs95/antigravity-mcp-manager/releases/latest/download';

@@ -15,7 +15,6 @@ import path from 'node:path';
 import { isUnsafeLocalPath, isUnsafeWindowsSegment } from '../src/adapters/antigravity/paths.mjs';
 
 export { isUnsafeWindowsSegment };
-export const WINDOWS_RESERVED_NAME_RE = /^(?:con|prn|aux|nul|com[0-9]|lpt[0-9])(?:[ .]*\.|[ .]*$)/i;
 export const CONTROL_CHAR_RE = /[\x00-\x1f\x7f]/;
 export const PLUGIN_ID_RE = /^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$/;
 export const SAFE_VERSION_RE = /^[0-9]+\.[0-9]+\.[0-9]+(?:-[0-9A-Za-z.-]{1,48})?(?:\+[0-9A-Za-z.-]{1,48})?$/;

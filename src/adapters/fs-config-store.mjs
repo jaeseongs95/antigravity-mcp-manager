@@ -7,6 +7,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import crypto from 'node:crypto';
+import { setTimeout as sleepAsync } from 'node:timers/promises';
 import { ERROR_CODES } from '../core/model.mjs';
 import { sanitizeJsonParseErrorMessage } from '../core/secret-redactor.mjs';
 import { sha256Hex } from '../core/sha256.mjs';
@@ -14,10 +15,36 @@ import { isUnsafeLocalPath, workspaceUriToLocalPath } from './antigravity/paths.
 
 const LOCK_STALE_MS = 15000;
 const RETRYABLE_RENAME_CODES = new Set(['EBUSY', 'EPERM', 'EACCES']);
-const SLEEP_BUF = new Int32Array(new SharedArrayBuffer(4));
+const OPEN_NOFOLLOW_RDONLY = fs.constants.O_RDONLY | (fs.constants.O_NOFOLLOW || 0);
 
-function sleepSync(ms) {
-  Atomics.wait(SLEEP_BUF, 0, 0, ms);
+function readRegularFileNoFollow(filePath) {
+  let fd = null;
+  try {
+    fd = fs.openSync(filePath, OPEN_NOFOLLOW_RDONLY);
+    const st = fs.fstatSync(fd);
+    if (!st.isFile()) {
+      throw Object.assign(
+        new Error('Write jail violation: target path is not a regular file.'),
+        { code: ERROR_CODES.WRITE_JAIL_VIOLATION }
+      );
+    }
+    return { exists: true, rawText: fs.readFileSync(fd, 'utf8') };
+  } catch (err) {
+    if (err && err.code === 'ENOENT') {
+      return { exists: false, rawText: '' };
+    }
+    if (err && err.code === 'ELOOP') {
+      throw Object.assign(
+        new Error(`Write jail violation: symbolic link detected at "${filePath}".`),
+        { code: ERROR_CODES.WRITE_JAIL_VIOLATION }
+      );
+    }
+    throw err;
+  } finally {
+    if (fd !== null) {
+      try { fs.closeSync(fd); } catch {}
+    }
+  }
 }
 
 function assertCanonicalWriteTarget(globalConfigPath) {
@@ -170,7 +197,8 @@ function releaseLock(lockPath, ownerToken) {
   try {
     const st = fs.lstatSync(lockPath);
     if (st.isSymbolicLink()) return;
-    const raw = fs.readFileSync(lockPath, 'utf8');
+    const { exists: lockExists, rawText: raw } = readRegularFileNoFollow(lockPath);
+    if (!lockExists) return;
     const parsed = JSON.parse(raw);
     if (parsed && parsed.token === ownerToken) {
       fs.unlinkSync(lockPath);
@@ -180,7 +208,7 @@ function releaseLock(lockPath, ownerToken) {
   }
 }
 
-function atomicWriteSameFs(targetPath, content) {
+async function atomicWriteSameFs(targetPath, content) {
   const dir = path.dirname(targetPath);
   const tmpPath = path.join(
     dir,
@@ -202,7 +230,7 @@ function atomicWriteSameFs(targetPath, content) {
       } catch (err) {
         lastErr = err;
         if (!RETRYABLE_RENAME_CODES.has(err?.code)) throw err;
-        sleepSync(25 * (attempt + 1));
+        await sleepAsync(25 * (attempt + 1));
       }
     }
     throw lastErr;
@@ -211,13 +239,13 @@ function atomicWriteSameFs(targetPath, content) {
       try { fs.closeSync(fd); } catch {}
     }
     try {
-      if (fs.existsSync(tmpPath)) fs.unlinkSync(tmpPath);
+      fs.unlinkSync(tmpPath);
     } catch {}
     throw err;
   }
 }
 
-function writePrivateBackup(backupDir, rawText) {
+async function writePrivateBackup(backupDir, rawText) {
   if (!backupDir) return null;
   if (isUnsafeLocalPath(backupDir)) {
     throw Object.assign(
@@ -240,7 +268,7 @@ function writePrivateBackup(backupDir, rawText) {
   } catch {
     // Windows ignores POSIX chmod
   }
-  atomicWriteSameFs(backupPath, rawText);
+  await atomicWriteSameFs(backupPath, rawText);
   try {
     fs.chmodSync(backupPath, 0o600);
   } catch {
@@ -325,8 +353,9 @@ export function createFsConfigStore({
   const lockPath = `${canonicalTarget}.lock`;
 
   async function readGlobalConfig() {
-    verifyNoSymlinkInChain(canonicalTarget, { createParent: false });
-    if (!fs.existsSync(canonicalTarget)) {
+    const safeTarget = verifyNoSymlinkInChain(canonicalTarget, { createParent: false });
+    const { exists, rawText } = readRegularFileNoFollow(safeTarget);
+    if (!exists) {
       return {
         exists: false,
         rawText: '',
@@ -334,7 +363,6 @@ export function createFsConfigStore({
         displayPath: canonicalTarget,
       };
     }
-    const rawText = fs.readFileSync(canonicalTarget, 'utf8');
     return {
       exists: true,
       rawText,
@@ -382,10 +410,9 @@ export function createFsConfigStore({
     }
 
     try {
-      // Re-verify symlink/junction chain inside the lock to close TOCTOU window (NB2)
+      // Re-verify symlink/junction chain inside the lock to close TOCTOU window
       safeTarget = verifyNoSymlinkInChain(canonicalTarget, { createParent: true });
-      const exists = fs.existsSync(safeTarget);
-      const currentText = exists ? fs.readFileSync(safeTarget, 'utf8') : '';
+      const { exists, rawText: currentText } = readRegularFileNoFollow(safeTarget);
       const currentSha = exists ? await sha256Hex(currentText) : null;
 
       if (currentSha !== expectedSha256) {
@@ -406,11 +433,11 @@ export function createFsConfigStore({
           // Do not overwrite last-good backup with malformed JSON
         }
         if (validJson) {
-          writePrivateBackup(backupDir, currentText);
+          await writePrivateBackup(backupDir, currentText);
         }
       }
 
-      atomicWriteSameFs(safeTarget, String(rawText));
+      await atomicWriteSameFs(safeTarget, String(rawText));
       return {
         ok: true,
         sha256: await sha256Hex(String(rawText)),
@@ -484,7 +511,8 @@ export function createFsConfigStore({
             try {
               const realManifest = fs.realpathSync(manifestPath);
               if (isPathInsideDir(realManifest, pluginReal)) {
-                const m = JSON.parse(fs.readFileSync(realManifest, 'utf8'));
+                const { exists: mExists, rawText: mRaw } = readRegularFileNoFollow(realManifest);
+                const m = mExists ? JSON.parse(mRaw) : null;
                 if (typeof m?.displayName === 'string' && m.displayName.trim()) pluginName = m.displayName.trim();
                 else if (typeof m?.name === 'string' && m.name.trim()) pluginName = m.name.trim();
               }
@@ -492,7 +520,8 @@ export function createFsConfigStore({
               // Fall back to directory name
             }
           }
-          const rawText = fs.readFileSync(realMcp, 'utf8');
+          const { exists: mcpExists, rawText } = readRegularFileNoFollow(realMcp);
+          if (!mcpExists) continue;
           results.push({
             pluginId,
             pluginScope,
@@ -510,14 +539,18 @@ export function createFsConfigStore({
   }
 
   async function readLegacyConfig() {
-    if (!legacyConfigPath || isUnsafeLocalPath(legacyConfigPath) || !fs.existsSync(legacyConfigPath)) {
+    if (!legacyConfigPath || isUnsafeLocalPath(legacyConfigPath)) {
       return { exists: false, rawText: '', displayPath: legacyConfigPath || '' };
     }
     try {
-      verifyNoSymlinkInChain(legacyConfigPath, { createParent: false });
+      const safeLegacy = verifyNoSymlinkInChain(legacyConfigPath, { createParent: false });
+      const { exists, rawText } = readRegularFileNoFollow(safeLegacy);
+      if (!exists) {
+        return { exists: false, rawText: '', displayPath: legacyConfigPath };
+      }
       return {
         exists: true,
-        rawText: fs.readFileSync(legacyConfigPath, 'utf8'),
+        rawText,
         displayPath: legacyConfigPath,
       };
     } catch {
@@ -536,18 +569,25 @@ export function createFsConfigStore({
       return { ok: false, code: ERROR_CODES.WRITE_JAIL_VIOLATION, error: 'Write jail violation: unsafe backupDir path is forbidden.' };
     }
     const backupPath = path.join(path.resolve(backupDir), 'mcp_config.last-good.json');
+    let safeBackupPath;
     try {
-      verifyNoSymlinkInChain(backupPath, { createParent: false });
+      safeBackupPath = verifyNoSymlinkInChain(backupPath, { createParent: false });
     } catch (err) {
       return { ok: false, code: err?.code || ERROR_CODES.WRITE_JAIL_VIOLATION, error: err?.message || String(err) };
     }
-    if (!fs.existsSync(backupPath)) {
+
+    let backupRead;
+    try {
+      backupRead = readRegularFileNoFollow(safeBackupPath);
+    } catch (err) {
+      return { ok: false, code: err?.code || ERROR_CODES.WRITE_JAIL_VIOLATION, error: err?.message || String(err) };
+    }
+    if (!backupRead.exists) {
       return { ok: false, code: ERROR_CODES.NOT_FOUND, error: 'No previous backup file found.' };
     }
 
-    let backupText;
+    const backupText = backupRead.rawText;
     try {
-      backupText = fs.readFileSync(backupPath, 'utf8');
       JSON.parse(backupText);
     } catch (err) {
       return { ok: false, code: ERROR_CODES.MALFORMED_JSON, error: sanitizeJsonParseErrorMessage(err) };
@@ -570,10 +610,9 @@ export function createFsConfigStore({
       return { ok: false, code: ERROR_CODES.LOCK_BUSY, error: 'Lock busy while restoring backup.' };
     }
     try {
-      // Re-verify symlink/junction chain inside the lock to close TOCTOU window (NB2)
+      // Re-verify symlink/junction chain inside the lock to close TOCTOU window
       safeTarget = verifyNoSymlinkInChain(canonicalTarget, { createParent: true });
-      const exists = fs.existsSync(safeTarget);
-      const currentText = exists ? fs.readFileSync(safeTarget, 'utf8') : '';
+      const { exists, rawText: currentText } = readRegularFileNoFollow(safeTarget);
       const currentSha = exists ? await sha256Hex(currentText) : null;
       if (currentSha !== expectedSha256) {
         return {
@@ -583,7 +622,7 @@ export function createFsConfigStore({
           actualSha256: currentSha,
         };
       }
-      atomicWriteSameFs(safeTarget, backupText);
+      await atomicWriteSameFs(safeTarget, backupText);
       return { ok: true, sha256: await sha256Hex(backupText) };
     } catch (err) {
       return { ok: false, code: err?.code || ERROR_CODES.IO_ERROR, error: err?.message || String(err) };

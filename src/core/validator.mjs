@@ -11,15 +11,35 @@ import {
   TRANSPORT_KINDS,
   isPlainObject,
 } from './model.mjs';
+import { isSensitiveKeyName } from './secret-redactor.mjs';
 
 const SERVER_NAME_RE = /^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$/;
 const HEADER_NAME_RE = /^[!#$%&'*+\-.^_`|~0-9A-Za-z]+$/;
 const ENV_KEY_RE = /^[A-Za-z_][A-Za-z0-9_]{0,127}$/;
-const SENSITIVE_HEADER_RE = /^(authorization|proxy-authorization|x-api-key|api-key|x-auth-token|cookie)$/i;
+const SENSITIVE_HEADER_RE =
+  /^(?:(?:proxy-|x-)?authorization|cookie|set-cookie|(?:x-)?(?:api[-_]?key|auth[-_]?token|access[-_]?token|session[-_]?token|refresh[-_]?token|id[-_]?token|secret[-_]?key|private[-_]?key|client[-_]?secret|bearer[-_]?token|csrf[-_]?token|xsrf[-_]?token)|.*(?:token|secret|password|passwd|api[-_]?key|auth|credential|cookie).*)$/i;
+
+/**
+ * Control, whitespace, and invisible/Bidi characters forbidden in raw URLs.
+ *
+ * @type {RegExp}
+ */
 export const RAW_URL_FORBIDDEN_CHAR_RE = /[\x00-\x20\x7f-\x9f\s\u00ad\u061c\u180e\u200b-\u200f\u2028-\u202f\u2060-\u206f\ufeff]/;
 const HEADER_VALUE_CONTROL_RE = /[\x00-\x1f\x7f-\x9f\u00ad\u061c\u180e\u200b-\u200f\u2028-\u202f\u2060-\u206f\ufeff]/;
-const COMMAND_CONTROL_RE = /[\x00-\x1f\x7f-\x9f\u061c\u180e\u200b-\u200f\u2028-\u202f\u2060-\u206f\ufeff]/;
+const COMMAND_CONTROL_RE = /[\x00-\x1f\x7f-\x9f\u00ad\u061c\u180e\u200b-\u200f\u2028-\u202f\u2060-\u206f\ufeff]/;
 const ARG_CONTROL_RE = /[\r\n\0\u061c\u200e\u200f\u2028-\u202e\u2066-\u2069]/;
+const STRICT_SEMVER_RE =
+  /^(0|[1-9]\d*)\.(0|[1-9]\d*)\.(0|[1-9]\d*)(?:-((?:0|[1-9]\d*|\d*[a-zA-Z-][0-9a-zA-Z-]*)(?:\.(?:0|[1-9]\d*|\d*[a-zA-Z-][0-9a-zA-Z-]*))*))?(?:\+([0-9a-zA-Z-]+(?:\.[0-9a-zA-Z-]+)*))?$/;
+
+/**
+ * Returns `true` when `rawVersion` strictly conforms to SemVer 2.0.0.
+ *
+ * @param {unknown} rawVersion
+ * @returns {boolean}
+ */
+export function isStrictSemver(rawVersion) {
+  return typeof rawVersion === 'string' && STRICT_SEMVER_RE.test(rawVersion.trim());
+}
 
 /**
  * Returns `true` when `hostname` resolves to a local loopback address (`localhost`, `127.0.0.1`, or `::1`).
@@ -265,7 +285,7 @@ export function validateServerSpec(spec) {
             isPlainObject(spec.headers) &&
             Object.keys(spec.headers).some((hk) => SENSITIVE_HEADER_RE.test(hk));
           const hasSensitiveQueryParam = [...parsed.searchParams.keys()].some((qk) =>
-            /token|api_?key|secret|auth|pass|code|sig/i.test(qk)
+            isSensitiveKeyName(qk)
           );
           if (parsed.protocol === 'http:' && !isLoopbackHostname(parsed.hostname)) {
             if (hasAuthHeader || hasSensitiveQueryParam) {

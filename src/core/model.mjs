@@ -1,14 +1,24 @@
 /**
- * Domain constants, error codes, and transport types (`src/core/model.mjs`).
+ * Domain constants, error codes, closed contract enums, and transport types (`src/core/model.mjs`).
  * 100% vendor-independent and runtime-agnostic (zero Node/DOM/host imports).
  */
 
+/**
+ * Supported MCP transport identifiers.
+ *
+ * @type {Readonly<{ STDIO: 'stdio', STREAMABLE_HTTP: 'streamable_http', LEGACY_SSE: 'legacy_sse' }>}
+ */
 export const TRANSPORT_KINDS = Object.freeze({
   STDIO: 'stdio',
   STREAMABLE_HTTP: 'streamable_http',
   LEGACY_SSE: 'legacy_sse',
 });
 
+/**
+ * Standardized domain and host bridge error codes.
+ *
+ * @type {Readonly<Record<string, string>>}
+ */
 export const ERROR_CODES = Object.freeze({
   MALFORMED_JSON: 'MALFORMED_JSON',
   CONFLICT: 'CONFLICT',
@@ -19,8 +29,76 @@ export const ERROR_CODES = Object.freeze({
   WRITE_JAIL_VIOLATION: 'WRITE_JAIL_VIOLATION',
   LOCK_BUSY: 'LOCK_BUSY',
   IO_ERROR: 'IO_ERROR',
+  CONFIG_CORRUPT_DESKTOP_RECOVERY_REQUIRED: 'ERR_CONFIG_CORRUPT_DESKTOP_RECOVERY_REQUIRED',
+  REMOTE_HOST_NOT_CONNECTED: 'ERR_REMOTE_HOST_NOT_CONNECTED',
 });
 
+/**
+ * Closed set of Antigravity / Extenra MCP server runtime status codes.
+ *
+ * @type {Readonly<{ READY: 'MCP_SERVER_STATUS_READY', PENDING: 'MCP_SERVER_STATUS_PENDING', ERROR: 'MCP_SERVER_STATUS_ERROR', DISABLED_BY_ADMIN: 'MCP_SERVER_STATUS_DISABLED_BY_ADMIN', UNKNOWN: 'UNKNOWN' }>}
+ */
+export const MCP_SERVER_STATUS = Object.freeze({
+  READY: 'MCP_SERVER_STATUS_READY',
+  PENDING: 'MCP_SERVER_STATUS_PENDING',
+  ERROR: 'MCP_SERVER_STATUS_ERROR',
+  DISABLED_BY_ADMIN: 'MCP_SERVER_STATUS_DISABLED_BY_ADMIN',
+  UNKNOWN: 'UNKNOWN',
+});
+
+/**
+ * Closed set of renderer configuration store operating modes.
+ *
+ * @type {Readonly<{ HOST_BRIDGE: 'host-bridge', REMOTE_BRIDGE_DISCONNECTED: 'remote-bridge-disconnected', REMOTE_DRAFT: 'remote-draft' }>}
+ */
+export const CONFIG_STORE_MODES = Object.freeze({
+  HOST_BRIDGE: 'host-bridge',
+  REMOTE_BRIDGE_DISCONNECTED: 'remote-bridge-disconnected',
+  REMOTE_DRAFT: 'remote-draft',
+});
+
+/**
+ * Closed set of OAuth sign-in flow modes.
+ *
+ * @type {Readonly<{ REDIRECT: 'PLUGIN_AUTH_SIGN_IN_MODE_REDIRECT', PASTE: 'PLUGIN_AUTH_SIGN_IN_MODE_PASTE', HOST_OAUTH: 'host-oauth', MANUAL_URL: 'manual-url', NONE: 'none' }>}
+ */
+export const OAUTH_SIGN_IN_MODES = Object.freeze({
+  REDIRECT: 'PLUGIN_AUTH_SIGN_IN_MODE_REDIRECT',
+  PASTE: 'PLUGIN_AUTH_SIGN_IN_MODE_PASTE',
+  HOST_OAUTH: 'host-oauth',
+  MANUAL_URL: 'manual-url',
+  NONE: 'none',
+});
+
+/**
+ * Closed set of Extenra add-on execution surfaces.
+ *
+ * @type {Readonly<{ DESKTOP: 'desktop', REMOTE_WEB: 'remote-web' }>}
+ */
+export const ADDON_SURFACES = Object.freeze({
+  DESKTOP: 'desktop',
+  REMOTE_WEB: 'remote-web',
+});
+
+/**
+ * Closed set of Quick Panel declarative action identifiers.
+ *
+ * @type {Readonly<{ OPEN_FULL_EDITOR: 'open-full-editor', REFRESH: 'refresh', TOGGLE_SERVER: 'toggle-server', START_OAUTH: 'start-oauth', REFRESH_SERVER: 'refresh-server', CONNECT_HOST_BRIDGE: 'connect-host-bridge' }>}
+ */
+export const QUICK_PANEL_ACTIONS = Object.freeze({
+  OPEN_FULL_EDITOR: 'open-full-editor',
+  REFRESH: 'refresh',
+  TOGGLE_SERVER: 'toggle-server',
+  START_OAUTH: 'start-oauth',
+  REFRESH_SERVER: 'refresh-server',
+  CONNECT_HOST_BRIDGE: 'connect-host-bridge',
+});
+
+/**
+ * Prototype-pollution keys forbidden in user-supplied objects.
+ *
+ * @type {Readonly<Set<string>>}
+ */
 export const FORBIDDEN_OBJECT_KEYS = Object.freeze(
   new Set(['__proto__', 'constructor', 'prototype'])
 );
@@ -28,6 +106,8 @@ export const FORBIDDEN_OBJECT_KEYS = Object.freeze(
 /**
  * Environment variables that hijack dynamic linkers, interpreters, or command resolution.
  * Hard-blocked or flagged before persistence.
+ *
+ * @type {Readonly<Set<string>>}
  */
 export const DANGEROUS_ENV_KEYS = Object.freeze(
   new Set([
@@ -76,11 +156,19 @@ export const DANGEROUS_ENV_KEYS = Object.freeze(
   ])
 );
 
+/**
+ * Environment variables that trigger a non-blocking warning before persistence.
+ *
+ * @type {Readonly<Set<string>>}
+ */
 export const CAUTION_ENV_KEYS = Object.freeze(new Set(['PATH']));
 
 /**
  * @typedef {'stdio' | 'streamable_http' | 'legacy_sse'} TransportKind
- * @typedef {'MALFORMED_JSON' | 'CONFLICT' | 'VALIDATION_ERROR' | 'NOT_FOUND' | 'COLLISION' | 'CONFIRMATION_REQUIRED' | 'WRITE_JAIL_VIOLATION' | 'LOCK_BUSY' | 'IO_ERROR'} DomainErrorCode
+ * @typedef {'MALFORMED_JSON' | 'CONFLICT' | 'VALIDATION_ERROR' | 'NOT_FOUND' | 'COLLISION' | 'CONFIRMATION_REQUIRED' | 'WRITE_JAIL_VIOLATION' | 'LOCK_BUSY' | 'IO_ERROR' | 'ERR_CONFIG_CORRUPT_DESKTOP_RECOVERY_REQUIRED' | 'ERR_REMOTE_HOST_NOT_CONNECTED'} DomainErrorCode
+ * @typedef {'MCP_SERVER_STATUS_READY' | 'MCP_SERVER_STATUS_PENDING' | 'MCP_SERVER_STATUS_ERROR' | 'MCP_SERVER_STATUS_DISABLED_BY_ADMIN' | 'UNKNOWN'} McpServerStatus
+ * @typedef {'host-bridge' | 'remote-bridge-disconnected' | 'remote-draft'} ConfigStoreMode
+ * @typedef {'desktop' | 'remote-web'} AddonSurface
  */
 
 /**

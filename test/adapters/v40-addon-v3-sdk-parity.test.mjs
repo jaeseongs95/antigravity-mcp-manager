@@ -240,7 +240,7 @@ test('NMCP-TC-037 (@extenra/sdk v3.3.5 Desktop Parity): real createTestHost({ su
   assert.ok(mountedKoBtn && mountedKoBtn.textContent.includes('MCP 매니저'));
 
   // Extenra v3.3.1+ global locale sync (ctx.i18n.onDidChange) updates mounted DOM button in place
-  // without detaching or recreating the <button> node (regression guard for I-0036 30ms DOM thrashing).
+  // without detaching or recreating the <button> node (regression guard against periodic DOM thrashing).
   host.setLocale('en-US');
   await waitForCondition(
     () => host.getSectionActions()[0]?.label === 'MCP Manager',
@@ -1238,7 +1238,7 @@ test('NMCP-TC-041 (Unit): Remote Web unified Host Bridge handles ERR_REMOTE_HOST
   shell.dispose();
 });
 
-test('NMCP-TC-042 (Real Chromium CDP E2E + Real Extenra v3.3.5 kernel-bundle.cjs + Real Blink MutationObserver): mounted Customizations MCP header button survives 250ms idle MutationObserver window and 120ms real mouse hold with mid-click DOM mutation without node recreation, and real CDP mousePressed->mouseReleased click opens Full Editor modal cleanly (I-0036 regression guard)', async (t) => {
+test('NMCP-TC-042 (Real Chromium CDP E2E + Real Extenra v3.3.5 kernel-bundle.cjs + Real Blink MutationObserver): mounted Customizations MCP header button survives 250ms idle MutationObserver window and 120ms real mouse hold with mid-click DOM mutation without node recreation, and real CDP mousePressed->mouseReleased click opens Full Editor modal cleanly', async (t) => {
   const kernelBundlePath = resolveExtenraKernelBundlePath();
   if (!kernelBundlePath) {
     if (IS_CI) {
@@ -1545,8 +1545,8 @@ test('NMCP-TC-058 (@extenra/sdk v3.3.12 Scope Actions OAuth Parity): assembled a
       'antigravity:mcp-config': {
         data: {
           mcpServers: {
-            test_server_mcp: { url: 'https://ssh-test-mcp.jaeseong.dev/mcp' },
-            prod_server_mcp: { url: 'https://ssh-mcp-portal.jaeseong.dev/mcp' },
+            test_server_mcp: { url: 'https://ssh-test-mcp.example.com/mcp' },
+            prod_server_mcp: { url: 'https://ssh-mcp-portal.example.com/mcp' },
           },
         },
         sha256: 'oauth-init-sha',
@@ -1578,7 +1578,7 @@ test('NMCP-TC-058 (@extenra/sdk v3.3.12 Scope Actions OAuth Parity): assembled a
           actionId,
           serverName: payload.serverName,
           mode: nextStartMode,
-          authUrl: 'https://auth.jaeseong.dev/oauth/authorize',
+          authUrl: 'https://auth.example.com/oauth/authorize',
           opened: nextStartMode === 'PLUGIN_AUTH_SIGN_IN_MODE_REDIRECT' && payload.openBrowser !== false,
           reason: null,
         };
@@ -1907,7 +1907,7 @@ test('NMCP-TC-066 (@extenra/sdk v4.0.0 Updates, Static Check, Least-Privilege Is
       const { createManifestValidator } = require(validatorPath);
       const validator = createManifestValidator();
       const validation = validator.validate(manifest, {
-        hostVersion: '4.0.0',
+        hostVersion: '5.0.0',
         hostProfileId: 'antigravity-desktop',
         compatibleHostProfiles: ['antigravity-desktop', 'antigravity-remote-web'],
         checkFilesExist: false,
@@ -1918,7 +1918,7 @@ test('NMCP-TC-066 (@extenra/sdk v4.0.0 Updates, Static Check, Least-Privilege Is
         `addon-manifest.json must pass Extenra v4.0.0 validator: ${JSON.stringify(validation)}`
       );
       const newerValidation = validator.validate(manifest, {
-        hostVersion: '4.1.0',
+        hostVersion: '5.1.0',
         hostProfileId: 'antigravity-desktop',
         compatibleHostProfiles: ['antigravity-desktop', 'antigravity-remote-web'],
         checkFilesExist: false,
@@ -1929,7 +1929,7 @@ test('NMCP-TC-066 (@extenra/sdk v4.0.0 Updates, Static Check, Least-Privilege Is
         `addon-manifest.json must remain compatible with Extenra v4.1.0+: ${JSON.stringify(newerValidation)}`
       );
       const belowMin = validator.validate(manifest, {
-        hostVersion: '3.10.3',
+        hostVersion: '4.0.0',
         hostProfileId: 'antigravity-desktop',
         compatibleHostProfiles: ['antigravity-desktop', 'antigravity-remote-web'],
         checkFilesExist: false,
@@ -1958,7 +1958,7 @@ test('NMCP-TC-066 (@extenra/sdk v4.0.0 Updates, Static Check, Least-Privilege Is
   const updateRequests = [];
   const desktopHost = sdk.createTestHost({
     surface: 'desktop',
-    hostVersion: '4.0.0',
+    hostVersion: '5.0.0',
     initialPortAllocations: {
       'other-plugin': { companion: { port: 41234 } },
     },
@@ -2062,7 +2062,7 @@ test('NMCP-TC-066 (@extenra/sdk v4.0.0 Updates, Static Check, Least-Privilege Is
   // 3. Remote Web v4.0.0 host must report supported: false / ERR_UPDATE_DESKTOP_ONLY, keep ctx.net undefined, expose native onRemoteBridgeChange without permissions.events, and expose real storage quota + atomic CAS
   const remoteHost = sdk.createTestHost({
     surface: 'remote-web',
-    hostVersion: '4.0.0',
+    hostVersion: '5.0.0',
     uiSectionTargets: {
       'customizations.mcp-servers.header': { headingTexts: ['MCP Servers'] },
     },
@@ -2121,7 +2121,7 @@ test('NMCP-TC-075 (@extenra/sdk v4.0.0 Per-Server Refresh End-to-End Parity): re
   const desktopRefreshEvents = [];
   const desktopHost = sdk.createTestHost({
     surface: 'desktop',
-    hostVersion: '4.0.0',
+    hostVersion: '5.0.0',
     configScopes: {
       'antigravity:mcp-config': {
         data: mcpData,
@@ -2196,7 +2196,7 @@ test('NMCP-TC-075 (@extenra/sdk v4.0.0 Per-Server Refresh End-to-End Parity): re
   const legacyDesktopEvents = [];
   const legacyDesktopHost = sdk.createTestHost({
     surface: 'desktop',
-    hostVersion: '4.0.0',
+    hostVersion: '5.0.0',
     configScopes: {
       'antigravity:mcp-config': {
         data: mcpData,
@@ -2245,7 +2245,7 @@ test('NMCP-TC-075 (@extenra/sdk v4.0.0 Per-Server Refresh End-to-End Parity): re
   const remoteEvents = [];
   const remoteHost = sdk.createTestHost({
     surface: 'remote-web',
-    hostVersion: '4.0.0',
+    hostVersion: '5.0.0',
     remoteBridgeConnected: true,
     configScopes: {
       'antigravity:mcp-config': {

@@ -15,9 +15,9 @@ import {
   serializeConfigDocument,
 } from './document-engine.mjs';
 import { parseDeclarativeInput } from './input-parser.mjs';
-import { ERROR_CODES, isPlainObject } from './model.mjs';
+import { ERROR_CODES, MCP_SERVER_STATUS, isPlainObject } from './model.mjs';
 import { DEFAULT_GENERIC_DIALECT, assertConfigStorePort } from './ports.mjs';
-import { REDACTED_MASK, redactErrorMessage, redactServerSpec } from './secret-redactor.mjs';
+import { REDACTED_MASK, classifyDiagnostic, redactArgsList, redactCliArgValue, redactErrorMessage, redactServerSpec, redactUrlParamValue } from './secret-redactor.mjs';
 import { sha256Hex } from './sha256.mjs';
 import { normalizeSafeOAuthUrl, validateServerName, validateServerSpec } from './validator.mjs';
 
@@ -33,16 +33,52 @@ function restoreMaskedUrlQuery(existingUrl, incomingUrl) {
   const prev = URL.parse(existingUrl.trim());
   const next = URL.parse(incomingUrl.trim());
   if (prev && next && prev.origin === next.origin && prev.pathname === next.pathname) {
+    const restoredEntries = [];
+    const seenByKey = new Map();
     let changed = false;
     for (const [k, v] of next.searchParams.entries()) {
-      if (v === 'REDACTED' && prev.searchParams.has(k)) {
-        next.searchParams.set(k, prev.searchParams.get(k));
-        changed = true;
+      const occIdx = seenByKey.get(k) || 0;
+      seenByKey.set(k, occIdx + 1);
+      if (prev.searchParams.has(k)) {
+        const prevVals = prev.searchParams.getAll(k);
+        const prevVal = occIdx < prevVals.length ? prevVals[occIdx] : prevVals[prevVals.length - 1];
+        if (v === 'REDACTED' || (typeof prevVal === 'string' && prevVal !== v && redactUrlParamValue(prevVal) === v)) {
+          restoredEntries.push([k, prevVal]);
+          changed = true;
+          continue;
+        }
       }
+      restoredEntries.push([k, v]);
     }
-    if (changed) return next.href;
+    if (changed) {
+      next.search = new URLSearchParams(restoredEntries).toString();
+      return next.href;
+    }
   }
   return incomingUrl;
+}
+
+function restoreMaskedExtensionValue(existingVal, incomingVal, depth = 0) {
+  if (depth > 6) return incomingVal;
+  if (incomingVal === REDACTED_MASK && existingVal !== undefined) return existingVal;
+  if (typeof existingVal === 'string' && typeof incomingVal === 'string') {
+    return restoreMaskedUrlQuery(existingVal, incomingVal);
+  }
+  if (Array.isArray(existingVal) && Array.isArray(incomingVal)) {
+    return incomingVal.map((item, idx) =>
+      idx < existingVal.length ? restoreMaskedExtensionValue(existingVal[idx], item, depth + 1) : item
+    );
+  }
+  if (isPlainObject(existingVal) && isPlainObject(incomingVal)) {
+    const out = { ...incomingVal };
+    for (const [k, v] of Object.entries(out)) {
+      if (Object.hasOwn(existingVal, k)) {
+        out[k] = restoreMaskedExtensionValue(existingVal[k], v, depth + 1);
+      }
+    }
+    return out;
+  }
+  return incomingVal;
 }
 
 function restoreMaskedSecrets(existingSpec, incomingSpec) {
@@ -55,6 +91,12 @@ function restoreMaskedSecrets(existingSpec, incomingSpec) {
   if (typeof out.serverUrl === 'string' && prevUrl) {
     out.serverUrl = restoreMaskedUrlQuery(prevUrl, out.serverUrl);
   }
+  if (Array.isArray(out.args) && Array.isArray(existingSpec.args)) {
+    const maskedPrevArgs = redactArgsList(existingSpec.args);
+    out.args = out.args.map((arg, idx) =>
+      idx < existingSpec.args.length && arg === maskedPrevArgs[idx] ? existingSpec.args[idx] : arg
+    );
+  }
   for (const mapKey of ['env', 'headers']) {
     if (isPlainObject(out[mapKey]) && isPlainObject(existingSpec[mapKey])) {
       const mergedMap = { ...out[mapKey] };
@@ -64,6 +106,12 @@ function restoreMaskedSecrets(existingSpec, incomingSpec) {
         }
       }
       out[mapKey] = mergedMap;
+    }
+  }
+  for (const [k, v] of Object.entries(out)) {
+    if (k === 'url' || k === 'serverUrl' || k === 'args' || k === 'env' || k === 'headers') continue;
+    if (Object.hasOwn(existingSpec, k)) {
+      out[k] = restoreMaskedExtensionValue(existingSpec[k], v, 0);
     }
   }
   return out;
@@ -79,29 +127,40 @@ function resolveAuthoritativeSha256(readRes, fallbackSha256) {
 
 function extractHostRefreshMeta(res) {
   if (typeof res?.hostRefreshed !== 'boolean') return {};
+  const diag = res.hostRefreshDiagnostic ? classifyDiagnostic(res.hostRefreshDiagnostic) : null;
   const reason =
-    typeof res.hostRefreshReason === 'string' && res.hostRefreshReason.trim()
+    diag?.safeSummary ||
+    (typeof res.hostRefreshReason === 'string' && res.hostRefreshReason.trim()
       ? redactErrorMessage(res.hostRefreshReason.trim())
-      : null;
+      : null);
   return {
     hostRefreshed: res.hostRefreshed,
     hostRefreshReason: reason,
+    ...(diag ? { hostRefreshDiagnostic: diag } : {}),
   };
 }
 
 function normalizeRuntimeServer(rt) {
   if (!rt || typeof rt !== 'object') return null;
-  const rawErr = typeof rt.error === 'string' && rt.error.trim() ? redactErrorMessage(rt.error.trim()) : null;
+  const diag = rt.diagnostic ? classifyDiagnostic(rt.diagnostic) : null;
+  const rawErr =
+    diag?.safeSummary ||
+    (typeof rt.error === 'string' && rt.error.trim() ? redactErrorMessage(rt.error.trim()) : null);
   return {
     ...rt,
-    status: String(rt.status || 'UNKNOWN'),
+    status: String(rt.status || MCP_SERVER_STATUS.UNKNOWN),
     toolCount: Number.isFinite(Number(rt.toolCount)) ? Math.max(0, Number(rt.toolCount)) : 0,
     hasAuthToken: Boolean(rt.hasAuthToken),
     needsAuth: Boolean(rt.needsAuth),
+    ...(diag ? { diagnostic: diag } : {}),
     error: rawErr,
   };
 }
 
+/**
+ * Vendor-independent MCP server management service providing CAS-safe CRUD,
+ * secret redaction, host refresh delegation, and OAuth orchestration.
+ */
 export class McpManagerService {
   /**
    * Creates a vendor-independent MCP Manager service bound to hexagonal port adapters.
@@ -379,7 +438,7 @@ export class McpManagerService {
         confirmationPreview: {
           name,
           command: unmaskedSpec.command,
-          args: unmaskedSpec.args || [],
+          args: redactArgsList(unmaskedSpec.args || []),
           envKeys: isPlainObject(unmaskedSpec.env) ? Object.keys(unmaskedSpec.env) : [],
           warnings: specCheck.warnings,
         },
@@ -495,8 +554,8 @@ export class McpManagerService {
       if (sc.requiresStdioConfirmation) {
         stdioServers.push({
           name: sName,
-          command: sSpec.command,
-          args: Array.isArray(sSpec.args) ? sSpec.args : [],
+          command: redactCliArgValue(sSpec.command),
+          args: Array.isArray(sSpec.args) ? redactArgsList(sSpec.args) : [],
           envKeys: isPlainObject(sSpec.env) ? Object.keys(sSpec.env) : [],
           warnings: sc.warnings,
         });

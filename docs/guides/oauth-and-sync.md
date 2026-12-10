@@ -1,12 +1,12 @@
 # OAuth & Live Host Sync Guide
 
-[한국어](oauth-and-sync.ko.md) · [Documentation Index](../guide.md)
+**English** | [한국어](oauth-and-sync.ko.md) · [Documentation Index](../guide.md)
 
 This guide shows how to authenticate or sign out of OAuth-protected MCP servers and how to verify or retry immediate host MCP server list refresh.
 
 ## Prerequisites
 
-- **Desktop & Remote Host Bridge**: [Extenra](https://github.com/jaeseongs95/extenra) `v4.0.0+` (includes live host refresh, per-server `refresh-server` reload, live auth badges, and interactive OAuth)
+- **Desktop & Remote Host Bridge**: [Extenra](https://github.com/jaeseongs95/extenra) `v5.0.0+` (includes live host refresh, per-server `refresh-server` reload, live auth badges, and interactive OAuth)
 - In offline Remote Web draft mode (or when a bridge omits scope actions), servers display the fallback `Configured` status while configuration writes still succeed.
 
 ## Check Live Server Status Badges
@@ -39,7 +39,7 @@ Open MCP Manager (Full Editor or Quick Panel) to inspect live runtime and authen
 
 ## Verify or Retry Immediate Host MCP Refresh
 
-Whenever you add, edit, toggle, delete, import, or restore servers on Extenra `v4.0.0+`:
+Whenever you add, edit, toggle, delete, import, or restore servers on Extenra `v5.0.0+`:
 
 1. Check the status banner at the top of MCP Manager (or the Quick Panel toast):
    - **Synced**: `mcp_config.json` was saved and the host refreshed its MCP server list.

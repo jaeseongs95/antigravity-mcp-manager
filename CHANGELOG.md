@@ -4,10 +4,31 @@ All notable changes to **Antigravity MCP Manager** are documented in this file.
 This changelog follows [Keep a Changelog 1.1.0](https://keepachangelog.com/en/1.1.0/) and [Semantic Versioning](https://semver.org/).
 For the Korean edition, see [CHANGELOG.ko.md](./CHANGELOG.ko.md).
 
+## [6.0.0] - 2026-12-09
+
+### Security
+- Enforced fail-closed Zero-Raw-Echo diagnostic sanitization across core, host, and sidecar boundaries so free-text error strings are never echoed to UI or API responses.
+- Hardened URL, header, argument, and nested configuration redaction with bounded decoding and strict attribute allowlists on rendered links and form controls.
+- Replaced path-based configuration reads with descriptor-based regular-file reads (`O_NOFOLLOW`) and removed blocking event-loop waits in the file store and static asset server.
+
+### Added
+- Extenra v5.0.0 host compatibility (`minHostVersion: "5.0.0"`), including structured host diagnostic consumption and dedicated corrupted-config desktop recovery guidance (`ERR_CONFIG_CORRUPT_DESKTOP_RECOVERY_REQUIRED`).
+- Frozen core contract enums (`MCP_SERVER_STATUS`, `CONFIG_STORE_MODES`, `OAUTH_SIGN_IN_MODES`, `ADDON_SURFACES`, `QUICK_PANEL_ACTIONS`) and remote-host disconnection status handling (`ERR_REMOTE_HOST_NOT_CONNECTED`).
+
+### Changed
+- Bumped package, plugin, addon manifest, and pinned Extenra Userscript/CI references to `6.0.0` / Extenra `v5.0.0`.
+- Added confirmation prompts before server deletion in the sidecar UI and accessible `<label for>` bindings plus narrow-viewport responsive layout in the native panel.
+
+### Fixed
+- Resolved visibility-aware poller lifecycle edge cases, host refresh retry state synchronization, and HTTP 400 vs. 500 error classification in the desktop bridge server.
+
+### Documentation
+- Updated historical `v4.10.4`–`v5.0.1` changelog entries and release guidance to recommend upgrading to `v6.0.0` for fail-closed Zero-Raw-Echo diagnostics and Extenra `v5.0.0` compatibility.
+
 ## [5.0.1] - 2026-12-07
 
 ### Security
-- Strengthened single-pass linear-time error, JSON parse diagnostic, and URL redaction so credentials inside delimiter-followed quoted segments, URL authority sections prior to key-value segments, multi-challenge and mixed-parameter authorization headers, equality-delimited cookie pairs, percent-encoded URL parameters and path-segment key-value pairs, escaped syntax-error excerpts, unmatched-quote contexts, and long or nested bracketed keys are consistently masked in linear time.
+- Strengthened single-pass linear-time error, JSON parse diagnostic, and URL redaction so credentials inside delimiter-followed quoted segments, URL authority sections prior to key-value segments, multi-challenge and mixed-parameter authorization headers, equality-delimited cookie pairs, percent-encoded URL parameters and path-segment key-value pairs, escaped syntax-error excerpts, unmatched-quote contexts, and long or nested bracketed keys are consistently masked in linear time. *(Known issue in v5.0.1: free-text error sanitization and certain nested credential or query-parameter formats are superseded by fail-closed Zero-Raw-Echo hardening in v6.0.0; upgrade to v6.0.0 or later.)*
 - Enforced an explicit safe-attribute allowlist for renderer element attribute assignment so dynamic prop loops cannot assign event-handler or unsafe HTML attributes.
 
 ### Fixed
@@ -29,7 +50,7 @@ For the Korean edition, see [CHANGELOG.ko.md](./CHANGELOG.ko.md).
 
 ### Changed
 - Updated the Remote Web modular userscript default `@require` host library pin to **Extenra `v4.0.0`** (`antigravity-remote-host.lib.js` verified by SHA-256 SRI) and updated 3-OS GitHub Actions CI to Node.js `24`, pinned `actions/checkout` and `actions/setup-node` `v7` commit SHAs, and pinned Extenra `v4.0.0` `@extenra/sdk` static checks and 0-skip parity tests.
-- Modernized core, adapter, renderer, and build/test modules onto Node.js 24 and ES2023+ standard APIs: one-shot `crypto.hash('sha256', ..., 'hex')`, non-throwing `URL.parse(...)`, native `AbortSignal.timeout(...)` / `AbortSignal.any(...)` composition (with duck-typed external signal fallback), `Object.hasOwn(...)`, and non-mutating `Array.prototype.toSorted(...)`, while preserving 100% browser/runtime purity in `src/core/`. *(Known issues in v5.0.0: error and URL redaction may remain incomplete for certain complex quoted, authorization-header, cookie, percent-encoded URL, and bracketed-key formatting variations, and switching refresh polling targets while a previous poll request is in flight may stop polling for the new target; upgrade to v5.0.1 or later.)*
+- Modernized core, adapter, renderer, and build/test modules onto Node.js 24 and ES2023+ standard APIs: one-shot `crypto.hash('sha256', ..., 'hex')`, non-throwing `URL.parse(...)`, native `AbortSignal.timeout(...)` / `AbortSignal.any(...)` composition (with duck-typed external signal fallback), `Object.hasOwn(...)`, and non-mutating `Array.prototype.toSorted(...)`, while preserving 100% browser/runtime purity in `src/core/`. *(Known issues in v5.0.0: error and URL redaction may remain incomplete for certain complex quoted, authorization-header, cookie, percent-encoded URL, and bracketed-key formatting variations, and switching refresh polling targets while a previous poll request is in flight may stop polling for the new target; upgrade to v6.0.0 or later.)*
 
 ### Documentation
 - Synchronized English and Korean `README`, `SECURITY` (`5.0.x` supported release line), installation, getting-started, OAuth/sync, configuration, errors/API, architecture overview, test case catalog, and release notes template to Extenra `v4.0.0+` and Node.js `>= 24.0.0`.
@@ -37,10 +58,10 @@ For the Korean edition, see [CHANGELOG.ko.md](./CHANGELOG.ko.md).
 ## [4.11.3] - 2026-12-07
 
 ### Security
-- Replaced multi-pass pattern matching with a unified single-pass linear-time structural redactor for error messages and URLs to improve consistent masking across common nested string literals, multi-layer escaped payloads, authentication and API-key headers, percent-encoded URL credentials, nested encoded query parameters, and namespaced or bracketed sensitive keys without backtracking. *(Known issue in v4.11.3: redaction may remain incomplete for certain complex quoted, authorization-header, cookie, percent-encoded URL, escaped syntax-error, and bracketed-key formatting variations; upgrade to v5.0.1 or later.)*
+- Replaced multi-pass pattern matching with a unified single-pass linear-time structural redactor for error messages and URLs to improve consistent masking across common nested string literals, multi-layer escaped payloads, authentication and API-key headers, percent-encoded URL credentials, nested encoded query parameters, and namespaced or bracketed sensitive keys without backtracking. *(Known issue in v4.11.3: redaction may remain incomplete for certain complex quoted, authorization-header, cookie, percent-encoded URL, escaped syntax-error, and bracketed-key formatting variations; upgrade to v6.0.0 or later.)*
 
 ### Fixed
-- Added visibility-aware pause, immediate resume, and clean listener disposal to Quick Panel per-server refresh polling so background refresh timers pause while the host document is hidden and resume immediately on return to visibility. *(Known issue in v4.11.3: switching polling targets while a previous refresh poll request is still in flight may stop subsequent polling for the new target; upgrade to v5.0.1 or later.)*
+- Added visibility-aware pause, immediate resume, and clean listener disposal to Quick Panel per-server refresh polling so background refresh timers pause while the host document is hidden and resume immediately on return to visibility. *(Known issue in v4.11.3: switching polling targets while a previous refresh poll request is still in flight may stop subsequent polling for the new target; upgrade to v6.0.0 or later.)*
 - Added disconnect epoch fencing across addon shell snapshot refreshes, Quick Panel actions, and native panel OAuth, per-server refresh, and mutation handlers so stale in-flight responses resolving after a Remote Host Bridge disconnect cannot revert disconnected UI state or start stale polling timers.
 - Replaced fixed-duration sleeps in Extenra SDK parity tests with deterministic condition-based waits so concurrent test runs pass reliably without timing flakes.
 
@@ -50,7 +71,7 @@ For the Korean edition, see [CHANGELOG.ko.md](./CHANGELOG.ko.md).
 ## [4.11.2] - 2026-12-06
 
 ### Security
-- Hardened linear-time error and URL redaction to isolate string-literal boundaries across multi-field payloads, normalize indexed and delimited nested key segments, mask credentials containing internal delimiters while preserving authentication scheme names, and process alternative URL parameter delimiters in linear time. *(Known issue in v4.11.2: redaction may remain incomplete or over-consume across certain nested quoted strings, delimiter or escape-depth variations, complex authentication headers, and nested encoded URL parameters; upgrade to v5.0.1 or later.)*
+- Hardened linear-time error and URL redaction to isolate string-literal boundaries across multi-field payloads, normalize indexed and delimited nested key segments, mask credentials containing internal delimiters while preserving authentication scheme names, and process alternative URL parameter delimiters in linear time. *(Known issue in v4.11.2: redaction may remain incomplete or over-consume across certain nested quoted strings, delimiter or escape-depth variations, complex authentication headers, and nested encoded URL parameters; upgrade to v6.0.0 or later.)*
 
 ### Fixed
 - Synchronized Remote Host Bridge disconnect transitions bidirectionally between the addon shell and all open full modal or inline Settings panels so disconnects detected from any surface immediately switch open panels to the disconnected view, stop active polling timers, and clear transient drafts. *(Known issue in v4.11.2: an in-flight snapshot, OAuth, or server-refresh request resolving after a disconnect transition may revert disconnected UI state or restart polling timers; upgrade to v4.11.3 or later.)*
@@ -80,7 +101,7 @@ For the Korean edition, see [CHANGELOG.ko.md](./CHANGELOG.ko.md).
 ## [4.10.5] - 2026-12-06
 
 ### Security
-- Extended error message redaction for escaped quoted authorization credentials, spaced multi-parameter authentication headers, custom authentication scheme key-value pairs, and basic bracketed sensitive keys across URL, bare key-value, and quoted key-value contexts. *(Known issue in v4.10.5: redaction and linear-time processing may remain incomplete for certain multi-field payloads, nested or delimited keys, delimiter-containing credentials, escaped payloads, and nested or alternative URL parameter formats; upgrade to v5.0.1 or later.)*
+- Extended error message redaction for escaped quoted authorization credentials, spaced multi-parameter authentication headers, custom authentication scheme key-value pairs, and basic bracketed sensitive keys across URL, bare key-value, and quoted key-value contexts. *(Known issue in v4.10.5: redaction and linear-time processing may remain incomplete for certain multi-field payloads, nested or delimited keys, delimiter-containing credentials, escaped payloads, and nested or alternative URL parameter formats; upgrade to v6.0.0 or later.)*
 
 ### Fixed
 - Fixed full-panel host refresh disconnect handling so disconnect errors while re-reading configuration immediately transition the panel to the disconnected state, cancel active OAuth polling timers, scrub transient drafts, and suppress false-positive success notifications.
@@ -92,7 +113,7 @@ For the Korean edition, see [CHANGELOG.ko.md](./CHANGELOG.ko.md).
 ## [4.10.4] - 2026-12-03
 
 ### Security
-- Extended authorization header and query parameter redaction to mask standard quoted credentials, standard multi-parameter authentication headers, and bracketed nested query parameters (both literal and percent-encoded) in linear time. *(Known issue in v4.10.4: redaction may remain incomplete for certain authorization header, nested-key, escaped-payload, and encoded URL formatting variations in error messages; upgrade to v5.0.1 or later.)*
+- Extended authorization header and query parameter redaction to mask standard quoted credentials, standard multi-parameter authentication headers, and bracketed nested query parameters (both literal and percent-encoded) in linear time. *(Known issue in v4.10.4: redaction may remain incomplete for certain authorization header, nested-key, escaped-payload, and encoded URL formatting variations in error messages; upgrade to v6.0.0 or later.)*
 - Hardened sensitive draft scrubbing across the native panel and standalone UI so closing the editor, hiding Smart Paste, or tearing down the panel consistently clears preview caches, draft inputs, and cached snapshots from memory.
 
 ### Fixed
@@ -395,6 +416,7 @@ For the Korean edition, see [CHANGELOG.ko.md](./CHANGELOG.ko.md).
 ### Removed
 - Removed legacy v1.x binary patching and DOM scraping code.
 
+[6.0.0]: https://github.com/jaeseongs95/antigravity-mcp-manager/compare/v5.0.1...v6.0.0
 [5.0.1]: https://github.com/jaeseongs95/antigravity-mcp-manager/compare/v5.0.0...v5.0.1
 [5.0.0]: https://github.com/jaeseongs95/antigravity-mcp-manager/compare/v4.11.3...v5.0.0
 [4.11.3]: https://github.com/jaeseongs95/antigravity-mcp-manager/compare/v4.11.2...v4.11.3

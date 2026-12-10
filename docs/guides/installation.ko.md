@@ -1,12 +1,12 @@
 # 설치 및 업그레이드 가이드
 
-[English](installation.md) · [문서 목차](../guide.ko.md)
+[English](installation.md) | **한국어** · [문서 목차](../guide.ko.md)
 
 Antigravity Desktop과 Remote Web에 Antigravity MCP Manager를 설치하고, 통합 원격 호스트 브리지를 페어링하며, 새 버전으로 업그레이드하는 절차를 안내합니다.
 
 ## 사전 요구사항
 
-- [Extenra](https://github.com/jaeseongs95/extenra) `v4.0.0+` (`extenra --upgrade`로 먼저 업그레이드; Node.js 24 런타임 정렬·격리된 인플레이스 업데이트 스테이징·`AddonManifest.v3.update` 메타데이터·신뢰 GitHub 설치/업데이트·모바일 우선 Remote Web 및 워크스페이스 iframe·백업 복원·서버별 `refresh-server` 및 실시간 갱신·OAuth 지원 필수)
+- [Extenra](https://github.com/jaeseongs95/extenra) `v5.0.0+` (`extenra --upgrade`로 먼저 업그레이드; Node.js 24 런타임 정렬·격리된 인플레이스 업데이트 스테이징·`AddonManifest.v3.update` 메타데이터·신뢰 GitHub 설치/업데이트·모바일 우선 Remote Web 및 워크스페이스 iframe·백업 복원·서버별 `refresh-server` 및 실시간 갱신·OAuth 지원 필수)
 - 소스 빌드 시: Node.js `>= 24.0.0`
 
 ## Antigravity Desktop 설치

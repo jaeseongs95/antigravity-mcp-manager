@@ -1,12 +1,12 @@
 # OAuth 및 실시간 동기화 가이드
 
-[English](oauth-and-sync.md) · [문서 목차](../guide.ko.md)
+[English](oauth-and-sync.md) | **한국어** · [문서 목차](../guide.ko.md)
 
 OAuth 인증이 필요한 MCP 서버에 로그인·로그아웃하는 방법과 저장 직후 호스트 MCP 서버 목록 갱신 상태를 확인·재시도하는 절차를 안내합니다.
 
 ## 사전 요구사항
 
-- **Desktop 및 Remote Host Bridge**: [Extenra](https://github.com/jaeseongs95/extenra) `v4.0.0+` (저장 직후 호스트 갱신, 서버별 `refresh-server` 재조회, 실시간 인증 배지 및 대화형 OAuth 기본 포함)
+- **Desktop 및 Remote Host Bridge**: [Extenra](https://github.com/jaeseongs95/extenra) `v5.0.0+` (저장 직후 호스트 갱신, 서버별 `refresh-server` 재조회, 실시간 인증 배지 및 대화형 OAuth 기본 포함)
 - 원격 웹 오프라인 초안 모드(또는 스코프 액션이 비활성화된 브리지)에서는 `설정됨` 기본 배지로 표시되며 설정 저장은 정상 동작합니다.
 
 ## 실시간 서버 상태 배지 확인
@@ -39,7 +39,7 @@ OAuth 인증이 필요한 MCP 서버에 로그인·로그아웃하는 방법과 
 
 ## 저장 직후 호스트 MCP 목록 갱신 확인 및 재시도
 
-Extenra `v4.0.0+` 환경에서 서버를 추가·편집·토글·삭제·가져오기·복원하면 다음 상태로 표시됩니다:
+Extenra `v5.0.0+` 환경에서 서버를 추가·편집·토글·삭제·가져오기·복원하면 다음 상태로 표시됩니다:
 
 1. 상단 상태 배너 또는 빠른 패널 토스트를 확인합니다:
    - **동기화 완료**: `mcp_config.json` 저장과 호스트 MCP 서버 목록 갱신이 모두 완료되었습니다.

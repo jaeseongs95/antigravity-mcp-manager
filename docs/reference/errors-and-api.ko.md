@@ -1,6 +1,6 @@
 # 오류 코드 및 API 레퍼런스
 
-[English](errors-and-api.md) · [문서 목차](../guide.ko.md)
+[English](errors-and-api.md) | **한국어** · [문서 목차](../guide.ko.md)
 
 코어 도메인 오류 코드, 호스트 브리지·OAuth 오류 코드, Extenra 스코프 액션 및 단독 루프백 HTTP 참조 어댑터 엔드포인트의 정본 명세입니다.
 
@@ -17,6 +17,8 @@
 | `LOCK_BUSY` | `423` | 예 | 다른 쓰기 작업이 파일 잠금을 보유 중임 |
 | `CONFIRMATION_REQUIRED` | `428` | 예(확인 후) | 로컬 Stdio 서버 변경에 미리보기 검토 및 명시적 확인이 필요함 |
 | `IO_ERROR` | `500` | 예 | 파일시스템 또는 호스트 브리지 입출력 작업 실패 |
+| `ERR_CONFIG_CORRUPT_DESKTOP_RECOVERY_REQUIRED` | `409` | 아니오 | 손상된 `mcp_config.json`이 감지되어 구조화 쓰기 전 데스크톱 수동 복구 또는 백업 복원이 필요함 |
+| `ERR_REMOTE_HOST_NOT_CONNECTED` | `503` | 예 | Remote Web Host Bridge가 미연결·오프라인·읽기 전용이거나 전송 불가 상태임 |
 
 ## 호스트 브리지·갱신·OAuth 오류 코드
 
@@ -38,7 +40,7 @@
 
 ## Extenra `configBridge` 스코프 액션 (`antigravity:mcp-config`)
 
-Extenra `v4.0.0+`(및 구버전 `v3.3.12+`)에서 `ctx.configBridge.invokeAction('antigravity:mcp-config', action, payload)`로 호출하는 액션입니다:
+Extenra `v5.0.0+`(및 구버전 `v3.3.12+`)에서 `ctx.configBridge.invokeAction('antigravity:mcp-config', action, payload)`로 호출하는 액션입니다:
 
 | 액션 | 페이로드 | 용도 |
 | --- | --- | --- |

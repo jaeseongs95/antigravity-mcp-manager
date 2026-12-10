@@ -1,12 +1,12 @@
 # Installation & Upgrade Guide
 
-[한국어](installation.ko.md) · [Documentation Index](../guide.md)
+**English** | [한국어](installation.ko.md) · [Documentation Index](../guide.md)
 
 This guide covers installing Antigravity MCP Manager on Antigravity Desktop and Remote Web, pairing the Unified Remote Host Bridge, and upgrading across versions.
 
 ## Prerequisites
 
-- [Extenra](https://github.com/jaeseongs95/extenra) `v4.0.0+` (upgrade first via `extenra --upgrade`; required for Node.js 24 runtime parity, isolated in-place update staging, `AddonManifest.v3.update` metadata, trusted GitHub installation/updates, mobile-first Remote Web & workspace iframe support, backup restore, per-server `refresh-server` & live refresh, and OAuth)
+- [Extenra](https://github.com/jaeseongs95/extenra) `v5.0.0+` (upgrade first via `extenra --upgrade`; required for Node.js 24 runtime parity, isolated in-place update staging, `AddonManifest.v3.update` metadata, trusted GitHub installation/updates, mobile-first Remote Web & workspace iframe support, backup restore, per-server `refresh-server` & live refresh, and OAuth)
 - For source builds: Node.js `>= 24.0.0`
 
 ## Install on Antigravity Desktop

@@ -71,7 +71,7 @@ test('NMCP-TC-019 & NMCP-TC-020 / NMCP-TC-020B (Real Headless Chromium/Edge CDP 
     }),
     'utf8'
   );
-  // Same-basename workspace plugin `demo` with distinct Stdio command/secret to test R5 F1 (confirmPendingStdio pluginId preservation!)
+  // Same-basename workspace plugin `demo` with distinct Stdio command/secret to test confirmPendingStdio pluginId preservation
   const wsDir = path.join(tmpDir, 'ws-project');
   const wsPluginDir = path.join(wsDir, '.agents', 'plugins', 'demo');
   fs.mkdirSync(wsPluginDir, { recursive: true });
@@ -273,13 +273,13 @@ test('NMCP-TC-019 & NMCP-TC-020 / NMCP-TC-020B (Real Headless Chromium/Edge CDP 
     const cloneSelector = '[data-testid="btn-clone-global-demo-psrv"]';
     assert.equal(await waitForSelector(cloneSelector), true, 'Real Chromium should render Clone to Global button with scoped pluginId');
 
-    // 1. Verify zero CSP violations, styles.css loaded, and serverUrl metadata rendered (F4)
+    // 1. Verify zero CSP violations, styles.css loaded, and serverUrl metadata rendered
     assert.equal(await evalJs('window.__cspViolations.length'), 0, 'Expected zero CSP violations in real Chromium');
     assert.ok((await evalJs('document.styleSheets.length')) >= 1, 'Expected styles.css stylesheet to load under strict CSP');
     const legacyMetaText = await evalJs(`document.querySelector('[data-testid="global-server-legacyMeta"] .server-meta')?.textContent || ''`);
     assert.equal(legacyMetaText, 'https://legacy-meta.example/mcp', 'serverUrl must be displayed in server card metadata');
 
-    // 2. Verify postMessage ignores spoofed top-level window & file:// origin messages (R4 F2)
+    // 2. Verify postMessage ignores spoofed top-level window & file:// origin messages
     const countBeforeMsg = await evalJs('window.__snapshotFetchCount');
     await evalJs(`(() => {
       window.postMessage({ type: 'workspace-change', payload: { workspaceUris: ['file:///evil'] } }, '*');
@@ -291,7 +291,7 @@ test('NMCP-TC-019 & NMCP-TC-020 / NMCP-TC-020B (Real Headless Chromium/Edge CDP 
     })()`);
     assert.equal(await evalJs('window.__snapshotFetchCount'), countBeforeMsg, 'Spoofed top-level / file:// postMessage must be ignored');
 
-    // 3. Smart Paste Korean IME (keyCode 229) Ctrl+Enter MUST NOT call /api/preview-paste; non-IME Ctrl+Enter MUST render paste-preview-entry (R5 F3)
+    // 3. Smart Paste Korean IME (keyCode 229) Ctrl+Enter MUST NOT call /api/preview-paste; non-IME Ctrl+Enter MUST render paste-preview-entry
     await evalJs(`(() => {
       const ta = document.querySelector('[data-testid="smart-paste-input"]');
       ta.value = 'https://ime-test.example/mcp';
@@ -326,7 +326,7 @@ test('NMCP-TC-019 & NMCP-TC-020 / NMCP-TC-020B (Real Headless Chromium/Edge CDP 
     assert.deepEqual(afterClone.mcpServers['psrv-copy'].disabledTools, ['x']);
     assert.equal(await waitForSelector('[data-testid="global-server-psrv-copy"]'), true, 'UI must finish loadSnapshot after Clone before next mutation');
 
-    // 4b. Same-basename global vs workspace Stdio clone 428 confirmation MUST preserve workspace pluginId (R5 F1!)
+    // 4b. Same-basename global vs workspace Stdio clone 428 confirmation MUST preserve workspace pluginId
     const wsStdioCloneSelector = '[data-testid="btn-clone-workspace-0-demo-cmdSrv"]';
     assert.equal(await waitForSelector(wsStdioCloneSelector), true, 'Workspace plugin with same basename demo must render distinct clone button');
     await evalJs(`document.querySelector(${JSON.stringify(wsStdioCloneSelector)}).click()`);
@@ -342,7 +342,7 @@ test('NMCP-TC-019 & NMCP-TC-020 / NMCP-TC-020B (Real Headless Chromium/Edge CDP 
     assert.deepEqual(afterWsStdioClone.args, ['workspace-cmd.js'], 'Confirm & Save MUST clone workspace Stdio, NOT global Stdio');
     assert.equal(afterWsStdioClone.env.SECRET, 'workspace-cmd-secret');
 
-    // 5. Editor secret input uses type="password", scrubs on Cancel, and Korean IME Escape bubbling is guarded (R4 F2)
+    // 5. Editor secret input uses type="password", scrubs on Cancel, and Korean IME Escape bubbling is guarded
     await evalJs(`document.querySelector('#btn-add').click()`);
     assert.equal(await waitForSelector('[data-testid="server-editor-card"]'), true);
     const secretAndImeResult = await evalJs(`(() => {

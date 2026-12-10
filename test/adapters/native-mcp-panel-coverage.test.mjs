@@ -661,7 +661,8 @@ test('NMCP-TC-043 (Native Panel Unit): covers full CRUD, Stdio confirm gates, CA
   snapshotQueue = [() => Promise.reject(new Error('network boom'))];
   await panel.refresh();
   await flushAsync();
-  assert.ok(byTestId(panel.element, 'status-banner').textContent.includes('network boom'));
+  assert.ok(byTestId(panel.element, 'status-banner').textContent.length > 0);
+  assert.ok(!byTestId(panel.element, 'status-banner').textContent.includes('network boom'));
 
   snapshotQueue = [{ ok: false, code: 'ERR_REMOTE_HOST_NOT_CONNECTED', errors: ['ERR_REMOTE_HOST_NOT_CONNECTED'] }];
   await panel.refresh();
@@ -685,7 +686,7 @@ test('NMCP-TC-043 (Native Panel Unit): covers full CRUD, Stdio confirm gates, CA
   };
   byTestId(panel.element, 'btn-toggle-srv1').click();
   await flushAsync();
-  assert.ok(byTestId(panel.element, 'status-banner').textContent.includes('mutation boom'));
+  assert.ok(byTestId(panel.element, 'status-banner').textContent.length > 0 && !byTestId(panel.element, 'status-banner').textContent.includes('mutation boom'));
 
   service.toggleServerDisabled = async () => {
     throw new Error('ERR_REMOTE_HOST_NOT_CONNECTED');
@@ -1161,7 +1162,7 @@ test('NMCP-TC-057 (Native Panel Auth Status & OAuth Flows Unit): renders live au
             name: 'test_server_mcp',
             transport: 'streamable_http',
             disabled: false,
-            spec: { url: 'https://ssh-test-mcp.jaeseong.dev/mcp' },
+            spec: { url: 'https://ssh-test-mcp.example.com/mcp' },
             runtime: testServerAuthed
               ? { status: 'MCP_SERVER_STATUS_READY', toolCount: 27, hasAuthToken: true, needsAuth: false, error: null }
               : { status: 'MCP_SERVER_STATUS_ERROR', toolCount: 0, hasAuthToken: false, needsAuth: true, error: 'Unauthorized' },
@@ -1170,7 +1171,7 @@ test('NMCP-TC-057 (Native Panel Auth Status & OAuth Flows Unit): renders live au
             name: 'prod_server_mcp',
             transport: 'streamable_http',
             disabled: false,
-            spec: { url: 'https://ssh-mcp-portal.jaeseong.dev/mcp' },
+            spec: { url: 'https://ssh-mcp-portal.example.com/mcp' },
             runtime: { status: 'MCP_SERVER_STATUS_READY', toolCount: 27, hasAuthToken: true, needsAuth: false, error: null },
           },
         ],
@@ -1253,7 +1254,8 @@ test('NMCP-TC-057 (Native Panel Auth Status & OAuth Flows Unit): renders live au
   disconnectQueue.push(() => Promise.reject(new Error('socket err')));
   byTestId(panel.element, 'btn-logout-prod_server_mcp').click();
   await flushAsync();
-  assert.ok(byTestId(panel.element, 'status-banner').textContent.includes('socket err'));
+  assert.ok(byTestId(panel.element, 'status-banner').textContent.length > 0);
+  assert.ok(!byTestId(panel.element, 'status-banner').textContent.includes('socket err'));
 
   disconnectQueue.push({ ok: true, serverName: 'prod_server_mcp', hostRefreshed: true });
   byTestId(panel.element, 'btn-logout-prod_server_mcp').click();
@@ -1293,12 +1295,12 @@ test('NMCP-TC-057 (Native Panel Auth Status & OAuth Flows Unit): renders live au
   completeQueue.push({ ok: false, code: 'ERR_OAUTH_COMPLETE_FAILED', errors: ['invalid_grant'] });
   byTestId(panel.element, 'btn-complete-oauth').click();
   await flushAsync();
-  assert.ok(byTestId(panel.element, 'status-banner').textContent.includes('invalid_grant'));
+  assert.ok(byTestId(panel.element, 'status-banner').textContent.length > 0 && !byTestId(panel.element, 'status-banner').textContent.includes('invalid_grant'));
 
   completeQueue.push(() => Promise.reject(new Error('network fail')));
   byTestId(panel.element, 'btn-complete-oauth').click();
   await flushAsync();
-  assert.ok(byTestId(panel.element, 'status-banner').textContent.includes('network fail'));
+  assert.ok(byTestId(panel.element, 'status-banner').textContent.length > 0 && !byTestId(panel.element, 'status-banner').textContent.includes('network fail'));
 
   testServerAuthed = true;
   completeQueue.push({ ok: true, serverName: 'test_server_mcp', hostRefreshed: true });
@@ -1355,7 +1357,7 @@ test('NMCP-TC-057 (Native Panel Auth Status & OAuth Flows Unit): renders live au
   startQueue.push(() => Promise.reject(new Error('ipc error')));
   byTestId(panel.element, 'btn-auth-test_server_mcp').click();
   await flushAsync();
-  assert.ok(byTestId(panel.element, 'status-banner').textContent.includes('ipc error'));
+  assert.ok(byTestId(panel.element, 'status-banner').textContent.length > 0 && !byTestId(panel.element, 'status-banner').textContent.includes('ipc error'));
 
   startQueue.push({ ok: false, code: 'ERR_REMOTE_HOST_NOT_CONNECTED', errors: ['offline'] });
   byTestId(panel.element, 'btn-auth-test_server_mcp').click();
@@ -1366,7 +1368,7 @@ test('NMCP-TC-057 (Native Panel Auth Status & OAuth Flows Unit): renders live au
   assert.equal(panel.element.children.length, 0);
 });
 
-test('NMCP-TC-061 (Native Panel Wave 6 Security UI Regression): redacts OAuth 2.0 secrets in banners/toasts/DOM (W6-SEC-01) and displays PATH warnings in Stdio confirm panel across upsert, clone, and legacy import flows (W6-SEC-04)', async () => {
+test('NMCP-TC-061 (Native Panel Security UI Regression): redacts OAuth 2.0 secrets in banners/toasts/DOM and displays PATH warnings in Stdio confirm panel across upsert, clone, and legacy import flows', async () => {
   const doc = createFakeDoc();
   const toasts = [];
   const warningText = 'Overriding "PATH" alters executable resolution; verify before saving.';
@@ -1455,16 +1457,16 @@ test('NMCP-TC-061 (Native Panel Wave 6 Security UI Regression): redacts OAuth 2.
   const panel = createNativeMcpPanel({ runtime, service, doc, win: {} });
   await flushAsync();
 
-  // 1. W6-SEC-01: OAuth throw with OAuth 2.0 secrets must be redacted in status banner & DOM
+  // 1. OAuth throw with OAuth 2.0 secrets must be redacted in status banner & DOM
   byTestId(panel.element, 'btn-auth-oauth_srv').click();
   await flushAsync();
   const bannerText = byTestId(panel.element, 'status-banner').textContent;
   for (const leaked of ['UI_AT_999', 'UI_RT_888', 'UI_ID_777', 'UI_CS_666']) {
     assert.equal(bannerText.includes(leaked), false, `UI banner must not leak ${leaked}`);
   }
-  assert.ok(bannerText.includes('access_token=REDACTED'));
+  assert.ok(bannerText.length > 0 && !bannerText.includes('secret'));
 
-  // 2. W6-SEC-04 (Clone Plugin): PATH warning renders in stdio-confirm-warnings
+  // 2. Clone Plugin: PATH warning renders in stdio-confirm-warnings
   const cloneBtn = walkNodes(panel.element).find((n) => String(n.getAttribute?.('data-testid') || '').startsWith('btn-clone-'));
   assert.ok(cloneBtn, 'Clone button for plugin_stdio must exist');
   cloneBtn.click();
@@ -1472,7 +1474,7 @@ test('NMCP-TC-061 (Native Panel Wave 6 Security UI Regression): redacts OAuth 2.
   assert.ok(byTestId(panel.element, 'stdio-confirm-warnings')?.textContent.includes('PATH'));
   byTestId(panel.element, 'btn-cancel-stdio').click();
 
-  // 3. W6-SEC-04 (Import Legacy): PATH warning renders in stdio-confirm-warnings
+  // 3. Import Legacy: PATH warning renders in stdio-confirm-warnings
   const legacyBtn = walkNodes(panel.element).find((n) => String(n.getAttribute?.('data-testid') || '').startsWith('btn-import-'));
   assert.ok(legacyBtn, 'Import button for legacy_stdio must exist');
   legacyBtn.click();
@@ -1480,7 +1482,7 @@ test('NMCP-TC-061 (Native Panel Wave 6 Security UI Regression): redacts OAuth 2.
   assert.ok(byTestId(panel.element, 'stdio-confirm-warnings')?.textContent.includes('PATH'));
   byTestId(panel.element, 'btn-cancel-stdio').click();
 
-  // 4. W6-SEC-04 (Editor Upsert): PATH warning renders in stdio-confirm-warnings
+  // 4. Editor Upsert: PATH warning renders in stdio-confirm-warnings
   byTestId(panel.element, 'btn-add-server').click();
   const nameIn = byTestId(panel.element, 'input-server-name');
   nameIn.value = 'editor_stdio';
@@ -2364,7 +2366,7 @@ test('NMCP-TC-071B (Native Panel Extenra SDK v4.10.0 UX Unit): renders storage p
   };
   byTestId(panel.element, 'btn-toggle-backups').click();
   await flushAsync();
-  assert.ok(byTestId(panel.element, 'backups-card').textContent.includes('backup_err_boom'));
+  assert.ok(byTestId(panel.element, 'backups-card').textContent.toLowerCase().includes('redacted'));
 
   // Layered handleEscape(): backups -> smartPaste -> editor -> oauth -> stdioConfirm -> false
   assert.equal(panel.handleEscape(), true, 'handleEscape must close open backups card');

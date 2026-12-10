@@ -2,7 +2,7 @@
  * AUTO-GENERATED AddonManifest.v3 Renderer Entry (`bundle/addon-renderer.js`).
  * Source of truth: `src/adapters/antigravity/renderer/*.mjs` (run `npm run build:renderer`).
  *
- * Executed by Extenra (`extenra`, v4.0.0+, Desktop & Remote Web) as
+ * Executed by Extenra (`extenra`, v5.0.0+, Desktop & Remote Web) as
  * `(function(addonHost){ ... })(__addonHandle)` with `AddonContextV3` (`apiVersion: 3`).
  * ZERO unsafe DOM sinks, ZERO direct DOM scraping, 100% 3-Tier API-First.
  */
@@ -16,16 +16,26 @@
 
   // --- module: core/model.mjs ---
   /**
-   * Domain constants, error codes, and transport types (`src/core/model.mjs`).
+   * Domain constants, error codes, closed contract enums, and transport types (`src/core/model.mjs`).
    * 100% vendor-independent and runtime-agnostic (zero Node/DOM/host imports).
    */
 
+  /**
+   * Supported MCP transport identifiers.
+   *
+   * @type {Readonly<{ STDIO: 'stdio', STREAMABLE_HTTP: 'streamable_http', LEGACY_SSE: 'legacy_sse' }>}
+   */
   const TRANSPORT_KINDS = Object.freeze({
     STDIO: 'stdio',
     STREAMABLE_HTTP: 'streamable_http',
     LEGACY_SSE: 'legacy_sse',
   });
 
+  /**
+   * Standardized domain and host bridge error codes.
+   *
+   * @type {Readonly<Record<string, string>>}
+   */
   const ERROR_CODES = Object.freeze({
     MALFORMED_JSON: 'MALFORMED_JSON',
     CONFLICT: 'CONFLICT',
@@ -36,8 +46,76 @@
     WRITE_JAIL_VIOLATION: 'WRITE_JAIL_VIOLATION',
     LOCK_BUSY: 'LOCK_BUSY',
     IO_ERROR: 'IO_ERROR',
+    CONFIG_CORRUPT_DESKTOP_RECOVERY_REQUIRED: 'ERR_CONFIG_CORRUPT_DESKTOP_RECOVERY_REQUIRED',
+    REMOTE_HOST_NOT_CONNECTED: 'ERR_REMOTE_HOST_NOT_CONNECTED',
   });
 
+  /**
+   * Closed set of Antigravity / Extenra MCP server runtime status codes.
+   *
+   * @type {Readonly<{ READY: 'MCP_SERVER_STATUS_READY', PENDING: 'MCP_SERVER_STATUS_PENDING', ERROR: 'MCP_SERVER_STATUS_ERROR', DISABLED_BY_ADMIN: 'MCP_SERVER_STATUS_DISABLED_BY_ADMIN', UNKNOWN: 'UNKNOWN' }>}
+   */
+  const MCP_SERVER_STATUS = Object.freeze({
+    READY: 'MCP_SERVER_STATUS_READY',
+    PENDING: 'MCP_SERVER_STATUS_PENDING',
+    ERROR: 'MCP_SERVER_STATUS_ERROR',
+    DISABLED_BY_ADMIN: 'MCP_SERVER_STATUS_DISABLED_BY_ADMIN',
+    UNKNOWN: 'UNKNOWN',
+  });
+
+  /**
+   * Closed set of renderer configuration store operating modes.
+   *
+   * @type {Readonly<{ HOST_BRIDGE: 'host-bridge', REMOTE_BRIDGE_DISCONNECTED: 'remote-bridge-disconnected', REMOTE_DRAFT: 'remote-draft' }>}
+   */
+  const CONFIG_STORE_MODES = Object.freeze({
+    HOST_BRIDGE: 'host-bridge',
+    REMOTE_BRIDGE_DISCONNECTED: 'remote-bridge-disconnected',
+    REMOTE_DRAFT: 'remote-draft',
+  });
+
+  /**
+   * Closed set of OAuth sign-in flow modes.
+   *
+   * @type {Readonly<{ REDIRECT: 'PLUGIN_AUTH_SIGN_IN_MODE_REDIRECT', PASTE: 'PLUGIN_AUTH_SIGN_IN_MODE_PASTE', HOST_OAUTH: 'host-oauth', MANUAL_URL: 'manual-url', NONE: 'none' }>}
+   */
+  const OAUTH_SIGN_IN_MODES = Object.freeze({
+    REDIRECT: 'PLUGIN_AUTH_SIGN_IN_MODE_REDIRECT',
+    PASTE: 'PLUGIN_AUTH_SIGN_IN_MODE_PASTE',
+    HOST_OAUTH: 'host-oauth',
+    MANUAL_URL: 'manual-url',
+    NONE: 'none',
+  });
+
+  /**
+   * Closed set of Extenra add-on execution surfaces.
+   *
+   * @type {Readonly<{ DESKTOP: 'desktop', REMOTE_WEB: 'remote-web' }>}
+   */
+  const ADDON_SURFACES = Object.freeze({
+    DESKTOP: 'desktop',
+    REMOTE_WEB: 'remote-web',
+  });
+
+  /**
+   * Closed set of Quick Panel declarative action identifiers.
+   *
+   * @type {Readonly<{ OPEN_FULL_EDITOR: 'open-full-editor', REFRESH: 'refresh', TOGGLE_SERVER: 'toggle-server', START_OAUTH: 'start-oauth', REFRESH_SERVER: 'refresh-server', CONNECT_HOST_BRIDGE: 'connect-host-bridge' }>}
+   */
+  const QUICK_PANEL_ACTIONS = Object.freeze({
+    OPEN_FULL_EDITOR: 'open-full-editor',
+    REFRESH: 'refresh',
+    TOGGLE_SERVER: 'toggle-server',
+    START_OAUTH: 'start-oauth',
+    REFRESH_SERVER: 'refresh-server',
+    CONNECT_HOST_BRIDGE: 'connect-host-bridge',
+  });
+
+  /**
+   * Prototype-pollution keys forbidden in user-supplied objects.
+   *
+   * @type {Readonly<Set<string>>}
+   */
   const FORBIDDEN_OBJECT_KEYS = Object.freeze(
     new Set(['__proto__', 'constructor', 'prototype'])
   );
@@ -45,6 +123,8 @@
   /**
    * Environment variables that hijack dynamic linkers, interpreters, or command resolution.
    * Hard-blocked or flagged before persistence.
+   *
+   * @type {Readonly<Set<string>>}
    */
   const DANGEROUS_ENV_KEYS = Object.freeze(
     new Set([
@@ -93,11 +173,19 @@
     ])
   );
 
+  /**
+   * Environment variables that trigger a non-blocking warning before persistence.
+   *
+   * @type {Readonly<Set<string>>}
+   */
   const CAUTION_ENV_KEYS = Object.freeze(new Set(['PATH']));
 
   /**
    * @typedef {'stdio' | 'streamable_http' | 'legacy_sse'} TransportKind
-   * @typedef {'MALFORMED_JSON' | 'CONFLICT' | 'VALIDATION_ERROR' | 'NOT_FOUND' | 'COLLISION' | 'CONFIRMATION_REQUIRED' | 'WRITE_JAIL_VIOLATION' | 'LOCK_BUSY' | 'IO_ERROR'} DomainErrorCode
+   * @typedef {'MALFORMED_JSON' | 'CONFLICT' | 'VALIDATION_ERROR' | 'NOT_FOUND' | 'COLLISION' | 'CONFIRMATION_REQUIRED' | 'WRITE_JAIL_VIOLATION' | 'LOCK_BUSY' | 'IO_ERROR' | 'ERR_CONFIG_CORRUPT_DESKTOP_RECOVERY_REQUIRED' | 'ERR_REMOTE_HOST_NOT_CONNECTED'} DomainErrorCode
+   * @typedef {'MCP_SERVER_STATUS_READY' | 'MCP_SERVER_STATUS_PENDING' | 'MCP_SERVER_STATUS_ERROR' | 'MCP_SERVER_STATUS_DISABLED_BY_ADMIN' | 'UNKNOWN'} McpServerStatus
+   * @typedef {'host-bridge' | 'remote-bridge-disconnected' | 'remote-draft'} ConfigStoreMode
+   * @typedef {'desktop' | 'remote-web'} AddonSurface
    */
 
   /**
@@ -229,630 +317,437 @@
 
   // --- module: core/secret-redactor.mjs ---
   /**
-   * Secret Redaction & Masking (`src/core/secret-redactor.mjs`).
-   * Ensures env values, header values, URL credentials, OAuth tokens, and JWTs
-   * never leak in redacted DTOs, UI surfaces, or error diagnostics.
+   * Fail-Closed Zero-Raw-Echo Secret Redactor & Structured Diagnostic Classifier (`src/core/secret-redactor.mjs`).
    *
-   * Uses a single-pass quote-aware structural scanner (O(N), monotonic cursor,
-   * zero backtracking regexes) so quoted literals, nested JSON escapes,
-   * multi-parameter auth headers, and URL credentials never desynchronize.
+   * Security & Architecture Guarantees:
+   * - Zero `Function` identifier references (Extenra v5.0.0 Acorn 8.19 AST compliant).
+   * - `Reflect.apply`-based safe property inspection: immune to malicious throwing getters
+   *   while properly classifying `DOMException` (`AbortError`, `TimeoutError`, etc.).
+   * - Zero-Raw-Echo Allowlist for free-text error messages: raw error strings are never echoed;
+   *   only strict allowlisted codes or fixed diagnostic category summaries are returned.
+   * - Single-pass linear-time `O(N)` `redactUrl` (zero in-loop `searchParams.set()` re-serialization),
+   *   pathname nested userinfo redaction (`@` / `://`), RFC 3986 single-quote userinfo scanning,
+   *   and recursive `args` + unknown extension field redaction in `redactServerSpec`.
+   * - 3-engine (V8 / SpiderMonkey / JavaScriptCore) closed allowlist `sanitizeJsonParseErrorMessage`
+   *   that never echoes quoted document excerpts (double or single quotes).
    */
 
 
+  /**
+   * UI display placeholder for redacted secret map values.
+   *
+   * @type {'••••••••'}
+   */
   const REDACTED_MASK = '••••••••';
 
-  const SENSITIVE_PARAM_NAME_RE = /token|key|secret|auth|pass|code|sig|assertion|jwt|credential|cookie|session/i;
-  const SENSITIVE_BODY_KEY_RE =
-    /token|api[ _+-]?key|secret|passwd|password|private[ _+-]?key|code[ _+-]?verifier|client[ _+-]?assertion|credential|jwt|authorization|cookie|session|^code$|auth[ _+-]?code|authorization[ _+-]?code|signature/i;
-  const SAFE_CODE_CONSTANT_RE = /^(?:ERR_[A-Z0-9_]{1,60}|\d{3})$/;
-  const APIKEY_HEADER_KEY_RE = /^(?:x-api-key|api-key|x-auth-token|x-access-token|x-session-token|x-secret-key)$/i;
-  const COOKIE_HEADER_KEY_RE = /^(?:set-)?cookie$/i;
-  const KNOWN_APIKEY_SCHEME_RE =
-    /^(?:bearer|basic|token|apikey|api-key|key|digest|mac|hawk|oauth|negotiate|secret|hmac|sharedkey|accesskey|session|aws4-[a-z0-9-]+)$/i;
-  const NON_AUTH_LOG_META_KEYS = new Set([
-    'status',
-    'status_code',
-    'http_status',
-    'level',
-    'method',
-    'host',
-    'path',
-    'url',
-    'duration',
-    'elapsed',
-    'time',
-    'timestamp',
-    'msg',
-    'message',
-    'err',
-    'error',
-  ]);
-  const ANY_SCHEME_RE =
-    /[a-z][a-z0-9+.-]{0,24}(?::\/\/|%(?:25){0,4}3a%(?:25){0,4}2f%(?:25){0,4}2f)/gi;
-  const ENCODED_SCHEME_TEST_RE = /[a-z][a-z0-9+.-]{0,24}%(?:25){0,4}3a%(?:25){0,4}2f%(?:25){0,4}2f/i;
-  const ENCODED_COLON_RE = /%(?:25){0,4}3a/i;
-  const RAW_JWT_RE = /\bey[IJ][A-Za-z0-9_-]{4,}\.[A-Za-z0-9_-]{6,}\.[A-Za-z0-9_-]{6,}\b/g;
-  const RAW_SECRET_PREFIX_RE =
-    /\b(?:sk_(?:live|test)_[A-Za-z0-9_-]{8,}|gh[pousr]_[A-Za-z0-9_]{16,}|github_pat_[A-Za-z0-9_]{16,}|xox[baprs]-[A-Za-z0-9-]{10,}|AKIA[0-9A-Z]{16})\b/g;
-  const URL_PARAM_DELIM_SOURCE = '[?&#;]|%(?:25){0,4}(?:3[fFbB]|26|23|09|0[aAdD]|20)';
-  const URL_PARAM_SLASH_DELIM_SOURCE = '[?&#;/]|%(?:25){0,4}(?:3[fFbB]|26|23|09|0[aAdD]|20|2[fF])';
-  const JSON_EXCERPT_PREFIX_RE =
-    /\b(Unexpected token|Unrecognized token|Unexpected identifier|Unexpected keyword|Unexpected string|Unexpected number|Unexpected character)[ \t]+/gi;
-  const JSON_BARE_IN_JSON_RE =
-    /\b(Unexpected token|Unrecognized token|Unexpected identifier|Unexpected keyword)\s+\S+\s+in JSON/gi;
-  const JSON_TRAILING_BARE_TOKEN_RE =
-    /\b(Unrecognized token|Unexpected identifier|Unexpected keyword)\s+(?!(?:at|in|of|near|is)\b)\S+/gi;
-  const AUTHORITY_STOP_HEX = new Set(['2F', '3F', '23', '20', '22', '27', '0A', '0D']);
-  const URL_ENCODED_STOP_HEX = new Set(['3F', '26', '23', '3B', '22', '27', '0A', '0D']);
-  const NON_SECRET_PROSE_WORDS = new Set([
-    'in',
-    'for',
-    'from',
-    'at',
-    'on',
-    'to',
-    'with',
-    'by',
-    'of',
-    'and',
-    'or',
-    'is',
-    'was',
-    'are',
-    'not',
-    'failed',
-    'rejected',
-    'expired',
-    'invalid',
-    'missing',
-    'error',
-    'denied',
-    'unauthorized',
-    'forbidden',
-    'returned',
-    'received',
-    'while',
-    'during',
-    'after',
-    'before',
-  ]);
-  const MAX_URL_NEST_DEPTH = 3;
-  const MAX_QUOTE_DEPTH = 6;
-  const MAX_KEY_LENGTH = 256;
+  const STRICT_CODE_RE = /^[A-Z][A-Z0-9_]{1,63}$/;
+  const SENSITIVE_KEY_RE = /(?:^|[^a-z0-9])(?:token|api[_-]?key|apikey|secret|password|passwd|pwd|auth(?:orization)?|credential|cred|private[_-]?key|access[_-]?key|client[_-]?secret|session(?:[_-]?id)?|cookie|bearer|jwt|oauth|refresh|signature|sig|code|key)(?:$|[^a-z0-9])/i;
+  const SENSITIVE_ARG_FLAG_RE = /^--?(?:token|api[-_]?key|apikey|secret|password|passwd|pwd|auth(?:orization)?|header|H|cookie|bearer|access[-_]?token|client[-_]?secret|session[-_]?token|private[-_]?key)$/i;
+  const SENSITIVE_ARG_KV_RE = /^(--?[a-z0-9_.-]+|[a-z0-9_.-]+)\s*([=:])\s*(.+)$/i;
+  const AUTH_SCHEME_VALUE_RE = /^(?:bearer|basic|digest|hawk|token|apikey|api-key|ntlm|dpop|vapid|aws4-hmac-sha256|oauth)\s+.+$/i;
+  const JSON_UNICODE_ESCAPE_RE = /\\u([0-9a-fA-F]{4})/g;
+  const MAX_INSPECT_LEN = 4096;
 
-  function isAsciiLetter(code) {
-    return (code >= 65 && code <= 90) || (code >= 97 && code <= 122);
-  }
+  const _DOMExceptionProto = typeof DOMException === 'function' ? DOMException.prototype : null;
+  const _domExNameGetter =
+    _DOMExceptionProto ? Object.getOwnPropertyDescriptor(_DOMExceptionProto, 'name')?.get || null : null;
+  const _domExMessageGetter =
+    _DOMExceptionProto ? Object.getOwnPropertyDescriptor(_DOMExceptionProto, 'message')?.get || null : null;
 
-  function isAsciiDigit(code) {
-    return code >= 48 && code <= 57;
-  }
+  const RAW_HTTP_STATUS_RE = /\b(?:http[ \t]+status|status(?:[ \t]+code)?|http)(?:[ \t]*[:=][ \t]*|[ \t]+)([45][0-9]{2})\b/i;
+  const RAW_AUTH_RE = /\b(?:unauthorized|unauthenticated|auth(?:entication|orization)?\s+required|oauth|invalid_token|token\s+expired|access\s+denied|forbidden|401|403)\b/i;
+  const RAW_RATE_LIMIT_RE = /\b(?:rate\s*limit(?:ed)?|too\s+many\s+requests|quota\s+exceeded|429)\b/i;
+  const RAW_TIMEOUT_RE = /\b(?:timed?\s*out|etimedout|deadline\s+exceeded|abort(?:ed|error)|timeouterror)\b/i;
+  const RAW_NETWORK_RE = /\b(?:econnrefused|econnreset|enotfound|eai_again|ehostunreach|enetunreach|epipe|fetch\s+failed|network\s+error|socket\s+hang\s+up|dns|tls|certificate|connect(?:ion)?\s+(?:refused|reset|failed|closed))\b/i;
+  const RAW_FS_RE = /\b(?:enoent|eacces|eperm|ebusy|enospc|erofs|eisdir|enotdir|eloop|symlink|junction|write\s+jail|no\s+such\s+file)\b/i;
+  const RAW_VALIDATION_RE = /\b(?:invalid\s+(?:json|config|argument|request|url|parameter|header|spec)|syntaxerror|bad\s+request|malformed|unprocessable|validation)\b/i;
+  const RAW_CONFLICT_RE = /\b(?:conflict|stale|sha256|mismatch|concurrent\s+modification|409)\b/i;
+  const RAW_UNAVAILABLE_RE = /\b(?:not\s+connected|disconnected|unavailable|service\s+unavailable|bad\s+gateway|gateway\s+timeout|not\s+running|exited|crashed|502|503|504)\b/i;
 
-  function isWordChar(code) {
-    return isAsciiLetter(code) || isAsciiDigit(code) || code === 95;
-  }
-
-  function isIdentBodyChar(code) {
-    return isWordChar(code) || code === 45;
-  }
-
-  function isBracketInnerKeyCode(code) {
-    return code === 32 || code === 34 || code === 39;
-  }
-
-  function isPowerOfTwoMinusOne(n) {
-    return n > 0 && ((n + 1) & n) === 0;
-  }
-
-  const HEX_NIBBLE_INVALID = -1;
-
-  function hexNibble(code) {
-    if (code >= 48 && code <= 57) return code - 48;
-    if (code >= 65 && code <= 70) return code - 55;
-    if (code >= 97 && code <= 102) return code - 87;
-    return HEX_NIBBLE_INVALID;
-  }
-
-  function readPercentEncodedByte(text, idx) {
-    if (text.charCodeAt(idx) !== 37) return null;
-    let p = idx + 1;
-    let depth = 0;
-    while (
-      depth < 4 &&
-      p + 1 < text.length &&
-      text.charCodeAt(p) === 50 &&
-      text.charCodeAt(p + 1) === 53
-    ) {
-      p += 2;
-      depth += 1;
+  /**
+   * Safely reads an own data property without invoking prototype or throwing getters.
+   *
+   * @param {unknown} obj
+   * @param {string} key
+   * @returns {unknown}
+   */
+  function readSafeOwnDataProp(obj, key) {
+    if (!obj || typeof obj !== 'object') return undefined;
+    try {
+      const desc = Object.getOwnPropertyDescriptor(obj, key);
+      if (!desc || !Object.hasOwn(desc, 'value')) return undefined;
+      return desc.value;
+    } catch {
+      return undefined;
     }
-    if (p + 1 >= text.length) return null;
-    const hi = hexNibble(text.charCodeAt(p));
-    const lo = hexNibble(text.charCodeAt(p + 1));
-    if (hi < 0 || lo < 0) return null;
-    const byteVal = (hi << 4) | lo;
-    const hex = byteVal < 16 ? `0${byteVal.toString(16).toUpperCase()}` : byteVal.toString(16).toUpperCase();
-    return { byteVal, hex, length: p + 2 - idx, prefix: text.slice(idx, p), depth: depth + 1 };
   }
 
-  function isSafeParamKeyCode(code) {
-    return (
-      isAsciiDigit(code) ||
-      isAsciiLetter(code) ||
-      code === 43 ||
-      code === 45 ||
-      code === 46 ||
-      code === 47 ||
-      code === 58 ||
-      code === 91 ||
-      code === 93 ||
-      code === 95
-    );
-  }
-
-  function decodeKeyForSensitivity(key) {
-    const normalized = key.includes('+') ? key.replaceAll('+', ' ') : key;
-    if (!normalized.includes('%')) return normalized;
-    let out = '';
-    let p = 0;
-    while (p < normalized.length) {
-      if (normalized.charCodeAt(p) === 37) {
-        const tok = readPercentEncodedByte(normalized, p);
-        if (tok) {
-          const byteVal = tok.byteVal;
-          if (isSafeParamKeyCode(byteVal) || isBracketInnerKeyCode(byteVal)) {
-            out += String.fromCharCode(byteVal);
-            p += tok.length;
-            continue;
+  /**
+   * Safely reads a string property (`name`, `code`, `message`) from an error or `DOMException`
+   * using `Reflect.apply` for `DOMException` prototype getters and own-data-only reads otherwise.
+   *
+   * @param {unknown} err
+   * @param {'name' | 'code' | 'message'} key
+   * @returns {string}
+   */
+  function readSafeErrorStringProp(err, key) {
+    if (!err || typeof err !== 'object') return '';
+    const ownVal = readSafeOwnDataProp(err, key);
+    if (typeof ownVal === 'string') return ownVal.slice(0, MAX_INSPECT_LEN);
+    if (_DOMExceptionProto && (key === 'name' || key === 'message')) {
+      try {
+        if (Object.getPrototypeOf(err) === _DOMExceptionProto || err instanceof DOMException) {
+          const getter = key === 'name' ? _domExNameGetter : _domExMessageGetter;
+          if (typeof getter === 'function') {
+            const val = Reflect.apply(getter, err, []);
+            return typeof val === 'string' ? val.slice(0, MAX_INSPECT_LEN) : '';
           }
         }
+      } catch {
+        return '';
       }
-      out += normalized[p];
-      p += 1;
     }
-    return out;
+    return '';
   }
 
-  function stripSegmentQuotes(rawSeg) {
-    let s = rawSeg.trim();
+  function stripOuterQuotesAndTrim(raw) {
+    let s = String(raw || '').trim();
     while (s.length >= 2) {
-      let bs = 0;
-      while (bs < s.length && s.charCodeAt(bs) === 92) bs += 1;
-      const openQ = s[bs];
-      if (
-        (openQ === '"' || openQ === "'") &&
-        s.length >= bs * 2 + 2 &&
-        s.endsWith(`${'\\'.repeat(bs)}${openQ}`)
-      ) {
-        s = s.slice(bs + 1, s.length - bs - 1).trim();
-        continue;
+      const first = s[0];
+      const last = s[s.length - 1];
+      if ((first === '"' && last === '"') || (first === "'" && last === "'")) {
+        s = s.slice(1, -1).trim();
+      } else {
+        break;
       }
-      break;
     }
     return s;
   }
 
-  function isNumericAscii(seg) {
-    if (!seg) return false;
-    for (let i = 0; i < seg.length; i += 1) {
-      if (!isAsciiDigit(seg.charCodeAt(i))) return false;
-    }
-    return true;
-  }
-
-  function findMatchingOpenBracket(key, closeIdx) {
-    let depth = 1;
-    for (let p = closeIdx - 1; p >= 0; p -= 1) {
-      const code = key.charCodeAt(p);
-      if (code === 93) {
-        depth += 1;
-      } else if (code === 91) {
-        depth -= 1;
-        if (depth === 0) return p;
-      }
-    }
-    return -1;
-  }
-
   function extractLastBracketSegment(key) {
-    let end = key.length;
-    while (end >= 2 && key.charCodeAt(end - 1) === 93) {
-      const open = findMatchingOpenBracket(key, end - 1);
-      if (open === -1) break;
-      const rawInner = key.slice(open + 1, end - 1);
-      const cleanSeg = rawInner.endsWith(']')
-        ? extractLastBracketSegment(rawInner)
-        : stripSegmentQuotes(rawInner);
-      if (!cleanSeg || isNumericAscii(cleanSeg)) {
-        end = open;
-        continue;
+    let current = stripOuterQuotesAndTrim(key);
+    for (let depth = 0; depth < 8; depth += 1) {
+      const closeIdx = current.lastIndexOf(']');
+      if (closeIdx !== current.length - 1) break;
+      const openIdx = current.lastIndexOf('[');
+      if (openIdx === -1) break;
+      const inner = stripOuterQuotesAndTrim(current.slice(openIdx + 1, closeIdx));
+      if (!inner) break;
+      current = inner;
+    }
+    return current;
+  }
+
+  /**
+   * Decodes percent-encoding, JSON `\uXXXX` unicode escapes, and nested bracket segments
+   * so sensitivity checks cannot be bypassed by key encoding tricks.
+   *
+   * @param {string} rawKey
+   * @returns {string}
+   */
+  function decodeKeyForSensitivity(rawKey) {
+    let s = String(rawKey || '');
+    if (s.includes('\\u')) {
+      s = s.replace(JSON_UNICODE_ESCAPE_RE, (_, hex) => String.fromCharCode(Number.parseInt(hex, 16)));
+    }
+    for (let pass = 0; pass < 2; pass += 1) {
+      if (!s.includes('%')) break;
+      try {
+        const decoded = decodeURIComponent(s);
+        if (decoded === s) break;
+        s = decoded;
+      } catch {
+        break;
       }
-      return cleanSeg;
     }
-    return stripSegmentQuotes(key.slice(0, end)) || key.trim();
+    const inner = extractLastBracketSegment(s);
+    return inner.trim();
   }
 
-  function extractNamespaceTail(seg) {
-    const lastColon = seg.lastIndexOf(':');
-    const lastSlash = seg.lastIndexOf('/');
-    const splitIdx = Math.max(lastColon, lastSlash);
-    if (splitIdx === -1 || splitIdx + 1 >= seg.length) return seg;
-    const tail = seg.slice(splitIdx + 1).trim();
-    return tail && !isNumericAscii(tail) ? tail : seg;
+  /**
+   * Returns `true` when `rawKey` represents a credential, token, secret, or auth parameter name.
+   *
+   * @param {string} rawKey
+   * @returns {boolean}
+   */
+  function isSensitiveKeyName(rawKey) {
+    const decoded = decodeKeyForSensitivity(rawKey);
+    if (!decoded) return false;
+    if (SENSITIVE_KEY_RE.test(decoded)) return true;
+    const rawTrimmed = String(rawKey || '').trim();
+    return rawTrimmed !== decoded && SENSITIVE_KEY_RE.test(rawTrimmed);
   }
 
-  function resolveKeySegments(key) {
-    const decodedKey = decodeKeyForSensitivity(key).trim();
-    const lastSeg = extractLastBracketSegment(decodedKey);
-    const nsTail = extractNamespaceTail(lastSeg);
-    return { decodedKey, lastSeg, nsTail };
-  }
-
-  function isAuthHeaderKey(key) {
-    if (key.length < 13) return false;
-    const { lastSeg, nsTail } = resolveKeySegments(key);
-    const a = lastSeg.toLowerCase();
-    const b = nsTail.toLowerCase();
+  function isUrlBoundaryChar(ch) {
     return (
-      a === 'authorization' ||
-      a === 'proxy-authorization' ||
-      b === 'authorization' ||
-      b === 'proxy-authorization'
-    );
-  }
-
-  function isApiKeyHeaderKey(key) {
-    if (key.length < 7) return false;
-    const { lastSeg, nsTail } = resolveKeySegments(key);
-    return APIKEY_HEADER_KEY_RE.test(lastSeg) || APIKEY_HEADER_KEY_RE.test(nsTail);
-  }
-
-  function isCookieHeaderKey(key) {
-    if (key.length < 6) return false;
-    const { lastSeg, nsTail } = resolveKeySegments(key);
-    return COOKIE_HEADER_KEY_RE.test(lastSeg) || COOKIE_HEADER_KEY_RE.test(nsTail);
-  }
-
-  function isPotentiallySensitiveKey(key, { isUrlParam = false } = {}) {
-    if (key.length < 3) return false;
-    const re = isUrlParam ? SENSITIVE_PARAM_NAME_RE : SENSITIVE_BODY_KEY_RE;
-    const { decodedKey, lastSeg, nsTail } = resolveKeySegments(key);
-    if (re.test(decodedKey)) return true;
-    if (lastSeg !== decodedKey && re.test(lastSeg)) return true;
-    return nsTail !== lastSeg && re.test(nsTail);
-  }
-
-  function isSensitiveKeyValue(key, value, { isUrlParam = false } = {}) {
-    if (key.length < 3) return false;
-    const re = isUrlParam ? SENSITIVE_PARAM_NAME_RE : SENSITIVE_BODY_KEY_RE;
-    const { decodedKey, lastSeg, nsTail } = resolveKeySegments(key);
-    const matchedFull = re.test(decodedKey);
-    const matchedSeg = lastSeg !== decodedKey && re.test(lastSeg);
-    const matchedNs = nsTail !== lastSeg && re.test(nsTail);
-    if (!matchedFull && !matchedSeg && !matchedNs) return false;
-    const isBareCodeKey =
-      decodedKey.toLowerCase() === 'code' ||
-      (!matchedFull && (lastSeg.toLowerCase() === 'code' || nsTail.toLowerCase() === 'code'));
-    if (!isUrlParam && isBareCodeKey && SAFE_CODE_CONSTANT_RE.test(String(value || '').trim())) {
-      return false;
-    }
-    return true;
-  }
-
-  function getEncodedSchemeDepth(schemeStr) {
-    const pctIdx = schemeStr.indexOf('%');
-    if (pctIdx === -1) return 0;
-    const tok = readPercentEncodedByte(schemeStr, pctIdx);
-    return tok ? tok.depth : 1;
-  }
-
-  function isLiteralAuthorityStop(ch) {
-    return (
-      ch === '/' ||
-      ch === '?' ||
-      ch === '#' ||
+      ch === ' ' ||
+      ch === '\t' ||
+      ch === '\r' ||
+      ch === '\n' ||
       ch === '"' ||
-      ch === "'" ||
-      ch === '\\' ||
       ch === '<' ||
       ch === '>' ||
-      /\s/.test(ch)
+      ch === '`' ||
+      ch === '{' ||
+      ch === '}' ||
+      ch === '[' ||
+      ch === ']'
     );
   }
 
-  function scanAuthorityAt(text, schemeEnd, schemeEncDepth) {
-    let i = schemeEnd;
-    let foundAt = -1;
-    let foundAtLen = 0;
-    let atToken = '@';
-    while (i < text.length) {
-      const ch = text[i];
-      if (ch === '@') {
-        foundAt = i;
-        foundAtLen = 1;
-        atToken = '@';
-        i += 1;
-        continue;
-      }
-      if (isLiteralAuthorityStop(ch)) break;
-      if (ch === '%') {
-        const tok = readPercentEncodedByte(text, i);
-        if (tok) {
-          if (tok.hex === '40') {
-            foundAt = i;
-            foundAtLen = tok.length;
-            atToken = `${tok.prefix}40`;
-            i += tok.length;
-            continue;
-          }
-          if (schemeEncDepth > 0 && tok.depth <= schemeEncDepth && AUTHORITY_STOP_HEX.has(tok.hex)) {
-            break;
-          }
-          i += tok.length;
-          continue;
-        }
-      }
-      i += 1;
-    }
-    return { endIdx: i, foundAt, foundAtLen, atToken };
-  }
-
-  function isSchemeNameChar(code) {
-    return isAsciiLetter(code) || isAsciiDigit(code) || code === 43 || code === 45 || code === 46;
-  }
-
-  function matchUrlSchemeAt(text, start) {
-    if (start >= text.length || !isAsciiLetter(text.charCodeAt(start))) return null;
-    let p = start + 1;
-    const maxNameEnd = Math.min(text.length, start + 25);
-    while (p < maxNameEnd && isSchemeNameChar(text.charCodeAt(p))) p += 1;
-    if (p + 2 < text.length && text[p] === ':' && text[p + 1] === '/' && text[p + 2] === '/') {
-      return { schemeEnd: p + 3, schemeEncDepth: 0 };
-    }
-    if (p < text.length && text[p] === '%') {
-      const cTok = readPercentEncodedByte(text, p);
-      if (!cTok || cTok.hex !== '3A') return null;
-      const s1 = readPercentEncodedByte(text, p + cTok.length);
-      if (!s1 || s1.hex !== '2F') return null;
-      const s2 = readPercentEncodedByte(text, p + cTok.length + s1.length);
-      if (!s2 || s2.hex !== '2F') return null;
-      return { schemeEnd: p + cTok.length + s1.length + s2.length, schemeEncDepth: cTok.depth };
-    }
-    return null;
-  }
-
-  function formatRedactedUserinfo(userinfo, atToken) {
-    if (userinfo.includes(':')) return `REDACTED:REDACTED${atToken}`;
-    const encodedColonMatch = ENCODED_COLON_RE.exec(userinfo);
-    if (encodedColonMatch) return `REDACTED${encodedColonMatch[0]}REDACTED${atToken}`;
-    return `REDACTED${atToken}`;
-  }
-
-  function redactEmbeddedCredentials(text) {
+  /**
+   * Single-pass redaction of embedded `scheme://user:pass@host` or `scheme://user@host`
+   * credentials inside a URL or URL segment. Does NOT stop on RFC 3986 single quotes (`'`)
+   * inside userinfo so passwords containing `'` are fully redacted up to `@`.
+   *
+   * @param {string} text
+   * @returns {string}
+   */
+  function redactEmbeddedUserinfo(text) {
+    if (!text || !text.includes('://') || !text.includes('@')) return text;
     let out = '';
-    let lastIdx = 0;
-    const schemeRe = new RegExp(ANY_SCHEME_RE.source, 'gi');
-    let match;
-    while ((match = schemeRe.exec(text)) !== null) {
-      const schemeEnd = match.index + match[0].length;
-      if (schemeEnd < lastIdx) continue;
-      const schemeEncDepth = match[0].endsWith('://') ? 0 : getEncodedSchemeDepth(match[0]);
-      const { endIdx, foundAt, foundAtLen, atToken } = scanAuthorityAt(text, schemeEnd, schemeEncDepth);
-      if (foundAt > schemeEnd) {
-        out += text.slice(lastIdx, schemeEnd);
-        out += formatRedactedUserinfo(text.slice(schemeEnd, foundAt), atToken);
-        lastIdx = foundAt + foundAtLen;
-        schemeRe.lastIndex = lastIdx;
+    let i = 0;
+    const len = text.length;
+    while (i < len) {
+      const sep = text.indexOf('://', i);
+      if (sep === -1) {
+        out += text.slice(i);
+        break;
+      }
+      const authStart = sep + 3;
+      let p = authStart;
+      let atIdx = -1;
+      let colonIdx = -1;
+      while (p < len) {
+        const ch = text[p];
+        if (ch === '/' || ch === '?' || ch === '#' || isUrlBoundaryChar(ch)) {
+          break;
+        }
+        if (ch === '@') {
+          atIdx = p;
+        } else if (ch === ':' && colonIdx === -1) {
+          colonIdx = p;
+        }
+        p += 1;
+      }
+      if (atIdx !== -1 && atIdx > authStart) {
+        out += text.slice(i, authStart);
+        out += colonIdx !== -1 && colonIdx < atIdx ? 'REDACTED:REDACTED@' : 'REDACTED@';
+        i = atIdx + 1;
       } else {
-        schemeRe.lastIndex = Math.max(schemeEnd, endIdx);
+        out += text.slice(i, authStart);
+        i = authStart;
       }
     }
-    out += text.slice(lastIdx);
     return out;
   }
 
-  function isPercentEncodedDelimiter(text, idx, { stopOnEncodedSpace = false } = {}) {
-    const tok = readPercentEncodedByte(text, idx);
-    if (!tok) return false;
-    if (tok.hex === '20') return stopOnEncodedSpace;
-    return URL_ENCODED_STOP_HEX.has(tok.hex);
-  }
-
-  function updateBracketDepth(depth, code) {
-    if (code === 91) return depth + 1;
-    if (code === 93 && depth > 0) return depth - 1;
-    return depth;
-  }
-
-  function isAllowedUrlKeyByte(byteVal, bracketDepth, disallowSlash, allowSpace) {
-    if (disallowSlash && byteVal === 47) return false;
-    if (isSafeParamKeyCode(byteVal)) return true;
-    if (allowSpace && byteVal === 32) return true;
-    return bracketDepth > 0 && isBracketInnerKeyCode(byteVal);
-  }
-
-  function readNextUrlKeyUnit(text, p) {
-    const code = text.charCodeAt(p);
-    if (code === 61) return { kind: 'eq', nextP: p + 1 };
-    if (code !== 37) return { kind: 'byte', byteVal: code, ch: text[p], allowSpace: false, nextP: p + 1 };
-    const tok = readPercentEncodedByte(text, p);
-    if (!tok) return { kind: 'invalid', nextP: p + 1 };
-    if (tok.hex === '3D') return { kind: 'eq', nextP: p + tok.length };
-    return {
-      kind: 'byte',
-      byteVal: tok.byteVal,
-      ch: String.fromCharCode(tok.byteVal),
-      allowSpace: true,
-      nextP: p + tok.length,
-    };
-  }
-
-  function readEncodedUrlParamKey(text, keyStart, { disallowSlash = false } = {}) {
-    let p = keyStart;
-    let decodedKey = '';
-    let bracketDepth = 0;
-    let outerSpaces = 0;
-    let firstBacktrackPos = -1;
-    const failAt = (pos) => ({ ok: false, failPos: firstBacktrackPos === -1 ? pos : firstBacktrackPos });
-    while (p < text.length) {
-      const unit = readNextUrlKeyUnit(text, p);
-      if (unit.kind === 'eq') {
-        return decodedKey.length > 0 ? { ok: true, decodedKey, prefixEnd: unit.nextP } : { ok: false, failPos: unit.nextP };
-      }
-      if (unit.kind === 'invalid') return failAt(unit.nextP);
-      if (
-        decodedKey.length >= MAX_KEY_LENGTH ||
-        !isAllowedUrlKeyByte(unit.byteVal, bracketDepth, disallowSlash, unit.allowSpace)
+  function redactRawUrlParams(segment) {
+    if (!segment || (!segment.includes('=') && !segment.includes('%'))) return segment;
+    let working = segment;
+    const parts = working.split(/([&;?/#])/);
+    let changed = false;
+    for (let i = 0; i < parts.length; i += 2) {
+      const token = parts[i];
+      if (!token) continue;
+      const eqIdx = token.indexOf('=');
+      if (eqIdx > 0) {
+        const rawKey = token.slice(0, eqIdx);
+        const rawVal = token.slice(eqIdx + 1);
+        if (isSensitiveKeyName(rawKey)) {
+          if (rawVal !== 'REDACTED') {
+            parts[i] = `${rawKey}=REDACTED`;
+            changed = true;
+          }
+        } else if (rawVal && (rawVal.includes('://') || rawVal.includes('%3A%2F%2F') || rawVal.includes('%3a%2f%2f') || rawVal.includes('@'))) {
+          const nextVal = redactUrlParamValue(rawVal, 1);
+          if (nextVal !== rawVal) {
+            parts[i] = `${rawKey}=${nextVal}`;
+            changed = true;
+          }
+        }
+      } else if (
+        token.includes('%3D') ||
+        token.includes('%3d') ||
+        ((token.includes('%40') || token.includes('%2540')) &&
+          (/%3a%2f%2f/i.test(token) || /%253a%252f%252f/i.test(token)))
       ) {
-        return failAt(p);
+        const nextToken = redactPercentEncodedParams(token);
+        if (nextToken !== token) {
+          parts[i] = nextToken;
+          changed = true;
+        }
       }
-      if (bracketDepth === 0 && (unit.byteVal === 32 || unit.byteVal === 47)) {
-        if (firstBacktrackPos === -1) firstBacktrackPos = p;
-        if (unit.byteVal === 32 && (outerSpaces += 1) > 4) return failAt(p);
-      }
-      bracketDepth = updateBracketDepth(bracketDepth, unit.byteVal);
-      decodedKey += unit.ch;
-      p = unit.nextP;
     }
-    return failAt(p);
+    return changed ? parts.join('') : segment;
   }
 
-  function isUrlValueTerminatorChar(ch, stopOnSlash) {
-    return (
-      ch === '?' ||
-      ch === '&' ||
-      ch === '#' ||
-      ch === ';' ||
-      (stopOnSlash && ch === '/') ||
-      ch === '"' ||
-      ch === "'" ||
-      ch === '\\' ||
-      ch === '<' ||
-      ch === '>' ||
-      /\s/.test(ch)
-    );
-  }
-
-  function scanUrlParamValueEnd(text, prefixEnd, { stopOnEncodedSpace = false, stopOnSlash = false } = {}) {
-    let end = prefixEnd;
-    while (end < text.length) {
-      const ch = text[end];
-      if (isUrlValueTerminatorChar(ch, stopOnSlash)) break;
-      if (ch === '%' && isPercentEncodedDelimiter(text, end, { stopOnEncodedSpace })) {
+  function redactPercentEncodedParams(token) {
+    let decoded = token;
+    for (let pass = 0; pass < 2; pass += 1) {
+      if (!/%[0-9a-fA-F]{2}/.test(decoded)) break;
+      try {
+        const next = decodeURIComponent(decoded);
+        if (next === decoded) break;
+        decoded = next;
+      } catch {
         break;
       }
-      end += 1;
     }
-    return end;
+    if (decoded === token) return token;
+    const redacted = redactUrlSegment(decoded, 1);
+    if (redacted === decoded) return token;
+    return encodeURIComponent(redacted);
   }
 
-  function isSlashDelimToken(delimToken) {
-    return delimToken === '/' || delimToken.toUpperCase().endsWith('2F');
+  function redactUrlSegment(segment, depth = 0) {
+    if (!segment || depth > 3) return segment;
+    const afterUserinfo = redactEmbeddedUserinfo(segment);
+    return redactRawUrlParams(afterUserinfo);
   }
 
-  function applyUrlParamRedaction(text, decodedKey, prefixEnd, state, scanOpts) {
-    if (!isPotentiallySensitiveKey(decodedKey, { isUrlParam: true })) {
-      return prefixEnd;
-    }
-    const end = scanUrlParamValueEnd(text, prefixEnd, scanOpts);
-    if (end > prefixEnd) {
-      state.out += text.slice(state.lastIdx, prefixEnd);
-      state.out += 'REDACTED';
-      state.lastIdx = end;
-      return end;
-    }
-    return prefixEnd;
-  }
-
-  function scanLeadingUrlParamChain(text, startPos, state, scanOpts) {
-    let cursor = startPos;
-    let hops = 0;
-    while (cursor < text.length && hops < MAX_URL_NEST_DEPTH + 1) {
-      const leading = readEncodedUrlParamKey(text, cursor, { disallowSlash: scanOpts.stopOnSlash });
-      if (!leading.ok) break;
-      const nextCursor = applyUrlParamRedaction(text, leading.decodedKey, leading.prefixEnd, state, scanOpts);
-      if (nextCursor > leading.prefixEnd) return nextCursor;
-      cursor = leading.prefixEnd;
-      hops += 1;
-    }
-    return cursor;
-  }
-
-  function redactMixedUrlParams(
-    text,
-    { stopOnEncodedSpace = false, allowLeadingParam = false, allowSlashDelim = true, stopOnSlash = false } = {}
-  ) {
-    const state = { out: '', lastIdx: 0 };
-    const scanOpts = { stopOnEncodedSpace, stopOnSlash };
-    const delimRe = new RegExp(allowSlashDelim ? URL_PARAM_SLASH_DELIM_SOURCE : URL_PARAM_DELIM_SOURCE, 'g');
-    if (allowLeadingParam && text.length > 0) {
-      delimRe.lastIndex = scanLeadingUrlParamChain(text, 0, state, scanOpts);
-    }
-    let match;
-    while ((match = delimRe.exec(text)) !== null) {
-      const start = match.index;
-      if (start < state.lastIdx) continue;
-      const keyStart = start + match[0].length;
-      const parsedKey = readEncodedUrlParamKey(text, keyStart, {
-        disallowSlash: stopOnSlash || isSlashDelimToken(match[0]),
-      });
-      if (!parsedKey.ok) {
-        delimRe.lastIndex = Math.max(keyStart, parsedKey.failPos);
-        continue;
+  /**
+   * Redacts a single URL query parameter value (which may itself be a nested URL or percent-encoded KV string).
+   *
+   * @param {string} val
+   * @param {number} [depth=0]
+   * @returns {string}
+   */
+  function redactUrlParamValue(val, depth = 0) {
+    if (typeof val !== 'string' || !val || depth > 3) return String(val || '');
+    let candidate = val;
+    for (let pass = 0; pass < 3; pass += 1) {
+      if (/^[a-z][a-z0-9+.-]*:\/\//i.test(candidate.trim())) {
+        return redactUrlInternal(candidate, depth + 1);
       }
-      const nextCursor = applyUrlParamRedaction(text, parsedKey.decodedKey, parsedKey.prefixEnd, state, scanOpts);
-      delimRe.lastIndex =
-        nextCursor > parsedKey.prefixEnd
-          ? nextCursor
-          : scanLeadingUrlParamChain(text, parsedKey.prefixEnd, state, scanOpts);
+      if (!/%[0-9a-fA-F]{2}/.test(candidate)) break;
+      try {
+        const next = decodeURIComponent(candidate);
+        if (next === candidate) break;
+        candidate = next;
+      } catch {
+        break;
+      }
     }
-    state.out += text.slice(state.lastIdx);
-    return state.out;
-  }
-
-  function redactUrlSegment(segment, opts = {}) {
-    return redactMixedUrlParams(redactEmbeddedCredentials(segment), { stopOnEncodedSpace: false, ...opts });
+    if (/^[a-z][a-z0-9+.-]*:\/\//i.test(candidate.trim())) {
+      return redactUrlInternal(candidate, depth + 1);
+    }
+    if (candidate.includes('://') || candidate.includes('@') || candidate.includes('=') || val.includes('%')) {
+      return redactUrlSegment(candidate, depth + 1);
+    }
+    return val;
   }
 
   function redactUrlInternal(rawUrl, depth = 0) {
     if (typeof rawUrl !== 'string' || !rawUrl.trim()) return '';
-    if (depth > 3) return redactUrlSegment(rawUrl);
-    const parsed = URL.parse(rawUrl.trim());
+    if (depth > 3) return redactUrlSegment(rawUrl, depth);
+    const trimmed = rawUrl.trim();
+    const parsed = URL.parse(trimmed);
     if (!parsed) {
-      return redactUrlSegment(rawUrl);
+      let decoded = trimmed;
+      for (let pass = 0; pass < 3; pass += 1) {
+        if (!/%[0-9a-fA-F]{2}/.test(decoded)) break;
+        try {
+          const next = decodeURIComponent(decoded);
+          if (next === decoded) break;
+          decoded = next;
+        } catch {
+          break;
+        }
+      }
+      if (decoded !== trimmed && URL.parse(decoded)) {
+        return redactUrlInternal(decoded, depth + 1);
+      }
+      return redactUrlSegment(decoded, depth);
+    }
+    if (/^[a-z][a-z0-9+.-]*:\/\/[^/?#]*%40/i.test(trimmed)) {
+      try {
+        const decAuthUrl = decodeURIComponent(trimmed);
+        if (decAuthUrl !== trimmed) {
+          return redactUrlInternal(decAuthUrl, depth + 1);
+        }
+      } catch {
+        return redactUrlSegment(trimmed, depth);
+      }
+    }
+    if (parsed.origin === 'null' && parsed.protocol !== 'file:') {
+      return redactUrlSegment(trimmed, depth);
     }
     if (parsed.username) parsed.username = 'REDACTED';
     if (parsed.password) parsed.password = 'REDACTED';
-    if (parsed.pathname && (parsed.pathname.includes('%') || parsed.pathname.includes('='))) {
-      parsed.pathname = redactUrlSegment(parsed.pathname, { allowSlashDelim: true, stopOnSlash: true });
+    if (
+      parsed.pathname &&
+      (parsed.pathname.includes('%') ||
+        parsed.pathname.includes('=') ||
+        parsed.pathname.includes('@') ||
+        parsed.pathname.includes('://'))
+    ) {
+      const nextPath = redactUrlSegment(parsed.pathname, depth + 1);
+      if (nextPath !== parsed.pathname) {
+        parsed.pathname = nextPath;
+        if (parsed.pathname !== nextPath) {
+          return redactUrlSegment(trimmed, depth);
+        }
+      }
     }
     if (parsed.search) {
-      const redactedSearch = redactUrlSegment(parsed.search);
-      if (redactedSearch !== parsed.search) {
-        parsed.search = redactedSearch;
+      // Single-pass O(N) query reconstruction: never call searchParams.set() in a loop.
+      const nextEntries = [];
+      let queryChanged = false;
+      for (const [key, val] of parsed.searchParams.entries()) {
+        const decKey = key.includes('%') ? decodeKeyForSensitivity(key) : key;
+        if (decKey.includes('=')) {
+          const eqIdx = decKey.indexOf('=');
+          const subKey = decKey.slice(0, eqIdx);
+          if (isSensitiveKeyName(subKey)) {
+            nextEntries.push([subKey, 'REDACTED']);
+            queryChanged = true;
+            continue;
+          }
+        }
+        if (isSensitiveKeyName(key)) {
+          if (val !== 'REDACTED') {
+            nextEntries.push([key, 'REDACTED']);
+            queryChanged = true;
+          } else {
+            nextEntries.push([key, val]);
+          }
+        } else if (
+          val &&
+          (val.includes('://') || val.includes('@') || val.includes('=') || val.includes('%'))
+        ) {
+          const nextVal = redactUrlParamValue(val, depth);
+          if (nextVal !== val) {
+            nextEntries.push([key, nextVal]);
+            queryChanged = true;
+          } else {
+            nextEntries.push([key, val]);
+          }
+        } else {
+          nextEntries.push([key, val]);
+        }
+      }
+      if (queryChanged) {
+        parsed.search = new URLSearchParams(nextEntries).toString();
       }
     }
-    for (const [key, val] of [...parsed.searchParams.entries()]) {
-      if (isSensitiveKeyValue(key, val, { isUrlParam: true })) {
-        if (val !== 'REDACTED') parsed.searchParams.set(key, 'REDACTED');
-      } else if (
-        val &&
-        (/^[a-z][a-z0-9+.-]*:\/\//i.test(val) || /%(?:25)*3[dD]|=/.test(val) || ENCODED_SCHEME_TEST_RE.test(val))
-      ) {
-        const nextVal = /^[a-z][a-z0-9+.-]*:\/\//i.test(val)
-          ? redactUrlInternal(val, depth + 1)
-          : redactUrlSegment(val, { allowLeadingParam: true });
-        if (nextVal !== val) parsed.searchParams.set(key, nextVal);
+    if (
+      parsed.hash &&
+      (parsed.hash.includes('%') ||
+        parsed.hash.includes('=') ||
+        parsed.hash.includes('@') ||
+        parsed.hash.includes('://'))
+    ) {
+      const nextHash = redactUrlSegment(parsed.hash, depth + 1);
+      if (nextHash !== parsed.hash) {
+        parsed.hash = nextHash;
       }
-    }
-    if (parsed.hash) {
-      parsed.hash = redactUrlSegment(parsed.hash);
     }
     return parsed.href;
   }
 
   /**
-   * Redacts embedded credentials and sensitive query/path/fragment parameters from a URL string.
+   * Redacts embedded credentials and sensitive query/path/fragment parameters from a URL string in linear time `O(N)`.
    *
    * @param {string} rawUrl
    * @returns {string}
@@ -877,10 +772,105 @@
   }
 
   /**
-   * Returns a redacted shallow copy of an MCP server specification suitable for UI and diagnostics.
+   * Redacts credentials inside a single CLI argument string (URLs, sensitive `key=value`, `Header: value`, or auth schemes).
+   *
+   * @param {string} arg
+   * @returns {string}
+   */
+  function redactCliArgValue(arg) {
+    if (typeof arg !== 'string' || !arg) return '';
+    if (/^[a-z][a-z0-9+.-]*:\/\//i.test(arg.trim())) {
+      return redactUrl(arg);
+    }
+    const kvMatch = SENSITIVE_ARG_KV_RE.exec(arg);
+    if (kvMatch) {
+      const [, rawKey, sep, rawVal] = kvMatch;
+      if (isSensitiveKeyName(rawKey)) {
+        return `${rawKey}${sep}REDACTED`;
+      }
+      if (/^[a-z][a-z0-9+.-]*:\/\//i.test(rawVal.trim())) {
+        return `${rawKey}${sep}${redactUrl(rawVal)}`;
+      }
+      if (AUTH_SCHEME_VALUE_RE.test(rawVal.trim())) {
+        return `${rawKey}${sep}REDACTED`;
+      }
+    }
+    if (AUTH_SCHEME_VALUE_RE.test(arg.trim())) {
+      return 'REDACTED';
+    }
+    if (arg.includes('://') || arg.includes('?') || arg.includes('&')) {
+      return redactUrlSegment(arg, 0);
+    }
+    return arg;
+  }
+
+  function isSensitiveArgFlag(arg) {
+    const trimmed = arg.trim();
+    if (!trimmed || trimmed.includes('=')) return false;
+    if (SENSITIVE_ARG_FLAG_RE.test(trimmed)) return true;
+    if (/^--?[a-z0-9][a-z0-9._-]*$/i.test(trimmed)) {
+      const flagName = trimmed.replace(/^-+/, '');
+      if (flagName.length >= 2 && isSensitiveKeyName(flagName)) return true;
+    }
+    return false;
+  }
+
+  /**
+   * Redacts credentials across an array of Stdio CLI arguments (including flag + next-argument pairs).
+   *
+   * @param {unknown} args
+   * @returns {string[]}
+   */
+  function redactArgsList(args) {
+    if (!Array.isArray(args)) return [];
+    const out = [];
+    let redactNext = false;
+    for (const item of args) {
+      const str = typeof item === 'string' ? item : String(item ?? '');
+      if (redactNext) {
+        out.push(str ? 'REDACTED' : '');
+        redactNext = false;
+        continue;
+      }
+      if (isSensitiveArgFlag(str)) {
+        out.push(str);
+        redactNext = true;
+        continue;
+      }
+      out.push(redactCliArgValue(str));
+    }
+    return out;
+  }
+
+  function redactExtensionValue(value, depth = 0) {
+    if (depth > 6 || value === null || value === undefined) return value;
+    if (typeof value === 'string') {
+      if (AUTH_SCHEME_VALUE_RE.test(value.trim())) return REDACTED_MASK;
+      return redactCliArgValue(value);
+    }
+    if (Array.isArray(value)) {
+      return value.map((item) => redactExtensionValue(item, depth + 1));
+    }
+    if (isPlainObject(value)) {
+      const out = {};
+      for (const [k, v] of Object.entries(value)) {
+        if (isSensitiveKeyName(k)) {
+          out[k] = typeof v === 'string' ? (v.length > 0 ? REDACTED_MASK : '') : REDACTED_MASK;
+        } else {
+          out[k] = redactExtensionValue(v, depth + 1);
+        }
+      }
+      return out;
+    }
+    return value;
+  }
+
+  /**
+   * Returns a deeply redacted copy of an MCP server specification suitable for UI and diagnostics.
+   * Redacts `env`, `headers`, `url`/`serverUrl`, `args`, and nested unknown extension fields (e.g. `oauth.clientSecret`).
    *
    * @param {unknown} spec
-   * @returns {unknown}
+   * @returns {Record<string, unknown>}
    */
   function redactServerSpec(spec) {
     if (!isPlainObject(spec)) return {};
@@ -892,906 +882,188 @@
         out.headers = maskSecretMap(v);
       } else if ((k === 'url' || k === 'serverUrl') && typeof v === 'string') {
         out[k] = redactUrl(v);
+      } else if (k === 'args' && Array.isArray(v)) {
+        out.args = redactArgsList(v);
+      } else if (isSensitiveKeyName(k)) {
+        out[k] = typeof v === 'string' ? (v.length > 0 ? REDACTED_MASK : '') : REDACTED_MASK;
       } else {
-        out[k] = v;
+        out[k] = redactExtensionValue(v, 0);
       }
     }
-    return out;
-  }
-
-  function isKeySensitiveOrHeader(key) {
-    return isAuthHeaderKey(key) || isApiKeyHeaderKey(key) || isCookieHeaderKey(key) || isPotentiallySensitiveKey(key);
-  }
-
-  function startsSensitiveTokenAt(text, pos) {
-    if (matchBearerOrBasicPrefix(text, pos) !== -1) return true;
-    const k = readBareKey(text, pos);
-    return Boolean(k && isKeySensitiveOrHeader(k.key));
-  }
-
-  function matchEscapedWhitespace(text, pos, { includeTab = true, depth = 0 } = {}) {
-    if (pos >= text.length || text.charCodeAt(pos) !== 92) return 0;
-    let p = pos;
-    while (p < text.length && p - pos < 9 && text.charCodeAt(p) === 92) p += 1;
-    const bsCount = p - pos;
-    if (p >= text.length || bsCount > 8 || (bsCount & (bsCount - 1)) !== 0) return 0;
-    const ch = text[p];
-    if (ch !== 'n' && ch !== 'r' && !(includeTab && ch === 't')) return 0;
-    const expectedBs = depth > 0 ? 1 << Math.min(depth - 1, 3) : 1;
-    const afterKey = readBareKey(text, p + 1);
-    const afterIsHeader = Boolean(
-      matchBearerOrBasicPrefix(text, p + 1) !== -1 ||
-        (afterKey && (isAuthHeaderKey(afterKey.key) || isApiKeyHeaderKey(afterKey.key) || isCookieHeaderKey(afterKey.key)))
-    );
-    if (afterIsHeader) return bsCount + 1;
-    const curKey = readBareKey(text, p);
-    const curSensitive = Boolean(curKey && isKeySensitiveOrHeader(curKey.key));
-    const afterSensitive = startsSensitiveTokenAt(text, p + 1);
-    if (bsCount !== expectedBs) {
-      return afterSensitive && !curSensitive ? bsCount + 1 : 0;
-    }
-    if (depth === 0 && curSensitive && !afterSensitive) {
-      return 0;
-    }
-    return bsCount + 1;
-  }
-
-  function isEnglishApostrophe(text, start) {
-    if (start <= 0 || !isAsciiLetter(text.charCodeAt(start - 1))) return false;
-    if (start + 1 < text.length && isAsciiLetter(text.charCodeAt(start + 1))) return true;
-    return start >= 2 && isAsciiLetter(text.charCodeAt(start - 2));
-  }
-
-  function readLeadingQuote(text, start, { allowApostropheGuard = false } = {}) {
-    let p = start;
-    while (p < text.length && text.charCodeAt(p) === 92) p += 1;
-    if (p >= text.length) return null;
-    const ch = text[p];
-    if (ch !== '"' && ch !== "'") return null;
-    if (allowApostropheGuard && ch === "'" && p === start && isEnglishApostrophe(text, start)) {
-      return null;
-    }
-    return text.slice(start, p + 1);
-  }
-
-  function isCloseBoundaryAfterQuote(text, nextIdx) {
-    return nextIdx >= text.length || /[\s,}\]):;&]/.test(text[nextIdx]);
-  }
-
-  function classifyBackslashQuote(bsCount, bsRun, isJsonLayer, text, quoteIdx) {
-    if (isJsonLayer) {
-      const mod = (bsCount + 1) * 2;
-      if (bsRun % mod === mod - 1) return 'escaped';
-      if (bsCount > 0 && bsRun % mod === bsCount) return 'close-open';
-      return 'close-bare';
-    }
-    if (bsRun === bsCount) return 'close-open';
-    if (bsRun > bsCount) {
-      if ((bsRun - bsCount) % 2 === 1) return 'escaped';
-      return isCloseBoundaryAfterQuote(text, quoteIdx + 1) ? 'close-open' : 'escaped';
-    }
-    return bsRun % 2 === 0 ? 'close-bare' : 'escaped';
-  }
-
-  function findQuotedValueEnd(text, valStart, openQuote, maxEnd = text.length) {
-    const quoteChar = openQuote[openQuote.length - 1];
-    const bsCount = openQuote.length - 1;
-    const isJsonLayer = bsCount === 0 || isPowerOfTwoMinusOne(bsCount);
-    const limit = Math.min(text.length, maxEnd);
-    let i = valStart;
-    while (i < limit) {
-      const ch = text[i];
-      if (ch === '\r' || ch === '\n') {
-        return { valueEnd: i, matchedClose: '' };
-      }
-      if (ch === '\\') {
-        let j = i;
-        while (j < limit && text.charCodeAt(j) === 92) j += 1;
-        if (j < limit && text[j] === quoteChar) {
-          const kind = classifyBackslashQuote(bsCount, j - i, isJsonLayer, text, j);
-          if (kind === 'escaped') {
-            i = j + 1;
-            continue;
-          }
-          if (kind === 'close-open') {
-            return { valueEnd: j - bsCount, matchedClose: openQuote };
-          }
-          return { valueEnd: j, matchedClose: quoteChar };
-        }
-        i = j;
-        continue;
-      }
-      if (ch === quoteChar) {
-        return { valueEnd: i, matchedClose: quoteChar };
-      }
-      i += 1;
-    }
-    return { valueEnd: i, matchedClose: '' };
-  }
-
-  function isAuthParamKeyChar(code) {
-    return isAsciiLetter(code) || isAsciiDigit(code) || code === 45 || code === 46 || code === 95;
-  }
-
-  function isAuthSchemeChar(code) {
-    return isAuthParamKeyChar(code) || code === 43;
-  }
-
-  function skipHorizontalSpaces(text, pos) {
-    let p = pos;
-    while (p < text.length && (text[p] === ' ' || text[p] === '\t')) p += 1;
-    return p;
-  }
-
-  function skipFoldingNewline(text, pos, depth = 0) {
-    if (pos >= text.length) return pos;
-    if (text[pos] === '\r' && text[pos + 1] === '\n') return pos + 2;
-    if (text[pos] === '\n' || text[pos] === '\r') return pos + 1;
-    const esc1 = matchEscapedWhitespace(text, pos, { includeTab: false, depth });
-    if (esc1 > 0) {
-      const after1 = pos + esc1;
-      if (text[after1 - 1] === 'r') {
-        const esc2 = matchEscapedWhitespace(text, after1, { includeTab: false, depth });
-        if (esc2 > 0 && text[after1 + esc2 - 1] === 'n') return after1 + esc2;
-      }
-      return after1;
-    }
-    return pos;
-  }
-
-  function skipAuthParamSepSpaces(text, pos, { afterDelim = false, depth = 0 } = {}) {
-    let p = skipHorizontalSpaces(text, pos);
-    const afterNl = skipFoldingNewline(text, p, depth);
-    if (afterNl > p) {
-      const afterFoldSpaces = skipHorizontalSpaces(text, afterNl);
-      if (afterDelim || afterFoldSpaces > afterNl) {
-        p = afterFoldSpaces;
-      }
-    }
-    return p;
-  }
-
-  function readAuthScheme(text, cursor, depth = 0) {
-    let p = cursor;
-    while (p < text.length && isAuthSchemeChar(text.charCodeAt(p))) p += 1;
-    if (p === cursor || p >= text.length || (text[p] !== ' ' && text[p] !== '\t')) {
-      return null;
-    }
-    const scheme = text.slice(cursor, p);
-    if (scheme.toUpperCase() === 'REDACTED') return null;
-    const credStart = skipHorizontalSpaces(text, p);
-    if (
-      credStart >= text.length ||
-      text.charCodeAt(credStart) === 0 ||
-      /[\r\n=,;}&\]<>]/.test(text[credStart]) ||
-      matchEscapedWhitespace(text, credStart, { depth }) > 0
-    ) {
-      return null;
-    }
-    return { scheme, credStart };
-  }
-
-  function scanQuotedOrBareToken(text, start, { inQuoted = false, depth = 0 } = {}) {
-    const openQuote = readLeadingQuote(text, start);
-    if (openQuote) {
-      const { valueEnd, matchedClose } = findQuotedValueEnd(text, start + openQuote.length, openQuote);
-      return matchedClose ? valueEnd + matchedClose.length : valueEnd;
-    }
-    let end = start;
-    while (end < text.length) {
-      const ch = text[end];
-      if (/[\s,;<>'"&}\]]/.test(ch)) break;
-      if (ch === '\\') {
-        if (matchEscapedWhitespace(text, end, { includeTab: inQuoted, depth }) > 0) break;
-        let j = end;
-        while (j < text.length && text.charCodeAt(j) === 92) j += 1;
-        if (j < text.length && (text[j] === '"' || text[j] === "'")) break;
-        end = j;
-        continue;
-      }
-      end += 1;
-    }
-    return end;
-  }
-
-  function extendBareSemicolonTail(text, start, { inQuoted = false, depth = 0 } = {}) {
-    let end = start;
-    while (end < text.length && text[end] === ';') {
-      const segStart = end + 1;
-      if (segStart >= text.length || /[\s,;<>'"&}\]\\=]/.test(text[segStart])) break;
-      let p = segStart;
-      while (p < text.length && !/[\s,;<>'"&}\]=]/.test(text[p])) {
-        if (text[p] === '\\' && matchEscapedWhitespace(text, p, { includeTab: inQuoted, depth }) > 0) break;
-        p += 1;
-      }
-      if (p === segStart || text[p] === '=') break;
-      end = p;
-    }
-    return end;
-  }
-
-  function scanAuthParamEnd(text, start, opts = {}) {
-    let p = start;
-    while (p < text.length && isAuthParamKeyChar(text.charCodeAt(p))) p += 1;
-    if (p === start) return { ok: false };
-    const key = text.slice(start, p);
-    const eqIdx = skipHorizontalSpaces(text, p);
-    if (eqIdx >= text.length || text[eqIdx] !== '=') return { ok: false };
-    const valStart = skipHorizontalSpaces(text, eqIdx + 1);
-    const isQuotedVal = Boolean(readLeadingQuote(text, valStart));
-    let valEnd = valStart < text.length ? scanQuotedOrBareToken(text, valStart, opts) : valStart;
-    if (valEnd > valStart) {
-      if (!isQuotedVal && text[valEnd] === ';') {
-        valEnd = extendBareSemicolonTail(text, valEnd, opts);
-      }
-      return { ok: true, end: valEnd, key };
-    }
-    const afterSpaces = skipHorizontalSpaces(text, valStart);
-    if (afterSpaces < text.length && (text[afterSpaces] === ',' || text[afterSpaces] === ';')) {
-      return { ok: true, end: valStart, key };
-    }
-    return { ok: false };
-  }
-
-  function isNonAuthMetaContinuation(key) {
-    return NON_AUTH_LOG_META_KEYS.has(key.toLowerCase()) && !isPotentiallySensitiveKey(key);
-  }
-
-  function isPlausibleSecondaryAuthChallenge(text, schemeInfo, firstParamOk, firstEnd) {
-    if (KNOWN_APIKEY_SCHEME_RE.test(schemeInfo.scheme) || firstParamOk) return true;
-    if (NON_SECRET_PROSE_WORDS.has(schemeInfo.scheme.toLowerCase())) return false;
-    const credWord = text.slice(schemeInfo.credStart, firstEnd);
-    if (!credWord) return false;
-    if (credWord[0] === '"' || credWord[0] === "'" || credWord[0] === '\\') return true;
-    if (NON_SECRET_PROSE_WORDS.has(credWord.toLowerCase())) return false;
-    return /[A-Z0-9_-]/.test(schemeInfo.scheme);
-  }
-
-  function scanNextAuthChallengeEnd(text, start, opts) {
-    const schemeInfo = readAuthScheme(text, start, opts.depth || 0);
-    if (!schemeInfo) return { end: -1, isParam: false };
-    const firstParam = scanAuthParamEnd(text, schemeInfo.credStart, opts);
-    const firstEnd = firstParam.ok
-      ? firstParam.end
-      : scanQuotedOrBareToken(text, schemeInfo.credStart, opts);
-    if (firstEnd <= schemeInfo.credStart) return { end: -1, isParam: false };
-    if (!isPlausibleSecondaryAuthChallenge(text, schemeInfo, firstParam.ok, firstEnd)) {
-      return { end: -1, isParam: false };
-    }
-    return { end: firstEnd, isParam: firstParam.ok };
-  }
-
-  function scanAuthContinuationAfterComma(text, nextStart, opts) {
-    const next = scanAuthParamEnd(text, nextStart, opts);
-    if (next.ok) {
-      return isNonAuthMetaContinuation(next.key) ? { end: -1, isParam: false } : { end: next.end, isParam: true };
-    }
-    return scanNextAuthChallengeEnd(text, nextStart, opts);
-  }
-
-  function resolveAuthContinuationStep(text, end, hasParamSyntax, opts) {
-    const depth = opts.depth || 0;
-    let sepIdx = skipHorizontalSpaces(text, end);
-    let sepCh = text[sepIdx];
-    if (sepCh === ';' && text[skipHorizontalSpaces(text, sepIdx + 1)] === ',') {
-      sepIdx = skipHorizontalSpaces(text, sepIdx + 1);
-      sepCh = ',';
-    }
-    if (sepCh === ',') {
-      const nextStart = skipAuthParamSepSpaces(text, sepIdx + 1, { afterDelim: true, depth });
-      return scanAuthContinuationAfterComma(text, nextStart, opts);
-    }
-    if (sepCh === ';') {
-      const nextStart = skipAuthParamSepSpaces(text, sepIdx + 1, { afterDelim: true, depth });
-      const next = scanAuthParamEnd(text, nextStart, opts);
-      return next.ok && !isNonAuthMetaContinuation(next.key)
-        ? { end: next.end, isParam: true }
-        : { end: -1, isParam: false };
-    }
-    if (!hasParamSyntax) return { end: -1, isParam: false };
-    const nextStart = skipAuthParamSepSpaces(text, end, { afterDelim: false, depth });
-    if (nextStart <= end) return { end: -1, isParam: false };
-    const next = scanAuthParamEnd(text, nextStart, opts);
-    return next.ok && !isNonAuthMetaContinuation(next.key)
-      ? { end: next.end, isParam: true }
-      : { end: -1, isParam: false };
-  }
-
-  function scanAuthCredentialEnd(text, start, opts = {}) {
-    const first = scanAuthParamEnd(text, start, opts);
-    let hasParamSyntax = first.ok;
-    let end = first.ok ? first.end : scanQuotedOrBareToken(text, start, opts);
-    if (end <= start) return start;
-    while (end < text.length) {
-      const step = resolveAuthContinuationStep(text, end, hasParamSyntax, opts);
-      if (step.end <= end) break;
-      end = step.end;
-      if (step.isParam) hasParamSyntax = true;
-    }
-    return end;
-  }
-
-  function scanAuthValue(text, cursor, opts = {}) {
-    const schemeInfo = readAuthScheme(text, cursor, opts.depth || 0);
-    if (schemeInfo) {
-      const credEnd = scanAuthCredentialEnd(text, schemeInfo.credStart, opts);
-      if (credEnd > schemeInfo.credStart) {
-        return { end: credEnd, replacement: `${schemeInfo.scheme} REDACTED` };
-      }
-      const fallbackEnd = scanQuotedOrBareToken(text, cursor, opts);
-      return fallbackEnd > cursor ? { end: fallbackEnd, replacement: 'REDACTED' } : null;
-    }
-    const tokenEnd = scanAuthCredentialEnd(text, cursor, opts);
-    return tokenEnd > cursor ? { end: tokenEnd, replacement: 'REDACTED' } : null;
-  }
-
-  function isContinuationApiKeyCredential(text, credStart, credEnd) {
-    const raw = text.slice(credStart, credEnd);
-    if (!raw || raw.includes('=')) return true;
-    if (raw[0] === '"' || raw[0] === "'" || raw[0] === '\\') return true;
-    return !NON_SECRET_PROSE_WORDS.has(raw.toLowerCase());
-  }
-
-  function scanApiKeyValue(text, cursor, opts = {}) {
-    const schemeInfo = readAuthScheme(text, cursor, opts.depth || 0);
-    if (schemeInfo) {
-      const credEnd = scanAuthCredentialEnd(text, schemeInfo.credStart, opts);
-      if (credEnd > schemeInfo.credStart) {
-        if (KNOWN_APIKEY_SCHEME_RE.test(schemeInfo.scheme)) {
-          return { end: credEnd, replacement: `${schemeInfo.scheme} REDACTED` };
-        }
-        if (isContinuationApiKeyCredential(text, schemeInfo.credStart, credEnd)) {
-          return { end: credEnd, replacement: 'REDACTED' };
-        }
-      }
-    }
-    const valEnd = scanBareKvValue(text, cursor, opts);
-    return valEnd > cursor ? { end: valEnd, replacement: 'REDACTED' } : null;
-  }
-
-  function scanBareKvValue(text, start, { inQuoted = false, depth = 0 } = {}) {
-    if (readLeadingQuote(text, start)) return start;
-    let end = start;
-    while (end < text.length) {
-      const ch = text[end];
-      if (/[\s&"'<>},;]/.test(ch)) break;
-      if (ch === '\\') {
-        if (matchEscapedWhitespace(text, end, { includeTab: inQuoted, depth }) > 0) break;
-        let j = end;
-        while (j < text.length && text.charCodeAt(j) === 92) j += 1;
-        if (j < text.length && (text[j] === '"' || text[j] === "'")) break;
-        end = j;
-        continue;
-      }
-      end += 1;
-    }
-    return end;
-  }
-
-  function scanCookieLineEnd(text, start, depth = 0) {
-    let end = start;
-    while (end < text.length) {
-      const ch = text[end];
-      if (ch === '\r' || ch === '\n') break;
-      if (ch === '\\' && matchEscapedWhitespace(text, end, { includeTab: false, depth }) > 0) break;
-      end += 1;
-    }
-    return end;
-  }
-
-  function matchKvSeparator(text, pos) {
-    let p = skipHorizontalSpaces(text, pos);
-    if (p >= text.length) return null;
-    const sep = text[p];
-    if (sep === '=') {
-      return { sep: '=', valStart: skipHorizontalSpaces(text, p + 1) };
-    }
-    if (sep === ':' && !(text[p + 1] === '/' && text[p + 2] === '/')) {
-      return { sep: ':', valStart: skipHorizontalSpaces(text, p + 1) };
-    }
-    return null;
-  }
-
-  function isBareKeyStartChar(code) {
-    return isWordChar(code) || code === 37 || code === 43 || code === 45;
-  }
-
-  function isBareKeyContChar(code) {
-    return isBareKeyStartChar(code) || code === 46;
-  }
-
-  function readBracketSegment(text, start, maxEnd) {
-    if (text.charCodeAt(start) !== 91) return -1;
-    let p = start + 1;
-    let depth = 1;
-    const limit = Math.min(text.length, maxEnd);
-    while (p < limit) {
-      const c = text.charCodeAt(p);
-      if (c === 10 || c === 13) return -1;
-      if (c === 91) {
-        depth += 1;
-        if (depth > 32 || depth > limit - p) return -1;
-      } else if (c === 93) {
-        depth -= 1;
-        if (depth === 0) return p + 1;
-      }
-      p += 1;
-    }
-    return -1;
-  }
-
-  function readBareKey(text, start) {
-    const firstCode = text.charCodeAt(start);
-    const maxKeyEnd = start + MAX_KEY_LENGTH;
-    let p = start;
-    if (firstCode === 91) {
-      while (p < text.length && p < maxKeyEnd && text.charCodeAt(p) === 91) {
-        const nextP = readBracketSegment(text, p, maxKeyEnd);
-        if (nextP === -1) return null;
-        p = nextP;
-      }
-      if (p === start) return null;
-      const sepInfo = matchKvSeparator(text, p);
-      return sepInfo ? { key: text.slice(start, p), ...sepInfo } : null;
-    }
-    if (!isBareKeyStartChar(firstCode)) return null;
-    let seenBracket = false;
-    while (p < text.length && p < maxKeyEnd) {
-      const c = text.charCodeAt(p);
-      if (c === 91) {
-        const nextP = readBracketSegment(text, p, maxKeyEnd);
-        if (nextP === -1) break;
-        seenBracket = true;
-        p = nextP;
-        continue;
-      }
-      if (seenBracket || !isBareKeyContChar(c)) break;
-      p += 1;
-    }
-    if (p === start) return null;
-    if (seenBracket && p < text.length && isBareKeyStartChar(text.charCodeAt(p))) {
-      return null;
-    }
-    const sepInfo = matchKvSeparator(text, p);
-    return sepInfo ? { key: text.slice(start, p), ...sepInfo } : null;
-  }
-
-  function matchBearerOrBasicPrefix(text, pos) {
-    const rem = text.length - pos;
-    if (rem < 6) return -1;
-    let wordLen = 0;
-    const head6 = text.slice(pos, pos + 6).toLowerCase();
-    if (head6 === 'bearer') {
-      wordLen = 6;
-    } else if (head6.slice(0, 5) === 'basic') {
-      wordLen = 5;
-    } else {
-      return -1;
-    }
-    const afterWord = pos + wordLen;
-    if (afterWord >= text.length || (text[afterWord] !== ' ' && text[afterWord] !== '\t')) {
-      return -1;
-    }
-    const valStart = skipHorizontalSpaces(text, afterWord);
-    if (valStart >= text.length || text[valStart] === '=' || text[valStart] === ':') {
-      return -1;
-    }
-    return valStart;
-  }
-
-  function resolveQuotedValueReplacement(key, rawVal, depth) {
-    if (isAuthHeaderKey(key)) {
-      const schemeInfo = readAuthScheme(rawVal, 0);
-      return schemeInfo ? `${schemeInfo.scheme} REDACTED` : 'REDACTED';
-    }
-    if (isApiKeyHeaderKey(key)) {
-      const schemeInfo = readAuthScheme(rawVal, 0);
-      return schemeInfo && KNOWN_APIKEY_SCHEME_RE.test(schemeInfo.scheme)
-        ? `${schemeInfo.scheme} REDACTED`
-        : 'REDACTED';
-    }
-    if (isCookieHeaderKey(key) || isSensitiveKeyValue(key, rawVal, { isUrlParam: false })) {
-      return 'REDACTED';
-    }
-    if (depth < MAX_QUOTE_DEPTH && rawVal.length > 0) {
-      const nested = redactStructuredSegment(rawVal, depth + 1);
-      return nested !== rawVal ? nested : null;
-    }
-    return null;
-  }
-
-  function flushRawChunk(chunk) {
-    if (!chunk) return '';
-    let text = redactEmbeddedCredentials(chunk);
-    text = redactMixedUrlParams(text, { stopOnEncodedSpace: false });
-    text = text.replace(RAW_JWT_RE, 'REDACTED');
-    text = text.replace(RAW_SECRET_PREFIX_RE, 'REDACTED');
-    return text;
-  }
-
-  function resolveFoldedHeaderStart(text, valStart, depth) {
-    const folded = skipAuthParamSepSpaces(text, valStart, { afterDelim: false, depth });
-    return folded > valStart ? folded : valStart;
-  }
-
-  function resolveBareValueAfterKey(text, key, valStart, { depth, inQuoted }) {
-    const valOpen = readLeadingQuote(text, valStart);
-    if (valOpen) {
-      const valContentStart = valStart + valOpen.length;
-      const { valueEnd, matchedClose } = findQuotedValueEnd(text, valContentStart, valOpen);
-      const endIdx = valueEnd + matchedClose.length;
-      const rawVal = text.slice(valContentStart, valueEnd);
-      const replacement = resolveQuotedValueReplacement(key, rawVal, depth);
-      if (replacement !== null) {
-        return {
-          replaceStart: valContentStart,
-          replaceEnd: endIdx,
-          replacement: `${replacement}${matchedClose}`,
-          nextIdx: endIdx,
-        };
-      }
-      return { nextIdx: endIdx };
-    }
-    if (isCookieHeaderKey(key)) {
-      const start = resolveFoldedHeaderStart(text, valStart, depth);
-      const end = scanCookieLineEnd(text, start, depth);
-      if (end > start) {
-        return { replaceStart: start, replaceEnd: end, replacement: 'REDACTED', nextIdx: end };
-      }
-      return { nextIdx: start };
-    }
-    if (isAuthHeaderKey(key)) {
-      const start = resolveFoldedHeaderStart(text, valStart, depth);
-      const authScan = scanAuthValue(text, start, { inQuoted, depth });
-      if (authScan) {
-        return {
-          replaceStart: start,
-          replaceEnd: authScan.end,
-          replacement: authScan.replacement,
-          nextIdx: authScan.end,
-        };
-      }
-      return { nextIdx: start };
-    }
-    if (isApiKeyHeaderKey(key)) {
-      const start = resolveFoldedHeaderStart(text, valStart, depth);
-      const apiScan = scanApiKeyValue(text, start, { inQuoted, depth });
-      if (apiScan) {
-        return {
-          replaceStart: start,
-          replaceEnd: apiScan.end,
-          replacement: apiScan.replacement,
-          nextIdx: apiScan.end,
-        };
-      }
-      return { nextIdx: start };
-    }
-    if (isPotentiallySensitiveKey(key, { isUrlParam: false })) {
-      const schemeInfo = readAuthScheme(text, valStart, depth);
-      if (schemeInfo && KNOWN_APIKEY_SCHEME_RE.test(schemeInfo.scheme)) {
-        const credEnd = scanAuthCredentialEnd(text, schemeInfo.credStart, { inQuoted, depth });
-        if (credEnd > schemeInfo.credStart) {
-          return {
-            replaceStart: valStart,
-            replaceEnd: credEnd,
-            replacement: `${schemeInfo.scheme} REDACTED`,
-            nextIdx: credEnd,
-          };
-        }
-      }
-      const valEnd = scanBareKvValue(text, valStart, { inQuoted, depth });
-      if (valEnd > valStart && isSensitiveKeyValue(key, text.slice(valStart, valEnd), { isUrlParam: false })) {
-        return { replaceStart: valStart, replaceEnd: valEnd, replacement: 'REDACTED', nextIdx: valEnd };
-      }
-    }
-    return { nextIdx: valStart };
-  }
-
-  function isValidCloseBoundaryChar(text, idx, depth) {
-    if (idx >= text.length) return true;
-    const ch = text[idx];
-    if (/[\s,}\]):;&=.!?>|]/.test(ch)) return true;
-    return ch === '\\' && matchEscapedWhitespace(text, idx, { depth }) > 0;
-  }
-
-  function looksLikeOpenedQuotedSegment(text, valueEnd, closeEnd, openQuote, depth) {
-    const afterWs = skipHorizontalSpaces(text, closeEnd);
-    if (afterWs >= text.length || readLeadingQuote(text, afterWs)) return false;
-    const q2 = findQuotedValueEnd(text, closeEnd, openQuote, closeEnd + MAX_KEY_LENGTH);
-    if (!q2.matchedClose) return false;
-    const q2End = q2.valueEnd + q2.matchedClose.length;
-    if (matchKvSeparator(text, q2End)) return true;
-    return (
-      valueEnd > 0 &&
-      /[{[(=:,]/.test(text[valueEnd - 1]) &&
-      isValidCloseBoundaryChar(text, q2End, depth)
-    );
-  }
-
-  function isLikelyFalseCloseQuote(text, valueEnd, closeEnd, openQuote, depth) {
-    if (closeEnd >= text.length) return false;
-    if (!isValidCloseBoundaryChar(text, closeEnd, depth)) return true;
-    const ch = text[closeEnd];
-    if (ch === ' ' || ch === '\t' || (valueEnd > 0 && /[{[(,\s=:]/.test(text[valueEnd - 1]))) {
-      return looksLikeOpenedQuotedSegment(text, valueEnd, closeEnd, openQuote, depth);
-    }
-    return false;
-  }
-
-  function mergeQuotedKeyAndValueAction(text, contentStart, valueEnd, nestedContent, valAction) {
-    if (nestedContent === null) return valAction;
-    if (valAction.replacement === undefined) {
-      return {
-        replaceStart: contentStart,
-        replaceEnd: valueEnd,
-        replacement: nestedContent,
-        nextIdx: valAction.nextIdx,
-      };
-    }
-    return {
-      replaceStart: contentStart,
-      replaceEnd: valAction.replaceEnd,
-      replacement: `${nestedContent}${text.slice(valueEnd, valAction.replaceStart)}${valAction.replacement}`,
-      nextIdx: valAction.nextIdx,
-    };
-  }
-
-  function isFalseCloseBeforeKvSep(text, valueEnd, closeEnd, openQuote, depth) {
-    if (closeEnd >= text.length || valueEnd <= 0) return false;
-    const ch = text[closeEnd];
-    if (ch !== ':' && ch !== '=') return false;
-    if (!/[{[(,\s=:]/.test(text[valueEnd - 1])) return false;
-    return looksLikeOpenedQuotedSegment(text, valueEnd, closeEnd, openQuote, depth);
-  }
-
-  function redactNestedQuotedContent(content, depth) {
-    if (depth >= MAX_QUOTE_DEPTH || content.length === 0) return null;
-    const nested = redactStructuredSegment(content, depth + 1);
-    return nested === content ? null : nested;
-  }
-
-  function matchQuotedKeySeparator(text, content, closeEnd) {
-    if (content.length < 1 || content.length > MAX_KEY_LENGTH) return null;
-    if (content.includes('\n') || content.includes('\r')) return null;
-    return matchKvSeparator(text, closeEnd);
-  }
-
-  function handleQuotedSegmentAt(text, pos, openQuote, { depth, inQuoted }) {
-    const contentStart = pos + openQuote.length;
-    const { valueEnd, matchedClose } = findQuotedValueEnd(text, contentStart, openQuote);
-    if (!matchedClose) {
-      return { nextIdx: contentStart };
-    }
-    const closeEnd = valueEnd + matchedClose.length;
-    const content = text.slice(contentStart, valueEnd);
-    if (isFalseCloseBeforeKvSep(text, valueEnd, closeEnd, openQuote, depth)) {
-      return { nextIdx: contentStart };
-    }
-    const sepInfo = matchQuotedKeySeparator(text, content, closeEnd);
-    if (sepInfo) {
-      const nestedContent = redactNestedQuotedContent(content, depth);
-      const valAction = resolveBareValueAfterKey(text, content, sepInfo.valStart, { depth, inQuoted });
-      return mergeQuotedKeyAndValueAction(text, contentStart, valueEnd, nestedContent, valAction);
-    }
-    if (isLikelyFalseCloseQuote(text, valueEnd, closeEnd, openQuote, depth)) {
-      return { nextIdx: contentStart };
-    }
-    const nested = redactNestedQuotedContent(content, depth);
-    if (nested !== null) {
-      return {
-        replaceStart: contentStart,
-        replaceEnd: valueEnd,
-        replacement: nested,
-        nextIdx: closeEnd,
-      };
-    }
-    return { nextIdx: closeEnd };
-  }
-
-  function isBareBoundaryAt(text, pos, justAfterEscapedWs) {
-    if (pos === 0 || justAfterEscapedWs) return true;
-    return !isIdentBodyChar(text.charCodeAt(pos - 1));
-  }
-
-  function tryRedactUrlAuthorityAt(text, pos) {
-    const scheme = matchUrlSchemeAt(text, pos);
-    if (!scheme) return null;
-    const { foundAt, foundAtLen, atToken } = scanAuthorityAt(text, scheme.schemeEnd, scheme.schemeEncDepth);
-    if (foundAt > scheme.schemeEnd) {
-      return {
-        replaceStart: scheme.schemeEnd,
-        replaceEnd: foundAt + foundAtLen,
-        replacement: formatRedactedUserinfo(text.slice(scheme.schemeEnd, foundAt), atToken),
-        nextIdx: foundAt + foundAtLen,
-      };
-    }
-    return { nextIdx: scheme.schemeEnd };
-  }
-
-  function minValidPos(a, b) {
-    if (a === -1) return b;
-    if (b === -1) return a;
-    return a < b ? a : b;
-  }
-
-  function canReachKvSepWithinKeyLimit(text, start, nextSepPos) {
-    if (nextSepPos === -1) return false;
-    if (nextSepPos <= start + MAX_KEY_LENGTH) return true;
-    const boundaryCh = text[start + MAX_KEY_LENGTH];
-    return boundaryCh === ' ' || boundaryCh === '\t';
-  }
-
-  function tryHandleBareBoundaryAt(text, pos, sepCursor, ctx) {
-    const urlAction = tryRedactUrlAuthorityAt(text, pos);
-    if (urlAction) return urlAction;
-
-    const schemeValStart = matchBearerOrBasicPrefix(text, pos);
-    if (schemeValStart !== -1 && matchEscapedWhitespace(text, schemeValStart, { depth: ctx.depth }) === 0) {
-      const end = scanAuthCredentialEnd(text, schemeValStart, ctx);
-      if (end > schemeValStart) {
-        return { replaceStart: schemeValStart, replaceEnd: end, replacement: 'REDACTED', nextIdx: end };
-      }
-    }
-
-    if (sepCursor.colon !== -1 && sepCursor.colon < pos) sepCursor.colon = text.indexOf(':', pos);
-    if (sepCursor.eq !== -1 && sepCursor.eq < pos) sepCursor.eq = text.indexOf('=', pos);
-    const nextSepPos = minValidPos(sepCursor.colon, sepCursor.eq);
-    if (!canReachKvSepWithinKeyLimit(text, pos, nextSepPos)) return null;
-    const keyInfo = readBareKey(text, pos);
-    return keyInfo ? resolveBareValueAfterKey(text, keyInfo.key, keyInfo.valStart, ctx) : null;
-  }
-
-  function redactStructuredSegment(text, depth = 0) {
-    const ctx = { depth, inQuoted: depth > 0 };
-    const sepCursor = { colon: text.indexOf(':'), eq: text.indexOf('=') };
-    let out = '';
-    let rawStart = 0;
-    let i = 0;
-    let justAfterEscapedWs = false;
-
-    const applyAction = (action) => {
-      if (action.replacement !== undefined) {
-        out += flushRawChunk(text.slice(rawStart, action.replaceStart));
-        out += action.replacement;
-        rawStart = action.replaceEnd;
-      }
-      i = action.nextIdx;
-      justAfterEscapedWs = false;
-    };
-
-    while (i < text.length) {
-      if (text.charCodeAt(i) === 92) {
-        const ew = matchEscapedWhitespace(text, i, { depth });
-        if (ew > 0) {
-          i += ew;
-          justAfterEscapedWs = true;
-          continue;
-        }
-        let bsEnd = i;
-        while (bsEnd < text.length && text.charCodeAt(bsEnd) === 92) bsEnd += 1;
-        if (bsEnd < text.length && (text[bsEnd] === '"' || text[bsEnd] === "'")) {
-          applyAction(handleQuotedSegmentAt(text, i, text.slice(i, bsEnd + 1), ctx));
-          continue;
-        }
-        i = bsEnd;
-        justAfterEscapedWs = false;
-        continue;
-      }
-
-      const openQuote = readLeadingQuote(text, i, { allowApostropheGuard: true });
-      if (openQuote) {
-        applyAction(handleQuotedSegmentAt(text, i, openQuote, ctx));
-        continue;
-      }
-
-      if (isBareBoundaryAt(text, i, justAfterEscapedWs)) {
-        const bareAction = tryHandleBareBoundaryAt(text, i, sepCursor, ctx);
-        if (bareAction) {
-          applyAction(bareAction);
-          continue;
-        }
-      }
-
-      justAfterEscapedWs = false;
-      if (isIdentBodyChar(text.charCodeAt(i))) {
-        while (i < text.length && isIdentBodyChar(text.charCodeAt(i))) i += 1;
-      } else {
-        i += 1;
-      }
-    }
-
-    out += flushRawChunk(text.slice(rawStart));
     return out;
   }
 
   /**
-   * Runs single-pass linear-time structural redaction across an error or diagnostic message string.
+   * Normalizes an Extenra v5.0.0 `HostDiagnostic` object or error into a safe allowlisted summary.
+   * Never echoes raw arbitrary error text.
+   *
+   * @param {unknown} input
+   * @param {string} [fallbackCode='ERR_UNKNOWN']
+   * @returns {Readonly<{ code: string, category: string, safeSummary: string }>}
+   */
+  function classifyDiagnostic(input, fallbackCode = 'ERR_UNKNOWN') {
+    const safeFallback = STRICT_CODE_RE.test(String(fallbackCode || '')) ? String(fallbackCode) : 'ERR_UNKNOWN';
+
+    if (input && typeof input === 'object') {
+      const diagCode = readSafeOwnDataProp(input, 'code');
+      const diagSummary = readSafeOwnDataProp(input, 'safeSummary');
+      const diagCategory = readSafeOwnDataProp(input, 'category');
+      if (typeof diagCode === 'string' && STRICT_CODE_RE.test(diagCode.trim()) && typeof diagSummary === 'string' && diagSummary.trim()) {
+        return Object.freeze({
+          code: diagCode.trim(),
+          category: typeof diagCategory === 'string' && diagCategory.trim() ? diagCategory.trim() : 'internal',
+          safeSummary: diagSummary.trim().slice(0, 160),
+        });
+      }
+    }
+
+    let errName = '';
+    let errCode = '';
+    let rawText = '';
+    if (typeof input === 'string') {
+      rawText = input.slice(0, MAX_INSPECT_LEN);
+    } else if (input && typeof input === 'object') {
+      errName = readSafeErrorStringProp(input, 'name');
+      errCode = readSafeErrorStringProp(input, 'code');
+      rawText = readSafeErrorStringProp(input, 'message');
+    }
+
+    const trimmedRaw = rawText.trim();
+    const trimmedCode = errCode.trim();
+
+    if (trimmedCode && STRICT_CODE_RE.test(trimmedCode)) {
+      return Object.freeze({ code: trimmedCode, category: inferCategoryFromCode(trimmedCode), safeSummary: trimmedCode });
+    }
+    if (trimmedRaw && STRICT_CODE_RE.test(trimmedRaw)) {
+      return Object.freeze({ code: trimmedRaw, category: inferCategoryFromCode(trimmedRaw), safeSummary: trimmedRaw });
+    }
+    const embeddedErrCode = trimmedRaw.match(/(?:^|[\s:(\[])(ERR_[A-Z0-9_]{2,64})(?=$|[\s:)\],;])/);
+    if (embeddedErrCode) {
+      const extracted = embeddedErrCode[1];
+      return Object.freeze({ code: extracted, category: inferCategoryFromCode(extracted), safeSummary: extracted });
+    }
+
+    if (errName === 'AbortError' || errName === 'TimeoutError') {
+      return Object.freeze({
+        code: errName === 'AbortError' ? 'ERR_ABORTED' : 'ERR_TIMEOUT',
+        category: 'timeout',
+        safeSummary: errName === 'AbortError' ? 'Request aborted' : 'Request timed out',
+      });
+    }
+
+    const combined = `${errName} ${trimmedRaw}`;
+    const httpMatch = RAW_HTTP_STATUS_RE.exec(combined);
+    if (httpMatch) {
+      const status = Number(httpMatch[1]);
+      if (status === 401 || status === 403) {
+        return Object.freeze({ code: `ERR_HTTP_${status}`, category: 'auth', safeSummary: `HTTP ${status} authentication error` });
+      }
+      if (status === 429) {
+        return Object.freeze({ code: 'ERR_HTTP_429', category: 'rate_limit', safeSummary: 'HTTP 429 rate limit exceeded' });
+      }
+      return Object.freeze({
+        code: `ERR_HTTP_${status}`,
+        category: status >= 500 ? 'unavailable' : 'validation',
+        safeSummary: `HTTP ${status} error`,
+      });
+    }
+
+    if (RAW_AUTH_RE.test(combined)) {
+      return Object.freeze({ code: 'ERR_AUTH_REQUIRED', category: 'auth', safeSummary: 'Authentication required or rejected' });
+    }
+    if (RAW_RATE_LIMIT_RE.test(combined)) {
+      return Object.freeze({ code: 'ERR_RATE_LIMITED', category: 'rate_limit', safeSummary: 'Rate limit exceeded' });
+    }
+    if (RAW_TIMEOUT_RE.test(combined)) {
+      return Object.freeze({ code: 'ERR_TIMEOUT', category: 'timeout', safeSummary: 'Request timed out' });
+    }
+    if (RAW_NETWORK_RE.test(combined)) {
+      return Object.freeze({ code: 'ERR_NETWORK', category: 'network', safeSummary: 'Network connection failed' });
+    }
+    if (RAW_CONFLICT_RE.test(combined)) {
+      return Object.freeze({ code: ERROR_CODES.CONFLICT, category: 'conflict', safeSummary: 'Configuration conflict detected' });
+    }
+    if (RAW_FS_RE.test(combined)) {
+      return Object.freeze({ code: ERROR_CODES.IO_ERROR, category: 'filesystem', safeSummary: 'File system operation failed' });
+    }
+    if (RAW_VALIDATION_RE.test(combined) || errName === 'SyntaxError') {
+      return Object.freeze({ code: ERROR_CODES.VALIDATION_ERROR, category: 'validation', safeSummary: 'Invalid input or JSON syntax' });
+    }
+    if (RAW_UNAVAILABLE_RE.test(combined)) {
+      return Object.freeze({ code: 'ERR_UNAVAILABLE', category: 'unavailable', safeSummary: 'Service unavailable' });
+    }
+
+    return Object.freeze({
+      code: safeFallback,
+      category: 'internal',
+      safeSummary: trimmedRaw ? 'Operation failed (details redacted)' : '',
+    });
+  }
+
+  function inferCategoryFromCode(code) {
+    if (/AUTH|OAUTH|FORBIDDEN|UNAUTHORIZED/.test(code)) return 'auth';
+    if (/TIMEOUT|ABORT/.test(code)) return 'timeout';
+    if (/NETWORK|DNS|TLS|CONNECT|REMOTE_HOST_NOT_CONNECTED/.test(code)) return 'network';
+    if (/CONFLICT|LOCK_BUSY/.test(code)) return 'conflict';
+    if (/MALFORMED|VALIDATION|CORRUPT/.test(code)) return 'validation';
+    if (/IO_ERROR|WRITE_JAIL|ENOENT|EACCES|EPERM/.test(code)) return 'filesystem';
+    if (/RATE_LIMIT/.test(code)) return 'rate_limit';
+    return 'internal';
+  }
+
+  /**
+   * Fail-Closed Zero-Raw-Echo error message sanitizer.
+   * Never echoes arbitrary free-text error strings; returns only allowlisted error codes
+   * or fixed safe diagnostic summaries.
    *
    * @param {unknown} message
    * @returns {string}
    */
   function redactErrorMessage(message) {
-    return redactStructuredSegment(String(message || ''), 0);
-  }
-
-  function scanJsonExcerptQuotedEnd(raw, quoteStart) {
-    const openQuote = readLeadingQuote(raw, quoteStart);
-    if (!openQuote) return -1;
-    if (openQuote.length === 1) {
-      const q = openQuote;
-      let p = quoteStart + 1;
-      while (p < raw.length) {
-        const ch = raw[p];
-        if (ch === '\\') {
-          p = Math.min(raw.length, p + 2);
-          continue;
-        }
-        if (ch === q) return p + 1;
-        p += 1;
-      }
-      return raw.length;
-    }
-    const { valueEnd, matchedClose } = findQuotedValueEnd(raw, quoteStart + openQuote.length, openQuote);
-    return matchedClose ? valueEnd + matchedClose.length : raw.length;
-  }
-
-  function stripJsonQuotedExcerpts(raw) {
-    const re = new RegExp(JSON_EXCERPT_PREFIX_RE.source, 'gi');
-    let out = '';
-    let lastIdx = 0;
-    let match;
-    while ((match = re.exec(raw)) !== null) {
-      const valStart = match.index + match[0].length;
-      if (valStart >= raw.length) break;
-      const excerptEnd = scanJsonExcerptQuotedEnd(raw, valStart);
-      if (excerptEnd === -1) continue;
-      out += raw.slice(lastIdx, match.index);
-      out += match[1];
-      lastIdx = excerptEnd;
-      re.lastIndex = excerptEnd;
-    }
-    out += raw.slice(lastIdx);
-    return out;
-  }
-
-  function stripJsonSyntaxExcerpt(raw) {
-    let text = stripJsonQuotedExcerpts(raw)
-      .replace(JSON_BARE_IN_JSON_RE, '$1 in JSON')
-      .replace(JSON_TRAILING_BARE_TOKEN_RE, '$1');
-
-    const suffix = ' is not valid json';
-    const suffixIdx = text.toLowerCase().lastIndexOf(suffix);
-    if (suffixIdx !== -1) {
-      const before = text.slice(0, suffixIdx);
-      const firstQuote = before.indexOf('"');
-      if (firstQuote !== -1) {
-        let cutStart = firstQuote;
-        while (cutStart > 0 && /\s/.test(before[cutStart - 1])) {
-          cutStart -= 1;
-        }
-        if (cutStart > 0 && before[cutStart - 1] === ',') {
-          cutStart -= 1;
-        }
-        const head = before.slice(0, cutStart).trimEnd();
-        const tail = text.slice(suffixIdx);
-        text = head ? `${head}${tail}` : `Input${tail}`;
-      }
-    }
-    return text;
+    if (message === null || message === undefined) return '';
+    if (typeof message === 'string' && !message.trim()) return '';
+    return classifyDiagnostic(message).safeSummary;
   }
 
   /**
-   * Strips raw document excerpts from V8 `JSON.parse` `SyntaxError` messages
-   * (including truncated `"..."... is not valid JSON` prefixes) in linear time
-   * and redacts any remaining sensitive fragments so malformed JSON never leaks secrets.
+   * 3-engine (V8 / SpiderMonkey / JavaScriptCore) closed allowlist sanitizer for `JSON.parse` `SyntaxError`s.
+   * Never echoes any quoted document excerpt (double or single quotes); preserves only fixed syntax class
+   * and numeric position/line/column metadata.
    *
    * @param {unknown} err
    * @returns {string}
    */
   function sanitizeJsonParseErrorMessage(err) {
-    const raw = String(err?.message || err || 'Invalid JSON');
-    const withoutExcerpt = stripJsonSyntaxExcerpt(raw);
-    return redactErrorMessage(withoutExcerpt).trim() || 'Invalid JSON';
+    const raw =
+      typeof err === 'string'
+        ? err.slice(0, MAX_INSPECT_LEN)
+        : readSafeErrorStringProp(err, 'message') || '';
+    if (!raw.trim()) return 'Invalid JSON';
+
+    const lineColMatch = /line\s+(\d+)\s+column\s+(\d+)/i.exec(raw);
+    const posMatch = /position\s+(\d+)/i.exec(raw);
+    const location = lineColMatch
+      ? ` at line ${lineColMatch[1]} column ${lineColMatch[2]}`
+      : posMatch
+        ? ` at position ${posMatch[1]}`
+        : '';
+
+    if (/unexpected\s+end\s+of\s+json|end\s+of\s+data|unexpected\s+eof/i.test(raw)) {
+      return `Unexpected end of JSON input${location}`;
+    }
+    if (/expected\s+property\s+name|expected\s+double-quoted\s+property/i.test(raw)) {
+      return `Expected property name in JSON${location}`;
+    }
+    if (/trailing\s+comma|expected\s+','\s+or\s+'}'|expected\s+','\s+or\s+']'/i.test(raw)) {
+      return `Unexpected syntax in JSON${location}`;
+    }
+    if (/unterminated\s+string|bad\s+control\s+character|bad\s+escaped\s+character/i.test(raw)) {
+      return `Invalid string literal in JSON${location}`;
+    }
+    if (/unexpected\s+(?:token|non-whitespace|number|string|character)|is\s+not\s+valid\s+json/i.test(raw)) {
+      return `Unexpected token in JSON${location}`;
+    }
+    return `Invalid JSON syntax${location}`;
   }
 
   // --- module: core/collision-detector.mjs ---
@@ -1881,11 +1153,30 @@
   const SERVER_NAME_RE = /^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$/;
   const HEADER_NAME_RE = /^[!#$%&'*+\-.^_`|~0-9A-Za-z]+$/;
   const ENV_KEY_RE = /^[A-Za-z_][A-Za-z0-9_]{0,127}$/;
-  const SENSITIVE_HEADER_RE = /^(authorization|proxy-authorization|x-api-key|api-key|x-auth-token|cookie)$/i;
+  const SENSITIVE_HEADER_RE =
+    /^(?:(?:proxy-|x-)?authorization|cookie|set-cookie|(?:x-)?(?:api[-_]?key|auth[-_]?token|access[-_]?token|session[-_]?token|refresh[-_]?token|id[-_]?token|secret[-_]?key|private[-_]?key|client[-_]?secret|bearer[-_]?token|csrf[-_]?token|xsrf[-_]?token)|.*(?:token|secret|password|passwd|api[-_]?key|auth|credential|cookie).*)$/i;
+
+  /**
+   * Control, whitespace, and invisible/Bidi characters forbidden in raw URLs.
+   *
+   * @type {RegExp}
+   */
   const RAW_URL_FORBIDDEN_CHAR_RE = /[\x00-\x20\x7f-\x9f\s\u00ad\u061c\u180e\u200b-\u200f\u2028-\u202f\u2060-\u206f\ufeff]/;
   const HEADER_VALUE_CONTROL_RE = /[\x00-\x1f\x7f-\x9f\u00ad\u061c\u180e\u200b-\u200f\u2028-\u202f\u2060-\u206f\ufeff]/;
-  const COMMAND_CONTROL_RE = /[\x00-\x1f\x7f-\x9f\u061c\u180e\u200b-\u200f\u2028-\u202f\u2060-\u206f\ufeff]/;
+  const COMMAND_CONTROL_RE = /[\x00-\x1f\x7f-\x9f\u00ad\u061c\u180e\u200b-\u200f\u2028-\u202f\u2060-\u206f\ufeff]/;
   const ARG_CONTROL_RE = /[\r\n\0\u061c\u200e\u200f\u2028-\u202e\u2066-\u2069]/;
+  const STRICT_SEMVER_RE =
+    /^(0|[1-9]\d*)\.(0|[1-9]\d*)\.(0|[1-9]\d*)(?:-((?:0|[1-9]\d*|\d*[a-zA-Z-][0-9a-zA-Z-]*)(?:\.(?:0|[1-9]\d*|\d*[a-zA-Z-][0-9a-zA-Z-]*))*))?(?:\+([0-9a-zA-Z-]+(?:\.[0-9a-zA-Z-]+)*))?$/;
+
+  /**
+   * Returns `true` when `rawVersion` strictly conforms to SemVer 2.0.0.
+   *
+   * @param {unknown} rawVersion
+   * @returns {boolean}
+   */
+  function isStrictSemver(rawVersion) {
+    return typeof rawVersion === 'string' && STRICT_SEMVER_RE.test(rawVersion.trim());
+  }
 
   /**
    * Returns `true` when `hostname` resolves to a local loopback address (`localhost`, `127.0.0.1`, or `::1`).
@@ -2131,7 +1422,7 @@
               isPlainObject(spec.headers) &&
               Object.keys(spec.headers).some((hk) => SENSITIVE_HEADER_RE.test(hk));
             const hasSensitiveQueryParam = [...parsed.searchParams.keys()].some((qk) =>
-              /token|api_?key|secret|auth|pass|code|sig/i.test(qk)
+              isSensitiveKeyName(qk)
             );
             if (parsed.protocol === 'http:' && !isLoopbackHostname(parsed.hostname)) {
               if (hasAuthHeader || hasSensitiveQueryParam) {
@@ -2727,16 +2018,52 @@
     const prev = URL.parse(existingUrl.trim());
     const next = URL.parse(incomingUrl.trim());
     if (prev && next && prev.origin === next.origin && prev.pathname === next.pathname) {
+      const restoredEntries = [];
+      const seenByKey = new Map();
       let changed = false;
       for (const [k, v] of next.searchParams.entries()) {
-        if (v === 'REDACTED' && prev.searchParams.has(k)) {
-          next.searchParams.set(k, prev.searchParams.get(k));
-          changed = true;
+        const occIdx = seenByKey.get(k) || 0;
+        seenByKey.set(k, occIdx + 1);
+        if (prev.searchParams.has(k)) {
+          const prevVals = prev.searchParams.getAll(k);
+          const prevVal = occIdx < prevVals.length ? prevVals[occIdx] : prevVals[prevVals.length - 1];
+          if (v === 'REDACTED' || (typeof prevVal === 'string' && prevVal !== v && redactUrlParamValue(prevVal) === v)) {
+            restoredEntries.push([k, prevVal]);
+            changed = true;
+            continue;
+          }
         }
+        restoredEntries.push([k, v]);
       }
-      if (changed) return next.href;
+      if (changed) {
+        next.search = new URLSearchParams(restoredEntries).toString();
+        return next.href;
+      }
     }
     return incomingUrl;
+  }
+
+  function restoreMaskedExtensionValue(existingVal, incomingVal, depth = 0) {
+    if (depth > 6) return incomingVal;
+    if (incomingVal === REDACTED_MASK && existingVal !== undefined) return existingVal;
+    if (typeof existingVal === 'string' && typeof incomingVal === 'string') {
+      return restoreMaskedUrlQuery(existingVal, incomingVal);
+    }
+    if (Array.isArray(existingVal) && Array.isArray(incomingVal)) {
+      return incomingVal.map((item, idx) =>
+        idx < existingVal.length ? restoreMaskedExtensionValue(existingVal[idx], item, depth + 1) : item
+      );
+    }
+    if (isPlainObject(existingVal) && isPlainObject(incomingVal)) {
+      const out = { ...incomingVal };
+      for (const [k, v] of Object.entries(out)) {
+        if (Object.hasOwn(existingVal, k)) {
+          out[k] = restoreMaskedExtensionValue(existingVal[k], v, depth + 1);
+        }
+      }
+      return out;
+    }
+    return incomingVal;
   }
 
   function restoreMaskedSecrets(existingSpec, incomingSpec) {
@@ -2749,6 +2076,12 @@
     if (typeof out.serverUrl === 'string' && prevUrl) {
       out.serverUrl = restoreMaskedUrlQuery(prevUrl, out.serverUrl);
     }
+    if (Array.isArray(out.args) && Array.isArray(existingSpec.args)) {
+      const maskedPrevArgs = redactArgsList(existingSpec.args);
+      out.args = out.args.map((arg, idx) =>
+        idx < existingSpec.args.length && arg === maskedPrevArgs[idx] ? existingSpec.args[idx] : arg
+      );
+    }
     for (const mapKey of ['env', 'headers']) {
       if (isPlainObject(out[mapKey]) && isPlainObject(existingSpec[mapKey])) {
         const mergedMap = { ...out[mapKey] };
@@ -2758,6 +2091,12 @@
           }
         }
         out[mapKey] = mergedMap;
+      }
+    }
+    for (const [k, v] of Object.entries(out)) {
+      if (k === 'url' || k === 'serverUrl' || k === 'args' || k === 'env' || k === 'headers') continue;
+      if (Object.hasOwn(existingSpec, k)) {
+        out[k] = restoreMaskedExtensionValue(existingSpec[k], v, 0);
       }
     }
     return out;
@@ -2773,29 +2112,40 @@
 
   function extractHostRefreshMeta(res) {
     if (typeof res?.hostRefreshed !== 'boolean') return {};
+    const diag = res.hostRefreshDiagnostic ? classifyDiagnostic(res.hostRefreshDiagnostic) : null;
     const reason =
-      typeof res.hostRefreshReason === 'string' && res.hostRefreshReason.trim()
+      diag?.safeSummary ||
+      (typeof res.hostRefreshReason === 'string' && res.hostRefreshReason.trim()
         ? redactErrorMessage(res.hostRefreshReason.trim())
-        : null;
+        : null);
     return {
       hostRefreshed: res.hostRefreshed,
       hostRefreshReason: reason,
+      ...(diag ? { hostRefreshDiagnostic: diag } : {}),
     };
   }
 
   function normalizeRuntimeServer(rt) {
     if (!rt || typeof rt !== 'object') return null;
-    const rawErr = typeof rt.error === 'string' && rt.error.trim() ? redactErrorMessage(rt.error.trim()) : null;
+    const diag = rt.diagnostic ? classifyDiagnostic(rt.diagnostic) : null;
+    const rawErr =
+      diag?.safeSummary ||
+      (typeof rt.error === 'string' && rt.error.trim() ? redactErrorMessage(rt.error.trim()) : null);
     return {
       ...rt,
-      status: String(rt.status || 'UNKNOWN'),
+      status: String(rt.status || MCP_SERVER_STATUS.UNKNOWN),
       toolCount: Number.isFinite(Number(rt.toolCount)) ? Math.max(0, Number(rt.toolCount)) : 0,
       hasAuthToken: Boolean(rt.hasAuthToken),
       needsAuth: Boolean(rt.needsAuth),
+      ...(diag ? { diagnostic: diag } : {}),
       error: rawErr,
     };
   }
 
+  /**
+   * Vendor-independent MCP server management service providing CAS-safe CRUD,
+   * secret redaction, host refresh delegation, and OAuth orchestration.
+   */
   class McpManagerService {
     /**
      * Creates a vendor-independent MCP Manager service bound to hexagonal port adapters.
@@ -3073,7 +2423,7 @@
           confirmationPreview: {
             name,
             command: unmaskedSpec.command,
-            args: unmaskedSpec.args || [],
+            args: redactArgsList(unmaskedSpec.args || []),
             envKeys: isPlainObject(unmaskedSpec.env) ? Object.keys(unmaskedSpec.env) : [],
             warnings: specCheck.warnings,
           },
@@ -3189,8 +2539,8 @@
         if (sc.requiresStdioConfirmation) {
           stdioServers.push({
             name: sName,
-            command: sSpec.command,
-            args: Array.isArray(sSpec.args) ? sSpec.args : [],
+            command: redactCliArgValue(sSpec.command),
+            args: Array.isArray(sSpec.args) ? redactArgsList(sSpec.args) : [],
             envKeys: isPlainObject(sSpec.env) ? Object.keys(sSpec.env) : [],
             warnings: sc.warnings,
           });
@@ -3544,7 +2894,7 @@
    * Host Named-Scope Config Bridge Store Adapter (`src/adapters/antigravity/renderer/host-config-store.mjs`).
    *
    * SOLID Boundaries:
-   * - SRP: Translates Extenra (`extenra`, v4.0.0+) `AddonContextV3` Named-Scope Config Bridge
+   * - SRP: Translates Extenra (`extenra`, v5.0.0+) `AddonContextV3` Named-Scope Config Bridge
    *   (`ctx.env.capabilities.hasConfigBridge`, `ctx.configBridge.scopes`, `ctx.configBridge.read`,
    *   `ctx.configBridge.write`) into the vendor-independent `ConfigStorePort` contract consumed by
    *   `src/core/manager-service.mjs`.
@@ -3568,10 +2918,11 @@
     REFRESH_SERVER: 'refresh-server',
   });
 
-  const REMOTE_HOST_NOT_CONNECTED_CODE = 'ERR_REMOTE_HOST_NOT_CONNECTED';
+  const REMOTE_HOST_NOT_CONNECTED_CODE = ERROR_CODES.REMOTE_HOST_NOT_CONNECTED;
+  const CONFIG_CORRUPT_DESKTOP_RECOVERY_REQUIRED_CODE = ERROR_CODES.CONFIG_CORRUPT_DESKTOP_RECOVERY_REQUIRED;
 
   const REMOTE_BRIDGE_DISCONNECTED_REASONS = Object.freeze([
-    'ERR_REMOTE_HOST_NOT_CONNECTED',
+    ERROR_CODES.REMOTE_HOST_NOT_CONNECTED,
     'ERR_REMOTE_CONFIG_BRIDGE_OFFLINE',
     'ERR_REMOTE_CONFIG_BRIDGE_READ_ONLY',
     'ERR_REMOTE_TRANSPORT_UNAVAILABLE',
@@ -3650,6 +3001,9 @@
     if (!code) return fallbackCode;
     if (isRemoteBridgeDisconnectedReason(code)) {
       return REMOTE_HOST_NOT_CONNECTED_CODE;
+    }
+    if (code === ERROR_CODES.CONFIG_CORRUPT_DESKTOP_RECOVERY_REQUIRED) {
+      return ERROR_CODES.CONFIG_CORRUPT_DESKTOP_RECOVERY_REQUIRED;
     }
     if (code === 'ERR_CONFIG_CAS_CONFLICT' || code === ERROR_CODES.CONFLICT) {
       return ERROR_CODES.CONFLICT;
@@ -3731,11 +3085,19 @@
           displayPath: resolveScopeDisplayPath(bridge, HOST_CONFIG_SCOPES.GLOBAL_MCP, res),
         };
       }
+      if (res.reason === ERROR_CODES.CONFIG_CORRUPT_DESKTOP_RECOVERY_REQUIRED || res.code === ERROR_CODES.CONFIG_CORRUPT_DESKTOP_RECOVERY_REQUIRED) {
+        const err = new Error(ERROR_CODES.CONFIG_CORRUPT_DESKTOP_RECOVERY_REQUIRED);
+        err.code = ERROR_CODES.CONFIG_CORRUPT_DESKTOP_RECOVERY_REQUIRED;
+        throw err;
+      }
       if (res.status === 'unavailable' || isRemoteBridgeDisconnectedReason(res.reason)) {
         throw createRemoteDisconnectedError(res.reason);
       }
       if (res.ok === false || res.status === 'error') {
-        throw new Error(String(res.reason || 'ERR_CONFIG_READ_FAILED'));
+        const reason = String(res.reason || 'ERR_CONFIG_READ_FAILED');
+        const err = new Error(reason);
+        err.code = mapHostBridgeReasonToErrorCode(reason, ERROR_CODES.IO_ERROR);
+        throw err;
       }
       const displayPath = resolveScopeDisplayPath(bridge, HOST_CONFIG_SCOPES.GLOBAL_MCP, res);
       const rawText = resolveSnapshotRawText(res);
@@ -3766,30 +3128,26 @@
           };
         }
         if (!res.ok) {
+          const rawReason = String(res.reason || 'Failed to write mcp_config.json via Host Config Bridge.').trim();
           return {
             ok: false,
-            code: mapHostBridgeReasonToErrorCode(res.reason),
-            error: String(res.reason || 'Failed to write mcp_config.json via Host Config Bridge.'),
+            code: mapHostBridgeReasonToErrorCode(rawReason),
+            error: redactErrorMessage(rawReason),
             actualSha256: typeof res.currentSha256 === 'string' ? res.currentSha256 : null,
           };
         }
-        const hostRefreshed = typeof res.hostRefreshed === 'boolean' ? res.hostRefreshed : undefined;
-        const hostRefreshReason =
-          typeof res.hostRefreshReason === 'string' && res.hostRefreshReason.trim()
-            ? res.hostRefreshReason.trim()
-            : null;
         return {
           ok: true,
           sha256: typeof res.currentSha256 === 'string' ? res.currentSha256 : null,
           backupFileName: typeof res.backupFileName === 'string' ? res.backupFileName : null,
-          ...(hostRefreshed === undefined ? {} : { hostRefreshed, hostRefreshReason }),
+          ...normalizeHostRefreshFields(res),
         };
       } catch (err) {
         const rawReason = String(err?.code || err?.message || '').trim();
         return {
           ok: false,
           code: mapHostBridgeReasonToErrorCode(rawReason),
-          error: rawReason || 'Host Config Bridge write failed.',
+          error: rawReason ? redactErrorMessage(rawReason) : 'Host Config Bridge write failed.',
           actualSha256: null,
         };
       }
@@ -3904,7 +3262,11 @@
           ...extra,
         };
       }
-      const rawReason = String(res.hostRefreshReason || res.reason || '').trim() || null;
+      const hostRefreshDiagnostic = normalizeDiagnosticObject(res.hostRefreshDiagnostic);
+      const rawReason =
+        (hostRefreshDiagnostic && (hostRefreshDiagnostic.code || hostRefreshDiagnostic.safeSummary)) ||
+        String(res.hostRefreshReason || res.reason || '').trim() ||
+        null;
       const refreshed = Boolean(res.ok && res.hostRefreshed === true);
       if (!refreshed) {
         const redactedReason = rawReason ? redactErrorMessage(rawReason) : 'ERR_HOST_REFRESH_REQUEST_FAILED';
@@ -3913,11 +3275,12 @@
           supported: rawReason !== 'ERR_HOST_REFRESH_UNSUPPORTED',
           hostRefreshed: false,
           hostRefreshReason: redactedReason,
+          ...(hostRefreshDiagnostic ? { hostRefreshDiagnostic } : {}),
           code: mapHostBridgeReasonToErrorCode(
             rawReason || 'ERR_HOST_REFRESH_REQUEST_FAILED',
             'ERR_HOST_REFRESH_REQUEST_FAILED'
           ),
-          error: rawReason ? redactErrorMessage(rawReason) : fallbackMsg,
+          error: hostRefreshDiagnostic?.safeSummary || (rawReason ? redactErrorMessage(rawReason) : fallbackMsg),
           ...extra,
         };
       }
@@ -4127,13 +3490,34 @@
     return Object.freeze(store);
   }
 
+  function normalizeDiagnosticObject(raw) {
+    if (!raw || typeof raw !== 'object') return null;
+    const code = typeof raw.code === 'string' && raw.code.trim() ? raw.code.trim() : null;
+    const safeSummary =
+      typeof raw.safeSummary === 'string' && raw.safeSummary.trim()
+        ? raw.safeSummary.replace(/[\x00-\x1f\x7f]/g, ' ').trim().slice(0, 160)
+        : null;
+    if (!code && !safeSummary) return null;
+    return {
+      ...(code ? { code } : {}),
+      ...(safeSummary ? { safeSummary } : {}),
+      redacted: Boolean(raw.redacted ?? true),
+    };
+  }
+
   function normalizeHostRefreshFields(res) {
     if (typeof res?.hostRefreshed !== 'boolean') return {};
+    const hostRefreshDiagnostic = normalizeDiagnosticObject(res.hostRefreshDiagnostic);
     const hostRefreshReason =
-      typeof res.hostRefreshReason === 'string' && res.hostRefreshReason.trim()
-        ? res.hostRefreshReason.trim()
-        : null;
-    return { hostRefreshed: res.hostRefreshed, hostRefreshReason };
+      (hostRefreshDiagnostic && (hostRefreshDiagnostic.code || hostRefreshDiagnostic.safeSummary)) ||
+      (typeof res.hostRefreshReason === 'string' && res.hostRefreshReason.trim()
+        ? redactErrorMessage(res.hostRefreshReason.trim())
+        : null);
+    return {
+      hostRefreshed: res.hostRefreshed,
+      hostRefreshReason,
+      ...(hostRefreshDiagnostic ? { hostRefreshDiagnostic } : {}),
+    };
   }
 
   /**
@@ -4162,13 +3546,18 @@
         const servers = Object.create(null);
         for (const [name, entry] of Object.entries(rawServers)) {
           if (!name || !entry || typeof entry !== 'object') continue;
+          const diagnostic = normalizeDiagnosticObject(entry.diagnostic);
+          const safeErr =
+            diagnostic?.safeSummary ||
+            (typeof entry.error === 'string' && entry.error.trim() ? redactErrorMessage(entry.error.trim()) : null);
           servers[name] = {
-            status: String(entry.status || 'UNKNOWN'),
+            status: String(entry.status || MCP_SERVER_STATUS.UNKNOWN),
             toolCount: Number.isFinite(Number(entry.toolCount)) ? Math.max(0, Number(entry.toolCount)) : 0,
             toolNames: [],
             hasAuthToken: Boolean(entry.hasAuthToken),
             needsAuth: Boolean(entry.needsAuth),
-            error: typeof entry.error === 'string' && entry.error.trim() ? redactErrorMessage(entry.error.trim()) : null,
+            ...(diagnostic ? { diagnostic } : {}),
+            error: safeErr,
           };
         }
         return {
@@ -4555,7 +3944,8 @@
         !isActive() ||
         generation !== expectedGen ||
         target !== expectedTarget ||
-        inFlightGen === expectedGen
+        inFlightGen === expectedGen ||
+        attempts >= maxAttempts
       ) {
         return;
       }
@@ -4566,19 +3956,27 @@
       inFlightGen = expectedGen;
       try {
         attempts += 1;
-        const done = await onTick({
-          target: expectedTarget,
-          attempts,
-          isLastAttempt: attempts >= maxAttempts,
-          isCurrent: () => isActive() && generation === expectedGen && target === expectedTarget,
-        });
-        if (
-          !isActive() ||
-          generation !== expectedGen ||
-          target !== expectedTarget ||
-          done ||
-          attempts >= maxAttempts
-        ) {
+        let done = false;
+        try {
+          done = Boolean(
+            await onTick({
+              target: expectedTarget,
+              attempts,
+              isLastAttempt: attempts >= maxAttempts,
+              isCurrent: () => isActive() && generation === expectedGen && target === expectedTarget,
+            })
+          );
+        } catch {
+          if (generation === expectedGen && target === expectedTarget) {
+            stop();
+          }
+          return;
+        }
+        if (!isActive() || generation !== expectedGen || target !== expectedTarget) {
+          return;
+        }
+        if (done || attempts >= maxAttempts) {
+          stop();
           return;
         }
         scheduleNext(expectedTarget, expectedGen);
@@ -4664,9 +4062,9 @@
     const v3 = assertAddonContextV3(ctx);
     const pluginId = String(v3.meta.pluginId || 'antigravity-mcp-manager');
     const displayName = String(v3.meta.displayName || 'Antigravity MCP Manager');
-    const version = String(v3.meta.version || '5.0.1');
+    const version = String(v3.meta.version || '6.0.0');
     const trustLevel = String(v3.meta.trustLevel || 'restricted');
-    const surface = v3.env.surface === 'remote-web' ? 'remote-web' : 'desktop';
+    const surface = v3.env.surface === ADDON_SURFACES.REMOTE_WEB ? ADDON_SURFACES.REMOTE_WEB : ADDON_SURFACES.DESKTOP;
     const hostVersion =
       typeof v3.env.hostVersion === 'string' && v3.env.hostVersion.trim() ? v3.env.hostVersion.trim() : null;
 
@@ -4729,7 +4127,7 @@
     }
 
     function getLayoutMode() {
-      return String(v3.env.layoutMode || 'desktop');
+      return String(v3.env.layoutMode || ADDON_SURFACES.DESKTOP);
     }
 
     function hasConfigBridge() {
@@ -4753,7 +4151,7 @@
       }
       const connected = Boolean(v3.env?.capabilities?.hasRemoteHostBridge === true);
       return {
-        available: surface === 'remote-web' && hasConfigBridge(),
+        available: surface === ADDON_SURFACES.REMOTE_WEB && hasConfigBridge(),
         connected,
         baseUrl: null,
       };
@@ -4764,13 +4162,13 @@
     }
 
     function getConfigStoreMode() {
-      if (surface === 'remote-web') {
+      if (surface === ADDON_SURFACES.REMOTE_WEB) {
         if (hasConfigBridge()) {
-          return hasRemoteHostBridge() ? 'host-bridge' : 'remote-bridge-disconnected';
+          return hasRemoteHostBridge() ? CONFIG_STORE_MODES.HOST_BRIDGE : CONFIG_STORE_MODES.REMOTE_BRIDGE_DISCONNECTED;
         }
-        return 'remote-draft';
+        return CONFIG_STORE_MODES.REMOTE_DRAFT;
       }
-      return hasConfigBridge() ? 'host-bridge' : 'remote-draft';
+      return hasConfigBridge() ? CONFIG_STORE_MODES.HOST_BRIDGE : CONFIG_STORE_MODES.REMOTE_DRAFT;
     }
 
     function onRemoteBridgeChange(cb) {
@@ -4885,14 +4283,22 @@
       return Boolean(v3.updates && typeof v3.updates.getStatus === 'function');
     }
 
+    function sanitizeHostVersion(rawVer) {
+      if (typeof rawVer !== 'string') return null;
+      const trimmed = rawVer.trim();
+      if (!trimmed) return null;
+      if (isStrictSemver(trimmed)) return trimmed;
+      return redactText(trimmed);
+    }
+
     function normalizeHostUpdateSummary(rawHost) {
       if (!rawHost || typeof rawHost !== 'object') return null;
       return {
-        currentVersion: typeof rawHost.currentVersion === 'string' ? redactText(rawHost.currentVersion) : null,
-        latestVersion: typeof rawHost.latestVersion === 'string' ? redactText(rawHost.latestVersion) : null,
+        currentVersion: sanitizeHostVersion(rawHost.currentVersion),
+        latestVersion: sanitizeHostVersion(rawHost.latestVersion),
         updateAvailable: Boolean(rawHost.updateAvailable),
         restartRequired: Boolean(rawHost.restartRequired),
-        stagedVersion: typeof rawHost.stagedVersion === 'string' ? redactText(rawHost.stagedVersion) : null,
+        stagedVersion: sanitizeHostVersion(rawHost.stagedVersion),
       };
     }
 
@@ -4933,7 +4339,7 @@
         return normalizeUpdateStatus(res);
       } catch (err) {
         return normalizeUpdateStatus(
-          { ok: false, supported: getSurface() === 'desktop' },
+          { ok: false, supported: getSurface() === ADDON_SURFACES.DESKTOP },
           redactText(err?.message || failReason)
         );
       }
@@ -4976,7 +4382,10 @@
           requiresTrustApproval: Boolean(raw.requiresTrustApproval),
           requiresHostApproval: Boolean(raw.requiresHostApproval),
           expandedPermissions: Array.isArray(raw.expandedPermissions)
-            ? raw.expandedPermissions.map((item) => redactText(item))
+            ? raw.expandedPermissions.map((item) => {
+                const s = String(item || '').trim();
+                return /^[A-Za-z0-9_.:/-]{1,80}$/.test(s) ? s : redactText(s);
+              })
             : [],
           liveRendererSha256: typeof raw.liveRendererSha256 === 'string' ? raw.liveRendererSha256 : null,
           verifiedTier: typeof raw.verifiedTier === 'string' ? raw.verifiedTier : null,
@@ -4986,7 +4395,7 @@
       } catch (err) {
         return {
           ok: false,
-          supported: getSurface() === 'desktop',
+          supported: getSurface() === ADDON_SURFACES.DESKTOP,
           applied: false,
           pluginId,
           version: null,
@@ -5436,6 +4845,14 @@
       'File cannot be parsed as JSON. Structured edits are blocked to prevent data loss.',
       'JSON 구문 오류가 있어 데이터 손실을 막기 위해 구조화 편집이 차단되었습니다.',
     ],
+    configCorruptDesktopRecoveryTitle: [
+      'Desktop Recovery Required for mcp_config.json',
+      'mcp_config.json Desktop 복구 필요',
+    ],
+    configCorruptDesktopRecoveryBody: [
+      'The Desktop host mcp_config.json is corrupt and cannot be overwritten from Remote Web. Open Antigravity Desktop to repair or restore from backup.',
+      'Desktop 호스트의 mcp_config.json이 손상되어 Remote Web에서 덮어쓸 수 없습니다. Antigravity Desktop에서 직접 복구하거나 백업을 복원하세요.',
+    ],
     restoreBackup: ['Restore Last Good Backup', '마지막 정상 백업 복원'],
     smartPasteTitle: ['Declarative Smart Paste', '스마트 붙여넣기 (JSON / URL)'],
     smartPastePlaceholder: [
@@ -5684,19 +5101,23 @@
     }
     const isAuthenticated = Boolean(rt.hasAuthToken);
     const needsAuth = !isAuthenticated && Boolean(rt.needsAuth);
-    const errorText = typeof rt.error === 'string' && rt.error.trim() ? rt.error.trim() : null;
+    const diagSummary =
+      typeof rt.diagnostic?.safeSummary === 'string' && rt.diagnostic.safeSummary.trim()
+        ? rt.diagnostic.safeSummary.trim()
+        : null;
+    const errorText = diagSummary || (typeof rt.error === 'string' && rt.error.trim() ? rt.error.trim() : null);
 
     let statusText = null;
     let statusClass = 'mcp-badge-muted';
-    if (rt.status === 'MCP_SERVER_STATUS_READY') {
+    if (rt.status === MCP_SERVER_STATUS.READY) {
       statusText = `${t('statusReady')}${rt.toolCount ? t('toolsSuffix', rt.toolCount) : ''}`;
       statusClass = 'mcp-badge-ok';
-    } else if (rt.status === 'MCP_SERVER_STATUS_PENDING') {
+    } else if (rt.status === MCP_SERVER_STATUS.PENDING) {
       statusText = t('statusPending');
-    } else if (rt.status === 'MCP_SERVER_STATUS_DISABLED_BY_ADMIN') {
+    } else if (rt.status === MCP_SERVER_STATUS.DISABLED_BY_ADMIN) {
       statusText = t('statusDisabledByAdmin');
       statusClass = 'mcp-badge-warn';
-    } else if (rt.status === 'MCP_SERVER_STATUS_ERROR') {
+    } else if (rt.status === MCP_SERVER_STATUS.ERROR) {
       if (!needsAuth) {
         statusText = t('statusError');
         statusClass = 'mcp-badge-err';
@@ -5727,11 +5148,62 @@
     };
   }
 
+  const SAFE_EL_ATTR_MAP = Object.freeze({
+    accept: 'accept',
+    autocomplete: 'autocomplete',
+    for: 'for',
+    href: 'href',
+    id: 'id',
+    placeholder: 'placeholder',
+    rel: 'rel',
+    role: 'role',
+    rows: 'rows',
+    selected: 'selected',
+    target: 'target',
+    title: 'title',
+    type: 'type',
+  });
+
+  /**
+   * Sets a DOM attribute strictly through the explicit allowlist, blocking unknown attributes,
+   * event-handler attributes, and unsafe `href` schemes.
+   *
+   * @param {{ setAttribute: (name: string, value: string) => void }} node
+   * @param {string} key
+   * @param {string} attrVal
+   * @returns {boolean}
+   */
+  function setSafeElementAttr(node, key, attrVal) {
+    if (!node || typeof node.setAttribute !== 'function' || typeof key !== 'string' || !key) {
+      return false;
+    }
+    if (key.startsWith('data-')) {
+      node.setAttribute(`data-${key.slice(5)}`, attrVal);
+      return true;
+    }
+    if (key.startsWith('aria-')) {
+      node.setAttribute(`aria-${key.slice(5)}`, attrVal);
+      return true;
+    }
+    if (!Object.hasOwn(SAFE_EL_ATTR_MAP, key)) {
+      return false;
+    }
+    const attrName = SAFE_EL_ATTR_MAP[key];
+    if (attrName === 'href') {
+      const safeHref = normalizeSafeOAuthUrl(attrVal);
+      if (!safeHref) return false;
+      node.setAttribute('href', safeHref);
+      return true;
+    }
+    node.setAttribute(attrName, attrVal);
+    return true;
+  }
+
   /**
    * Mounts the full Tier-3 Shadow DOM MCP Manager CRUD panel onto a host-managed canvas container.
    *
-   * @param {{ container: HTMLElement, runtime: Record<string, unknown>, doc?: Document, win?: Window | null, onChanged?: () => void, mode?: 'modal' | 'inline-settings', overlayHandle?: Record<string, unknown> | null }} options
-   * @returns {{ reload: () => Promise<void>, refreshLocale: () => void, destroy: () => void }}
+   * @param {{ runtime: Record<string, unknown>, service: Record<string, unknown>, mode?: string | null, surface?: string, inline?: boolean, showLangSwitch?: boolean, onLangChange?: (lang: string) => void, onSnapshotChange?: (snapshot: Record<string, unknown>) => void, onRemoteBridgeDisconnect?: () => void, doc?: Document, win?: Window | null, oauthPollIntervalMs?: number, oauthPollMaxAttempts?: number, serverRefreshPollIntervalMs?: number, serverRefreshPollMaxAttempts?: number }} options
+   * @returns {Readonly<Record<string, unknown>>}
    */
   function createNativeMcpPanel({
     runtime,
@@ -5755,34 +5227,39 @@
     }
 
     const fixedMode =
-      mode === 'remote-draft' || mode === 'host-bridge' || mode === 'remote-bridge-disconnected' ? mode : null;
+      mode === CONFIG_STORE_MODES.REMOTE_DRAFT ||
+      mode === CONFIG_STORE_MODES.HOST_BRIDGE ||
+      mode === CONFIG_STORE_MODES.REMOTE_BRIDGE_DISCONNECTED
+        ? mode
+        : null;
     const win = winOverride || doc?.defaultView || (typeof window !== 'undefined' ? window : null);
 
     let disposed = false;
     let remoteBridgeDisconnected = false;
+    let configCorruptDesktopRecovery = false;
     let activeTab = 'servers';
 
     function getPanelMode() {
       if (fixedMode) return fixedMode;
       const liveMode =
-        typeof runtime.getConfigStoreMode === 'function' ? runtime.getConfigStoreMode() : 'host-bridge';
-      if (remoteBridgeDisconnected && liveMode !== 'remote-draft') {
-        return 'remote-bridge-disconnected';
+        typeof runtime.getConfigStoreMode === 'function' ? runtime.getConfigStoreMode() : CONFIG_STORE_MODES.HOST_BRIDGE;
+      if (remoteBridgeDisconnected && liveMode !== CONFIG_STORE_MODES.REMOTE_DRAFT) {
+        return CONFIG_STORE_MODES.REMOTE_BRIDGE_DISCONNECTED;
       }
       return liveMode;
     }
 
     function isRemoteDraftMode() {
-      return getPanelMode() === 'remote-draft';
+      return getPanelMode() === CONFIG_STORE_MODES.REMOTE_DRAFT;
     }
 
     function isRemoteBridgeDisconnectedMode() {
-      return getPanelMode() === 'remote-bridge-disconnected';
+      return getPanelMode() === CONFIG_STORE_MODES.REMOTE_BRIDGE_DISCONNECTED;
     }
 
     function shouldShowRemoteBridgeGuide() {
       if (isRemoteBridgeDisconnectedMode()) return true;
-      const isRemoteSurface = typeof runtime.getSurface === 'function' && runtime.getSurface() === 'remote-web';
+      const isRemoteSurface = typeof runtime.getSurface === 'function' && runtime.getSurface() === ADDON_SURFACES.REMOTE_WEB;
       const connected = typeof runtime.hasRemoteHostBridge === 'function' && runtime.hasRemoteHostBridge();
       return isRemoteSurface && !connected;
     }
@@ -5817,7 +5294,7 @@
     let unsubscribeVisibility = null;
 
     function canUseUpdates() {
-      const isRemoteSurface = typeof runtime.getSurface === 'function' && runtime.getSurface() === 'remote-web';
+      const isRemoteSurface = typeof runtime.getSurface === 'function' && runtime.getSurface() === ADDON_SURFACES.REMOTE_WEB;
       if (isRemoteSurface) return false;
       if (typeof runtime.hasUpdates !== 'function' || !runtime.hasUpdates()) return false;
       return updateStatus?.supported !== false;
@@ -5883,29 +5360,7 @@
       node.className = parts.join(' ');
     }
 
-    const SAFE_EL_ATTR_MAP = Object.freeze({
-      accept: 'accept',
-      autocomplete: 'autocomplete',
-      href: 'href',
-      placeholder: 'placeholder',
-      rel: 'rel',
-      role: 'role',
-      rows: 'rows',
-      selected: 'selected',
-      target: 'target',
-      title: 'title',
-      type: 'type',
-    });
 
-    function setSafeElementAttr(node, key, attrVal) {
-      if (key.startsWith('data-')) {
-        node.setAttribute(`data-${key.slice(5)}`, attrVal);
-      } else if (key.startsWith('aria-')) {
-        node.setAttribute(`aria-${key.slice(5)}`, attrVal);
-      } else if (Object.hasOwn(SAFE_EL_ATTR_MAP, key)) {
-        node.setAttribute(SAFE_EL_ATTR_MAP[key], attrVal);
-      }
-    }
 
     function toDataAttrName(camelKey) {
       return `data-${String(camelKey).replace(/[A-Z]/g, (ch) => `-${ch.toLowerCase()}`)}`;
@@ -6208,13 +5663,13 @@
       const entry = (snap?.globalConfig?.servers || []).find((srv) => srv.name === serverName);
       if (!entry?.runtime) return false;
       if (entry.runtime.hasAuthToken) return true;
-      return entry.runtime.status === 'MCP_SERVER_STATUS_READY' && !entry.runtime.needsAuth;
+      return entry.runtime.status === MCP_SERVER_STATUS.READY && !entry.runtime.needsAuth;
     }
 
     function isServerMetadataLoading(snap, serverName) {
       if (snap?.runtimeLoading === true) return true;
       const entry = (snap?.globalConfig?.servers || []).find((srv) => srv.name === serverName);
-      return entry?.runtime?.status === 'MCP_SERVER_STATUS_PENDING';
+      return entry?.runtime?.status === MCP_SERVER_STATUS.PENDING;
     }
 
     function emitServerRefreshResultFeedback(serverName, snap) {
@@ -6226,7 +5681,7 @@
         runtime.showToast?.({ message: msg, variant: 'warning' });
         return;
       }
-      if (rt?.status === 'MCP_SERVER_STATUS_ERROR') {
+      if (rt?.status === MCP_SERVER_STATUS.ERROR) {
         const reason = rt.error ? redactText(rt.error) : '';
         const msg = t('serverRefreshedErrorNotice', serverName, reason);
         setBanner('warn', msg);
@@ -6322,14 +5777,14 @@
       const epoch = disconnectEpoch;
       stopOAuthPoll();
       scrubOAuthFlowState();
-      const isRemoteSurface = typeof runtime.getSurface === 'function' && runtime.getSurface() === 'remote-web';
+      const isRemoteSurface = typeof runtime.getSurface === 'function' && runtime.getSurface() === ADDON_SURFACES.REMOTE_WEB;
       const res = await runOAuthRequest(serverName, 'oauthStartFailed', { toastOnFailure: true }, () =>
         service.startServerOAuth({ serverName, openBrowser: !isRemoteSurface })
       );
       if (!res || disposed || epoch !== disconnectEpoch || remoteBridgeDisconnected) return;
 
       const safeUrl = normalizeSafeOAuthUrl(res.authUrl);
-      const isPasteMode = res.mode === 'PLUGIN_AUTH_SIGN_IN_MODE_PASTE';
+      const isPasteMode = res.mode === OAUTH_SIGN_IN_MODES.PASTE;
       if (res.opened && !isPasteMode) {
         const msg = t('oauthBrowserOpenedNotice', serverName);
         setBanner('info', msg, [
@@ -6353,7 +5808,7 @@
       }
       oauthFlowState = {
         serverName,
-        mode: res.mode || 'PLUGIN_AUTH_SIGN_IN_MODE_REDIRECT',
+        mode: res.mode || OAUTH_SIGN_IN_MODES.REDIRECT,
         authUrl: safeUrl,
         opened: Boolean(res.opened),
         codeDraft: '',
@@ -6430,7 +5885,7 @@
     function renderOAuthFlowCard() {
       if (!oauthFlowState) return null;
       const flow = oauthFlowState;
-      const isPasteMode = flow.mode === 'PLUGIN_AUTH_SIGN_IN_MODE_PASTE';
+      const isPasteMode = flow.mode === OAUTH_SIGN_IN_MODES.PASTE;
       const isBusy = authBusyServer === flow.serverName;
       return el(
         'section',
@@ -6457,7 +5912,7 @@
               el(
                 'a',
                 {
-                  href: flow.authUrl,
+                  href: normalizeSafeOAuthUrl(flow.authUrl) || undefined,
                   target: '_blank',
                   rel: 'noopener noreferrer',
                   className: 'mcp-btn mcp-btn-primary mcp-btn-sm mcp-btn-link',
@@ -6484,8 +5939,9 @@
           ? el(
               'div',
               { className: 'mcp-field' },
-              el('label', null, t('oauthCodeLabel')),
+              el('label', { for: 'mcp-oauth-code-input' }, t('oauthCodeLabel')),
               el('input', {
+                id: 'mcp-oauth-code-input',
                 type: 'password',
                 className: 'mcp-input',
                 autocomplete: 'off',
@@ -6745,6 +6201,8 @@
         }
         if (res?.ok && res?.hostRefreshed === true) {
           const msg = t('hostRefreshSucceededNotice');
+          await loadSnapshot(activeTab === 'raw', { notifyUser: false });
+          if (disposed || epoch !== disconnectEpoch) return;
           setBanner('info', msg);
           if (typeof runtime.showToast === 'function') {
             runtime.showToast({ message: msg, variant: 'success' });
@@ -6815,7 +6273,7 @@
         mode: isEdit ? 'edit' : 'create',
         originalName: isEdit ? serverEntry.name : null,
         name: isEdit ? serverEntry.name : '',
-        transport: isStdio ? 'stdio' : 'streamable_http',
+        transport: isStdio ? TRANSPORT_KINDS.STDIO : TRANSPORT_KINDS.STREAMABLE_HTTP,
         url: isEdit ? spec.url || spec.serverUrl || '' : '',
         command: isEdit ? spec.command || '' : '',
         argsText: isEdit ? safeArgs : '',
@@ -6830,7 +6288,7 @@
     function buildSpecFromEditor() {
       if (!editorState) return null;
       const spec = {};
-      if (editorState.transport === 'stdio') {
+      if (editorState.transport === TRANSPORT_KINDS.STDIO) {
         spec.command = editorState.command.trim();
         const args = editorState.argsText.split('\n').map((l) => l.trim()).filter(Boolean);
         if (args.length > 0) spec.args = args;
@@ -6897,8 +6355,8 @@
       const seq = ++snapshotRequestSeq;
       const epoch = disconnectEpoch;
       const liveMode =
-        fixedMode || (typeof runtime.getConfigStoreMode === 'function' ? runtime.getConfigStoreMode() : 'host-bridge');
-      if (liveMode === 'remote-bridge-disconnected') {
+        fixedMode || (typeof runtime.getConfigStoreMode === 'function' ? runtime.getConfigStoreMode() : CONFIG_STORE_MODES.HOST_BRIDGE);
+      if (liveMode === CONFIG_STORE_MODES.REMOTE_BRIDGE_DISCONNECTED) {
         markRemoteBridgeDisconnected();
         return;
       }
@@ -6910,15 +6368,28 @@
         busy = false;
         if (!data || !data.ok) {
           const joinedErr = (data?.errors || [t('loadFailed')]).join(' ');
+          if (
+            data?.code === CONFIG_CORRUPT_DESKTOP_RECOVERY_REQUIRED_CODE ||
+            joinedErr.includes(ERROR_CODES.CONFIG_CORRUPT_DESKTOP_RECOVERY_REQUIRED)
+          ) {
+            configCorruptDesktopRecovery = true;
+            snapshot = null;
+            setBanner('error', t('configCorruptDesktopRecoveryBody'));
+            syncStaticLabels();
+            renderAll();
+            return;
+          }
           if (isRemoteBridgeDisconnectedReason(data?.code || joinedErr)) {
             markRemoteBridgeDisconnected();
             return;
           }
+          configCorruptDesktopRecovery = false;
           setBanner('error', joinedErr);
           syncStaticLabels();
           return;
         }
         remoteBridgeDisconnected = false;
+        configCorruptDesktopRecovery = false;
         snapshot = data;
         if (typeof data.globalConfig?.rawText === 'string' && (includeRawText || (!rawDraftDirty && !rawDraft))) {
           rawDraft = data.globalConfig.rawText;
@@ -6945,10 +6416,24 @@
       } catch (err) {
         if (disposed || seq !== snapshotRequestSeq || epoch !== disconnectEpoch) return;
         busy = false;
+        const errCode = String(err?.code || '');
+        const errMsg = String(err?.message || '');
+        if (
+          errCode === CONFIG_CORRUPT_DESKTOP_RECOVERY_REQUIRED_CODE ||
+          errMsg.includes(ERROR_CODES.CONFIG_CORRUPT_DESKTOP_RECOVERY_REQUIRED)
+        ) {
+          configCorruptDesktopRecovery = true;
+          snapshot = null;
+          setBanner('error', t('configCorruptDesktopRecoveryBody'));
+          syncStaticLabels();
+          renderAll();
+          return;
+        }
         if (isRemoteBridgeDisconnectedReason(err)) {
           markRemoteBridgeDisconnected();
           return;
         }
+        configCorruptDesktopRecovery = false;
         setBanner('error', redactText(err?.message || '') || t('loadFailed'));
         syncStaticLabels();
       }
@@ -6960,7 +6445,7 @@
     }
 
     function handleMutationFailure(data, fallbackErrorKey) {
-      if (data?.code === 'CONFLICT') {
+      if (data?.code === ERROR_CODES.CONFLICT) {
         handleConflictBanner();
         return false;
       }
@@ -7012,7 +6497,7 @@
         };
         const data = await service.upsertServer(payload);
         if (isStale()) return false;
-        if (data.code === 'CONFIRMATION_REQUIRED') {
+        if (data.code === ERROR_CODES.CONFIRMATION_REQUIRED) {
           pendingStdioConfirm = {
             kind: 'upsert',
             payload,
@@ -7049,7 +6534,7 @@
         };
         const data = await service.clonePluginServer(payload);
         if (isStale()) return false;
-        if (data.code === 'CONFIRMATION_REQUIRED') {
+        if (data.code === ERROR_CODES.CONFIRMATION_REQUIRED) {
           pendingStdioConfirm = {
             kind: 'clone',
             payload,
@@ -7082,7 +6567,7 @@
         };
         const data = await service.importLegacyServer(payload);
         if (isStale()) return false;
-        if (data.code === 'CONFIRMATION_REQUIRED') {
+        if (data.code === ERROR_CODES.CONFIRMATION_REQUIRED) {
           pendingStdioConfirm = {
             kind: 'legacy',
             payload,
@@ -7116,7 +6601,7 @@
         };
         const data = await service.saveRawJson(payload);
         if (isStale()) return false;
-        if (data.code === 'CONFIRMATION_REQUIRED') {
+        if (data.code === ERROR_CODES.CONFIRMATION_REQUIRED) {
           pendingStdioConfirm = {
             kind: 'raw',
             payload,
@@ -7487,10 +6972,10 @@
     function formatServerCodePreview(server) {
       if (!server) return '';
       const spec = server.spec && typeof server.spec === 'object' ? server.spec : server;
-      if (server.transport === 'stdio' || spec.command) {
+      if (server.transport === TRANSPORT_KINDS.STDIO || spec.command) {
         const cmd = typeof spec.command === 'string' ? spec.command : '';
         const args = Array.isArray(spec.args) ? spec.args : [];
-        return redactText([cmd, ...args].join(' ').trim());
+        return [cmd, ...redactArgsList(args)].filter(Boolean).join(' ').trim();
       }
       const endpoint =
         typeof spec.url === 'string' && spec.url
@@ -7498,7 +6983,7 @@
           : typeof spec.serverUrl === 'string'
             ? spec.serverUrl
             : '';
-      return redactText(endpoint);
+      return redactUrl(endpoint);
     }
 
     async function handleDelete(server) {
@@ -8056,7 +7541,11 @@
     }
 
     function renderKvEditor(label, rows) {
-      const container = el('div', { className: 'mcp-field' }, el('label', null, label));
+      const container = el(
+        'fieldset',
+        { className: 'mcp-field mcp-kv-group' },
+        el('legend', { className: 'mcp-kv-legend' }, label)
+      );
       rows.forEach((row, idx) => {
         container.appendChild(
           el(
@@ -8066,6 +7555,7 @@
               type: 'text',
               className: 'mcp-input',
               placeholder: t('kvKeyPlaceholder'),
+              'aria-label': `${label} ${t('kvKeyPlaceholder')} ${idx + 1}`,
               value: row.key,
               onInput: (e) => {
                 row.key = e.target.value;
@@ -8076,6 +7566,7 @@
               className: 'mcp-input',
               autocomplete: 'off',
               placeholder: t('kvValuePlaceholder'),
+              'aria-label': `${label} ${t('kvValuePlaceholder')} ${idx + 1}`,
               value: row.value,
               dataset: { secretInput: 'true' },
               onInput: (e) => {
@@ -8116,7 +7607,7 @@
 
     function renderEditorCard() {
       if (!editorState) return null;
-      const isStdio = editorState.transport === 'stdio';
+      const isStdio = editorState.transport === TRANSPORT_KINDS.STDIO;
       return el(
         'section',
         {
@@ -8140,8 +7631,9 @@
         el(
           'div',
           { className: 'mcp-field' },
-          el('label', null, t('serverNameLabel')),
+          el('label', { for: 'mcp-server-name-input' }, t('serverNameLabel')),
           el('input', {
+            id: 'mcp-server-name-input',
             type: 'text',
             className: 'mcp-input',
             value: editorState.name,
@@ -8154,10 +7646,11 @@
         el(
           'div',
           { className: 'mcp-field' },
-          el('label', null, t('transportLabel')),
+          el('label', { for: 'mcp-transport-select' }, t('transportLabel')),
           el(
             'select',
             {
+              id: 'mcp-transport-select',
               className: 'mcp-select',
               value: editorState.transport,
               dataset: { testid: 'select-transport' },
@@ -8167,8 +7660,8 @@
                 renderAll();
               },
             },
-            el('option', { value: 'streamable_http', selected: !isStdio }, t('transportHttpOption')),
-            el('option', { value: 'stdio', selected: isStdio }, t('transportStdioOption'))
+            el('option', { value: TRANSPORT_KINDS.STREAMABLE_HTTP, selected: !isStdio }, t('transportHttpOption')),
+            el('option', { value: TRANSPORT_KINDS.STDIO, selected: isStdio }, t('transportStdioOption'))
           )
         ),
         isStdio
@@ -8176,8 +7669,9 @@
               el(
                 'div',
                 { className: 'mcp-field' },
-                el('label', null, t('commandLabel')),
+                el('label', { for: 'mcp-stdio-command-input' }, t('commandLabel')),
                 el('input', {
+                  id: 'mcp-stdio-command-input',
                   type: 'text',
                   className: 'mcp-input',
                   value: editorState.command,
@@ -8191,8 +7685,9 @@
               el(
                 'div',
                 { className: 'mcp-field' },
-                el('label', null, t('argsLabel')),
+                el('label', { for: 'mcp-stdio-args-input' }, t('argsLabel')),
                 el('textarea', {
+                  id: 'mcp-stdio-args-input',
                   rows: '3',
                   className: 'mcp-textarea',
                   value: editorState.argsText,
@@ -8208,8 +7703,9 @@
               el(
                 'div',
                 { className: 'mcp-field' },
-                el('label', null, t('endpointUrlLabel')),
+                el('label', { for: 'mcp-http-url-input' }, t('endpointUrlLabel')),
                 el('input', {
+                  id: 'mcp-http-url-input',
                   type: 'text',
                   className: 'mcp-input',
                   value: editorState.url,
@@ -8304,7 +7800,33 @@
       );
     }
 
+    function renderConfigCorruptDesktopRecoveryNotice() {
+      return el(
+        'section',
+        { className: 'mcp-card', dataset: { testid: 'config-corrupt-desktop-recovery-notice' } },
+        el('strong', null, t('configCorruptDesktopRecoveryTitle')),
+        el('div', { className: 'mcp-subtitle' }, t('configCorruptDesktopRecoveryBody')),
+        el(
+          'div',
+          { className: 'mcp-row-actions' },
+          el(
+            'button',
+            {
+              type: 'button',
+              className: 'mcp-btn mcp-btn-sm',
+              dataset: { testid: 'btn-retry-corrupt-config' },
+              onClick: () => void loadSnapshot(activeTab === 'raw'),
+            },
+            t('refresh')
+          )
+        )
+      );
+    }
+
     function renderServersTab() {
+      if (configCorruptDesktopRecovery) {
+        return [renderConfigCorruptDesktopRecoveryNotice()];
+      }
       if (isRemoteBridgeDisconnectedMode()) {
         return [renderRemoteBridgeDisconnectedNotice({ card: true })];
       }
@@ -8419,7 +7941,7 @@
       }
 
       const formatTransport = (tr) =>
-        tr === 'streamable_http' ? 'HTTP' : tr === 'stdio' ? 'Stdio' : tr || t('transportUnknown');
+        tr === TRANSPORT_KINDS.STREAMABLE_HTTP ? 'HTTP' : tr === TRANSPORT_KINDS.STDIO ? 'Stdio' : tr || t('transportUnknown');
       const oauthSupported = canUseOAuth();
       const serverRefreshSupported = canUseServerRefresh();
       const globalServers = snapshot?.globalConfig?.servers || [];
@@ -8661,17 +8183,17 @@
       root.setAttribute('data-agy-mcp-mode', currentMode);
       if (titleEl) titleEl.textContent = t('appTitle');
       statusBadge.className =
-        currentMode === 'remote-bridge-disconnected'
+        currentMode === CONFIG_STORE_MODES.REMOTE_BRIDGE_DISCONNECTED
           ? 'mcp-badge mcp-badge-warn'
-          : currentMode === 'remote-draft'
+          : currentMode === CONFIG_STORE_MODES.REMOTE_DRAFT
             ? 'mcp-badge mcp-badge-info'
             : 'mcp-badge mcp-badge-ok';
       statusBadge.textContent =
         busy && !snapshot
           ? t('loading')
-          : currentMode === 'remote-bridge-disconnected'
+          : currentMode === CONFIG_STORE_MODES.REMOTE_BRIDGE_DISCONNECTED
             ? t('remoteBridgeDisconnectedBadge')
-            : currentMode === 'remote-draft'
+            : currentMode === CONFIG_STORE_MODES.REMOTE_DRAFT
               ? t('remoteDraftBadge')
               : t('bridgeConnected');
       if (showLangSwitch) {
@@ -9165,7 +8687,7 @@
       '.mcp-server-row.mcp-row-disabled {',
       '  opacity: 0.65;',
       '}',
-      '.mcp-empty-row {',
+      '.mcp-empty, .mcp-empty-row {',
       '  padding: 14px;',
       '  color: var(--ag-text-muted, #94a3b8);',
       '  font-size: 12.5px;',
@@ -9262,11 +8784,18 @@
       '  min-height: 220px;',
       '  resize: vertical;',
       '}',
+      '.mcp-kv-group { border: 0; padding: 0; margin: 0; min-width: 0; }',
+      '.mcp-kv-legend { font-size: 12px; font-weight: 600; color: var(--mcp-text-muted, #94a3b8); padding: 0; margin-bottom: 6px; }',
       '.mcp-kv-row {',
       '  display: grid;',
       '  grid-template-columns: 1fr 1fr auto;',
       '  gap: 6px;',
       '  align-items: center;',
+      '}',
+      '@media (max-width: 420px) {',
+      '  .mcp-kv-row {',
+      '    grid-template-columns: 1fr;',
+      '  }',
       '}',
       '@media (prefers-reduced-motion: reduce) {',
       '  .mcp-lang-btn, .mcp-tab, .mcp-btn, .mcp-input, .mcp-select, .mcp-textarea {',
@@ -9307,9 +8836,9 @@
       panelTitle: 'MCP Manager · Quick Overview',
       statusLabel: 'MCP',
       statusTooltip: (mode, count) =>
-        mode === 'host-bridge'
+        mode === CONFIG_STORE_MODES.HOST_BRIDGE
           ? `MCP Manager (Host Bridge · ${count} servers)`
-          : mode === 'remote-bridge-disconnected'
+          : mode === CONFIG_STORE_MODES.REMOTE_BRIDGE_DISCONNECTED
             ? 'MCP Manager (Host Bridge Disconnected)'
             : `MCP Manager (Remote Draft · ${count} servers)`,
       cmdOpenManager: 'Open MCP Manager',
@@ -9324,6 +8853,8 @@
       summaryLine: (globalCount, enabledCount, pluginCount) =>
         `Global: ${globalCount} (${enabledCount} active) · Plugins: ${pluginCount}`,
       malformedAlert: 'Broken mcp_config.json detected. Open Full Editor -> Raw JSON to repair safely.',
+      configCorruptDesktopRecoveryNotice:
+        'The Desktop host mcp_config.json is corrupt and cannot be overwritten from Remote Web. Open Antigravity Desktop to repair or restore from backup.',
       loadErrorAlert: 'Failed to load MCP configuration.',
       quickListTitle: 'Global Servers',
       noServersItem: 'No global MCP servers configured yet.',
@@ -9377,9 +8908,9 @@
       panelTitle: 'MCP 매니저 · 빠른 요약',
       statusLabel: 'MCP',
       statusTooltip: (mode, count) =>
-        mode === 'host-bridge'
+        mode === CONFIG_STORE_MODES.HOST_BRIDGE
           ? `MCP 매니저 (호스트 브리지 · 서버 ${count}개)`
-          : mode === 'remote-bridge-disconnected'
+          : mode === CONFIG_STORE_MODES.REMOTE_BRIDGE_DISCONNECTED
             ? 'MCP 매니저 (호스트 브리지 미연결)'
             : `MCP 매니저 (원격 초안 · 서버 ${count}개)`,
       cmdOpenManager: 'MCP 매니저 열기',
@@ -9394,6 +8925,8 @@
       summaryLine: (globalCount, enabledCount, pluginCount) =>
         `전역: ${globalCount}개 (활성 ${enabledCount}개) · 플러그인: ${pluginCount}개`,
       malformedAlert: '손상된 mcp_config.json이 감지되었습니다. 전체 편집기의 원본 JSON 탭에서 안전하게 복구하세요.',
+      configCorruptDesktopRecoveryNotice:
+        'Desktop 호스트의 mcp_config.json이 손상되어 Remote Web에서 덮어쓸 수 없습니다. Antigravity Desktop에서 직접 복구하거나 백업을 복원하세요.',
       loadErrorAlert: 'MCP 설정을 불러오지 못했습니다.',
       quickListTitle: '전역 서버 목록',
       noServersItem: '등록된 전역 MCP 서버가 없습니다.',
@@ -9457,6 +8990,7 @@
     lang,
     errorMessage = '',
     remoteBridgeConnected = false,
+    configCorruptDesktopRecovery = false,
     supportsOAuth = false,
     supportsServerRefresh = false,
     refreshBusyServer = null,
@@ -9467,15 +9001,20 @@
     const pluginCount = (snapshot?.pluginServers || []).length;
     const malformed = Boolean(snapshot?.globalConfig?.malformed);
     const showRemoteBridgeNotice =
-      surface === 'remote-web' && (!remoteBridgeConnected || mode === 'remote-bridge-disconnected');
+      surface === ADDON_SURFACES.REMOTE_WEB &&
+      (!remoteBridgeConnected || mode === CONFIG_STORE_MODES.REMOTE_BRIDGE_DISCONNECTED);
     const modeBadgeText =
-      mode === 'host-bridge'
+      mode === CONFIG_STORE_MODES.HOST_BRIDGE
         ? dict.modeHostBridge
-        : mode === 'remote-bridge-disconnected'
+        : mode === CONFIG_STORE_MODES.REMOTE_BRIDGE_DISCONNECTED
           ? dict.modeRemoteBridgeDisconnected
           : dict.modeRemoteDraft;
     const modeBadgeVariant =
-      mode === 'host-bridge' ? 'success' : mode === 'remote-bridge-disconnected' ? 'warning' : 'default';
+      mode === CONFIG_STORE_MODES.HOST_BRIDGE
+        ? 'success'
+        : mode === CONFIG_STORE_MODES.REMOTE_BRIDGE_DISCONNECTED
+          ? 'warning'
+          : 'default';
 
     const serverItems =
       globalServers.length > 0
@@ -9488,10 +9027,10 @@
                 ? dict.authRequiredLabel
                 : isAuthenticated
                   ? dict.authenticatedLabel
-                  : s.transport === 'stdio'
+                  : s.transport === TRANSPORT_KINDS.STDIO
                     ? 'Stdio'
                     : 'HTTP';
-            const transportLabel = s.transport === 'stdio' ? 'Stdio' : 'Streamable HTTP';
+            const transportLabel = s.transport === TRANSPORT_KINDS.STDIO ? 'Stdio' : 'Streamable HTTP';
             const toolCount = Number(s.runtime?.toolCount || 0);
             const subtitle = toolCount > 0 ? `${transportLabel} · ${toolCount} tools` : transportLabel;
             const statusBadgeVariant = s.disabled
@@ -9503,7 +9042,7 @@
                   : 'default';
             const badges = [{ label: statusSuffix, variant: statusBadgeVariant }];
             const toggleAction = {
-              actionId: 'toggle-server',
+              actionId: QUICK_PANEL_ACTIONS.TOGGLE_SERVER,
               label: s.disabled ? dict.enableAction : dict.disableAction,
               variant: s.disabled ? 'primary' : 'default',
               payload: { name: s.name, disabled: !s.disabled },
@@ -9511,7 +9050,7 @@
             const refreshAction =
               !s.disabled && supportsServerRefresh
                 ? {
-                    actionId: 'refresh-server',
+                    actionId: QUICK_PANEL_ACTIONS.REFRESH_SERVER,
                     label: refreshBusyServer === s.name ? dict.refreshingServerAction : dict.refreshServerAction,
                     variant: 'default',
                     disabled: Boolean(refreshBusyServer),
@@ -9526,7 +9065,7 @@
                 badges,
                 actions: [
                   {
-                    actionId: 'start-oauth',
+                    actionId: QUICK_PANEL_ACTIONS.START_OAUTH,
                     label: dict.authenticateAction,
                     variant: 'primary',
                     payload: { name: s.name },
@@ -9534,7 +9073,7 @@
                   ...(refreshAction ? [refreshAction] : []),
                   toggleAction,
                 ],
-                actionId: 'start-oauth',
+                actionId: QUICK_PANEL_ACTIONS.START_OAUTH,
                 actionLabel: dict.authenticateAction,
                 payload: { name: s.name },
               };
@@ -9545,7 +9084,7 @@
               subtitle,
               badges,
               actions: [...(refreshAction ? [refreshAction] : []), toggleAction],
-              actionId: 'toggle-server',
+              actionId: QUICK_PANEL_ACTIONS.TOGGLE_SERVER,
               actionLabel: toggleAction.label,
               payload: toggleAction.payload,
             };
@@ -9579,6 +9118,13 @@
           variant: 'info',
           text: dict.remoteBridgeDisconnectedNotice,
           visibleWhen: { field: 'showRemoteBridgeNotice', eq: true },
+        },
+        {
+          type: 'alert',
+          id: 'mcp-config-corrupt-desktop-alert',
+          variant: 'danger',
+          text: dict.configCorruptDesktopRecoveryNotice,
+          visibleWhen: { field: 'configCorruptDesktopRecovery', eq: true },
         },
         {
           type: 'alert',
@@ -9625,14 +9171,14 @@
               label: dict.openEditorBtn,
               tooltip: dict.openEditorTooltip,
               variant: 'primary',
-              actionId: 'open-full-editor',
+              actionId: QUICK_PANEL_ACTIONS.OPEN_FULL_EDITOR,
             },
             {
               type: 'button',
               id: 'mcp-btn-refresh',
               label: dict.refreshBtn,
               tooltip: dict.refreshTooltip,
-              actionId: 'refresh',
+              actionId: QUICK_PANEL_ACTIONS.REFRESH,
             },
           ],
         },
@@ -9648,8 +9194,9 @@
       serverCount: globalServers.length,
       enabledCount,
       pluginCount,
+      configCorruptDesktopRecovery: Boolean(configCorruptDesktopRecovery),
       malformed,
-      hasError: Boolean(errorMessage),
+      hasError: Boolean(errorMessage) && !configCorruptDesktopRecovery,
     };
 
     return { tree, state };
@@ -9675,6 +9222,7 @@
     let disposed = false;
     let latestSnapshot = null;
     let latestError = '';
+    let configCorruptDesktopRecovery = false;
     let remoteBridgeDisconnected = false;
     let snapshotRequestSeq = 0;
     let disconnectEpoch = 0;
@@ -9704,8 +9252,8 @@
     }
 
     function getMode() {
-      if (remoteBridgeDisconnected && surface === 'remote-web') {
-        return 'remote-bridge-disconnected';
+      if (remoteBridgeDisconnected && surface === ADDON_SURFACES.REMOTE_WEB) {
+        return CONFIG_STORE_MODES.REMOTE_BRIDGE_DISCONNECTED;
       }
       return runtime.getConfigStoreMode();
     }
@@ -9727,7 +9275,7 @@
         sectionActionHandle.update({
           label: d.title,
           tooltip: d.statusTooltip(mode, count),
-          badge: mode === 'remote-bridge-disconnected' ? '!' : null,
+          badge: mode === CONFIG_STORE_MODES.REMOTE_BRIDGE_DISCONNECTED ? '!' : null,
         });
       } catch {
         // Ignore updates during disposal
@@ -9744,7 +9292,7 @@
         statusItemHandle.update({
           label: d.statusLabel,
           tooltip: d.statusTooltip(mode, count),
-          badge: mode === 'remote-bridge-disconnected' ? '!' : latestSnapshot ? String(count) : null,
+          badge: mode === CONFIG_STORE_MODES.REMOTE_BRIDGE_DISCONNECTED ? '!' : latestSnapshot ? String(count) : null,
         });
       } catch {
         // Ignore updates during disposal
@@ -9753,7 +9301,7 @@
 
     function supportsOAuth() {
       return (
-        getMode() === 'host-bridge' &&
+        getMode() === CONFIG_STORE_MODES.HOST_BRIDGE &&
         typeof service.supportsOAuth === 'function' &&
         service.supportsOAuth() &&
         typeof service.startServerOAuth === 'function'
@@ -9761,7 +9309,7 @@
     }
 
     function supportsServerRefresh() {
-      if (getMode() !== 'host-bridge') return false;
+      if (getMode() !== CONFIG_STORE_MODES.HOST_BRIDGE) return false;
       if (typeof service.supportsServerRefresh === 'function') {
         return Boolean(service.supportsServerRefresh()) && typeof service.refreshHostMcpServer === 'function';
       }
@@ -9802,7 +9350,7 @@
     function isQuickServerLoading(snap, serverName) {
       if (snap?.runtimeLoading === true) return true;
       const entry = (snap?.globalConfig?.servers || []).find((srv) => srv.name === serverName);
-      return entry?.runtime?.status === 'MCP_SERVER_STATUS_PENDING';
+      return entry?.runtime?.status === MCP_SERVER_STATUS.PENDING;
     }
 
     function emitQuickServerRefreshToast(name, snap) {
@@ -9812,7 +9360,7 @@
         runtime.showToast({ message: dict().serverRefreshedAuthRequiredToast(name), variant: 'warning' });
         return;
       }
-      if (rt?.status === 'MCP_SERVER_STATUS_ERROR') {
+      if (rt?.status === MCP_SERVER_STATUS.ERROR) {
         runtime.showToast({ message: dict().serverRefreshedErrorToast(name), variant: 'warning' });
         return;
       }
@@ -9832,6 +9380,7 @@
         lang: getLang(),
         errorMessage: latestError,
         remoteBridgeConnected: isRemoteBridgeConnected(),
+        configCorruptDesktopRecovery,
         supportsOAuth: supportsOAuth(),
         supportsServerRefresh: supportsServerRefresh(),
         refreshBusyServer,
@@ -9910,7 +9459,7 @@
 
     async function refreshSnapshot() {
       if (disposed) return null;
-      if (runtime.getConfigStoreMode() === 'remote-bridge-disconnected') {
+      if (runtime.getConfigStoreMode() === CONFIG_STORE_MODES.REMOTE_BRIDGE_DISCONNECTED) {
         applyShellRemoteDisconnected();
         return null;
       }
@@ -9921,23 +9470,44 @@
         if (disposed || seq !== snapshotRequestSeq || epoch !== disconnectEpoch) return null;
         if (snap && snap.ok) {
           remoteBridgeDisconnected = false;
+          configCorruptDesktopRecovery = false;
           latestSnapshot = snap;
           latestError = '';
         } else {
           const joinedErr = (Array.isArray(snap?.errors) && snap.errors.length ? snap.errors.join(' ') : '') || dict().loadErrorAlert;
-          if (isRemoteBridgeDisconnectedReason(snap?.code || joinedErr)) {
+          if (
+            snap?.code === CONFIG_CORRUPT_DESKTOP_RECOVERY_REQUIRED_CODE ||
+            joinedErr.includes(ERROR_CODES.CONFIG_CORRUPT_DESKTOP_RECOVERY_REQUIRED)
+          ) {
+            configCorruptDesktopRecovery = true;
+            latestSnapshot = null;
+            latestError = dict().configCorruptDesktopRecoveryNotice;
+          } else if (isRemoteBridgeDisconnectedReason(snap?.code || joinedErr)) {
             applyShellRemoteDisconnected();
             return null;
+          } else {
+            configCorruptDesktopRecovery = false;
+            latestError = joinedErr;
           }
-          latestError = joinedErr;
         }
       } catch (err) {
         if (disposed || seq !== snapshotRequestSeq || epoch !== disconnectEpoch) return null;
-        if (isRemoteBridgeDisconnectedReason(err)) {
+        const errCode = String(err?.code || '');
+        const errMsg = String(err?.message || '');
+        if (
+          errCode === CONFIG_CORRUPT_DESKTOP_RECOVERY_REQUIRED_CODE ||
+          errMsg.includes(ERROR_CODES.CONFIG_CORRUPT_DESKTOP_RECOVERY_REQUIRED)
+        ) {
+          configCorruptDesktopRecovery = true;
+          latestSnapshot = null;
+          latestError = dict().configCorruptDesktopRecoveryNotice;
+        } else if (isRemoteBridgeDisconnectedReason(err)) {
           applyShellRemoteDisconnected();
           return null;
+        } else {
+          configCorruptDesktopRecovery = false;
+          latestError = redactText(err?.message || '') || dict().loadErrorAlert;
         }
-        latestError = redactText(err?.message || '') || dict().loadErrorAlert;
       }
       syncStatusItem();
       syncQuickPanel();
@@ -9945,7 +9515,7 @@
     }
 
     function emitQuickToggleToast(name, disabled, res) {
-      if (getMode() !== 'host-bridge' || res?.hostRefreshed === true) {
+      if (getMode() !== CONFIG_STORE_MODES.HOST_BRIDGE || res?.hostRefreshed === true) {
         runtime.showToast({ message: dict().toggledToast(name, disabled), variant: 'success' });
         return;
       }
@@ -9962,7 +9532,7 @@
       if (disposed || epoch !== disconnectEpoch || latestError || remoteBridgeDisconnected || !latestSnapshot?.ok) return;
       const count = Array.isArray(latestSnapshot.globalConfig?.servers) ? latestSnapshot.globalConfig.servers.length : 0;
       const canRefreshHost =
-        getMode() === 'host-bridge' &&
+        getMode() === CONFIG_STORE_MODES.HOST_BRIDGE &&
         typeof service.supportsHostRefresh === 'function' &&
         service.supportsHostRefresh() &&
         typeof service.refreshHostMcpServers === 'function';
@@ -10066,7 +9636,7 @@
       try {
         const res = await service.startServerOAuth({
           serverName: name,
-          openBrowser: surface !== 'remote-web',
+          openBrowser: surface !== ADDON_SURFACES.REMOTE_WEB,
         });
         if (disposed || epoch !== disconnectEpoch) return;
         if (isRemoteBridgeDisconnectedReason(res?.code || (res?.errors || []).join(' '))) {
@@ -10077,7 +9647,7 @@
           runtime.showToast({ message: dict().oauthStartFailedToast(name), variant: 'error' });
           return;
         }
-        if (res.opened && res.mode !== 'PLUGIN_AUTH_SIGN_IN_MODE_PASTE') {
+        if (res.opened && res.mode !== OAUTH_SIGN_IN_MODES.PASTE) {
           runtime.showToast({ message: dict().oauthBrowserOpenedToast(name), variant: 'info' });
           return;
         }
@@ -10112,7 +9682,7 @@
           expectedSha256: latestSnapshot.globalConfig.sha256,
         });
         if (disposed || epoch !== disconnectEpoch) return;
-        if (res.code === 'CONFLICT') {
+        if (res.code === ERROR_CODES.CONFLICT) {
           runtime.showToast({ message: dict().conflictToast, variant: 'warning' });
           await refreshSnapshot();
           return;
@@ -10270,20 +9840,20 @@
         },
         onAction: (ev) => {
           if (!ev) return;
-          if (ev.actionId === 'open-full-editor') {
+          if (ev.actionId === QUICK_PANEL_ACTIONS.OPEN_FULL_EDITOR) {
             if (quickPanelHandle) {
               try {
                 quickPanelHandle.close();
               } catch {}
             }
             openFullModal();
-          } else if (ev.actionId === 'refresh') {
+          } else if (ev.actionId === QUICK_PANEL_ACTIONS.REFRESH) {
             void handleQuickRefresh().catch(() => {});
-          } else if (ev.actionId === 'toggle-server') {
+          } else if (ev.actionId === QUICK_PANEL_ACTIONS.TOGGLE_SERVER) {
             void handleQuickToggle(ev.payload);
-          } else if (ev.actionId === 'start-oauth') {
+          } else if (ev.actionId === QUICK_PANEL_ACTIONS.START_OAUTH) {
             void handleQuickStartOAuth(ev.payload);
-          } else if (ev.actionId === 'refresh-server') {
+          } else if (ev.actionId === QUICK_PANEL_ACTIONS.REFRESH_SERVER) {
             void handleQuickRefreshServer(ev.payload);
           }
         },
@@ -10355,13 +9925,13 @@
       // Host v3.0.3 contract:
       // - Desktop renders inline inside Settings via registerSettingsPage() only (no status item).
       // - Remote Web registers registerStatusItem() for the bottom-right entry point.
-      if (surface === 'remote-web') {
+      if (surface === ADDON_SURFACES.REMOTE_WEB) {
         statusItemHandle = trackDisposable(
           runtime.registerStatusItem({
             id: V3_IDS.STATUS_ITEM,
             label: d.statusLabel,
             getLabel: () => dict().statusLabel,
-            surfaces: ['remote-web'],
+            surfaces: [ADDON_SURFACES.REMOTE_WEB],
             tooltip: d.statusTooltip(getMode(), 0),
             align: 'right',
             priority: 60,
@@ -10385,7 +9955,7 @@
             target: V3_IDS.SECTION_TARGET,
             label: d.title,
             getLabel: () => dict().title,
-            surfaces: ['desktop', 'remote-web'],
+            surfaces: [ADDON_SURFACES.DESKTOP, ADDON_SURFACES.REMOTE_WEB],
             tooltip: d.statusTooltip(getMode(), 0),
             order: 60,
             onClick: () => {
@@ -10482,7 +10052,7 @@
         trackDisposable(
           runtime.onRemoteBridgeChange(() => {
             if (disposed) return;
-            if (runtime.getConfigStoreMode() === 'remote-bridge-disconnected') {
+            if (runtime.getConfigStoreMode() === CONFIG_STORE_MODES.REMOTE_BRIDGE_DISCONNECTED) {
               applyShellRemoteDisconnected({ showToast: false, syncAll: true });
               return;
             }
@@ -10567,7 +10137,7 @@
     }
   };
   if (doc && doc.readyState === "loading" && typeof addonHost.lifecycle?.whenDomReady === "function") {
-    void addonHost.lifecycle.whenDomReady().then(startShell);
+    void addonHost.lifecycle.whenDomReady().then(startShell).catch(() => {});
   } else {
     startShell();
   }

@@ -163,7 +163,7 @@ test('NMCP-TC-035 (Unit): build-userscript.mjs produces deterministic AddonManif
     assert.ok(metaJs.includes(`// @updateURL    ${DEFAULT_UPDATE_BASE_URL}/antigravity-mcp-manager.meta.js`));
     assert.ok(metaJs.includes(`// @downloadURL  ${DEFAULT_UPDATE_BASE_URL}/antigravity-mcp-manager.user.js`));
 
-    // SEC-02: Fail-closed SRI pinning (#sha256=<64hex>), floating latest rejection & mismatch guard
+    // Fail-closed SRI pinning (#sha256=<64hex>), floating latest rejection & mismatch guard
     const sampleSha = 'a'.repeat(64);
     assert.equal(
       normalizeHostLibUrl(DEFAULT_HOST_LIB_BASE_URL, { hostLibSha256: sampleSha }),

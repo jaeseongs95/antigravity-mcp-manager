@@ -1,6 +1,6 @@
 # 운영 및 복구 가이드
 
-[English](operations.md) · [문서 목차](../guide.ko.md)
+[English](operations.md) | **한국어** · [문서 목차](../guide.ko.md)
 
 백업 복원, 낙관적 동시성 제어(CAS) 충돌 해결, 손상된 JSON 복구, 플러그인 서버 복제, 레거시 설정 가져오기 및 주요 오류 대응 절차를 안내합니다.
 

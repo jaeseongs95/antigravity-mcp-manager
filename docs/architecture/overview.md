@@ -1,6 +1,6 @@
 # Architecture & Trust Boundaries
 
-[한국어](overview.ko.md) · [Documentation Index](../guide.md)
+**English** | [한국어](overview.ko.md) · [Documentation Index](../guide.md)
 
 This document explains why Antigravity MCP Manager is structured around a vendor-independent core, Extenra's 3-Tier API-First UI model, and strict least-privilege trust boundaries.
 
@@ -55,7 +55,7 @@ flowchart TB
    - Interacts with persistence, runtime inspection, and OAuth only through abstract ports (`src/core/ports.mjs`).
 2. **Extenra `AddonContextV3` Renderer Adapters (`src/adapters/antigravity/renderer/*.mjs`)**
    - Assembled deterministically into `bundle/addon-renderer.js` with zero external runtime dependencies.
-   - Branches cleanly on host capabilities (`ctx.env.capabilities.hasConfigBridge`, `ctx.env.surface`, `configBridge.refresh`, `configBridge.invokeAction`, `ctx.updates`) so one bundle runs across Antigravity Desktop (`v4.0.0+`) and Remote Web (paired or offline draft).
+   - Branches cleanly on host capabilities (`ctx.env.capabilities.hasConfigBridge`, `ctx.env.surface`, `configBridge.refresh`, `configBridge.invokeAction`, `ctx.updates`) so one bundle runs across Antigravity Desktop (`v5.0.0+`) and Remote Web (paired or offline draft).
 3. **3-Tier Host-Managed UI**
    - **Tier 1 (Zero-DOM Host Surfaces)**: Section action (`customizations.mcp-servers.header`), inline Settings Page, Remote-Web-only Status Item, Commands, and host-managed Toasts/Dialogs.
    - **Tier 2 (Declarative Panel)**: Host-rendered Quick Panel with in-place updates, host header `[ 한국어 | EN ]` switching, and automatic mobile bottom-sheet layout at `<= 640px`.

@@ -1,13 +1,13 @@
 # Getting Started with Antigravity MCP Manager
 
-[한국어](getting-started.ko.md) · [Documentation Index](../guide.md)
+**English** | [한국어](getting-started.ko.md) · [Documentation Index](../guide.md)
 
 In this tutorial, you install Antigravity MCP Manager on Antigravity Desktop, approve its trust pin in Extenra, add your first MCP server using Smart Paste, and verify that the configuration is saved.
 
 ## Prerequisites
 
 - Antigravity Desktop installed on Windows, macOS, or Linux
-- [Extenra](https://github.com/jaeseongs95/extenra) `v4.0.0+` (requires Node.js `>= 24.0.0`; enables isolated plugin updates, trusted updates, per-server refresh, mobile-first Remote Web, backup restore, OAuth, and immediate host refresh)
+- [Extenra](https://github.com/jaeseongs95/extenra) `v5.0.0+` (requires Node.js `>= 24.0.0`; enables isolated plugin updates, trusted updates, per-server refresh, mobile-first Remote Web, backup restore, OAuth, and immediate host refresh)
 - Git installed to clone the repository
 
 ## Step 1: Clone and place the addon

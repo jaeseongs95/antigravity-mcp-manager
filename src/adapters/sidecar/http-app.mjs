@@ -43,7 +43,10 @@ export const SECURITY_HEADERS = Object.freeze({
 export function statusForErrorCode(code) {
   switch (code) {
     case ERROR_CODES.CONFLICT:
+    case ERROR_CODES.CONFIG_CORRUPT_DESKTOP_RECOVERY_REQUIRED:
       return 409;
+    case ERROR_CODES.REMOTE_HOST_NOT_CONNECTED:
+      return 503;
     case ERROR_CODES.NOT_FOUND:
       return 404;
     case ERROR_CODES.LOCK_BUSY:
@@ -188,7 +191,6 @@ export function attachSidecarSecurityMiddleware(server, { token = '', maxBodyByt
       replayReq.rawHeaders = req.rawHeaders;
       replayReq.httpVersion = req.httpVersion;
       replayReq.socket = req.socket;
-      replayReq.connection = req.connection;
       replayReq.complete = true;
       for (const listener of existingListeners) {
         listener.call(server, replayReq, res);
@@ -216,9 +218,18 @@ export function registerSidecarRoutes({ app, ResponseClass, service, uiDir }) {
       headers: { ...SECURITY_HEADERS },
     });
 
-  const staticResponse = (fileName, contentType) => {
+  const staticAssetCache = new Map();
+  const staticResponse = async (fileName, contentType) => {
     const filePath = path.join(uiDir, fileName);
-    const body = fs.readFileSync(filePath, 'utf8');
+    const st = await fs.promises.stat(filePath);
+    const cached = staticAssetCache.get(filePath);
+    let body;
+    if (cached && cached.mtimeMs === st.mtimeMs && cached.size === st.size) {
+      body = cached.body;
+    } else {
+      body = await fs.promises.readFile(filePath, 'utf8');
+      staticAssetCache.set(filePath, { mtimeMs: st.mtimeMs, size: st.size, body });
+    }
     return new ResponseClass(body, {
       status: 200,
       contentType,

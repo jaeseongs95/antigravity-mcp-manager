@@ -17,6 +17,23 @@
 (function () {
   'use strict';
 
+  const TRANSPORT_KINDS = Object.freeze({
+    STDIO: 'stdio',
+    STREAMABLE_HTTP: 'streamable_http',
+    LEGACY_SSE: 'legacy_sse',
+  });
+  const MCP_SERVER_STATUS = Object.freeze({
+    READY: 'MCP_SERVER_STATUS_READY',
+    PENDING: 'MCP_SERVER_STATUS_PENDING',
+    ERROR: 'MCP_SERVER_STATUS_ERROR',
+    DISABLED_BY_ADMIN: 'MCP_SERVER_STATUS_DISABLED_BY_ADMIN',
+    UNKNOWN: 'UNKNOWN',
+  });
+  const ERROR_CODES = Object.freeze({
+    CONFLICT: 'CONFLICT',
+    CONFIRMATION_REQUIRED: 'CONFIRMATION_REQUIRED',
+  });
+
   const urlParams = new URLSearchParams(window.location.search);
   const hashParams = new URLSearchParams(String(window.location.hash || '').replace(/^#/, ''));
   const token = hashParams.get('token') || urlParams.get('token') || '';
@@ -69,6 +86,7 @@
       rawSaveFailed: 'Raw JSON save failed',
       toggleFailed: 'Toggle failed',
       deleteFailed: 'Delete failed',
+      confirmDeleteServer: (name) => `Delete MCP server "${name || ''}"?`,
       restoreFailed: 'Restore failed',
       conflictMessage: 'mcp_config.json changed on disk (409 Conflict). Reload before retrying.',
       reloadLatest: 'Reload Latest',
@@ -142,6 +160,7 @@
       rawSaveFailed: '원본 JSON 저장에 실패했습니다.',
       toggleFailed: '상태 변경에 실패했습니다.',
       deleteFailed: '삭제에 실패했습니다.',
+      confirmDeleteServer: (name) => `MCP 서버 "${name || ''}"를 삭제하시겠습니까?`,
       restoreFailed: '백업 복원에 실패했습니다.',
       conflictMessage: '디스크의 mcp_config.json이 변경되었습니다 (409 충돌). 최신 상태를 불러온 뒤 다시 시도하세요.',
       reloadLatest: '최신 상태 불러오기',
@@ -426,7 +445,7 @@
         mode: 'create',
         originalName: null,
         name: '',
-        transport: 'streamable_http',
+        transport: TRANSPORT_KINDS.STREAMABLE_HTTP,
         url: '',
         command: '',
         argsText: '',
@@ -441,7 +460,7 @@
         mode: 'edit',
         originalName: serverEntry.name,
         name: serverEntry.name,
-        transport: isStdio ? 'stdio' : 'streamable_http',
+        transport: isStdio ? TRANSPORT_KINDS.STDIO : TRANSPORT_KINDS.STREAMABLE_HTTP,
         url: spec.url || spec.serverUrl || '',
         command: spec.command || '',
         argsText: Array.isArray(spec.args)
@@ -459,7 +478,7 @@
   function buildSpecFromEditor() {
     if (!editorState) return null;
     const spec = {};
-    if (editorState.transport === 'stdio') {
+    if (editorState.transport === TRANSPORT_KINDS.STDIO) {
       spec.command = editorState.command.trim();
       const args = editorState.argsText
         .split('\n')
@@ -517,7 +536,7 @@
       confirmStdio,
     };
     const { status, data } = await apiPost('/api/upsert', payload);
-    if (status === 428 || data.code === 'CONFIRMATION_REQUIRED') {
+    if (status === 428 || data.code === ERROR_CODES.CONFIRMATION_REQUIRED) {
       pendingStdioConfirm = {
         kind: 'upsert',
         payload,
@@ -526,7 +545,7 @@
       renderAll();
       return;
     }
-    if (status === 409 || data.code === 'CONFLICT') {
+    if (status === 409 || data.code === ERROR_CODES.CONFLICT) {
       handleConflictBanner();
       return;
     }
@@ -565,7 +584,7 @@
       confirmStdio,
     };
     const { status, data } = await apiPost('/api/clone-plugin', payload);
-    if (status === 428 || data.code === 'CONFIRMATION_REQUIRED') {
+    if (status === 428 || data.code === ERROR_CODES.CONFIRMATION_REQUIRED) {
       pendingStdioConfirm = {
         kind: 'clone',
         payload,
@@ -578,7 +597,7 @@
       renderAll();
       return;
     }
-    if (status === 409 || data.code === 'CONFLICT') {
+    if (status === 409 || data.code === ERROR_CODES.CONFLICT) {
       handleConflictBanner();
       return;
     }
@@ -599,7 +618,7 @@
       confirmStdio,
     };
     const { status, data } = await apiPost('/api/import-legacy', payload);
-    if (status === 428 || data.code === 'CONFIRMATION_REQUIRED') {
+    if (status === 428 || data.code === ERROR_CODES.CONFIRMATION_REQUIRED) {
       pendingStdioConfirm = {
         kind: 'legacy',
         payload,
@@ -612,7 +631,7 @@
       renderAll();
       return;
     }
-    if (status === 409 || data.code === 'CONFLICT') {
+    if (status === 409 || data.code === ERROR_CODES.CONFLICT) {
       handleConflictBanner();
       return;
     }
@@ -633,7 +652,7 @@
       confirmStdio,
     };
     const { status, data } = await apiPost('/api/save-raw', payload);
-    if (status === 428 || data.code === 'CONFIRMATION_REQUIRED') {
+    if (status === 428 || data.code === ERROR_CODES.CONFIRMATION_REQUIRED) {
       pendingStdioConfirm = {
         kind: 'raw',
         payload,
@@ -647,7 +666,7 @@
       renderAll();
       return;
     }
-    if (status === 409 || data.code === 'CONFLICT') {
+    if (status === 409 || data.code === ERROR_CODES.CONFLICT) {
       handleConflictBanner();
       return;
     }
@@ -687,7 +706,7 @@
       disabled: !server.disabled,
       expectedSha256: snapshot.globalConfig.sha256,
     });
-    if (status === 409 || data.code === 'CONFLICT') {
+    if (status === 409 || data.code === ERROR_CODES.CONFLICT) {
       handleConflictBanner();
       return;
     }
@@ -700,11 +719,16 @@
   }
 
   async function handleDelete(server) {
+    if (typeof window !== 'undefined' && typeof window.confirm === 'function') {
+      if (!window.confirm(t('confirmDeleteServer', server.name))) {
+        return;
+      }
+    }
     const { status, data } = await apiPost('/api/delete', {
       name: server.name,
       expectedSha256: snapshot.globalConfig.sha256,
     });
-    if (status === 409 || data.code === 'CONFLICT') {
+    if (status === 409 || data.code === ERROR_CODES.CONFLICT) {
       handleConflictBanner();
       return;
     }
@@ -769,7 +793,7 @@
                 const { status, data } = await apiPost('/api/restore-backup', {
                   expectedSha256: snapshot.globalConfig.sha256,
                 });
-                if (status === 409 || data.code === 'CONFLICT') handleConflictBanner();
+                if (status === 409 || data.code === ERROR_CODES.CONFLICT) handleConflictBanner();
                 else if (!data.ok) setBanner('error', (data.errors || [t('restoreFailed')]).join(' '));
                 else { clearBanner(); await loadSnapshot(true); }
               },
@@ -937,7 +961,7 @@
 
   function renderEditorCard() {
     if (!editorState) return null;
-    const isStdio = editorState.transport === 'stdio';
+    const isStdio = editorState.transport === TRANSPORT_KINDS.STDIO;
     return el(
       'section',
       {
@@ -969,8 +993,8 @@
             value: editorState.transport,
             onChange: (e) => { editorState.transport = e.target.value; pendingStdioConfirm = null; renderAll(); },
           },
-          el('option', { value: 'streamable_http', selected: !isStdio }, t('transportHttpOption')),
-          el('option', { value: 'stdio', selected: isStdio }, t('transportStdioOption'))
+          el('option', { value: TRANSPORT_KINDS.STREAMABLE_HTTP, selected: !isStdio }, t('transportHttpOption')),
+          el('option', { value: TRANSPORT_KINDS.STDIO, selected: isStdio }, t('transportStdioOption'))
         )
       ),
       isStdio
@@ -1054,16 +1078,16 @@
       }
     }
 
-    const formatTransport = (tr) => (tr === 'streamable_http' ? 'HTTP' : tr === 'stdio' ? 'Stdio' : tr || t('transportUnknown'));
+    const formatTransport = (tr) => (tr === TRANSPORT_KINDS.STREAMABLE_HTTP ? 'HTTP' : tr === TRANSPORT_KINDS.STDIO ? 'Stdio' : tr || t('transportUnknown'));
     nodes.push(el('h2', { className: 'section-title' }, t('globalServersTitle', snapshot?.globalConfig?.servers?.length || 0)));
     const globalList = el('div', { className: 'server-list' });
     for (const s of snapshot?.globalConfig?.servers || []) {
       const rtStatus = s.disabled
         ? t('statusDisabled')
-        : s.runtime?.status === 'MCP_SERVER_STATUS_READY'
+        : s.runtime?.status === MCP_SERVER_STATUS.READY
           ? t('statusReady')
           : s.runtime?.status || t('statusConfigured');
-      const badgeClass = s.disabled ? 'badge-muted' : s.runtime?.error ? 'badge-err' : s.runtime?.status === 'MCP_SERVER_STATUS_READY' ? 'badge-ok' : 'badge-muted';
+      const badgeClass = s.disabled ? 'badge-muted' : s.runtime?.error ? 'badge-err' : s.runtime?.status === MCP_SERVER_STATUS.READY ? 'badge-ok' : 'badge-muted';
       globalList.appendChild(
         el(
           'div',

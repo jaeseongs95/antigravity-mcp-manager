@@ -1,6 +1,6 @@
 # 아키텍처 결정 기록 (ADR)
 
-[English](README.md) · [아키텍처 개요](../overview.ko.md) · [문서 목차](../../guide.ko.md)
+[English](README.md) | **한국어** · [아키텍처 개요](../overview.ko.md) · [문서 목차](../../guide.ko.md)
 
 Antigravity MCP Manager의 주요 아키텍처 및 보안 설계 결정을 기록합니다. 승인(`Accepted`)된 ADR은 불변 이력으로 보존하며, 정책이 변경될 때는 기존 문서를 덮어쓰지 않고 새 ADR로 대체(`Supersedes`)합니다.
 

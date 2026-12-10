@@ -1,6 +1,6 @@
 # Configuration Reference
 
-[한국어](configuration.ko.md) · [Documentation Index](../guide.md)
+**English** | [한국어](configuration.ko.md) · [Documentation Index](../guide.md)
 
 This reference defines the exact manifest contract, permission scopes, UI surfaces and commands, MCP server schema constraints, environment variable guardrails, and userscript build CLI flags.
 
@@ -15,7 +15,7 @@ This reference defines the exact manifest contract, permission scopes, UI surfac
 | `trustLevel` | `trusted` | Requires SHA-256 trust pin approval on Desktop |
 | `compatibility.surfaces` | `["desktop", "remote-web"]` | Supported host surfaces |
 | `compatibility.hostProfiles` | `["antigravity-desktop", "antigravity-remote-web"]` | Supported Extenra host profiles |
-| `compatibility.minHostVersion` | `"4.0.0"` | Minimum Extenra host version |
+| `compatibility.minHostVersion` | `"5.0.0"` | Minimum Extenra host version |
 | `update` | `{ github: "jaeseongs95/antigravity-mcp-manager", checksumAsset: "SHA256SUMS.txt", channel: "stable" }` | Trusted GitHub release update metadata (`ctx.updates`) |
 | `entry.rendererScript` | `"bundle/addon-renderer.js"` | Assembled renderer entry point |
 | `loadOrder` | `60` | Host load priority |
