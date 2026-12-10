@@ -1782,7 +1782,7 @@ export function createNativeMcpPanel({
   }
 
   function handleMutationFailure(data, fallbackErrorKey) {
-    if (data?.code === 'CONFLICT') {
+    if (data?.code === ERROR_CODES.CONFLICT) {
       handleConflictBanner();
       return false;
     }
@@ -1834,7 +1834,7 @@ export function createNativeMcpPanel({
       };
       const data = await service.upsertServer(payload);
       if (isStale()) return false;
-      if (data.code === 'CONFIRMATION_REQUIRED') {
+      if (data.code === ERROR_CODES.CONFIRMATION_REQUIRED) {
         pendingStdioConfirm = {
           kind: 'upsert',
           payload,
@@ -1871,7 +1871,7 @@ export function createNativeMcpPanel({
       };
       const data = await service.clonePluginServer(payload);
       if (isStale()) return false;
-      if (data.code === 'CONFIRMATION_REQUIRED') {
+      if (data.code === ERROR_CODES.CONFIRMATION_REQUIRED) {
         pendingStdioConfirm = {
           kind: 'clone',
           payload,
@@ -1904,7 +1904,7 @@ export function createNativeMcpPanel({
       };
       const data = await service.importLegacyServer(payload);
       if (isStale()) return false;
-      if (data.code === 'CONFIRMATION_REQUIRED') {
+      if (data.code === ERROR_CODES.CONFIRMATION_REQUIRED) {
         pendingStdioConfirm = {
           kind: 'legacy',
           payload,
@@ -1938,7 +1938,7 @@ export function createNativeMcpPanel({
       };
       const data = await service.saveRawJson(payload);
       if (isStale()) return false;
-      if (data.code === 'CONFIRMATION_REQUIRED') {
+      if (data.code === ERROR_CODES.CONFIRMATION_REQUIRED) {
         pendingStdioConfirm = {
           kind: 'raw',
           payload,

@@ -884,7 +884,7 @@ export function createMcpV3Shell({
         expectedSha256: latestSnapshot.globalConfig.sha256,
       });
       if (disposed || epoch !== disconnectEpoch) return;
-      if (res.code === 'CONFLICT') {
+      if (res.code === ERROR_CODES.CONFLICT) {
         runtime.showToast({ message: dict().conflictToast, variant: 'warning' });
         await refreshSnapshot();
         return;

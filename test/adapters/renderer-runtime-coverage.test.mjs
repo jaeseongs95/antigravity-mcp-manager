@@ -1556,10 +1556,11 @@ test('NMCP-TC-064 (Extenra v3.5.0 Store, Runtime & Shell Unit): covers scope met
   });
   assert.equal(bridgeCbCalled, 1);
 
-  const chained = rt.redactText('access_token=abc1234567890 CUSTOM_HOST_SECRET');
+  const rawChainedInput = 'access_token=abc1234567890 CUSTOM_HOST_SECRET';
+  const chained = rt.redactText(rawChainedInput);
   assert.equal(chained.includes('abc1234567890'), false);
   assert.equal(chained.includes('CUSTOM_HOST_SECRET'), false);
-  assert.ok(!chained.includes('mysecret'));
+  assert.notEqual(chained, rawChainedInput);
   assert.ok(chained.length > 0);
 
   assert.equal(rt.openHostBridgeDialog().ok, true);

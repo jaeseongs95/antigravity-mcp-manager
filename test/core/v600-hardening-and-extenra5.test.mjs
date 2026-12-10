@@ -393,6 +393,12 @@ test('NMCP-TC-080: Extenra v5.0.0 diagnostic consumption, ERR_CONFIG_CORRUPT_DES
 
 
 test('NMCP-TC-081: Multi-@ authority redaction, percent-encoded path/hash userinfo, expanded HTTP query validation, saveRawJson preview masking, duplicate query restoration, and frozen OAuth/QuickPanel enums', async () => {
+  // Non-HTTP opaque scheme followed by embedded URL with multi-@ credentials must redact userinfo
+  const opaqueEmbedded = redactUrl('mailto:foo@bar.com and https://u:p@ss@host.example/x');
+  assert.equal(opaqueEmbedded.includes('p@ss'), false);
+  assert.equal(opaqueEmbedded.includes('u:'), false);
+  assert.equal(opaqueEmbedded.includes('host.example/x'), true);
+
   // Multi-@ password in embedded URL authority must redact through the last @ before host
   const multiAt = redactUrl('https://proxy.example.com/fetch/https://alice:sec@ret123@internal.local/api');
   assert.equal(multiAt.includes('ret123'), false);

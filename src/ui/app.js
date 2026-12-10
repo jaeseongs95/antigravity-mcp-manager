@@ -29,6 +29,10 @@
     DISABLED_BY_ADMIN: 'MCP_SERVER_STATUS_DISABLED_BY_ADMIN',
     UNKNOWN: 'UNKNOWN',
   });
+  const ERROR_CODES = Object.freeze({
+    CONFLICT: 'CONFLICT',
+    CONFIRMATION_REQUIRED: 'CONFIRMATION_REQUIRED',
+  });
 
   const urlParams = new URLSearchParams(window.location.search);
   const hashParams = new URLSearchParams(String(window.location.hash || '').replace(/^#/, ''));
@@ -532,7 +536,7 @@
       confirmStdio,
     };
     const { status, data } = await apiPost('/api/upsert', payload);
-    if (status === 428 || data.code === 'CONFIRMATION_REQUIRED') {
+    if (status === 428 || data.code === ERROR_CODES.CONFIRMATION_REQUIRED) {
       pendingStdioConfirm = {
         kind: 'upsert',
         payload,
@@ -541,7 +545,7 @@
       renderAll();
       return;
     }
-    if (status === 409 || data.code === 'CONFLICT') {
+    if (status === 409 || data.code === ERROR_CODES.CONFLICT) {
       handleConflictBanner();
       return;
     }
@@ -580,7 +584,7 @@
       confirmStdio,
     };
     const { status, data } = await apiPost('/api/clone-plugin', payload);
-    if (status === 428 || data.code === 'CONFIRMATION_REQUIRED') {
+    if (status === 428 || data.code === ERROR_CODES.CONFIRMATION_REQUIRED) {
       pendingStdioConfirm = {
         kind: 'clone',
         payload,
@@ -593,7 +597,7 @@
       renderAll();
       return;
     }
-    if (status === 409 || data.code === 'CONFLICT') {
+    if (status === 409 || data.code === ERROR_CODES.CONFLICT) {
       handleConflictBanner();
       return;
     }
@@ -614,7 +618,7 @@
       confirmStdio,
     };
     const { status, data } = await apiPost('/api/import-legacy', payload);
-    if (status === 428 || data.code === 'CONFIRMATION_REQUIRED') {
+    if (status === 428 || data.code === ERROR_CODES.CONFIRMATION_REQUIRED) {
       pendingStdioConfirm = {
         kind: 'legacy',
         payload,
@@ -627,7 +631,7 @@
       renderAll();
       return;
     }
-    if (status === 409 || data.code === 'CONFLICT') {
+    if (status === 409 || data.code === ERROR_CODES.CONFLICT) {
       handleConflictBanner();
       return;
     }
@@ -648,7 +652,7 @@
       confirmStdio,
     };
     const { status, data } = await apiPost('/api/save-raw', payload);
-    if (status === 428 || data.code === 'CONFIRMATION_REQUIRED') {
+    if (status === 428 || data.code === ERROR_CODES.CONFIRMATION_REQUIRED) {
       pendingStdioConfirm = {
         kind: 'raw',
         payload,
@@ -662,7 +666,7 @@
       renderAll();
       return;
     }
-    if (status === 409 || data.code === 'CONFLICT') {
+    if (status === 409 || data.code === ERROR_CODES.CONFLICT) {
       handleConflictBanner();
       return;
     }
@@ -702,7 +706,7 @@
       disabled: !server.disabled,
       expectedSha256: snapshot.globalConfig.sha256,
     });
-    if (status === 409 || data.code === 'CONFLICT') {
+    if (status === 409 || data.code === ERROR_CODES.CONFLICT) {
       handleConflictBanner();
       return;
     }
@@ -724,7 +728,7 @@
       name: server.name,
       expectedSha256: snapshot.globalConfig.sha256,
     });
-    if (status === 409 || data.code === 'CONFLICT') {
+    if (status === 409 || data.code === ERROR_CODES.CONFLICT) {
       handleConflictBanner();
       return;
     }
@@ -789,7 +793,7 @@
                 const { status, data } = await apiPost('/api/restore-backup', {
                   expectedSha256: snapshot.globalConfig.sha256,
                 });
-                if (status === 409 || data.code === 'CONFLICT') handleConflictBanner();
+                if (status === 409 || data.code === ERROR_CODES.CONFLICT) handleConflictBanner();
                 else if (!data.ok) setBanner('error', (data.errors || [t('restoreFailed')]).join(' '));
                 else { clearBanner(); await loadSnapshot(true); }
               },

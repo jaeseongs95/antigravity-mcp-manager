@@ -670,6 +670,9 @@
         return redactUrlSegment(trimmed, depth);
       }
     }
+    if (parsed.origin === 'null' && parsed.protocol !== 'file:') {
+      return redactUrlSegment(trimmed, depth);
+    }
     if (parsed.username) parsed.username = 'REDACTED';
     if (parsed.password) parsed.password = 'REDACTED';
     if (
@@ -682,6 +685,9 @@
       const nextPath = redactUrlSegment(parsed.pathname, depth + 1);
       if (nextPath !== parsed.pathname) {
         parsed.pathname = nextPath;
+        if (parsed.pathname !== nextPath) {
+          return redactUrlSegment(trimmed, depth);
+        }
       }
     }
     if (parsed.search) {
@@ -975,13 +981,13 @@
       return Object.freeze({ code: 'ERR_NETWORK', category: 'network', safeSummary: 'Network connection failed' });
     }
     if (RAW_CONFLICT_RE.test(combined)) {
-      return Object.freeze({ code: 'CONFLICT', category: 'conflict', safeSummary: 'Configuration conflict detected' });
+      return Object.freeze({ code: ERROR_CODES.CONFLICT, category: 'conflict', safeSummary: 'Configuration conflict detected' });
     }
     if (RAW_FS_RE.test(combined)) {
-      return Object.freeze({ code: 'IO_ERROR', category: 'filesystem', safeSummary: 'File system operation failed' });
+      return Object.freeze({ code: ERROR_CODES.IO_ERROR, category: 'filesystem', safeSummary: 'File system operation failed' });
     }
     if (RAW_VALIDATION_RE.test(combined) || errName === 'SyntaxError') {
-      return Object.freeze({ code: 'VALIDATION_ERROR', category: 'validation', safeSummary: 'Invalid input or JSON syntax' });
+      return Object.freeze({ code: ERROR_CODES.VALIDATION_ERROR, category: 'validation', safeSummary: 'Invalid input or JSON syntax' });
     }
     if (RAW_UNAVAILABLE_RE.test(combined)) {
       return Object.freeze({ code: 'ERR_UNAVAILABLE', category: 'unavailable', safeSummary: 'Service unavailable' });
@@ -2127,7 +2133,7 @@
       (typeof rt.error === 'string' && rt.error.trim() ? redactErrorMessage(rt.error.trim()) : null);
     return {
       ...rt,
-      status: String(rt.status || 'UNKNOWN'),
+      status: String(rt.status || MCP_SERVER_STATUS.UNKNOWN),
       toolCount: Number.isFinite(Number(rt.toolCount)) ? Math.max(0, Number(rt.toolCount)) : 0,
       hasAuthToken: Boolean(rt.hasAuthToken),
       needsAuth: Boolean(rt.needsAuth),
@@ -2916,7 +2922,7 @@
   const CONFIG_CORRUPT_DESKTOP_RECOVERY_REQUIRED_CODE = ERROR_CODES.CONFIG_CORRUPT_DESKTOP_RECOVERY_REQUIRED;
 
   const REMOTE_BRIDGE_DISCONNECTED_REASONS = Object.freeze([
-    'ERR_REMOTE_HOST_NOT_CONNECTED',
+    ERROR_CODES.REMOTE_HOST_NOT_CONNECTED,
     'ERR_REMOTE_CONFIG_BRIDGE_OFFLINE',
     'ERR_REMOTE_CONFIG_BRIDGE_READ_ONLY',
     'ERR_REMOTE_TRANSPORT_UNAVAILABLE',
@@ -6439,7 +6445,7 @@
     }
 
     function handleMutationFailure(data, fallbackErrorKey) {
-      if (data?.code === 'CONFLICT') {
+      if (data?.code === ERROR_CODES.CONFLICT) {
         handleConflictBanner();
         return false;
       }
@@ -6491,7 +6497,7 @@
         };
         const data = await service.upsertServer(payload);
         if (isStale()) return false;
-        if (data.code === 'CONFIRMATION_REQUIRED') {
+        if (data.code === ERROR_CODES.CONFIRMATION_REQUIRED) {
           pendingStdioConfirm = {
             kind: 'upsert',
             payload,
@@ -6528,7 +6534,7 @@
         };
         const data = await service.clonePluginServer(payload);
         if (isStale()) return false;
-        if (data.code === 'CONFIRMATION_REQUIRED') {
+        if (data.code === ERROR_CODES.CONFIRMATION_REQUIRED) {
           pendingStdioConfirm = {
             kind: 'clone',
             payload,
@@ -6561,7 +6567,7 @@
         };
         const data = await service.importLegacyServer(payload);
         if (isStale()) return false;
-        if (data.code === 'CONFIRMATION_REQUIRED') {
+        if (data.code === ERROR_CODES.CONFIRMATION_REQUIRED) {
           pendingStdioConfirm = {
             kind: 'legacy',
             payload,
@@ -6595,7 +6601,7 @@
         };
         const data = await service.saveRawJson(payload);
         if (isStale()) return false;
-        if (data.code === 'CONFIRMATION_REQUIRED') {
+        if (data.code === ERROR_CODES.CONFIRMATION_REQUIRED) {
           pendingStdioConfirm = {
             kind: 'raw',
             payload,
@@ -9676,7 +9682,7 @@
           expectedSha256: latestSnapshot.globalConfig.sha256,
         });
         if (disposed || epoch !== disconnectEpoch) return;
-        if (res.code === 'CONFLICT') {
+        if (res.code === ERROR_CODES.CONFLICT) {
           runtime.showToast({ message: dict().conflictToast, variant: 'warning' });
           await refreshSnapshot();
           return;

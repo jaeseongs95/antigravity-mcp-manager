@@ -14,7 +14,7 @@
  *   that never echoes quoted document excerpts (double or single quotes).
  */
 
-import { isPlainObject } from './model.mjs';
+import { ERROR_CODES, isPlainObject } from './model.mjs';
 
 /**
  * UI display placeholder for redacted secret map values.
@@ -353,6 +353,9 @@ function redactUrlInternal(rawUrl, depth = 0) {
       return redactUrlSegment(trimmed, depth);
     }
   }
+  if (parsed.origin === 'null' && parsed.protocol !== 'file:') {
+    return redactUrlSegment(trimmed, depth);
+  }
   if (parsed.username) parsed.username = 'REDACTED';
   if (parsed.password) parsed.password = 'REDACTED';
   if (
@@ -365,6 +368,9 @@ function redactUrlInternal(rawUrl, depth = 0) {
     const nextPath = redactUrlSegment(parsed.pathname, depth + 1);
     if (nextPath !== parsed.pathname) {
       parsed.pathname = nextPath;
+      if (parsed.pathname !== nextPath) {
+        return redactUrlSegment(trimmed, depth);
+      }
     }
   }
   if (parsed.search) {
@@ -658,13 +664,13 @@ export function classifyDiagnostic(input, fallbackCode = 'ERR_UNKNOWN') {
     return Object.freeze({ code: 'ERR_NETWORK', category: 'network', safeSummary: 'Network connection failed' });
   }
   if (RAW_CONFLICT_RE.test(combined)) {
-    return Object.freeze({ code: 'CONFLICT', category: 'conflict', safeSummary: 'Configuration conflict detected' });
+    return Object.freeze({ code: ERROR_CODES.CONFLICT, category: 'conflict', safeSummary: 'Configuration conflict detected' });
   }
   if (RAW_FS_RE.test(combined)) {
-    return Object.freeze({ code: 'IO_ERROR', category: 'filesystem', safeSummary: 'File system operation failed' });
+    return Object.freeze({ code: ERROR_CODES.IO_ERROR, category: 'filesystem', safeSummary: 'File system operation failed' });
   }
   if (RAW_VALIDATION_RE.test(combined) || errName === 'SyntaxError') {
-    return Object.freeze({ code: 'VALIDATION_ERROR', category: 'validation', safeSummary: 'Invalid input or JSON syntax' });
+    return Object.freeze({ code: ERROR_CODES.VALIDATION_ERROR, category: 'validation', safeSummary: 'Invalid input or JSON syntax' });
   }
   if (RAW_UNAVAILABLE_RE.test(combined)) {
     return Object.freeze({ code: 'ERR_UNAVAILABLE', category: 'unavailable', safeSummary: 'Service unavailable' });

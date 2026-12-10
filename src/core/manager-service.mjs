@@ -15,7 +15,7 @@ import {
   serializeConfigDocument,
 } from './document-engine.mjs';
 import { parseDeclarativeInput } from './input-parser.mjs';
-import { ERROR_CODES, isPlainObject } from './model.mjs';
+import { ERROR_CODES, MCP_SERVER_STATUS, isPlainObject } from './model.mjs';
 import { DEFAULT_GENERIC_DIALECT, assertConfigStorePort } from './ports.mjs';
 import { REDACTED_MASK, classifyDiagnostic, redactArgsList, redactCliArgValue, redactErrorMessage, redactServerSpec, redactUrlParamValue } from './secret-redactor.mjs';
 import { sha256Hex } from './sha256.mjs';
@@ -148,7 +148,7 @@ function normalizeRuntimeServer(rt) {
     (typeof rt.error === 'string' && rt.error.trim() ? redactErrorMessage(rt.error.trim()) : null);
   return {
     ...rt,
-    status: String(rt.status || 'UNKNOWN'),
+    status: String(rt.status || MCP_SERVER_STATUS.UNKNOWN),
     toolCount: Number.isFinite(Number(rt.toolCount)) ? Math.max(0, Number(rt.toolCount)) : 0,
     hasAuthToken: Boolean(rt.hasAuthToken),
     needsAuth: Boolean(rt.needsAuth),
