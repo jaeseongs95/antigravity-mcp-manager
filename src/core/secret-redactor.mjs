@@ -178,50 +178,70 @@ function isUrlBoundaryChar(ch) {
   );
 }
 
+const EMBEDDED_SCHEME_SEP_RE = /(?:%(?:25)*3a|:)(?:%(?:25)*2f|\/){2}/gi;
+const ENCODED_AUTH_TERMINATOR_RE = /^%(?:25)*(?:2f|3f|23|5c|20|09|0a|0d)/i;
+const EMBEDDED_AT_RE = /(?:@|%(?:25)*40)/gi;
+const EMBEDDED_COLON_RE = /(?::|%(?:25)*3a)/i;
+
 /**
- * Single-pass redaction of embedded `scheme://user:pass@host` or `scheme://user@host`
- * credentials inside a URL or URL segment. Does NOT stop on RFC 3986 single quotes (`'`)
- * inside userinfo so passwords containing `'` are fully redacted up to `@`.
+ * Single-pass linear-time redaction of embedded `scheme://user:pass@host` or `scheme://user@host`
+ * credentials inside a URL or URL segment, including percent-encoded (`%40`, `%3A`, `%3A%2F%2F`)
+ * and double-encoded (`%2540`, `%253A`, `%253A%252F%252F`) variants. Does NOT stop on RFC 3986
+ * single quotes (`'`) inside userinfo so passwords containing `'` are fully redacted up to `@`.
  *
  * @param {string} text
  * @returns {string}
  */
 function redactEmbeddedUserinfo(text) {
-  if (!text || !text.includes('://') || !text.includes('@')) return text;
+  if (!text) return text;
+  const hasSep = text.includes('://') || /%(?:25)*(?:3a|2f)/i.test(text);
+  if (!hasSep) return text;
+  const hasAt = text.includes('@') || /%(?:25)*40/i.test(text);
+  if (!hasAt) return text;
+
   let out = '';
   let i = 0;
   const len = text.length;
-  while (i < len) {
-    const sep = text.indexOf('://', i);
-    if (sep === -1) {
-      out += text.slice(i);
-      break;
-    }
-    const authStart = sep + 3;
+  EMBEDDED_SCHEME_SEP_RE.lastIndex = 0;
+  let match;
+  while ((match = EMBEDDED_SCHEME_SEP_RE.exec(text)) !== null) {
+    if (match.index < i) continue;
+    const authStart = match.index + match[0].length;
     let p = authStart;
-    let atIdx = -1;
-    let colonIdx = -1;
     while (p < len) {
       const ch = text[p];
-      if (ch === '/' || ch === '?' || ch === '#' || isUrlBoundaryChar(ch)) {
+      if (ch === '/' || ch === '?' || ch === '#' || ch === '\\' || isUrlBoundaryChar(ch)) {
         break;
       }
-      if (ch === '@') {
-        atIdx = p;
-      } else if (ch === ':' && colonIdx === -1) {
-        colonIdx = p;
+      if (ch === '%' && ENCODED_AUTH_TERMINATOR_RE.test(text.slice(p, p + 16))) {
+        break;
       }
       p += 1;
     }
-    if (atIdx !== -1 && atIdx > authStart) {
+    const authority = text.slice(authStart, p);
+    let lastAtStart = -1;
+    let lastAtEnd = -1;
+    if (authority.includes('@') || authority.includes('%')) {
+      EMBEDDED_AT_RE.lastIndex = 0;
+      let atMatch;
+      while ((atMatch = EMBEDDED_AT_RE.exec(authority)) !== null) {
+        lastAtStart = atMatch.index;
+        lastAtEnd = atMatch.index + atMatch[0].length;
+      }
+    }
+    if (lastAtStart > 0) {
+      const userinfo = authority.slice(0, lastAtStart);
+      const hasColon = EMBEDDED_COLON_RE.test(userinfo);
       out += text.slice(i, authStart);
-      out += colonIdx !== -1 && colonIdx < atIdx ? 'REDACTED:REDACTED@' : 'REDACTED@';
-      i = atIdx + 1;
+      out += hasColon ? 'REDACTED:REDACTED@' : 'REDACTED@';
+      i = authStart + lastAtEnd;
+      EMBEDDED_SCHEME_SEP_RE.lastIndex = i;
     } else {
       out += text.slice(i, authStart);
       i = authStart;
     }
   }
+  out += text.slice(i);
   return out;
 }
 
@@ -343,14 +363,10 @@ function redactUrlInternal(rawUrl, depth = 0) {
     }
     return redactUrlSegment(decoded, depth);
   }
-  if (/^[a-z][a-z0-9+.-]*:\/\/[^/?#]*%40/i.test(trimmed)) {
-    try {
-      const decAuthUrl = decodeURIComponent(trimmed);
-      if (decAuthUrl !== trimmed) {
-        return redactUrlInternal(decAuthUrl, depth + 1);
-      }
-    } catch {
-      return redactUrlSegment(trimmed, depth);
+  if (/^[a-z][a-z0-9+.-]*:\/\/[^/?#]*%(?:25)*40/i.test(trimmed)) {
+    const scrubbedAuth = redactEmbeddedUserinfo(trimmed);
+    if (scrubbedAuth !== trimmed) {
+      return redactUrlInternal(scrubbedAuth, depth + 1);
     }
   }
   if (parsed.origin === 'null' && parsed.protocol !== 'file:') {

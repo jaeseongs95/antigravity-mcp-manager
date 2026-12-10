@@ -499,3 +499,79 @@ test('NMCP-TC-081: Multi-@ authority redaction, percent-encoded path/hash userin
   assert.equal(OAUTH_SIGN_IN_MODES.PASTE, 'PLUGIN_AUTH_SIGN_IN_MODE_PASTE');
   assert.equal(QUICK_PANEL_ACTIONS.REFRESH_SERVER, 'refresh-server');
 });
+
+test('NMCP-TC-082: redactUrl redacts percent-encoded and double-encoded userinfo across opaque schemes and nested HTTP paths', () => {
+  const redTeamCases = [
+    {
+      input: 'mailto:a@b.com https://user%3Apass%40host.example/x',
+      forbidden: ['user', 'pass', '%3A', '%40'],
+      mustKeep: ['mailto:a@b.com', 'host.example/x'],
+    },
+    {
+      input: 'data:text/plain,https://user%3Apass%40host/x',
+      forbidden: ['user', 'pass', '%3A', '%40'],
+      mustKeep: ['data:text/plain,', 'host/x'],
+    },
+    {
+      input: 'urn:isbn:1234 http://admin%3Asecret123%40db.internal/x',
+      forbidden: ['admin', 'secret123', '%3A', '%40'],
+      mustKeep: ['urn:isbn:1234', 'db.internal/x'],
+    },
+    {
+      input: 'tel:+1234 wss://tok%40ws.example/stream',
+      forbidden: ['tok', '%40'],
+      mustKeep: ['tel:+1234', 'ws.example/stream'],
+    },
+    {
+      input: 'mailto:a@b.com https://user%253Apass%2540host.example/x',
+      forbidden: ['user', 'pass', '%253A', '%2540'],
+      mustKeep: ['mailto:a@b.com', 'host.example/x'],
+    },
+    {
+      input: 'https://proxy.example.com/fetch/https://user%3Apass%40internal.local/api',
+      forbidden: ['user', 'pass', '%3A', '%40'],
+      mustKeep: ['https://proxy.example.com/fetch/', 'internal.local/api'],
+    },
+    {
+      input: 'https://proxy.example.com/fetch/https%3A%2F%2Fuser%3Apass%40internal.local%2Fapi',
+      forbidden: ['user', 'pass', '%40'],
+      mustKeep: ['https://proxy.example.com/fetch/', 'internal.local'],
+    },
+    {
+      input: 'https://proxy.example.com/fetch/https%3A//user%3Apass%40internal.local/api',
+      forbidden: ['user', 'pass', '%40'],
+      mustKeep: ['https://proxy.example.com/fetch/', 'internal.local/api'],
+    },
+    {
+      input: 'https://proxy.example.com/fetch/https:%2F%2Fuser%3Apass%40internal.local/api',
+      forbidden: ['user', 'pass', '%40'],
+      mustKeep: ['https://proxy.example.com/fetch/', 'internal.local/api'],
+    },
+    {
+      input: 'https://user%253Apass%2540host.example/x?bad=%ZZ&token=secret123',
+      forbidden: ['user', 'pass', 'secret123', '%2540'],
+      mustKeep: ['host.example/x'],
+    },
+    {
+      input: 'data:text/plain,https%253A%252F%252Falice%253Abob99%2540vault.internal%252Fsecret',
+      forbidden: ['alice', 'bob99', '%2540'],
+      mustKeep: ['data:text/plain,', 'vault.internal'],
+    },
+    {
+      input: "https://user:pa'ss%40host.example/x",
+      forbidden: ['user', "pa'ss", '%40'],
+      mustKeep: ['host.example/x'],
+    },
+  ];
+
+  for (const tc of redTeamCases) {
+    const out = redactUrl(tc.input);
+    for (const secret of tc.forbidden) {
+      assert.equal(out.includes(secret), false, `redactUrl leaked ${secret} in ${out} (input: ${tc.input})`);
+    }
+    for (const kept of tc.mustKeep) {
+      assert.equal(out.includes(kept), true, `redactUrl over-redacted ${kept} in ${out} (input: ${tc.input})`);
+    }
+    assert.equal(out.includes('REDACTED'), true, `redactUrl must emit REDACTED marker for ${tc.input}: ${out}`);
+  }
+});

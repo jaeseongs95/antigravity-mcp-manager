@@ -916,8 +916,7 @@ test('NMCP-TC-060 (OAuth & Boundary Security Regression Unit): redacts OAuth 2.0
   for (const s of rawSecrets) {
     assert.equal(redactedErr.includes(s), false, `redactErrorMessage must not leak ${s}`);
   }
-  assert.ok(redactedErr.length > 0 && !redactedErr.includes('supersecret'));
-  assert.ok(redactedErr.length > 0 && !redactedErr.includes('AT_SECRET_9911'), 'Zero-Raw-Echo must return safe fixed diagnostic');
+  assert.equal(redactedErr, 'Authentication required or rejected', 'Zero-Raw-Echo must return fixed auth diagnostic');
 
   const validHashUrl = redactUrl('https://auth.example.com/cb?access_token=AT_SECRET_9911&client_secret=CS_SECRET_6644#id_token=ID_SECRET_7733&refresh_token=RT_SECRET_8822');
   for (const s of rawSecrets) {
