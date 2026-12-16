@@ -452,33 +452,35 @@ test('NMCP-TC-051 (Scripts Unit): covers build-userscript.mjs validation, SRI fi
     fs.writeFileSync(driftedEntryPath, savedEntry);
 
     // snapshotRendererBundle & emitRemoteRegisterModulesSource security boundaries
-    assert.throws(() => snapshotRendererBundle(richPluginDir, null), /ERR_MISSING_RENDERER_BUNDLE/);
+    const realRichPluginDir = fs.realpathSync(richPluginDir);
+    assert.throws(() => snapshotRendererBundle(realRichPluginDir, null), /ERR_MISSING_RENDERER_BUNDLE/);
     assert.throws(
-      () => snapshotRendererBundle(richPluginDir, { format: 'esm', rootDir: 'bundle/renderer', entryFile: 'index.js' }),
+      () => snapshotRendererBundle(realRichPluginDir, { format: 'esm', rootDir: 'bundle/renderer', entryFile: 'index.js' }),
       /ERR_UNSUPPORTED_RENDERER_BUNDLE_FORMAT/
     );
     assert.throws(
-      () => snapshotRendererBundle(richPluginDir, { format: 'cjs', rootDir: 'bundle/renderer', entryFile: 'index.json' }),
+      () => snapshotRendererBundle(realRichPluginDir, { format: 'cjs', rootDir: 'bundle/renderer', entryFile: 'index.json' }),
       /ERR_RENDERER_UNSAFE_PATH/
     );
     assert.throws(
-      () => snapshotRendererBundle(richPluginDir, { format: 'cjs', rootDir: '../escape', entryFile: 'index.js' }),
+      () => snapshotRendererBundle(realRichPluginDir, { format: 'cjs', rootDir: '../escape', entryFile: 'index.js' }),
       /ERR_RENDERER_UNSAFE_PATH/
     );
     assert.throws(
-      () => snapshotRendererBundle(richPluginDir, { format: 'cjs', rootDir: 'missing-dir', entryFile: 'index.js' }),
+      () => snapshotRendererBundle(realRichPluginDir, { format: 'cjs', rootDir: 'missing-dir', entryFile: 'index.js' }),
       /ERR_RENDERER_NOT_FOUND/
     );
     assert.throws(
-      () => snapshotRendererBundle(richPluginDir, { format: 'cjs', rootDir: 'bundle/renderer', entryFile: 'missing.js' }),
+      () => snapshotRendererBundle(realRichPluginDir, { format: 'cjs', rootDir: 'bundle/renderer', entryFile: 'missing.js' }),
       /ERR_RENDERER_NOT_FOUND/
     );
     const badExtDir = path.join(tmpDir, 'bad-ext-plugin');
     fs.mkdirSync(path.join(badExtDir, 'bundle', 'renderer'), { recursive: true });
     fs.writeFileSync(path.join(badExtDir, 'bundle', 'renderer', 'index.js'), 'module.exports = {};\n', 'utf8');
     fs.writeFileSync(path.join(badExtDir, 'bundle', 'renderer', 'notes.txt'), 'forbidden\n', 'utf8');
+    const realBadExtDir = fs.realpathSync(badExtDir);
     assert.throws(
-      () => snapshotRendererBundle(badExtDir, { format: 'cjs', rootDir: 'bundle/renderer', entryFile: 'index.js' }),
+      () => snapshotRendererBundle(realBadExtDir, { format: 'cjs', rootDir: 'bundle/renderer', entryFile: 'index.js' }),
       /ERR_BUNDLE_UNSAFE_PATH/
     );
 
