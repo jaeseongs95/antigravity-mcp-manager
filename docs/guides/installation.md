@@ -6,7 +6,7 @@ This guide covers installing Antigravity MCP Manager on Antigravity Desktop and 
 
 ## Prerequisites
 
-- [Extenra](https://github.com/jaeseongs95/extenra) `v5.0.0+` (upgrade first via `extenra --upgrade`; required for Node.js 24 runtime parity, isolated in-place update staging, `AddonManifest.v3.update` metadata, trusted GitHub installation/updates, mobile-first Remote Web & workspace iframe support, backup restore, per-server `refresh-server` & live refresh, and OAuth)
+- [Extenra](https://github.com/jaeseongs95/extenra) `v6.0.1+` (upgrade first via `extenra --upgrade`; required for Node.js 24 runtime parity, `AddonManifest.v4` multi-file modular renderer bundles, isolated in-place update staging, trusted GitHub installation/updates, mobile-first Remote Web & workspace iframe support, backup restore, per-server `refresh-server` & live refresh, and OAuth)
 - For source builds: Node.js `>= 24.0.0`
 
 ## Install on Antigravity Desktop
@@ -81,7 +81,7 @@ When the bridge is disconnected, MCP Manager switches cleanly to browser-local d
    extenra --upgrade
    ```
 2. Close Antigravity Desktop and update `~/.gemini/config/plugins/antigravity-mcp-manager/` with the new release files.
-3. Re-approve the updated `bundle/addon-renderer.js` SHA-256 trust pin and verify health:
+3. Re-approve the updated `bundle/renderer/` Merkle SHA-256 trust pin and verify health:
    ```bash
    extenra --validate ~/.gemini/config/plugins/antigravity-mcp-manager/addon-manifest.json
    extenra trust approve antigravity-mcp-manager
@@ -93,6 +93,6 @@ When the bridge is disconnected, MCP Manager switches cleanly to browser-local d
 
 | Symptom | Cause | Resolution |
 | --- | --- | --- |
-| Addon listed under `unapprovedTrustedAddons` | `bundle/addon-renderer.js` changed after an update | Run `extenra trust approve antigravity-mcp-manager` and re-run `extenra --doctor`. |
+| Addon listed under `unapprovedTrustedAddons` | `bundle/renderer/` bundle digest changed after an update | Run `extenra trust approve antigravity-mcp-manager` and re-run `extenra --doctor`. |
 | `ERR_REMOTE_HOST_NOT_CONNECTED` on Remote Web | Host Bridge is not paired or Desktop is offline | Pair in **Addons → Host Bridge** or edit offline drafts and export JSON. |
 | Userscript build fails with SRI error | Custom `--host-lib-url` omitted `#sha256=` or mismatched hash | Provide `--host-lib-sha256 <64-hex>` or `--host-lib-file <path>`; see [Configuration Reference](../reference/configuration.md#userscript-build-cli-options). |

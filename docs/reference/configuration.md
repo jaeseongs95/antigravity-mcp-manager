@@ -8,16 +8,17 @@ This reference defines the exact manifest contract, permission scopes, UI surfac
 
 | Field | Value / Constraint | Description |
 | --- | --- | --- |
-| `$schema` | `https://github.com/jaeseongs95/extenra/schemas/addon-manifest.v3.schema.json` | Extenra `AddonManifest.v3` schema |
-| `schemaVersion` | `3` | Manifest schema version |
+| `$schema` | `https://github.com/jaeseongs95/extenra/schemas/addon-manifest.v4.schema.json` | Extenra `AddonManifest.v4` schema |
+| `schemaVersion` | `4` | Manifest schema version |
 | `apiVersion` | `3` | Required `AddonContextV3` runtime API version |
 | `pluginId` | `antigravity-mcp-manager` | Unique addon identifier |
-| `trustLevel` | `trusted` | Requires SHA-256 trust pin approval on Desktop |
+| `trustLevel` | `trusted` | Requires Merkle SHA-256 trust pin approval on Desktop |
 | `compatibility.surfaces` | `["desktop", "remote-web"]` | Supported host surfaces |
 | `compatibility.hostProfiles` | `["antigravity-desktop", "antigravity-remote-web"]` | Supported Extenra host profiles |
-| `compatibility.minHostVersion` | `"5.0.0"` | Minimum Extenra host version |
+| `compatibility.minHostVersion` | `"6.0.1"` | Minimum Extenra host version |
 | `update` | `{ github: "jaeseongs95/antigravity-mcp-manager", checksumAsset: "SHA256SUMS.txt", channel: "stable" }` | Trusted GitHub release update metadata (`ctx.updates`) |
-| `entry.rendererScript` | `"bundle/addon-renderer.js"` | Assembled renderer entry point |
+| `entry.rendererBundle` | `{ rootDir: "bundle/renderer", entryFile: "index.js", format: "cjs" }` | Multi-file modular CommonJS + JSON renderer bundle |
+| `integrity.rendererBundleSha256` | `<64-hex>` | Domain-separated Merkle SHA-256 over `bundle/renderer/**` |
 | `loadOrder` | `60` | Host load priority |
 
 ## Declared Permissions (`permissions`)
@@ -84,10 +85,11 @@ Entries containing any of the following environment variable keys are rejected w
 
 | Script | Command | Purpose |
 | --- | --- | --- |
-| `build:renderer` | `node scripts/build-renderer.mjs` | Assembles `src/adapters/antigravity/renderer/*.mjs` into `bundle/addon-renderer.js` |
-| `build:userscript` | `node scripts/build-userscript.mjs` | Emits deterministic `antigravity-mcp-manager.user.js`, `.meta.js`, and `build-manifest.json` |
-| `check:userscript` | `node scripts/build-userscript.mjs --check` | Verifies renderer sync, syntax, forbidden sinks, and byte-exact build determinism |
-| `build:release` | `node scripts/build-release-archive.mjs` | Emits deterministic release archive (`antigravity-mcp-manager-v<version>.tar.gz`), `addon-renderer.js`, userscript artifacts, and `SHA256SUMS.txt` |
+| `build:renderer` | `node scripts/build-renderer.mjs` | Compiles `src/core/*.mjs` and `src/adapters/antigravity/renderer/*.{mjs,json}` into modular `bundle/renderer/**` |
+| `check:renderer` | `node scripts/build-renderer.mjs --check` | Verifies `bundle/renderer/**` parity and `addon-manifest.json` `integrity.rendererBundleSha256` |
+| `build:userscript` | `node scripts/build-userscript.mjs` | Emits deterministic `AddonManifest.v4` `antigravity-mcp-manager.user.js`, `.meta.js`, and `build-manifest.json` |
+| `check:userscript` | `node scripts/build-userscript.mjs --check` | Verifies modular bundle sync, syntax, forbidden sinks, and byte-exact build determinism |
+| `build:release` | `node scripts/build-release-archive.mjs` | Emits deterministic release archive (`antigravity-mcp-manager-v<version>.tar.gz` containing `bundle/renderer/**`), userscript artifacts, and `SHA256SUMS.txt` |
 | `check:release` | `node scripts/build-release-archive.mjs --check` | Verifies byte-exact release archive and `SHA256SUMS.txt` build determinism in isolated temporary directories |
 | `test` | `node scripts/run-tests.mjs` | Runs the complete automated test suite on Node.js `>= 24.0.0` |
 

@@ -40,7 +40,7 @@
 
 ## Extenra `configBridge` 스코프 액션 (`antigravity:mcp-config`)
 
-Extenra `v5.0.0+`(및 구버전 `v3.3.12+`)에서 `ctx.configBridge.invokeAction('antigravity:mcp-config', action, payload)`로 호출하는 액션입니다:
+Extenra `v6.0.1+`에서 `ctx.configBridge.invokeAction('antigravity:mcp-config', action, payload)`로 호출하는 액션입니다:
 
 | 액션 | 페이로드 | 용도 |
 | --- | --- | --- |
@@ -52,7 +52,7 @@ Extenra `v5.0.0+`(및 구버전 `v3.3.12+`)에서 `ctx.configBridge.invokeAction
 
 ## 단독 루프백 HTTP 참조 어댑터 (`src/adapters/sidecar/http-app.mjs`)
 
-주 Extenra `AddonManifest.v3` 플러그인과 별도로, 로컬 검증용 무의존성 Node 루프백 참조 서버(`127.0.0.1:0`)를 유지합니다.
+주 Extenra `AddonManifest.v4` 플러그인과 별도로, 로컬 검증용 무의존성 Node 루프백 참조 서버(`127.0.0.1:0`)를 유지합니다.
 
 - **메서드 및 인증 정책**: 모든 `/api/*` 경로는 `POST`만 허용하며(`GET`은 `405`), 세션별 무작위 베어러 토큰(상수 시간 비교, 실패 시 `401`), 루프백 `Host`/`Origin`/`Sec-Fetch-Site` 검증(`403`), 1 MiB 본문 크기 제한(`413`)을 적용합니다.
 - **응답 헤더**: `Content-Security-Policy`, `X-Content-Type-Options: nosniff`, `Cache-Control: no-store`, `Referrer-Policy: no-referrer`를 강제합니다.

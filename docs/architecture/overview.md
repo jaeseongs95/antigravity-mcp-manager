@@ -20,7 +20,7 @@ flowchart TB
     ST["Scoped ctx.storage"]
   end
 
-  subgraph Renderer["Renderer Adapters (bundle/addon-renderer.js)"]
+  subgraph Renderer["Renderer Adapters (bundle/renderer/**)"]
     Shell["mcp-v3-shell.mjs"]
     Runtime["host-runtime.mjs"]
     Panel["native-mcp-panel.mjs"]
@@ -54,8 +54,8 @@ flowchart TB
    - Owns all invariants: lossless JSON mutation, SHA-256 compare-and-swap (CAS), transport and environment validation, OAuth URL normalization, secret redaction, collision detection, and declarative Smart Paste parsing.
    - Interacts with persistence, runtime inspection, and OAuth only through abstract ports (`src/core/ports.mjs`).
 2. **Extenra `AddonContextV3` Renderer Adapters (`src/adapters/antigravity/renderer/*.mjs`)**
-   - Assembled deterministically into `bundle/addon-renderer.js` with zero external runtime dependencies.
-   - Branches cleanly on host capabilities (`ctx.env.capabilities.hasConfigBridge`, `ctx.env.surface`, `configBridge.refresh`, `configBridge.invokeAction`, `ctx.updates`) so one bundle runs across Antigravity Desktop (`v5.0.0+`) and Remote Web (paired or offline draft).
+   - Compiled deterministically into the multi-file CommonJS + JSON `AddonManifest.v4` bundle under `bundle/renderer/` (`index.js` entry, `core/*.js`, `renderer/*.js`, and frozen `renderer/native-panel-i18n.json`) with zero external runtime dependencies and exact domain-separated Merkle SHA-256 verification.
+   - Branches cleanly on host capabilities (`ctx.env.capabilities.hasConfigBridge`, `ctx.env.surface`, `configBridge.refresh`, `configBridge.invokeAction`, `ctx.updates`) so one bundle runs across Antigravity Desktop (`v6.0.1+`) and Remote Web (paired or offline draft).
 3. **3-Tier Host-Managed UI**
    - **Tier 1 (Zero-DOM Host Surfaces)**: Section action (`customizations.mcp-servers.header`), inline Settings Page, Remote-Web-only Status Item, Commands, and host-managed Toasts/Dialogs.
    - **Tier 2 (Declarative Panel)**: Host-rendered Quick Panel with in-place updates, host header `[ 한국어 | EN ]` switching, and automatic mobile bottom-sheet layout at `<= 640px`.
@@ -78,3 +78,4 @@ flowchart TB
 - **Related Decisions**:
   - [ADR-0001: Extenra AddonManifest.v3 3-Tier API-First UI & Least-Privilege Boundaries](decisions/0001-api-first-3tier-and-least-privilege.md)
   - [ADR-0002: Lossless CAS Persistence & SRI-Pinned Remote Userscript Distribution](decisions/0002-lossless-cas-and-sri-userscript.md)
+  - [ADR-0003: Extenra v6.0.1 AddonManifest.v4 Multi-File Modular Renderer Bundle](decisions/0003-extenra-v6-modular-renderer-bundle.md)
