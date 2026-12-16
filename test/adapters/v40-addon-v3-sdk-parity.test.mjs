@@ -8,10 +8,14 @@ import vm from 'node:vm';
 import { createRequire } from 'node:module';
 import { fileURLToPath } from 'node:url';
 
-import { RENDERER_OUTPUT_PATH } from '../../scripts/build-renderer.mjs';
 import { createHostRuntime, LANG_STORAGE_KEY } from '../../src/adapters/antigravity/renderer/host-runtime.mjs';
 import { V3_IDS, createMcpV3Shell } from '../../src/adapters/antigravity/renderer/mcp-v3-shell.mjs';
-import { findChromiumBinary, launchCdpSession, waitUntil } from '../helpers/cdp-browser.mjs';
+import {
+  buildModularRendererBrowserScript,
+  findChromiumBinary,
+  launchCdpSession,
+  waitUntil,
+} from '../helpers/cdp-browser.mjs';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const ROOT_DIR = path.resolve(__dirname, '../..');
@@ -142,7 +146,7 @@ async function waitForCondition(predicate, description, timeoutMs = 4000, interv
 }
 
 function runAssembledRendererInSdkHost(host, ctx) {
-  const rendererSrc = fs.readFileSync(RENDERER_OUTPUT_PATH, 'utf8');
+  const rendererSrc = buildModularRendererBrowserScript(ROOT_DIR, { mode: 'harness' });
   const sandbox = {
     window: host.win,
     document: host.doc,
@@ -160,7 +164,7 @@ function runAssembledRendererInSdkHost(host, ctx) {
     AbortController: globalThis.AbortController,
   };
   sandbox.globalThis = sandbox;
-  vm.runInNewContext(rendererSrc, sandbox, { filename: 'addon-renderer.js' });
+  vm.runInNewContext(rendererSrc, sandbox, { filename: 'bundle/renderer/index.js' });
 }
 
 test('NMCP-TC-037 (@extenra/sdk v3.3.5 Desktop Parity): real createTestHost({ surface: "desktop" }) verifies minimal ISP permissions, real Antigravity v2.35.2 nested MCP header DOM section action mount (no false positives), Extenra v3.3.2+ host header [한국어|EN] switch & dynamic getTitle/setTitle (zero duplicate inner switches), mobile <=640px sheet, Tier-3 openModal CRUD, and clean disposePlugin()', async (t) => {
@@ -840,7 +844,7 @@ function createStandaloneMockContext({ surface = 'desktop', locale = 'ko-KR', in
       displayName: 'Antigravity MCP Manager',
       version: '4.0.1',
       trustLevel: surface === 'desktop' ? 'trusted' : 'restricted',
-      sourceSchemaVersion: 3,
+      sourceSchemaVersion: 4,
     },
     env: {
       surface,
@@ -1061,7 +1065,7 @@ test('NMCP-TC-041 (Unit): Remote Web unified Host Bridge handles ERR_REMOTE_HOST
       displayName: 'Antigravity MCP Manager',
       version: '4.1.0',
       trustLevel: 'trusted',
-      sourceSchemaVersion: 3,
+      sourceSchemaVersion: 4,
     },
     env: {
       surface: 'remote-web',
@@ -1259,7 +1263,7 @@ test('NMCP-TC-042 (Real Chromium CDP E2E + Real Extenra v3.3.5 kernel-bundle.cjs
 
   const manifest = JSON.parse(fs.readFileSync(MANIFEST_PATH, 'utf8'));
   const kernelBundleSrc = fs.readFileSync(kernelBundlePath, 'utf8');
-  const rendererSrc = fs.readFileSync(RENDERER_OUTPUT_PATH, 'utf8');
+  const rendererBootScript = buildModularRendererBrowserScript(ROOT_DIR, { mode: 'kernel' });
   const { desktopTargets } = loadExtenraHostProfiles();
   const hostToken = 'extenra-cdp-e2e-host-token-v335';
 
@@ -1346,8 +1350,9 @@ test('NMCP-TC-042 (Real Chromium CDP E2E + Real Extenra v3.3.5 kernel-bundle.cjs
         pluginId: manifest.pluginId,
         displayName: manifest.displayName,
         version: manifest.version,
+        schemaVersion: 4,
         apiVersion: 3,
-        sourceSchemaVersion: 3,
+        sourceSchemaVersion: 4,
         trustLevel: 'trusted',
         hasSettingsBridge: false,
         hasConfigBridge: true,
@@ -1356,8 +1361,9 @@ test('NMCP-TC-042 (Real Chromium CDP E2E + Real Extenra v3.3.5 kernel-bundle.cjs
         uiSlots: [],
         isolation: {},
       };
-      const ctx = kernel.createPluginHandle(pluginMeta, hostToken, null);
-      window.__EXTENRA_CDP_TEST__ = { bootRes, kernel, hostToken, ctx };
+      const staged = kernel.stagePluginHandle(pluginMeta, hostToken, null);
+      window.__EXTENRA_TEST__ = { bootRes, kernel, hostToken, runNonce: staged.runNonce, pluginId: manifest.pluginId };
+      window.__EXTENRA_CDP_TEST__ = window.__EXTENRA_TEST__;
     })();
   </script>
   <script src="/addon-renderer.js"></script>
@@ -1372,7 +1378,7 @@ test('NMCP-TC-042 (Real Chromium CDP E2E + Real Extenra v3.3.5 kernel-bundle.cjs
     }
     if (req.url === '/addon-renderer.js') {
       res.writeHead(200, { 'Content-Type': 'application/javascript; charset=utf-8' });
-      res.end(`(function(addonHost){ ${rendererSrc} })(window.__EXTENRA_CDP_TEST__.ctx);`);
+      res.end(rendererBootScript);
       return;
     }
     res.writeHead(200, { 'Content-Type': 'text/html; charset=utf-8' });
@@ -1907,7 +1913,7 @@ test('NMCP-TC-066 (@extenra/sdk v4.0.0 Updates, Static Check, Least-Privilege Is
       const { createManifestValidator } = require(validatorPath);
       const validator = createManifestValidator();
       const validation = validator.validate(manifest, {
-        hostVersion: '5.0.0',
+        hostVersion: '6.0.1',
         hostProfileId: 'antigravity-desktop',
         compatibleHostProfiles: ['antigravity-desktop', 'antigravity-remote-web'],
         checkFilesExist: false,
@@ -1918,7 +1924,7 @@ test('NMCP-TC-066 (@extenra/sdk v4.0.0 Updates, Static Check, Least-Privilege Is
         `addon-manifest.json must pass Extenra v4.0.0 validator: ${JSON.stringify(validation)}`
       );
       const newerValidation = validator.validate(manifest, {
-        hostVersion: '5.1.0',
+        hostVersion: '6.1.0',
         hostProfileId: 'antigravity-desktop',
         compatibleHostProfiles: ['antigravity-desktop', 'antigravity-remote-web'],
         checkFilesExist: false,
@@ -1926,10 +1932,10 @@ test('NMCP-TC-066 (@extenra/sdk v4.0.0 Updates, Static Check, Least-Privilege Is
       assert.equal(
         newerValidation.ok,
         true,
-        `addon-manifest.json must remain compatible with Extenra v4.1.0+: ${JSON.stringify(newerValidation)}`
+        `addon-manifest.json must remain compatible with Extenra v6.0.1+: ${JSON.stringify(newerValidation)}`
       );
       const belowMin = validator.validate(manifest, {
-        hostVersion: '4.0.0',
+        hostVersion: '6.0.0',
         hostProfileId: 'antigravity-desktop',
         compatibleHostProfiles: ['antigravity-desktop', 'antigravity-remote-web'],
         checkFilesExist: false,
@@ -1937,7 +1943,7 @@ test('NMCP-TC-066 (@extenra/sdk v4.0.0 Updates, Static Check, Least-Privilege Is
       assert.equal(
         belowMin.ok,
         false,
-        `addon-manifest.json must reject hosts below minHostVersion 4.0.0: ${JSON.stringify(belowMin)}`
+        `addon-manifest.json must reject hosts below minHostVersion 6.0.1: ${JSON.stringify(belowMin)}`
       );
     }
     const agAddonBin = path.join(extenraRoot, 'packages', 'sdk', 'bin', 'ag-addon.js');
@@ -1950,6 +1956,8 @@ test('NMCP-TC-066 (@extenra/sdk v4.0.0 Updates, Static Check, Least-Privilege Is
       assert.equal(checkRes.status, 0, `ag-addon check failed: ${checkRes.stdout}\n${checkRes.stderr}`);
       const parsed = JSON.parse(checkRes.stdout);
       assert.equal(parsed.ok, true);
+      assert.equal(parsed.schemaVersion, 4);
+      assert.equal(parsed.rendererBundleSha256, manifest.integrity.rendererBundleSha256);
       assert.deepEqual(parsed.errors, []);
     }
   }
@@ -1958,7 +1966,7 @@ test('NMCP-TC-066 (@extenra/sdk v4.0.0 Updates, Static Check, Least-Privilege Is
   const updateRequests = [];
   const desktopHost = sdk.createTestHost({
     surface: 'desktop',
-    hostVersion: '5.0.0',
+    hostVersion: '6.0.1',
     initialPortAllocations: {
       'other-plugin': { companion: { port: 41234 } },
     },
@@ -1986,7 +1994,7 @@ test('NMCP-TC-066 (@extenra/sdk v4.0.0 Updates, Static Check, Least-Privilege Is
         pluginId: pid,
         version: '5.1.0',
         requiresTrustApproval: false,
-        liveRendererSha256: null,
+        liveRendererBundleSha256: null,
         verifiedTier: null,
         signatureVerified: false,
         reason: 'ERR_TRUSTED_PLUGIN_REQUIRES_HOST_APPROVAL',
@@ -2062,7 +2070,7 @@ test('NMCP-TC-066 (@extenra/sdk v4.0.0 Updates, Static Check, Least-Privilege Is
   // 3. Remote Web v4.0.0 host must report supported: false / ERR_UPDATE_DESKTOP_ONLY, keep ctx.net undefined, expose native onRemoteBridgeChange without permissions.events, and expose real storage quota + atomic CAS
   const remoteHost = sdk.createTestHost({
     surface: 'remote-web',
-    hostVersion: '5.0.0',
+    hostVersion: '6.0.1',
     uiSectionTargets: {
       'customizations.mcp-servers.header': { headingTexts: ['MCP Servers'] },
     },
@@ -2121,7 +2129,7 @@ test('NMCP-TC-075 (@extenra/sdk v4.0.0 Per-Server Refresh End-to-End Parity): re
   const desktopRefreshEvents = [];
   const desktopHost = sdk.createTestHost({
     surface: 'desktop',
-    hostVersion: '5.0.0',
+    hostVersion: '6.0.1',
     configScopes: {
       'antigravity:mcp-config': {
         data: mcpData,
@@ -2196,7 +2204,7 @@ test('NMCP-TC-075 (@extenra/sdk v4.0.0 Per-Server Refresh End-to-End Parity): re
   const legacyDesktopEvents = [];
   const legacyDesktopHost = sdk.createTestHost({
     surface: 'desktop',
-    hostVersion: '5.0.0',
+    hostVersion: '6.0.1',
     configScopes: {
       'antigravity:mcp-config': {
         data: mcpData,
@@ -2245,7 +2253,7 @@ test('NMCP-TC-075 (@extenra/sdk v4.0.0 Per-Server Refresh End-to-End Parity): re
   const remoteEvents = [];
   const remoteHost = sdk.createTestHost({
     surface: 'remote-web',
-    hostVersion: '5.0.0',
+    hostVersion: '6.0.1',
     remoteBridgeConnected: true,
     configScopes: {
       'antigravity:mcp-config': {

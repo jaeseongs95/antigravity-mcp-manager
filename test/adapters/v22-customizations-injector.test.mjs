@@ -7,9 +7,9 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 
 import { V3_IDS } from '../../src/adapters/antigravity/renderer/mcp-v3-shell.mjs';
-import { RENDERER_OUTPUT_PATH } from '../../scripts/build-renderer.mjs';
 import {
   buildExtenraKernelBootScript,
+  buildModularRendererBrowserScript,
   launchCdpSession,
   requireChromiumOrSkip,
   requireExtenraKernelOrSkip,
@@ -18,7 +18,6 @@ import {
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const ROOT_DIR = path.resolve(__dirname, '../..');
-const RENDERER_PATH = RENDERER_OUTPUT_PATH;
 const MANIFEST_PATH = path.join(ROOT_DIR, 'addon-manifest.json');
 
 test('NMCP-TC-027 & NMCP-TC-033 (Real Chromium + Real Extenra Kernel CDP E2E): Tier-2 declarative openPanel (real Status Item click -> drawer placement -> handle.update in-place language switch & server toggle -> mobile <=640px bottom sheet auto-switch) and Tier-3 openModal (surface-center placement -> real Escape close -> clean dispose())', async (t) => {
@@ -28,7 +27,7 @@ test('NMCP-TC-027 & NMCP-TC-033 (Real Chromium + Real Extenra Kernel CDP E2E): T
   if (!browserBin) return;
 
   const kernelBundleSrc = fs.readFileSync(kernelBundlePath, 'utf8');
-  const rendererSrc = fs.readFileSync(RENDERER_PATH, 'utf8');
+  const rendererBootScript = buildModularRendererBrowserScript(ROOT_DIR, { mode: 'kernel' });
   const manifest = JSON.parse(fs.readFileSync(MANIFEST_PATH, 'utf8'));
   const kernelBootScript = buildExtenraKernelBootScript(manifest, {
     surface: 'remote-web',
@@ -49,7 +48,7 @@ test('NMCP-TC-027 & NMCP-TC-033 (Real Chromium + Real Extenra Kernel CDP E2E): T
     }
     if (req.url === '/addon-renderer.js') {
       res.writeHead(200, { 'Content-Type': 'application/javascript; charset=utf-8' });
-      res.end(`(function(addonHost){ ${rendererSrc} })(window.__EXTENRA_TEST__.ctx);`);
+      res.end(rendererBootScript);
       return;
     }
     res.writeHead(200, { 'Content-Type': 'text/html; charset=utf-8' });

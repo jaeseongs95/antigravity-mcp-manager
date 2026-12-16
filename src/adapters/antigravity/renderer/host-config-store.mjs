@@ -2,7 +2,7 @@
  * Host Named-Scope Config Bridge Store Adapter (`src/adapters/antigravity/renderer/host-config-store.mjs`).
  *
  * SOLID Boundaries:
- * - SRP: Translates Extenra (`extenra`, v5.0.0+) `AddonContextV3` Named-Scope Config Bridge
+ * - SRP: Translates Extenra (`extenra`, v6.0.0+) `AddonContextV3` Named-Scope Config Bridge
  *   (`ctx.env.capabilities.hasConfigBridge`, `ctx.configBridge.scopes`, `ctx.configBridge.read`,
  *   `ctx.configBridge.write`) into the vendor-independent `ConfigStorePort` contract consumed by
  *   `src/core/manager-service.mjs`.
@@ -11,7 +11,7 @@
  */
 
 import { ERROR_CODES, FORBIDDEN_OBJECT_KEYS, MCP_SERVER_STATUS } from '../../../core/model.mjs';
-import { redactErrorMessage } from '../../../core/secret-redactor.mjs';
+import { isAllowlistedDiagnosticCode, redactErrorMessage } from '../../../core/secret-redactor.mjs';
 import { isSafeOAuthUrl, normalizeSafeOAuthUrl } from '../../../core/validator.mjs';
 
 export { isSafeOAuthUrl, normalizeSafeOAuthUrl };
@@ -106,8 +106,6 @@ function scopeSupportsAction(configBridge, scopeId, actionId) {
   return true;
 }
 
-const SAFE_HOST_ERROR_CODE_RE = /^[A-Z][A-Z0-9_]{1,63}$/;
-
 function mapHostBridgeReasonToErrorCode(reason, fallbackCode = ERROR_CODES.IO_ERROR) {
   const code = String(reason || '').trim();
   if (!code) return fallbackCode;
@@ -147,7 +145,7 @@ function mapHostBridgeReasonToErrorCode(reason, fallbackCode = ERROR_CODES.IO_ER
   ) {
     return ERROR_CODES.WRITE_JAIL_VIOLATION;
   }
-  return SAFE_HOST_ERROR_CODE_RE.test(code) ? code : fallbackCode;
+  return isAllowlistedDiagnosticCode(code) ? code : fallbackCode;
 }
 
 /**
@@ -283,43 +281,42 @@ export function createHostBridgeConfigStore(ctx) {
       throw new Error(String(res.reason || 'ERR_CONFIG_PLUGIN_READ_FAILED'));
     }
     const rawItems = Array.isArray(res.items) ? res.items : [];
-    const normalized = [];
-    for (const item of rawItems) {
-      if (!item || typeof item !== 'object') continue;
-      if (item.status !== 'ok') continue;
-      const rawText = resolveSnapshotRawText(item);
-      if (rawText === null) continue;
-      const rawId = String(item.pluginId || '').trim();
-      if (!rawId) continue;
-      const colonIdx = rawId.indexOf(':');
-      const lastColonIdx = rawId.lastIndexOf(':');
-      const pluginScope = rawId.startsWith('workspace:') ? 'workspace' : 'global';
-      const pluginDir = lastColonIdx >= 0 ? rawId.slice(lastColonIdx + 1).trim() : rawId;
-      if (!pluginDir) continue;
-      const pluginId = colonIdx >= 0 ? rawId : `${pluginScope}:${pluginDir}`;
-      const metaObj =
-        (item.meta && typeof item.meta === 'object' ? item.meta : null) ||
-        (item.pluginMeta && typeof item.pluginMeta === 'object' ? item.pluginMeta : null);
-      const pluginName =
-        (typeof metaObj?.displayName === 'string' && metaObj.displayName.trim()) || pluginDir;
-      const pluginVersion =
-        typeof metaObj?.version === 'string' && metaObj.version.trim() ? metaObj.version.trim() : null;
-      const itemDisplayPath =
-        (typeof item.displayPath === 'string' && item.displayPath.trim()) ||
-        (pluginScope === 'workspace'
-          ? `<workspace>/.agents/plugins/${pluginDir}/mcp_config.json`
-          : `~/.gemini/config/plugins/${pluginDir}/mcp_config.json`);
-      normalized.push({
-        pluginId,
-        pluginScope,
-        pluginName,
-        ...(pluginVersion ? { pluginVersion } : {}),
-        pluginDir,
-        rawText,
-        displayPath: itemDisplayPath,
-      });
-    }
-    return normalized;
+    return rawItems
+      .map((item) => {
+        if (!item || typeof item !== 'object' || item.status !== 'ok') return null;
+        const rawText = resolveSnapshotRawText(item);
+        if (rawText === null) return null;
+        const rawId = String(item.pluginId || '').trim();
+        if (!rawId) return null;
+        const colonIdx = rawId.indexOf(':');
+        const lastColonIdx = rawId.lastIndexOf(':');
+        const pluginScope = rawId.startsWith('workspace:') ? 'workspace' : 'global';
+        const pluginDir = lastColonIdx >= 0 ? rawId.slice(lastColonIdx + 1).trim() : rawId;
+        if (!pluginDir) return null;
+        const pluginId = colonIdx >= 0 ? rawId : `${pluginScope}:${pluginDir}`;
+        const metaObj =
+          (item.meta && typeof item.meta === 'object' ? item.meta : null) ||
+          (item.pluginMeta && typeof item.pluginMeta === 'object' ? item.pluginMeta : null);
+        const pluginName =
+          (typeof metaObj?.displayName === 'string' && metaObj.displayName.trim()) || pluginDir;
+        const pluginVersion =
+          typeof metaObj?.version === 'string' && metaObj.version.trim() ? metaObj.version.trim() : null;
+        const itemDisplayPath =
+          (typeof item.displayPath === 'string' && item.displayPath.trim()) ||
+          (pluginScope === 'workspace'
+            ? `<workspace>/.agents/plugins/${pluginDir}/mcp_config.json`
+            : `~/.gemini/config/plugins/${pluginDir}/mcp_config.json`);
+        return {
+          pluginId,
+          pluginScope,
+          pluginName,
+          ...(pluginVersion ? { pluginVersion } : {}),
+          pluginDir,
+          rawText,
+          displayPath: itemDisplayPath,
+        };
+      })
+      .filter(Boolean);
   }
 
   async function readLegacyConfig() {
@@ -604,7 +601,8 @@ export function createHostBridgeConfigStore(ctx) {
 
 function normalizeDiagnosticObject(raw) {
   if (!raw || typeof raw !== 'object') return null;
-  const code = typeof raw.code === 'string' && raw.code.trim() ? raw.code.trim() : null;
+  const rawCode = typeof raw.code === 'string' && raw.code.trim() ? raw.code.trim() : null;
+  const code = rawCode && isAllowlistedDiagnosticCode(rawCode) ? rawCode : null;
   const safeSummary =
     typeof raw.safeSummary === 'string' && raw.safeSummary.trim()
       ? raw.safeSummary.replace(/[\x00-\x1f\x7f]/g, ' ').trim().slice(0, 160)

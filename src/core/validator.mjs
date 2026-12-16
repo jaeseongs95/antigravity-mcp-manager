@@ -98,21 +98,17 @@ export function isLegacySseUrl(rawUrl) {
  * @returns {{ ok: boolean, errors: string[] }}
  */
 export function validateServerName(name) {
-  const errors = [];
   if (typeof name !== 'string' || !name.trim()) {
-    errors.push('Server name is required.');
-    return { ok: false, errors };
+    return { ok: false, errors: ['Server name is required.'] };
   }
   const trimmed = name.trim();
-  if (trimmed !== name) {
-    errors.push('Server name must not have leading or trailing whitespace.');
-  }
-  if (FORBIDDEN_OBJECT_KEYS.has(trimmed)) {
-    errors.push(`Forbidden server name "${trimmed}".`);
-  }
-  if (!SERVER_NAME_RE.test(trimmed)) {
-    errors.push('Server name must start with alphanumeric and contain only A-Z, a-z, 0-9, ".", "_", "-" (max 64 chars).');
-  }
+  const errors = [
+    trimmed !== name ? 'Server name must not have leading or trailing whitespace.' : null,
+    FORBIDDEN_OBJECT_KEYS.has(trimmed) ? `Forbidden server name "${trimmed}".` : null,
+    !SERVER_NAME_RE.test(trimmed)
+      ? 'Server name must start with alphanumeric and contain only A-Z, a-z, 0-9, ".", "_", "-" (max 64 chars).'
+      : null,
+  ].filter(Boolean);
   return { ok: errors.length === 0, errors };
 }
 
@@ -134,54 +130,124 @@ export function extractUrlFromSpec(spec) {
   return { url: null, key: null };
 }
 
-function validateEnvMap(env, errors, warnings) {
+function validateEnvMap(env) {
   if (!isPlainObject(env)) {
-    errors.push('"env" must be an object mapping string keys to string values.');
-    return;
+    return { errors: ['"env" must be an object mapping string keys to string values.'], warnings: [] };
   }
-  for (const [k, v] of Object.entries(env)) {
+  const results = Object.entries(env).map(([k, v]) => {
     if (FORBIDDEN_OBJECT_KEYS.has(k)) {
-      errors.push(`Forbidden env key "${k}".`);
-      continue;
-    }
-    if (!ENV_KEY_RE.test(k)) {
-      errors.push(`Invalid env key "${k}".`);
-    }
-    if (typeof v !== 'string') {
-      errors.push(`Env value for "${k}" must be a string.`);
+      return { errors: [`Forbidden env key "${k}".`], warnings: [] };
     }
     const upper = k.toUpperCase();
-    if (DANGEROUS_ENV_KEYS.has(upper)) {
-      errors.push(`Dangerous environment variable "${k}" is blocked for security.`);
-    } else if (CAUTION_ENV_KEYS.has(upper)) {
-      warnings.push(`Overriding "${k}" alters executable resolution; verify before saving.`);
-    }
-  }
+    return {
+      errors: [
+        !ENV_KEY_RE.test(k) ? `Invalid env key "${k}".` : null,
+        typeof v !== 'string' ? `Env value for "${k}" must be a string.` : null,
+        DANGEROUS_ENV_KEYS.has(upper) ? `Dangerous environment variable "${k}" is blocked for security.` : null,
+      ].filter(Boolean),
+      warnings:
+        !DANGEROUS_ENV_KEYS.has(upper) && CAUTION_ENV_KEYS.has(upper)
+          ? [`Overriding "${k}" alters executable resolution; verify before saving.`]
+          : [],
+    };
+  });
+  return {
+    errors: results.flatMap((r) => r.errors),
+    warnings: results.flatMap((r) => r.warnings),
+  };
 }
 
-function validateHeadersMap(headers, errors) {
+function validateHeadersMap(headers) {
   if (!isPlainObject(headers)) {
-    errors.push('"headers" must be an object mapping header names to string values.');
-    return;
+    return ['"headers" must be an object mapping header names to string values.'];
   }
-  const seenLower = new Set();
-  for (const [hk, hv] of Object.entries(headers)) {
+  const seenLower = new Map();
+  return Object.entries(headers).flatMap(([hk, hv]) => {
     if (FORBIDDEN_OBJECT_KEYS.has(hk)) {
-      errors.push(`Forbidden header key "${hk}".`);
-      continue;
-    }
-    if (!HEADER_NAME_RE.test(hk)) {
-      errors.push(`Invalid HTTP header name "${hk}".`);
+      return [`Forbidden header key "${hk}".`];
     }
     const lower = hk.toLowerCase();
-    if (seenLower.has(lower)) {
-      errors.push(`Duplicate HTTP header "${hk}" (case-insensitive).`);
-    }
-    seenLower.add(lower);
-    if (typeof hv !== 'string' || HEADER_VALUE_CONTROL_RE.test(hv)) {
-      errors.push(`Header "${hk}" value must be a single-line string without control characters.`);
+    const isDuplicate = seenLower.has(lower);
+    seenLower.set(lower, true);
+    return [
+      !HEADER_NAME_RE.test(hk) ? `Invalid HTTP header name "${hk}".` : null,
+      isDuplicate ? `Duplicate HTTP header "${hk}" (case-insensitive).` : null,
+      typeof hv !== 'string' || HEADER_VALUE_CONTROL_RE.test(hv)
+        ? `Header "${hk}" value must be a single-line string without control characters.`
+        : null,
+    ].filter(Boolean);
+  });
+}
+
+function validateCommandSpec(spec) {
+  const cmdErr =
+    typeof spec.command !== 'string' || !spec.command.trim()
+      ? ['"command" must be a non-empty string.']
+      : COMMAND_CONTROL_RE.test(spec.command)
+        ? ['"command" must not contain control characters.']
+        : [];
+  let argsErrs = [];
+  if (spec.args !== undefined) {
+    if (!Array.isArray(spec.args)) {
+      argsErrs = ['"args" must be an array of strings.'];
+    } else {
+      argsErrs = spec.args
+        .map((arg, i) => {
+          if (typeof arg !== 'string') return `"args[${i}]" must be a string.`;
+          if (ARG_CONTROL_RE.test(arg)) return `"args[${i}]" must not contain control characters (CR, LF, or NUL).`;
+          return null;
+        })
+        .filter(Boolean);
     }
   }
+  return [...cmdErr, ...argsErrs];
+}
+
+function validateUrlSpec(spec, urlInfo) {
+  if (typeof urlInfo.url !== 'string' || !urlInfo.url.trim()) {
+    return { transport: null, errors: [`"${urlInfo.key}" must be a non-empty string.`], warnings: [] };
+  }
+  if (RAW_URL_FORBIDDEN_CHAR_RE.test(urlInfo.url)) {
+    return {
+      transport: null,
+      errors: [`"${urlInfo.key}" must not contain control characters or unencoded whitespace.`],
+      warnings: [],
+    };
+  }
+  const parsed = URL.parse(urlInfo.url);
+  if (!parsed) {
+    return { transport: null, errors: [`"${urlInfo.key}" must be a valid absolute http(s) URL.`], warnings: [] };
+  }
+  if (parsed.protocol !== 'https:' && parsed.protocol !== 'http:') {
+    return {
+      transport: null,
+      errors: [`Unsupported URL protocol "${parsed.protocol}". Only https: and http: are allowed.`],
+      warnings: [],
+    };
+  }
+  const isLegacySse = isLegacySseUrl(parsed.href);
+  const transport = isLegacySse ? TRANSPORT_KINDS.LEGACY_SSE : TRANSPORT_KINDS.STREAMABLE_HTTP;
+  const hasAuthHeader =
+    isPlainObject(spec.headers) && Object.keys(spec.headers).some((hk) => SENSITIVE_HEADER_RE.test(hk));
+  const hasSensitiveQueryParam = [...parsed.searchParams.keys()].some((qk) => isSensitiveKeyName(qk));
+  const isCleartextNonLoopback = parsed.protocol === 'http:' && !isLoopbackHostname(parsed.hostname);
+  const errors = [
+    parsed.username || parsed.password
+      ? 'Embedded credentials in URL (user:pass@host) are forbidden; use headers instead.'
+      : null,
+    isCleartextNonLoopback && (hasAuthHeader || hasSensitiveQueryParam)
+      ? 'Cleartext http:// with authentication headers or credential query parameters is forbidden on non-loopback hosts; use https://.'
+      : null,
+  ].filter(Boolean);
+  const warnings = [
+    isLegacySse
+      ? 'Legacy HTTP+SSE (/sse) is not supported directly; use Streamable HTTP (/mcp) or a stdio mcp-remote bridge.'
+      : null,
+    isCleartextNonLoopback && !hasAuthHeader && !hasSensitiveQueryParam
+      ? 'Using unencrypted http:// on a non-loopback host; prefer https://.'
+      : null,
+  ].filter(Boolean);
+  return { transport, errors, warnings };
 }
 
 /**
@@ -200,11 +266,6 @@ function validateHeadersMap(headers, errors) {
  * @returns {ServerSpecValidationResult}
  */
 export function validateServerSpec(spec) {
-  const errors = [];
-  const warnings = [];
-  let requiresStdioConfirmation = false;
-  let transport = null;
-
   if (!isPlainObject(spec)) {
     return {
       ok: false,
@@ -215,107 +276,47 @@ export function validateServerSpec(spec) {
     };
   }
 
-  for (const key of Object.keys(spec)) {
-    if (FORBIDDEN_OBJECT_KEYS.has(key)) {
-      errors.push(`Forbidden property "${key}" in server spec.`);
-    }
-  }
+  const forbiddenPropErrors = Object.keys(spec)
+    .filter((key) => FORBIDDEN_OBJECT_KEYS.has(key))
+    .map((key) => `Forbidden property "${key}" in server spec.`);
 
   const hasCommand = Object.hasOwn(spec, 'command') && spec.command !== undefined;
   const urlInfo = extractUrlFromSpec(spec);
-  if (urlInfo.conflict) {
-    errors.push('Spec cannot define both "url" and "serverUrl" with different values.');
-  }
   const hasUrl = urlInfo.key !== null && !urlInfo.conflict;
 
-  if (hasCommand && hasUrl) {
-    errors.push('Server spec cannot define both Stdio ("command") and HTTP ("url"/"serverUrl") transports.');
-  } else if (!hasCommand && !hasUrl) {
-    errors.push('Server spec must define either "command" (Stdio) or "url" (Streamable HTTP).');
-  }
+  const shapeErrors = [
+    urlInfo.conflict ? 'Spec cannot define both "url" and "serverUrl" with different values.' : null,
+    hasCommand && hasUrl
+      ? 'Server spec cannot define both Stdio ("command") and HTTP ("url"/"serverUrl") transports.'
+      : null,
+    !hasCommand && !hasUrl ? 'Server spec must define either "command" (Stdio) or "url" (Streamable HTTP).' : null,
+  ].filter(Boolean);
 
-  if (hasCommand) {
-    transport = TRANSPORT_KINDS.STDIO;
-    requiresStdioConfirmation = true;
+  const commandErrors = hasCommand ? validateCommandSpec(spec) : [];
+  const urlRes = hasUrl ? validateUrlSpec(spec, urlInfo) : { transport: null, errors: [], warnings: [] };
+  const transport = hasUrl ? urlRes.transport : hasCommand ? TRANSPORT_KINDS.STDIO : null;
+  const requiresStdioConfirmation = hasCommand;
 
-    if (typeof spec.command !== 'string' || !spec.command.trim()) {
-      errors.push('"command" must be a non-empty string.');
-    } else if (COMMAND_CONTROL_RE.test(spec.command)) {
-      errors.push('"command" must not contain control characters.');
-    }
+  const envRes = spec.env !== undefined ? validateEnvMap(spec.env) : { errors: [], warnings: [] };
+  const headerErrors = spec.headers !== undefined ? validateHeadersMap(spec.headers) : [];
+  const tailErrors = [
+    spec.disabled !== undefined && typeof spec.disabled !== 'boolean' ? '"disabled" must be a boolean.' : null,
+    spec.disabledTools !== undefined &&
+    (!Array.isArray(spec.disabledTools) || spec.disabledTools.some((t) => typeof t !== 'string' || !t.trim()))
+      ? '"disabledTools" must be an array of non-empty strings.'
+      : null,
+  ].filter(Boolean);
 
-    if (spec.args !== undefined) {
-      if (!Array.isArray(spec.args)) {
-        errors.push('"args" must be an array of strings.');
-      } else {
-        for (let i = 0; i < spec.args.length; i += 1) {
-          if (typeof spec.args[i] !== 'string') {
-            errors.push(`"args[${i}]" must be a string.`);
-          } else if (ARG_CONTROL_RE.test(spec.args[i])) {
-            errors.push(`"args[${i}]" must not contain control characters (CR, LF, or NUL).`);
-          }
-        }
-      }
-    }
-  }
-
-  if (hasUrl) {
-    if (typeof urlInfo.url !== 'string' || !urlInfo.url.trim()) {
-      errors.push(`"${urlInfo.key}" must be a non-empty string.`);
-    } else if (RAW_URL_FORBIDDEN_CHAR_RE.test(urlInfo.url)) {
-      errors.push(`"${urlInfo.key}" must not contain control characters or unencoded whitespace.`);
-    } else {
-      const parsed = URL.parse(urlInfo.url);
-      if (!parsed) {
-        errors.push(`"${urlInfo.key}" must be a valid absolute http(s) URL.`);
-      }
-      if (parsed) {
-        if (parsed.protocol !== 'https:' && parsed.protocol !== 'http:') {
-          errors.push(`Unsupported URL protocol "${parsed.protocol}". Only https: and http: are allowed.`);
-        } else {
-          const isLegacySse = isLegacySseUrl(parsed.href);
-          transport = isLegacySse ? TRANSPORT_KINDS.LEGACY_SSE : TRANSPORT_KINDS.STREAMABLE_HTTP;
-          if (isLegacySse) {
-            warnings.push('Legacy HTTP+SSE (/sse) is not supported directly; use Streamable HTTP (/mcp) or a stdio mcp-remote bridge.');
-          }
-          if (parsed.username || parsed.password) {
-            errors.push('Embedded credentials in URL (user:pass@host) are forbidden; use headers instead.');
-          }
-          const hasAuthHeader =
-            isPlainObject(spec.headers) &&
-            Object.keys(spec.headers).some((hk) => SENSITIVE_HEADER_RE.test(hk));
-          const hasSensitiveQueryParam = [...parsed.searchParams.keys()].some((qk) =>
-            isSensitiveKeyName(qk)
-          );
-          if (parsed.protocol === 'http:' && !isLoopbackHostname(parsed.hostname)) {
-            if (hasAuthHeader || hasSensitiveQueryParam) {
-              errors.push('Cleartext http:// with authentication headers or credential query parameters is forbidden on non-loopback hosts; use https://.');
-            } else {
-              warnings.push('Using unencrypted http:// on a non-loopback host; prefer https://.');
-            }
-          }
-        }
-      }
-    }
-  }
-
-  if (spec.env !== undefined) {
-    validateEnvMap(spec.env, errors, warnings);
-  }
-
-  if (spec.headers !== undefined) {
-    validateHeadersMap(spec.headers, errors);
-  }
-
-  if (spec.disabled !== undefined && typeof spec.disabled !== 'boolean') {
-    errors.push('"disabled" must be a boolean.');
-  }
-
-  if (spec.disabledTools !== undefined) {
-    if (!Array.isArray(spec.disabledTools) || spec.disabledTools.some((t) => typeof t !== 'string' || !t.trim())) {
-      errors.push('"disabledTools" must be an array of non-empty strings.');
-    }
-  }
+  const errors = [
+    ...forbiddenPropErrors,
+    ...shapeErrors,
+    ...commandErrors,
+    ...urlRes.errors,
+    ...envRes.errors,
+    ...headerErrors,
+    ...tailErrors,
+  ];
+  const warnings = [...urlRes.warnings, ...envRes.warnings];
 
   return {
     ok: errors.length === 0,

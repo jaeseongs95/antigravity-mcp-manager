@@ -15,6 +15,7 @@ import fs from 'node:fs';
 import net from 'node:net';
 import path from 'node:path';
 import { spawn } from 'node:child_process';
+import { emitRemoteRegisterModulesSource, snapshotRendererBundle } from '../../scripts/build-userscript.mjs';
 
 export function requireChromiumOrSkip(t) {
   const browserBin = findChromiumBinary();
@@ -119,8 +120,9 @@ export function buildExtenraKernelBootScript(
       pluginId: manifest.pluginId,
       displayName: manifest.displayName,
       version: manifest.version,
+      schemaVersion: 4,
       apiVersion: 3,
-      sourceSchemaVersion: 3,
+      sourceSchemaVersion: 4,
       trustLevel: ${JSON.stringify(trustLevel)},
       hasSettingsBridge: false,
       hasConfigBridge,
@@ -130,9 +132,96 @@ export function buildExtenraKernelBootScript(
       uiSlots: [],
       isolation: {},
     };
-    const ctx = kernel.createPluginHandle(pluginMeta, hostToken, null);
-    window.__EXTENRA_TEST__ = { bootRes, kernel, hostToken, ctx, pluginId: manifest.pluginId };
+    const staged = kernel.stagePluginHandle(pluginMeta, hostToken, null);
+    window.__EXTENRA_TEST__ = { bootRes, kernel, hostToken, runNonce: staged.runNonce, pluginId: manifest.pluginId };
   })();`;
+}
+
+/**
+ * Builds an inline browser script that loads the modular `AddonManifest.v4` `bundle/renderer/**`
+ * either via Extenra v6.0.1 `kernel.runStagedModuleBundle` (`mode: 'kernel'`) or via a lightweight
+ * CommonJS module loader targeting `window.__antigravityAddonHost` (`mode: 'harness'`).
+ *
+ * @param {string} rootDir
+ * @param {{ mode?: 'kernel' | 'harness' }} [options]
+ * @returns {string}
+ */
+export function buildModularRendererBrowserScript(rootDir, { mode = 'kernel' } = {}) {
+  const realRoot = fs.realpathSync(rootDir);
+  const manifest = JSON.parse(fs.readFileSync(path.join(realRoot, 'addon-manifest.json'), 'utf8'));
+  const snap = snapshotRendererBundle(realRoot, manifest.entry?.rendererBundle);
+  const registerModulesSrc = emitRemoteRegisterModulesSource(snap.files);
+  if (mode === 'kernel') {
+    return `(function () {
+  'use strict';
+  const t = window.__EXTENRA_TEST__;
+  if (!t || !t.kernel || typeof t.kernel.runStagedModuleBundle !== 'function') {
+    throw new Error('ERR_MISSING_EXTENRA_KERNEL_V6');
+  }
+  const baseRegister = ${registerModulesSrc};
+  const wrappedRegister = function(__defineJs, __defineJson) {
+    baseRegister(__defineJs, __defineJson);
+    __defineJs('__cdp_test_entry__.js', function(module, exports, require) {
+      'use strict';
+      const activate = require('./' + ${JSON.stringify(snap.entryKey)});
+      module.exports = function(ctx) {
+        if (window.__EXTENRA_TEST__) window.__EXTENRA_TEST__.ctx = ctx;
+        return activate(ctx);
+      };
+    });
+  };
+  const res = t.kernel.runStagedModuleBundle(t.runNonce, wrappedRegister, '__cdp_test_entry__.js');
+  if (res && res.ok === false) {
+    throw new Error('ERR_KERNEL_RUN_STAGED_BUNDLE_FAILED:' + String(res.reason || res.error || 'UNKNOWN'));
+  }
+})();
+`;
+  }
+  return `(function () {
+  'use strict';
+  const jsFactories = new Map();
+  const jsonSources = new Map();
+  const cache = new Map();
+  const registerModules = ${registerModulesSrc};
+  registerModules(
+    function (key, fn) { jsFactories.set(key, fn); },
+    function (key, rawJson) { jsonSources.set(key, rawJson); }
+  );
+  function resolveKey(fromKey, spec) {
+    const baseParts = fromKey.split('/').slice(0, -1);
+    const relParts = String(spec || '').split('/');
+    const out = baseParts.slice();
+    for (const seg of relParts) {
+      if (!seg || seg === '.') continue;
+      if (seg === '..') out.pop();
+      else out.push(seg);
+    }
+    return out.join('/');
+  }
+  function loadModule(key) {
+    if (cache.has(key)) return cache.get(key).exports;
+    if (jsonSources.has(key)) {
+      const parsed = JSON.parse(jsonSources.get(key));
+      const rec = { exports: parsed };
+      cache.set(key, rec);
+      return parsed;
+    }
+    const factory = jsFactories.get(key);
+    if (!factory) throw new Error('ERR_MODULE_NOT_FOUND:' + key);
+    const mod = { exports: {} };
+    cache.set(key, mod);
+    factory(mod, mod.exports, function (spec) { return loadModule(resolveKey(key, spec)); });
+    return mod.exports;
+  }
+  const activate = loadModule(${JSON.stringify(snap.entryKey)});
+  const ctx =
+    (typeof addonHost !== 'undefined' && addonHost) ||
+    window.__TEST_ADDON_CTX_V3__ ||
+    window.__antigravityAddonHost ||
+    window.__EXTENRA_TEST__?.ctx;
+  if (typeof activate === 'function') activate(ctx);
+})();
+`;
 }
 
 export function findChromiumBinary() {

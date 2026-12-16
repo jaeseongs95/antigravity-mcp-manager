@@ -222,7 +222,7 @@ export function createHostRuntime({ ctx, doc = typeof document !== 'undefined' ?
   const v3 = assertAddonContextV3(ctx);
   const pluginId = String(v3.meta.pluginId || 'antigravity-mcp-manager');
   const displayName = String(v3.meta.displayName || 'Antigravity MCP Manager');
-  const version = String(v3.meta.version || '6.0.0');
+  const version = String(v3.meta.version || '7.0.0');
   const trustLevel = String(v3.meta.trustLevel || 'restricted');
   const surface = v3.env.surface === ADDON_SURFACES.REMOTE_WEB ? ADDON_SURFACES.REMOTE_WEB : ADDON_SURFACES.DESKTOP;
   const hostVersion =
@@ -524,7 +524,7 @@ export function createHostRuntime({ ctx, doc = typeof document !== 'undefined' ?
         requiresTrustApproval: false,
         requiresHostApproval: false,
         expandedPermissions: [],
-        liveRendererSha256: null,
+        liveRendererBundleSha256: null,
         verifiedTier: null,
         signatureVerified: false,
         reason: 'ERR_UPDATES_UNSUPPORTED',
@@ -547,7 +547,8 @@ export function createHostRuntime({ ctx, doc = typeof document !== 'undefined' ?
               return /^[A-Za-z0-9_.:/-]{1,80}$/.test(s) ? s : redactText(s);
             })
           : [],
-        liveRendererSha256: typeof raw.liveRendererSha256 === 'string' ? raw.liveRendererSha256 : null,
+        liveRendererBundleSha256:
+          typeof raw.liveRendererBundleSha256 === 'string' ? raw.liveRendererBundleSha256 : null,
         verifiedTier: typeof raw.verifiedTier === 'string' ? raw.verifiedTier : null,
         signatureVerified: Boolean(raw.signatureVerified),
         reason: raw.reason ? redactText(raw.reason) : null,
@@ -562,7 +563,7 @@ export function createHostRuntime({ ctx, doc = typeof document !== 'undefined' ?
         requiresTrustApproval: false,
         requiresHostApproval: false,
         expandedPermissions: [],
-        liveRendererSha256: null,
+        liveRendererBundleSha256: null,
         verifiedTier: null,
         signatureVerified: false,
         reason: redactText(err?.message || 'ERR_UPDATE_APPLY_FAILED'),
@@ -693,7 +694,7 @@ export function createHostRuntime({ ctx, doc = typeof document !== 'undefined' ?
     if (typeof v3.lifecycle.createDisposableStore === 'function') {
       return v3.lifecycle.createDisposableStore();
     }
-    const entries = [];
+    const entries = new Map();
     let storeDisposed = false;
     const disposeEntry = (d) => {
       try {
@@ -714,16 +715,17 @@ export function createHostRuntime({ ctx, doc = typeof document !== 'undefined' ?
           disposeEntry(disposable);
           return disposable;
         }
-        entries.push(disposable);
+        entries.set(Symbol('disposable'), disposable);
         return disposable;
       },
       dispose() {
         if (storeDisposed) return;
         storeDisposed = true;
-        for (let i = entries.length - 1; i >= 0; i -= 1) {
-          disposeEntry(entries[i]);
+        const snapshot = Array.from(entries.values()).reverse();
+        entries.clear();
+        for (const item of snapshot) {
+          disposeEntry(item);
         }
-        entries.length = 0;
       },
     });
   }

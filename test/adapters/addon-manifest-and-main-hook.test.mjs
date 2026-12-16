@@ -6,8 +6,11 @@ import { fileURLToPath } from 'node:url';
 
 import {
   MODULE_ORDER,
-  RENDERER_OUTPUT_PATH,
-  assembleRendererSource,
+  RENDERER_BUNDLE_DIR,
+  RENDERER_BUNDLE_ENTRY_FILE,
+  RENDERER_BUNDLE_FORMAT,
+  RENDERER_BUNDLE_ROOT_REL,
+  checkRendererBundle,
 } from '../../scripts/build-renderer.mjs';
 import { HOST_CONFIG_SCOPES } from '../../src/adapters/antigravity/renderer/host-config-store.mjs';
 import {
@@ -22,18 +25,18 @@ const MANIFEST_PATH = path.join(ROOT_DIR, 'addon-manifest.json');
 const RENDERER_SRC_DIR = path.join(ROOT_DIR, 'src', 'adapters', 'antigravity', 'renderer');
 const LEGACY_ELECTRON_HOOK_PATH = path.join(ROOT_DIR, 'scripts', 'electron-hook.cjs');
 
-test('NMCP-TC-022 (Contract & SOLID Parity): addon-manifest.json satisfies AddonManifest.v3 (minimal permissions: ui, storage, configBridge only; net/dom/events/services/uiSlots omitted), obsolete v2 DOM mounts are removed, zero hostProfileId/app.asar/unsafe DOM sinks exist, and addon-renderer.js matches modular SOLID sources', () => {
-  // 1. AddonManifest.v3 schema & minimal-permission contract
+test('NMCP-TC-022 (Contract & SOLID Parity): addon-manifest.json satisfies AddonManifest.v4 (minimal permissions: ui, storage, configBridge only; net/dom/events/services/uiSlots omitted), obsolete v2 DOM mounts are removed, zero hostProfileId/app.asar/unsafe DOM sinks exist, and bundle/renderer/** matches modular SOLID sources', () => {
+  // 1. AddonManifest.v4 schema & minimal-permission contract
   assert.equal(fs.existsSync(MANIFEST_PATH), true, 'addon-manifest.json must exist at repository root');
   const manifest = JSON.parse(fs.readFileSync(MANIFEST_PATH, 'utf8'));
   const pkg = JSON.parse(fs.readFileSync(path.join(ROOT_DIR, 'package.json'), 'utf8'));
   const pluginJson = JSON.parse(fs.readFileSync(path.join(ROOT_DIR, 'plugin.json'), 'utf8'));
 
-  assert.equal(manifest.$schema, 'https://github.com/jaeseongs95/extenra/schemas/addon-manifest.v3.schema.json');
-  assert.equal(manifest.schemaVersion, 3);
+  assert.equal(manifest.$schema, 'https://github.com/jaeseongs95/extenra/schemas/addon-manifest.v4.schema.json');
+  assert.equal(manifest.schemaVersion, 4);
   assert.equal(manifest.apiVersion, 3);
   assert.equal(manifest.pluginId, 'antigravity-mcp-manager');
-  assert.equal(manifest.version, '6.0.0');
+  assert.equal(manifest.version, '7.0.0');
   const fallbackRt = createHostRuntime({
     ctx: {
       apiVersion: 3,
@@ -69,7 +72,7 @@ test('NMCP-TC-022 (Contract & SOLID Parity): addon-manifest.json satisfies Addon
   assert.deepEqual(manifest.compatibility, {
     surfaces: ['desktop', 'remote-web'],
     hostProfiles: ['antigravity-desktop', 'antigravity-remote-web'],
-    minHostVersion: '5.0.0',
+    minHostVersion: '6.0.1',
   });
   assert.deepEqual(manifest.update, {
     github: 'jaeseongs95/antigravity-mcp-manager',
@@ -77,9 +80,16 @@ test('NMCP-TC-022 (Contract & SOLID Parity): addon-manifest.json satisfies Addon
     channel: 'stable',
   });
   assert.deepEqual(manifest.capabilities, ['renderer']);
-  assert.equal(manifest.entry.rendererScript, 'bundle/addon-renderer.js');
+  assert.deepEqual(manifest.entry.rendererBundle, {
+    rootDir: RENDERER_BUNDLE_ROOT_REL,
+    entryFile: RENDERER_BUNDLE_ENTRY_FILE,
+    format: RENDERER_BUNDLE_FORMAT,
+  });
+  assert.equal(manifest.entry.rendererScript, undefined);
   assert.equal(manifest.entry.mainHookScript, undefined);
-  assert.equal(fs.existsSync(path.join(ROOT_DIR, manifest.entry.rendererScript)), true);
+  assert.equal(fs.existsSync(path.join(ROOT_DIR, 'bundle', 'addon-renderer.js')), false);
+  assert.equal(fs.existsSync(path.join(RENDERER_BUNDLE_DIR, RENDERER_BUNDLE_ENTRY_FILE)), true);
+  assert.match(String(manifest.integrity?.rendererBundleSha256 || ''), /^[a-f0-9]{64}$/);
 
   // Minimal permissions: ONLY ui, storage, configBridge (net, dom, events, secrets, services omitted)
   assert.deepEqual(Object.keys(manifest.permissions).sort(), ['configBridge', 'storage', 'ui']);
@@ -123,14 +133,10 @@ test('NMCP-TC-022 (Contract & SOLID Parity): addon-manifest.json satisfies Addon
   }
   assert.equal(pkg.dependencies?.['@electron/asar'], undefined);
 
-  // 3. Deterministic build parity & zero unsafe sinks / hostProfileId / app.asar in renderer sources
-  const expectedAssembled = assembleRendererSource();
-  const actualAssembled = fs.readFileSync(RENDERER_OUTPUT_PATH, 'utf8');
-  assert.equal(
-    actualAssembled,
-    expectedAssembled,
-    'bundle/addon-renderer.js is out of sync with renderer/*.mjs (run npm run build:renderer)'
-  );
+  // 3. Deterministic build parity & zero unsafe sinks / hostProfileId / app.asar in renderer sources & bundle
+  const checkedBundle = checkRendererBundle({ rootDir: ROOT_DIR });
+  assert.equal(checkedBundle.ok, true);
+  assert.equal(checkedBundle.bundleSha256, manifest.integrity.rendererBundleSha256);
 
   const forbiddenPatterns = [
     /\.innerHTML\s*=/,
@@ -143,7 +149,12 @@ test('NMCP-TC-022 (Contract & SOLID Parity): addon-manifest.json satisfies Addon
     /\bhostProfileId\b/,
     /\bwindow\.localStorage\b/,
   ];
-  for (const filePath of [RENDERER_OUTPUT_PATH, ...MODULE_ORDER.map((n) => path.join(RENDERER_SRC_DIR, n))]) {
+  const bundleFilesToScan = [
+    path.join(RENDERER_BUNDLE_DIR, 'index.js'),
+    ...MODULE_ORDER.map((n) => path.join(RENDERER_BUNDLE_DIR, 'renderer', n.replace(/\.mjs$/, '.js'))),
+    ...MODULE_ORDER.map((n) => path.join(RENDERER_SRC_DIR, n)),
+  ];
+  for (const filePath of bundleFilesToScan) {
     const codeOnly = fs
       .readFileSync(filePath, 'utf8')
       .replace(/\/\*[\s\S]*?\*\//g, '')

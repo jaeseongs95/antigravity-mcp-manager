@@ -4,7 +4,28 @@
 이 문서는 [Keep a Changelog 1.1.0](https://keepachangelog.com/ko/1.1.0/) 및 [유의적 버전(Semantic Versioning)](https://semver.org/lang/ko/) 기준을 따릅니다.
 영문 변경 이력은 [CHANGELOG.md](./CHANGELOG.md)를 참조하세요.
 
-## [6.0.0] - 2026-12-09
+## [7.0.0] - 2026-12-16
+
+### 주요 호환성 변경 (Breaking Changes)
+- `addon-manifest.json`을 기존 `AddonManifest.v3`(`schemaVersion: 3`, 단일 파일 `entry.rendererScript`)에서 **Extenra `v6.0.1` `AddonManifest.v4`**(`schemaVersion: 4`, `compatibility.minHostVersion: "6.0.1"`, `bundle/renderer/` 다중 파일 CommonJS + JSON `entry.rendererBundle`, 도메인 분리 Merkle SHA-256 `integrity.rendererBundleSha256`)로 전환했습니다.
+- 원격 웹 모듈형 유저스크립트 빌더(`scripts/build-userscript.mjs`)를 Extenra `v6.0.1` `AddonManifest.v4` `registerModules(__defineJs, __defineJson)` 디스크립터(`rendererBundleSha256`, `entryKey`, `GM_*` 어휘적 섀도잉, 표준 래퍼 검증, Extenra `v6.0.1` `@require` SHA-256 SRI 고정) 규격으로 업그레이드했습니다.
+- 결정적 릴리즈 아카이브 빌더(`scripts/build-release-archive.mjs`)가 `bundle/renderer/**`를 `antigravity-mcp-manager-v7.0.0.tar.gz`에 포함하고, 제거된 단일 `addon-renderer.js` 자산을 `SHA256SUMS.txt`에서 제외하도록 변경했습니다.
+
+### 보안 강화 (Security)
+- 코어 마스킹·호스트 설정 브리지·서비스 전 경계에 폐쇄형 공식 진단 코드 허용 목록을 적용해 미등록 오류 식별자가 UI나 API 응답에 반사되지 않도록 강화했습니다.
+- 스킴 상대 경로, 역슬래시 권한부, ASCII 공백 제어문자, 다중 퍼센트 인코딩, `--header=` CLI 인자까지 선형 시간 `O(N)`으로 일관되게 마스킹하도록 URL·인자·서버 명세 정제를 강화했습니다.
+- 네이티브 패널의 DOM 요소 생성·속성 할당·외부 링크 처리를 폐쇄형 리터럴 허용 목록 및 호스트 API 전용 경로로 전환해 Extenra `v6.0.1` 교차 모듈 정적 분석을 0건 위반으로 충족합니다.
+
+### 신규 기능 (Added)
+- 결정적 CommonJS 모듈과 동결된 JSON 다국어 모듈(`bundle/renderer/renderer/native-panel-i18n.json`)을 생성하고 Extenra `v6.0.1` Merkle SHA-256 정합성을 검증하는 다중 파일 렌더러 번들 빌더·검증기(`npm run build:renderer`, `npm run check:renderer`)를 추가했습니다.
+- Extenra `v6.0.1` `liveRendererBundleSha256` 자가 업데이트 전파와 `createTestHost().mountPluginDir()` 패리티 회귀 테스트(`NMCP-TC-083`, `NMCP-TC-084`)를 추가했습니다.
+- `AddonManifest.v4` 다중 파일 번들 전환 결정을 기록한 [ADR-0003](docs/architecture/decisions/0003-extenra-v6-modular-renderer-bundle.md)을 추가했습니다.
+
+### 개선 및 변경 (Changed)
+- 패키지·락파일·플러그인·애드온 매니페스트 버전을 `7.0.0`으로 상향하고 `compatibility.minHostVersion`을 `6.0.1`로 설정했으며, GitHub Actions CI 및 원격 웹 유저스크립트 `@require` 고정을 Extenra `v6.0.1` 기준으로 갱신했습니다.
+- 영문/한글 문서, 보안 정책(`7.0.x`), 테스트 카탈로그를 Extenra `v6.0.1` 및 `AddonManifest.v4` 기준으로 동기화했습니다.
+
+## [6.0.0] - 2026-12-10
 
 ### 보안 강화 (Security)
 - 코어·호스트·사이드카 전 경계에 Fail-Closed Zero-Raw-Echo 진단 마스킹을 적용해 원시 오류 문자열이 UI나 API 응답으로 반사되지 않도록 강화했습니다.

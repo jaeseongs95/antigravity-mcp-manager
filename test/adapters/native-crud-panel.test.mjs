@@ -6,7 +6,6 @@ import os from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 
-import { RENDERER_OUTPUT_PATH } from '../../scripts/build-renderer.mjs';
 import {
   HOST_CONFIG_SCOPES,
   createHostBridgeConfigStore,
@@ -18,6 +17,7 @@ import { ERROR_CODES } from '../../src/core/model.mjs';
 import { sha256Hex } from '../../src/core/sha256.mjs';
 import {
   buildAddonContextV3HarnessScript,
+  buildModularRendererBrowserScript,
   launchCdpSession,
   requireChromiumOrSkip,
   waitUntil,
@@ -216,7 +216,7 @@ test('NMCP-TC-032 (Real Chromium CDP E2E): Desktop AddonContextV3 Settings Page 
 
   const manifest = JSON.parse(fs.readFileSync(MANIFEST_PATH, 'utf8'));
   const hostHarness = buildAddonContextV3HarnessScript(manifest, { surface: 'desktop', locale: 'ko-KR' });
-  const rendererSrc = fs.readFileSync(RENDERER_OUTPUT_PATH, 'utf8');
+  const rendererSrc = buildModularRendererBrowserScript(ROOT_DIR, { mode: 'harness' });
 
   const bridgeSetupScript = `(function(){
     const enc = new TextEncoder();
@@ -231,7 +231,7 @@ test('NMCP-TC-032 (Real Chromium CDP E2E): Desktop AddonContextV3 Settings Page 
       async read(scopeId) {
         if (window.__TEST_THROW_NEXT__) {
           window.__TEST_THROW_NEXT__ = false;
-          throw new Error('ERR_CONFIG_SIMULATED_THROW');
+          throw new Error('ERR_CONFIG_READ_FAILED');
         }
         if (scopeId === 'antigravity:mcp-config') {
           const hash = await sha256(globalRaw);
@@ -439,7 +439,7 @@ test('NMCP-TC-032 (Real Chromium CDP E2E): Desktop AddonContextV3 Settings Page 
     await evalMain(`window.__TEST_THROW_NEXT__ = true;`);
     await evalMain(`document.querySelector('dialog[data-addon-host-v3-overlay="modal"]').firstElementChild.shadowRoot.querySelector('[data-testid="btn-refresh"]').click()`);
     assert.equal(
-      await waitUntil(() => evalMain(`Boolean(document.querySelector('dialog[data-addon-host-v3-overlay="modal"]').firstElementChild.shadowRoot.querySelector('.mcp-banner-error')?.textContent?.includes('ERR_CONFIG_SIMULATED_THROW'))`)),
+      await waitUntil(() => evalMain(`Boolean(document.querySelector('dialog[data-addon-host-v3-overlay="modal"]').firstElementChild.shadowRoot.querySelector('.mcp-banner-error')?.textContent?.includes('ERR_CONFIG_READ_FAILED'))`)),
       true
     );
     assert.equal(exceptions.length, 0, `Expected zero uncaught browser exceptions, got: ${exceptions.join('; ')}`);

@@ -8,16 +8,17 @@
 
 | 필드 | 값 / 제약 | 설명 |
 | --- | --- | --- |
-| `$schema` | `https://github.com/jaeseongs95/extenra/schemas/addon-manifest.v3.schema.json` | Extenra `AddonManifest.v3` 스키마 |
-| `schemaVersion` | `3` | 매니페스트 스키마 버전 |
+| `$schema` | `https://github.com/jaeseongs95/extenra/schemas/addon-manifest.v4.schema.json` | Extenra `AddonManifest.v4` 스키마 |
+| `schemaVersion` | `4` | 매니페스트 스키마 버전 |
 | `apiVersion` | `3` | 필수 `AddonContextV3` 런타임 API 버전 |
 | `pluginId` | `antigravity-mcp-manager` | 고유 애드온 식별자 |
-| `trustLevel` | `trusted` | Desktop에서 SHA-256 신뢰 핀 승인 필요 |
+| `trustLevel` | `trusted` | Desktop에서 Merkle SHA-256 신뢰 핀 승인 필요 |
 | `compatibility.surfaces` | `["desktop", "remote-web"]` | 지원 호스트 표면 |
 | `compatibility.hostProfiles` | `["antigravity-desktop", "antigravity-remote-web"]` | 지원 Extenra 호스트 프로파일 |
-| `compatibility.minHostVersion` | `"5.0.0"` | 최소 Extenra 호스트 버전 |
+| `compatibility.minHostVersion` | `"6.0.1"` | 최소 Extenra 호스트 버전 |
 | `update` | `{ github: "jaeseongs95/antigravity-mcp-manager", checksumAsset: "SHA256SUMS.txt", channel: "stable" }` | 신뢰 소스 GitHub 릴리즈 업데이트 메타데이터 (`ctx.updates`) |
-| `entry.rendererScript` | `"bundle/addon-renderer.js"` | 조립된 렌더러 진입 파일 |
+| `entry.rendererBundle` | `{ rootDir: "bundle/renderer", entryFile: "index.js", format: "cjs" }` | 다중 파일 모듈형 CommonJS + JSON 렌더러 번들 |
+| `integrity.rendererBundleSha256` | `<64-hex>` | `bundle/renderer/**` 도메인 분리 Merkle SHA-256 |
 | `loadOrder` | `60` | 호스트 로드 우선순위 |
 
 ## 선언 권한 (`permissions`)
@@ -84,10 +85,11 @@
 
 | 스크립트 | 명령 | 용도 |
 | --- | --- | --- |
-| `build:renderer` | `node scripts/build-renderer.mjs` | `src/adapters/antigravity/renderer/*.mjs`를 `bundle/addon-renderer.js`로 조립 |
-| `build:userscript` | `node scripts/build-userscript.mjs` | 결정적 `antigravity-mcp-manager.user.js`, `.meta.js`, `build-manifest.json` 생성 |
-| `check:userscript` | `node scripts/build-userscript.mjs --check` | 렌더러 동기화, 구문 검사, 금지 싱크 검사 및 바이트 단위 결정성 검증 |
-| `build:release` | `node scripts/build-release-archive.mjs` | 결정적 릴리즈 아카이브(`antigravity-mcp-manager-v<version>.tar.gz`), `addon-renderer.js`, 유저스크립트 및 `SHA256SUMS.txt` 생성 |
+| `build:renderer` | `node scripts/build-renderer.mjs` | `src/core/*.mjs` 및 `src/adapters/antigravity/renderer/*.{mjs,json}`을 모듈형 `bundle/renderer/**`로 컴파일 |
+| `check:renderer` | `node scripts/build-renderer.mjs --check` | `bundle/renderer/**` 정합성 및 `addon-manifest.json` `integrity.rendererBundleSha256` 검증 |
+| `build:userscript` | `node scripts/build-userscript.mjs` | 결정적 `AddonManifest.v4` `antigravity-mcp-manager.user.js`, `.meta.js`, `build-manifest.json` 생성 |
+| `check:userscript` | `node scripts/build-userscript.mjs --check` | 모듈형 번들 동기화, 구문 검사, 금지 싱크 검사 및 바이트 단위 결정성 검증 |
+| `build:release` | `node scripts/build-release-archive.mjs` | `bundle/renderer/**`가 포함된 결정적 릴리즈 아카이브(`antigravity-mcp-manager-v<version>.tar.gz`), 유저스크립트 및 `SHA256SUMS.txt` 생성 |
 | `check:release` | `node scripts/build-release-archive.mjs --check` | 격리 임시 디렉터리에서 릴리즈 아카이브 및 `SHA256SUMS.txt`의 바이트 단위 결정성 검증 |
 | `test` | `node scripts/run-tests.mjs` | Node.js `>= 24.0.0` 환경에서 전체 자동화 테스트 실행 |
 

@@ -7,9 +7,9 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 
 import { V3_IDS } from '../../src/adapters/antigravity/renderer/mcp-v3-shell.mjs';
-import { RENDERER_OUTPUT_PATH } from '../../scripts/build-renderer.mjs';
 import {
   buildExtenraKernelBootScript,
+  buildModularRendererBrowserScript,
   launchCdpSession,
   requireChromiumOrSkip,
   requireExtenraKernelOrSkip,
@@ -18,12 +18,11 @@ import {
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const ROOT_DIR = path.resolve(__dirname, '../..');
-const RENDERER_PATH = RENDERER_OUTPUT_PATH;
 const MANIFEST_PATH = path.join(ROOT_DIR, 'addon-manifest.json');
 const DESKTOP_SERVER_PATH = path.join(ROOT_DIR, 'src', 'adapters', 'antigravity', 'desktop-server.mjs');
 
-test('NMCP-TC-021 (Real Chromium + Real Extenra Kernel CDP E2E): Desktop AddonManifest.v3 registers Tier-1 Settings Page, Section Action, and Commands (omits Desktop Status Item) with zero host DOM scraping, persists EN/KO via ctx.storage, rejects untrusted clicks in real Extenra kernel, and cleans up on dispose()', async (t) => {
-  const rendererSrc = fs.readFileSync(RENDERER_PATH, 'utf8');
+test('NMCP-TC-021 (Real Chromium + Real Extenra Kernel CDP E2E): Desktop AddonManifest.v4 registers Tier-1 Settings Page, Section Action, and Commands (omits Desktop Status Item) with zero host DOM scraping, persists EN/KO via ctx.storage, rejects untrusted clicks in real Extenra kernel, and cleans up on dispose()', async (t) => {
+  const rendererBootScript = buildModularRendererBrowserScript(ROOT_DIR, { mode: 'kernel' });
   const manifest = JSON.parse(fs.readFileSync(MANIFEST_PATH, 'utf8'));
   const serverSrc = fs
     .readFileSync(DESKTOP_SERVER_PATH, 'utf8')
@@ -55,7 +54,7 @@ test('NMCP-TC-021 (Real Chromium + Real Extenra Kernel CDP E2E): Desktop AddonMa
     }
     if (req.url === '/addon-renderer.js') {
       res.writeHead(200, { 'Content-Type': 'application/javascript; charset=utf-8' });
-      res.end(`(function(addonHost){ ${rendererSrc} })(window.__EXTENRA_TEST__.ctx);`);
+      res.end(rendererBootScript);
       return;
     }
     res.writeHead(200, { 'Content-Type': 'text/html; charset=utf-8' });

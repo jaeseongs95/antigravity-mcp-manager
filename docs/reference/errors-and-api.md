@@ -40,7 +40,7 @@ This reference lists core domain error codes, Host Bridge and OAuth action error
 
 ## Extenra `configBridge` Scope Actions (`antigravity:mcp-config`)
 
-Available on Extenra `v5.0.0+` (and `v3.3.12+` legacy hosts) through `ctx.configBridge.invokeAction('antigravity:mcp-config', action, payload)`:
+Available on Extenra `v6.0.1+` through `ctx.configBridge.invokeAction('antigravity:mcp-config', action, payload)`:
 
 | Action | Payload | Purpose |
 | --- | --- | --- |
@@ -52,7 +52,7 @@ Available on Extenra `v5.0.0+` (and `v3.3.12+` legacy hosts) through `ctx.config
 
 ## Standalone Loopback HTTP Reference Adapter (`src/adapters/sidecar/http-app.mjs`)
 
-Separate from the primary Extenra `AddonManifest.v3` plugin, the repository retains a zero-dependency Node loopback reference server (`127.0.0.1:0`) for local verification.
+Separate from the primary Extenra `AddonManifest.v4` plugin, the repository retains a zero-dependency Node loopback reference server (`127.0.0.1:0`) for local verification.
 
 - **Method & Auth Policy**: Every `/api/*` endpoint accepts `POST` only (`GET` returns `405`), requires a per-session random bearer token (`401` on missing/mismatched token via constant-time comparison), enforces loopback `Host`/`Origin`/`Sec-Fetch-Site` checks (`403`), and caps request payloads at 1 MiB (`413`).
 - **Response Headers**: Sets `Content-Security-Policy`, `X-Content-Type-Options: nosniff`, `Cache-Control: no-store`, and `Referrer-Policy: no-referrer`.

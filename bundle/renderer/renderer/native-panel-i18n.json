@@ -1,0 +1,490 @@
+{
+  "appTitle": [
+    "MCP Manager",
+    "MCP 매니저"
+  ],
+  "langAria": [
+    "Language",
+    "언어 선택"
+  ],
+  "loading": [
+    "Loading…",
+    "불러오는 중…"
+  ],
+  "bridgeConnected": [
+    "Host Bridge Connected",
+    "호스트 브리지 연결됨"
+  ],
+  "remoteBridgeDisconnectedBadge": [
+    "Host Bridge Disconnected",
+    "호스트 브리지 미연결"
+  ],
+  "remoteBridgeDisconnectedTitle": [
+    "Desktop Host Bridge Not Connected",
+    "데스크톱 호스트 브리지 미연결"
+  ],
+  "remoteBridgeDisconnectedNotice": [
+    "Connect your Desktop host in the bottom-right Addons → Host Bridge tab on Remote Web.",
+    "원격 웹 우측 하단 Addons → Host Bridge 탭에서 데스크톱 호스트를 연결하세요."
+  ],
+  "openHostBridgeSettings": [
+    "Open Host Bridge",
+    "호스트 브리지 연결"
+  ],
+  "remoteDraftBadge": [
+    "Remote Draft (Browser)",
+    "원격 초안 (브라우저 저장)"
+  ],
+  "refresh": [
+    "Reload Config",
+    "설정 다시 읽기"
+  ],
+  "refreshTitle": [
+    "Reload mcp_config.json and plugin MCP configs from disk, and refresh host MCP servers when supported",
+    "디스크의 mcp_config.json·플러그인 MCP 설정을 다시 읽고, 호스트 지원 시 Antigravity MCP 서버 목록도 갱신합니다"
+  ],
+  "savedAndHostRefreshedNotice": [
+    "Saved mcp_config.json and refreshed Antigravity MCP servers.",
+    "mcp_config.json을 저장하고 Antigravity MCP 서버 목록을 갱신했습니다."
+  ],
+  "savedPendingHostRefreshNotice": [
+    "Saved mcp_config.json. Automatic host refresh requires Extenra v3.3.11+ (start a new turn or restart Antigravity if the native MCP Servers list does not update immediately).",
+    "mcp_config.json에 저장했습니다. 즉시 자동 갱신은 Extenra v3.3.11+가 필요하며, 기본 MCP 서버 목록에 바로 보이지 않으면 새 대화를 시작하거나 Antigravity를 재시작하세요."
+  ],
+  "retryHostRefresh": [
+    "Retry Host Refresh",
+    "호스트 갱신 재시도"
+  ],
+  "refreshServer": [
+    "Refresh",
+    "갱신"
+  ],
+  "refreshingServer": [
+    "Refreshing…",
+    "갱신 중…"
+  ],
+  "hostRefreshSucceededNotice": [
+    "Refreshed Antigravity MCP servers.",
+    "Antigravity MCP 서버 목록을 갱신했습니다."
+  ],
+  "addServer": [
+    "+ Add Server",
+    "+ 서버 추가"
+  ],
+  "tabServers": [
+    "Servers",
+    "서버 목록"
+  ],
+  "tabRaw": [
+    "Raw JSON",
+    "원본 JSON"
+  ],
+  "remoteDraftHint": [
+    "Browser-local draft (ctx.storage). Import or export mcp_config.json to sync with Desktop.",
+    "브라우저 저장소(ctx.storage) 기반 원격 초안입니다. PC와 동기화하려면 mcp_config.json을 가져오거나 내보내세요."
+  ],
+  "storagePersistenceVolatile": [
+    "Temporary memory (clears on reload — download JSON to keep)",
+    "임시 메모리 저장(새로고침 시 초기화 — JSON 다운로드 권장)"
+  ],
+  "importJsonFile": [
+    "Import JSON",
+    "JSON 가져오기"
+  ],
+  "copyJson": [
+    "Copy JSON",
+    "JSON 복사"
+  ],
+  "downloadJson": [
+    "Download JSON",
+    "JSON 다운로드"
+  ],
+  "copiedJsonNotice": [
+    "Copied mcp_config.json to clipboard.",
+    "mcp_config.json을 클립보드에 복사했습니다."
+  ],
+  "downloadedJsonNotice": [
+    "Downloaded mcp_config.json.",
+    "mcp_config.json 파일을 다운로드했습니다."
+  ],
+  "importedJsonNotice": [
+    "Imported mcp_config.json into browser draft.",
+    "JSON 파일을 브라우저 초안으로 가져왔습니다."
+  ],
+  "importJsonFailed": [
+    "Failed to import JSON file.",
+    "JSON 파일 가져오기에 실패했습니다."
+  ],
+  "copyJsonFailed": [
+    "Clipboard copy unavailable. Use Raw JSON or Download JSON.",
+    "클립보드 복사를 사용할 수 없습니다. 원본 JSON 또는 다운로드를 이용해 주세요."
+  ],
+  "downloadJsonFailed": [
+    "Failed to download mcp_config.json.",
+    "mcp_config.json 다운로드에 실패했습니다."
+  ],
+  "loadFailed": [
+    "Failed to load MCP configuration.",
+    "MCP 설정을 불러오지 못했습니다."
+  ],
+  "saveFailed": [
+    "Save failed.",
+    "저장에 실패했습니다."
+  ],
+  "cloneFailed": [
+    "Clone failed.",
+    "복제에 실패했습니다."
+  ],
+  "importFailed": [
+    "Import failed.",
+    "가져오기에 실패했습니다."
+  ],
+  "rawSaveFailed": [
+    "Raw JSON save failed.",
+    "원본 JSON 저장에 실패했습니다."
+  ],
+  "toggleFailed": [
+    "Toggle failed.",
+    "상태 변경에 실패했습니다."
+  ],
+  "deleteFailed": [
+    "Delete failed.",
+    "삭제에 실패했습니다."
+  ],
+  "restoreFailed": [
+    "Restore failed.",
+    "백업 복원에 실패했습니다."
+  ],
+  "conflictMessage": [
+    "mcp_config.json changed on disk (Conflict). Reload latest before retrying.",
+    "디스크의 mcp_config.json이 변경되었습니다 (충돌). 최신 상태를 불러온 뒤 다시 시도하세요."
+  ],
+  "reloadLatest": [
+    "Reload Latest",
+    "최신 상태 불러오기"
+  ],
+  "rawStdioPreviewName": [
+    "mcp_config.json (Raw JSON)",
+    "mcp_config.json (원본 JSON)"
+  ],
+  "rawStdioPreviewCmd": [
+    "Contains Stdio command server(s)",
+    "Stdio 명령어 서버가 포함되어 있습니다"
+  ],
+  "confirmAndSave": [
+    "Confirm & Save",
+    "확인 후 저장"
+  ],
+  "cancel": [
+    "Cancel",
+    "취소"
+  ],
+  "brokenJsonFallback": [
+    "File cannot be parsed as JSON. Structured edits are blocked to prevent data loss.",
+    "JSON 구문 오류가 있어 데이터 손실을 막기 위해 구조화 편집이 차단되었습니다."
+  ],
+  "configCorruptDesktopRecoveryTitle": [
+    "Desktop Recovery Required for mcp_config.json",
+    "mcp_config.json Desktop 복구 필요"
+  ],
+  "configCorruptDesktopRecoveryBody": [
+    "The Desktop host mcp_config.json is corrupt and cannot be overwritten from Remote Web. Open Antigravity Desktop to repair or restore from backup.",
+    "Desktop 호스트의 mcp_config.json이 손상되어 Remote Web에서 덮어쓸 수 없습니다. Antigravity Desktop에서 직접 복구하거나 백업을 복원하세요."
+  ],
+  "restoreBackup": [
+    "Restore Last Good Backup",
+    "마지막 정상 백업 복원"
+  ],
+  "smartPasteTitle": [
+    "Declarative Smart Paste",
+    "스마트 붙여넣기 (JSON / URL)"
+  ],
+  "smartPastePlaceholder": [
+    "Paste mcpServers JSON or https://... Streamable HTTP URL (raw shell commands are rejected)",
+    "mcpServers JSON 또는 https://... Streamable HTTP URL을 붙여넣으세요 (일반 셸 명령은 거부됨)"
+  ],
+  "previewPaste": [
+    "Preview Paste",
+    "미리보기"
+  ],
+  "loadIntoEditor": [
+    "Load into Editor",
+    "편집기로 불러오기"
+  ],
+  "useMcpRemoteTemplate": [
+    "Use mcp-remote Stdio Template",
+    "mcp-remote Stdio 템플릿 사용"
+  ],
+  "hideQuickPaste": [
+    "Hide",
+    "닫기"
+  ],
+  "quickPasteBtn": [
+    "Quick Paste JSON / URL",
+    "JSON / URL 빠른 붙여넣기"
+  ],
+  "settingsSubtitle": [
+    "Manage global MCP servers in ~/.gemini/config/mcp_config.json and inspect plugin servers.",
+    "~/.gemini/config/mcp_config.json의 전역 MCP 서버를 관리하고 플러그인 서버를 확인합니다."
+  ],
+  "kvKeyPlaceholder": [
+    "KEY",
+    "키 (KEY)"
+  ],
+  "kvValuePlaceholder": [
+    "VALUE (masked)",
+    "값 (마스킹됨)"
+  ],
+  "remove": [
+    "Remove",
+    "제거"
+  ],
+  "addGlobalServerTitle": [
+    "Add Global MCP Server",
+    "전역 MCP 서버 추가"
+  ],
+  "serverNameLabel": [
+    "Server Name",
+    "서버 이름"
+  ],
+  "transportLabel": [
+    "Transport",
+    "전송 방식"
+  ],
+  "transportHttpOption": [
+    "Streamable HTTP (url)",
+    "Streamable HTTP (URL)"
+  ],
+  "transportStdioOption": [
+    "Stdio (local command)",
+    "Stdio (로컬 명령어)"
+  ],
+  "commandLabel": [
+    "Command",
+    "명령어"
+  ],
+  "argsLabel": [
+    "Arguments (one per line)",
+    "인자 (한 줄에 하나씩)"
+  ],
+  "envVarLabel": [
+    "Environment Variable",
+    "환경 변수"
+  ],
+  "endpointUrlLabel": [
+    "Endpoint URL",
+    "엔드포인트 URL"
+  ],
+  "httpHeaderLabel": [
+    "HTTP Header",
+    "HTTP 헤더"
+  ],
+  "save": [
+    "Save",
+    "저장"
+  ],
+  "dismiss": [
+    "Dismiss",
+    "닫기"
+  ],
+  "noGlobalServers": [
+    "No global MCP servers configured yet.",
+    "등록된 전역 MCP 서버가 없습니다."
+  ],
+  "statusDisabled": [
+    "Disabled",
+    "비활성화됨"
+  ],
+  "statusReady": [
+    "Ready",
+    "준비됨"
+  ],
+  "statusPending": [
+    "Connecting…",
+    "연결 중"
+  ],
+  "statusError": [
+    "Error",
+    "오류"
+  ],
+  "statusDisabledByAdmin": [
+    "Disabled by Admin",
+    "관리자 비활성화"
+  ],
+  "statusConfigured": [
+    "Configured",
+    "설정됨"
+  ],
+  "authAuthenticated": [
+    "Authenticated",
+    "인증됨"
+  ],
+  "authRequired": [
+    "Auth Required",
+    "인증 필요"
+  ],
+  "authenticate": [
+    "Authenticate",
+    "인증하기"
+  ],
+  "authenticating": [
+    "Authenticating…",
+    "인증 중…"
+  ],
+  "signOut": [
+    "Sign Out",
+    "로그아웃"
+  ],
+  "oauthOpenPage": [
+    "Open Sign-In Page",
+    "인증 페이지 열기"
+  ],
+  "oauthOpenExternalFailed": [
+    "Could not launch the external browser automatically. Open the sign-in link manually.",
+    "외부 브라우저를 자동으로 열지 못했습니다. 인증 링크를 직접 열어 진행해 주세요."
+  ],
+  "oauthPasteHint": [
+    "Open the sign-in page, copy the authorization code, and paste it below to complete authentication.",
+    "인증 페이지를 열어 로그인한 뒤 발급된 인증 코드를 아래에 붙여넣고 인증을 완료하세요."
+  ],
+  "oauthRemoteOpenHint": [
+    "Open the sign-in page in a new tab to complete login, then click Check Status.",
+    "새 탭에서 인증 페이지를 열어 로그인을 완료한 뒤 상태 확인을 누르세요."
+  ],
+  "oauthCodeLabel": [
+    "Authorization Code",
+    "인증 코드"
+  ],
+  "oauthCodePlaceholder": [
+    "Paste authorization code",
+    "인증 코드를 붙여넣으세요"
+  ],
+  "oauthCompleteBtn": [
+    "Complete Sign-In",
+    "인증 완료"
+  ],
+  "oauthCheckStatusBtn": [
+    "Check Status",
+    "상태 확인"
+  ],
+  "oauthCodeRequired": [
+    "Please enter the authorization code.",
+    "인증 코드를 입력해 주세요."
+  ],
+  "oauthDisconnectConfirmDetail": [
+    "You will need to sign in again before this MCP server can access authenticated tools.",
+    "인증이 필요한 도구를 다시 사용하려면 재인증해야 합니다."
+  ],
+  "transportUnknown": [
+    "unknown",
+    "알 수 없음"
+  ],
+  "enable": [
+    "Enable",
+    "활성화"
+  ],
+  "disable": [
+    "Disable",
+    "비활성화"
+  ],
+  "edit": [
+    "Edit",
+    "편집"
+  ],
+  "delete": [
+    "Delete",
+    "삭제"
+  ],
+  "cloneToGlobal": [
+    "Clone to Global",
+    "전역으로 복제"
+  ],
+  "validateAndSaveRaw": [
+    "Validate & Save Raw JSON",
+    "검증 후 원본 JSON 저장"
+  ],
+  "checkUpdates": [
+    "Check Updates",
+    "업데이트 확인"
+  ],
+  "checkingUpdates": [
+    "Checking…",
+    "확인 중…"
+  ],
+  "updateNow": [
+    "Update Now",
+    "지금 업데이트"
+  ],
+  "updatingNow": [
+    "Updating…",
+    "업데이트 중…"
+  ],
+  "updateViewRelease": [
+    "Release Notes",
+    "릴리즈 노트"
+  ],
+  "updateConfirmTitle": [
+    "Update Antigravity MCP Manager",
+    "Antigravity MCP 매니저 업데이트"
+  ],
+  "updateConfirmDetail": [
+    "Your saved mcp_config.json and plugin data directory are preserved. Trusted plugins require SHA-256 trust confirmation after update.",
+    "기존 mcp_config.json과 플러그인 data 폴더는 보존됩니다. 신뢰(trusted) 플러그인은 업데이트 후 SHA-256 신뢰 승인이 필요합니다."
+  ],
+  "updateUserGestureNotice": [
+    "Please click Update Now directly to authorize the update request.",
+    "업데이트를 요청하려면 지금 업데이트 버튼을 직접 다시 클릭해 주세요."
+  ],
+  "deleteConfirmTitle": [
+    "Delete MCP Server",
+    "MCP 서버 삭제"
+  ],
+  "deleteConfirmDetail": [
+    "A backup snapshot is kept automatically before modifying mcp_config.json.",
+    "mcp_config.json을 수정하기 전에 자동으로 백업 스냅샷이 보관됩니다."
+  ],
+  "restoreConfirmTitle": [
+    "Restore Configuration Backup",
+    "설정 백업 복원"
+  ],
+  "restoreConfirmMessage": [
+    "Overwrite current mcp_config.json with the selected backup snapshot?",
+    "선택한 백업 스냅샷으로 현재 mcp_config.json을 덮어쓸까요?"
+  ],
+  "restoreConfirmDetail": [
+    "Current unsaved changes will be replaced using CAS conflict protection.",
+    "현재 설정은 CAS 충돌 보호를 거쳐 선택한 백업 내용으로 복원됩니다."
+  ],
+  "latestBackupLabel": [
+    "Latest backup snapshot",
+    "가장 최근 백업 스냅샷"
+  ],
+  "backupsBtn": [
+    "Backups",
+    "백업 목록"
+  ],
+  "backupsTitle": [
+    "Configuration Backups",
+    "설정 백업 이력"
+  ],
+  "backupsLoading": [
+    "Loading backups…",
+    "백업 목록 불러오는 중…"
+  ],
+  "backupsEmpty": [
+    "No backups available yet.",
+    "저장된 백업이 아직 없습니다."
+  ],
+  "backupsLoadFailed": [
+    "Failed to load backup list.",
+    "백업 목록을 불러오지 못했습니다."
+  ],
+  "restoreSelectedBackup": [
+    "Restore",
+    "복원"
+  ],
+  "closeBtn": [
+    "Close",
+    "닫기"
+  ]
+}

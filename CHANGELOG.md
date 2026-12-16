@@ -4,7 +4,28 @@ All notable changes to **Antigravity MCP Manager** are documented in this file.
 This changelog follows [Keep a Changelog 1.1.0](https://keepachangelog.com/en/1.1.0/) and [Semantic Versioning](https://semver.org/).
 For the Korean edition, see [CHANGELOG.ko.md](./CHANGELOG.ko.md).
 
-## [6.0.0] - 2026-12-09
+## [7.0.0] - 2026-12-16
+
+### Breaking Changes
+- Migrated `addon-manifest.json` from `AddonManifest.v3` (`schemaVersion: 3`, single-file `entry.rendererScript`) to **Extenra `v6.0.1` `AddonManifest.v4`** (`schemaVersion: 4`, `compatibility.minHostVersion: "6.0.1"`, multi-file CommonJS + JSON `entry.rendererBundle` under `bundle/renderer/` with domain-separated Merkle SHA-256 `integrity.rendererBundleSha256`).
+- Upgraded modular Remote Web Userscript packaging (`scripts/build-userscript.mjs`) to emit Extenra `v6.0.1` `AddonManifest.v4` `registerModules(__defineJs, __defineJson)` descriptors with `rendererBundleSha256`, `entryKey`, full `GM_*` lexical shadowing, canonical wrapper verification, and pinned Extenra `v6.0.1` `@require` SHA-256 SRI.
+- Updated deterministic release archive packaging (`scripts/build-release-archive.mjs`) to bundle `bundle/renderer/**` inside `antigravity-mcp-manager-v7.0.0.tar.gz` and omit the removed legacy standalone `addon-renderer.js` asset from `SHA256SUMS.txt`.
+
+### Security
+- Enforced a closed official diagnostic code allowlist across core redaction, host config bridge, and service boundaries so unallowlisted error identifiers are never echoed to UI or API responses.
+- Strengthened linear-time `O(N)` URL, CLI argument, and server-spec credential redaction across scheme-relative, backslash-authority, ASCII whitespace, multi-pass percent-encoded, and `--header=` argument forms.
+- Replaced dynamic DOM element creation, attribute assignment, and browser navigation fallbacks in the native panel with closed literal allowlists and host-managed external link handling to satisfy Extenra `v6.0.1` cross-module static sink verification with zero violations.
+
+### Added
+- Multi-file modular renderer bundle builder & verifier (`npm run build:renderer`, `npm run check:renderer`) producing deterministic CommonJS modules and a frozen JSON i18n module (`bundle/renderer/renderer/native-panel-i18n.json`) with exact Extenra `v6.0.1` Merkle SHA-256 parity.
+- Extenra `v6.0.1` `liveRendererBundleSha256` self-update propagation and `createTestHost().mountPluginDir()` parity coverage (`NMCP-TC-083`, `NMCP-TC-084`).
+- Architecture Decision Record [ADR-0003](docs/architecture/decisions/0003-extenra-v6-modular-renderer-bundle.md) documenting the migration to `AddonManifest.v4` modular bundles.
+
+### Changed
+- Bumped package, lockfile, plugin, and addon manifest versions to `7.0.0`, updated `compatibility.minHostVersion` to `6.0.1`, and pinned GitHub Actions CI and Remote Web Userscript `@require` to Extenra `v6.0.1`.
+- Synchronized bilingual documentation, security policy (`7.0.x`), and test catalog with Extenra `v6.0.1` and `AddonManifest.v4`.
+
+## [6.0.0] - 2026-12-10
 
 ### Security
 - Enforced fail-closed Zero-Raw-Echo diagnostic sanitization across core, host, and sidecar boundaries so free-text error strings are never echoed to UI or API responses.

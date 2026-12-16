@@ -2,14 +2,15 @@
  * Fail-Closed Zero-Raw-Echo Secret Redactor & Structured Diagnostic Classifier (`src/core/secret-redactor.mjs`).
  *
  * Security & Architecture Guarantees:
- * - Zero `Function` identifier references (Extenra v5.0.0 Acorn 8.19 AST compliant).
+ * - Zero `Function` identifier references (Extenra v6.0.0 Acorn 8.19 AST compliant).
  * - `Reflect.apply`-based safe property inspection: immune to malicious throwing getters
  *   while properly classifying `DOMException` (`AbortError`, `TimeoutError`, etc.).
- * - Zero-Raw-Echo Allowlist for free-text error messages: raw error strings are never echoed;
- *   only strict allowlisted codes or fixed diagnostic category summaries are returned.
- * - Single-pass linear-time `O(N)` `redactUrl` (zero in-loop `searchParams.set()` re-serialization),
- *   pathname nested userinfo redaction (`@` / `://`), RFC 3986 single-quote userinfo scanning,
- *   and recursive `args` + unknown extension field redaction in `redactServerSpec`.
+ * - Closed Official Zero-Raw-Echo Diagnostic Allowlist: arbitrary `ERR_*` tokens and free-text
+ *   error strings are never echoed; only allowlisted codes or fixed category summaries are returned.
+ * - Single-pass linear-time `O(N)` `redactUrl` covering WHATWG tab/CR/LF stripping, backslash
+ *   authorities (`https:\\`), scheme-relative URLs (`//user:pass@host`), multi-pass nibble-encoded
+ *   percent escapes (`%25%33%41` / `%25%34%30`), RFC 3986 single quotes, pathname/hash nested
+ *   userinfo, and recursive `args` + unknown extension field redaction in `redactServerSpec`.
  * - 3-engine (V8 / SpiderMonkey / JavaScriptCore) closed allowlist `sanitizeJsonParseErrorMessage`
  *   that never echoes quoted document excerpts (double or single quotes).
  */
@@ -23,13 +24,257 @@ import { ERROR_CODES, isPlainObject } from './model.mjs';
  */
 export const REDACTED_MASK = '••••••••';
 
-const STRICT_CODE_RE = /^[A-Z][A-Z0-9_]{1,63}$/;
+const HTTP_STATUS_CODE_RE = /^ERR_(?:(?:REMOTE_BRIDGE|REMOTE|NET|HOST_REFRESH|UPDATE|GITHUB|MCP)_)?HTTP_[1-5][0-9]{2}$/;
 const SENSITIVE_KEY_RE = /(?:^|[^a-z0-9])(?:token|api[_-]?key|apikey|secret|password|passwd|pwd|auth(?:orization)?|credential|cred|private[_-]?key|access[_-]?key|client[_-]?secret|session(?:[_-]?id)?|cookie|bearer|jwt|oauth|refresh|signature|sig|code|key)(?:$|[^a-z0-9])/i;
 const SENSITIVE_ARG_FLAG_RE = /^--?(?:token|api[-_]?key|apikey|secret|password|passwd|pwd|auth(?:orization)?|header|H|cookie|bearer|access[-_]?token|client[-_]?secret|session[-_]?token|private[-_]?key)$/i;
-const SENSITIVE_ARG_KV_RE = /^(--?[a-z0-9_.-]+|[a-z0-9_.-]+)\s*([=:])\s*(.+)$/i;
-const AUTH_SCHEME_VALUE_RE = /^(?:bearer|basic|digest|hawk|token|apikey|api-key|ntlm|dpop|vapid|aws4-hmac-sha256|oauth)\s+.+$/i;
-const JSON_UNICODE_ESCAPE_RE = /\\u([0-9a-fA-F]{4})/g;
+const SENSITIVE_ARG_KV_RE = /^([a-z0-9_.-]+)[ \t]*([=:])[ \t]*(\S[^\r\n]*)$/i;
+const AUTH_SCHEME_VALUE_RE = /^(?:bearer|basic|digest|hawk|token|apikey|api-key|ntlm|dpop|vapid|aws4-hmac-sha256|oauth)[ \t]+\S/i;
+const URL_SCHEME_PREFIX_RE = /^[a-z][a-z0-9+.-]*:(?:\/\/|\\\\|\/\\|\\\/)/i;
+const SCHEME_RELATIVE_PREFIX_RE = /^(?:\/\/|\\\\|\/\\|\\\/)/;
+const SCHEME_RELATIVE_AUTHORITY_RE = /(^|[\s"'=(])(\/\/|\\\\|\/\\|\\\/)([^/?#\\\s"<>`{}[\]]+)/g;
+const EMBEDDED_SCHEME_AUTHORITY_RE = /(:(?:\/\/|\\\\|\/\\|\\\/))([^/?#\\\s"<>`{}[\]]+)/g;
+const JSON_UNICODE_ESCAPE_RE = /\\u([0-9A-Fa-f]{4})/g;
+const ASCII_PERCENT_ESCAPE_RE = /%([0-7][0-9A-Fa-f])/g;
 const MAX_INSPECT_LEN = 4096;
+
+const ALLOWED_DIAGNOSTIC_CODES_RAW = `
+ERR_UNKNOWN
+ERR_ABORTED
+ERR_TIMEOUT
+ERR_AUTH_REQUIRED
+ERR_RATE_LIMITED
+ERR_NETWORK
+ERR_UNAVAILABLE
+ERR_CONFLICT
+ERR_PERMISSION_DENIED
+ERR_INVALID_REQUEST
+ERR_INVALID_PAYLOAD
+ERR_UNSUPPORTED_NODE_VERSION
+ERR_BACKUPS_UNSUPPORTED
+ERR_INVALID_SERVER_NAME
+ERR_INVALID_EXPECTED_SHA256
+ERR_INVALID_CONFIG_SCOPE_ID
+ERR_INVALID_CONFIG_ACTION_ID
+ERR_INVALID_CONFIG_ACTION_PAYLOAD
+ERR_INVALID_AUTHORIZATION_CODE
+ERR_INVALID_ACCOUNT
+ERR_OAUTH_START_FAILED
+ERR_OAUTH_COMPLETE_FAILED
+ERR_OAUTH_DISCONNECT_FAILED
+ERR_OAUTH_INVALID_URL
+ERR_OAUTH_URL_MISSING
+ERR_OAUTH_UNSUPPORTED
+ERR_MCP_AUTH_REQUIRED
+ERR_MCP_AUTH_EXPIRED
+ERR_MCP_CONNECTION_FAILED
+ERR_MCP_PROCESS_UNAVAILABLE
+ERR_MCP_PROTOCOL_ERROR
+ERR_MCP_RATE_LIMITED
+ERR_MCP_RUNTIME_ERROR
+ERR_MCP_TIMEOUT
+ERR_MCP_UPSTREAM_UNAVAILABLE
+ERR_CONFIG_ACTION_FAILED
+ERR_CONFIG_ACTION_NOT_SUPPORTED
+ERR_CONFIG_ACTION_UNAVAILABLE
+ERR_CONFIG_ANCESTOR_SYMLINK_FORBIDDEN
+ERR_CONFIG_BACKUPS_UNAVAILABLE
+ERR_CONFIG_BACKUPS_UNSUPPORTED
+ERR_CONFIG_BACKUP_FAILED
+ERR_CONFIG_BACKUP_LIST_FAILED
+ERR_CONFIG_BACKUP_NOT_DIRECTORY
+ERR_CONFIG_BACKUP_NOT_FOUND
+ERR_CONFIG_BACKUP_READ_FAILED
+ERR_CONFIG_BACKUP_RESTORE_FAILED
+ERR_CONFIG_BACKUP_STAT_FAILED
+ERR_CONFIG_BACKUP_SYMLINK_FORBIDDEN
+ERR_CONFIG_BRIDGE_NOT_BOUND
+ERR_CONFIG_BRIDGE_NOT_DECLARED
+ERR_CONFIG_BRIDGE_UNAVAILABLE
+ERR_CONFIG_CAS_CONFLICT
+ERR_CONFIG_CORRUPT
+ERR_CONFIG_CORRUPT_DESKTOP_RECOVERY_REQUIRED
+ERR_CONFIG_EMPTY_PAYLOAD
+ERR_CONFIG_FILE_TOO_LARGE
+ERR_CONFIG_HARDLINK_FORBIDDEN
+ERR_CONFIG_INVALID_BACKUP_NAME
+ERR_CONFIG_INVALID_JSON
+ERR_CONFIG_LIST_BACKUPS_FAILED
+ERR_CONFIG_LOCK_BUSY
+ERR_CONFIG_LOCK_FAILED
+ERR_CONFIG_MUST_BE_OBJECT
+ERR_CONFIG_NOT_DIRECTORY
+ERR_CONFIG_NOT_REGULAR_FILE
+ERR_CONFIG_NO_BACKUPS_AVAILABLE
+ERR_CONFIG_PLUGIN_READ_FAILED
+ERR_CONFIG_READ_FAILED
+ERR_CONFIG_REALPATH_ESCAPE
+ERR_CONFIG_REALPATH_FAILED
+ERR_CONFIG_REFRESH_UNAVAILABLE
+ERR_CONFIG_RESERVED_PATH
+ERR_CONFIG_SCOPE_INVALID
+ERR_CONFIG_SCOPE_NOT_DECLARED
+ERR_CONFIG_SCOPE_NOT_FOUND
+ERR_CONFIG_SCOPE_NOT_SUPPORTED
+ERR_CONFIG_SCOPE_PATH_MISSING
+ERR_CONFIG_SCOPE_READ_ONLY
+ERR_CONFIG_STAT_FAILED
+ERR_CONFIG_SYMLINK_FORBIDDEN
+ERR_CONFIG_UNSAFE_PATH
+ERR_CONFIG_UNSAFE_PROTO_KEY
+ERR_CONFIG_WRITE_FAILED
+ERR_HOST_REFRESH_INVALID_SPEC
+ERR_HOST_REFRESH_LS_UNAVAILABLE
+ERR_HOST_REFRESH_MODULE_NOT_FOUND
+ERR_HOST_REFRESH_PORT_MISSING
+ERR_HOST_REFRESH_REQUEST_FAILED
+ERR_HOST_REFRESH_RESPONSE_TOO_LARGE
+ERR_HOST_REFRESH_TIMEOUT
+ERR_HOST_REFRESH_UNSUPPORTED
+ERR_REMOTE_AUTH_FAILED
+ERR_REMOTE_AUTH_REQUIRED
+ERR_REMOTE_BRIDGE_BAD_URL
+ERR_REMOTE_BRIDGE_BODY_TOO_LARGE
+ERR_REMOTE_BRIDGE_DISPOSED
+ERR_REMOTE_BRIDGE_HOST_FORBIDDEN
+ERR_REMOTE_BRIDGE_INTERNAL
+ERR_REMOTE_BRIDGE_NOT_FOUND
+ERR_REMOTE_BRIDGE_ORIGIN_FORBIDDEN
+ERR_REMOTE_BRIDGE_PING_FAILED
+ERR_REMOTE_BRIDGE_PLUGIN_NOT_ACTIVE
+ERR_REMOTE_BRIDGE_RATE_LIMITED
+ERR_REMOTE_BRIDGE_SERVER_ERROR
+ERR_REMOTE_BRIDGE_TIMEOUT
+ERR_REMOTE_BRIDGE_UNAUTHORIZED
+ERR_REMOTE_BRIDGE_UNAVAILABLE
+ERR_REMOTE_BRIDGE_UNREACHABLE
+ERR_REMOTE_CONFIG_ACTION_FAILED
+ERR_REMOTE_CONFIG_BACKUP_LIST_FAILED
+ERR_REMOTE_CONFIG_BACKUP_RESTORE_FAILED
+ERR_REMOTE_CONFIG_BRIDGE_OFFLINE
+ERR_REMOTE_CONFIG_BRIDGE_READ_ONLY
+ERR_REMOTE_CONFIG_READ_FAILED
+ERR_REMOTE_CONFIG_REFRESH_FAILED
+ERR_REMOTE_CONFIG_WRITE_FAILED
+ERR_REMOTE_HOST_DISPOSED
+ERR_REMOTE_HOST_NOT_CONFIGURED
+ERR_REMOTE_HOST_NOT_CONNECTED
+ERR_REMOTE_PAIRING_REQUIRED
+ERR_REMOTE_REQUEST_FAILED
+ERR_REMOTE_TOKEN_INVALID
+ERR_REMOTE_TRANSPORT_UNAVAILABLE
+ERR_HOST_BRIDGE_DIALOG_FAILED
+ERR_HOST_BRIDGE_DIALOG_UNAVAILABLE
+ERR_HOST_BRIDGE_DIALOG_UNSUPPORTED
+ERR_OPEN_EXTERNAL_FAILED
+ERR_OPEN_EXTERNAL_UNAVAILABLE
+ERR_OPEN_EXTERNAL_UNSUPPORTED
+ERR_CLIPBOARD_TEXT_TOO_LARGE
+ERR_CLIPBOARD_UNAVAILABLE
+ERR_CLIPBOARD_UNSUPPORTED
+ERR_CLIPBOARD_WRITE_FAILED
+ERR_FILES_EXPORT_FAILED
+ERR_FILES_EXPORT_UNSUPPORTED
+ERR_FILES_IMPORT_FAILED
+ERR_FILES_IMPORT_UNSUPPORTED
+ERR_FILE_EXPORT_FAILED
+ERR_FILE_EXPORT_UNAVAILABLE
+ERR_FILE_EXPORT_USER_GESTURE_REQUIRED
+ERR_FILE_IMPORT_CANCELLED
+ERR_FILE_IMPORT_FAILED
+ERR_FILE_IMPORT_UNAVAILABLE
+ERR_FILE_READ_FAILED
+ERR_FILE_TOO_LARGE
+ERR_STORAGE_CONFLICT
+ERR_STORAGE_INVALID_JSON
+ERR_STORAGE_QUOTA_EXCEEDED
+ERR_STORAGE_READ_FAILED
+ERR_STORAGE_UNSAFE_PROTO_KEY
+ERR_STORAGE_WRITE_FAILED
+ERR_ALREADY_UP_TO_DATE
+ERR_AUTO_UPDATE_DISABLED_BY_POLICY
+ERR_SELF_UPDATE_POLICY_DISABLED
+ERR_TRUSTED_PLUGIN_REQUIRES_HOST_APPROVAL
+ERR_TRUST_APPROVAL_REQUIRED
+ERR_REMOTE_ABORT_DETACH_FAILED
+ERR_REMOTE_ABORT_FAILED
+ERR_REMOTE_BRIDGE_CONFIG_LOCK_BUSY
+ERR_REMOTE_CONNECT_SUPERSEDED
+ERR_REMOTE_LISTENER_FAILED
+ERR_REMOTE_PING_STALE
+ERR_REMOTE_PREFS_LOCK_BUSY
+ERR_REMOTE_STORAGE_CLEAR_FAILED
+ERR_REMOTE_STORAGE_WRITE_FAILED
+ERR_UNSERIALIZABLE_ERROR
+ERR_UPDATE_APPLY_FAILED
+ERR_UPDATE_CHECK_FAILED
+ERR_UPDATE_COPY_READ_FAILED
+ERR_UPDATE_DESKTOP_ONLY
+ERR_UPDATE_DOWNGRADE_BLOCKED
+ERR_UPDATE_STATE
+ERR_UPDATE_STATE_NON_REGULAR_OR_SYMLINK
+ERR_UPDATE_STATE_PATH_MISSING
+ERR_UPDATE_STATE_TOO_LARGE
+ERR_UPDATE_STATE_WRITE_FAILED
+ERR_UPDATE_STATUS_FAILED
+ERR_UPDATE_USER_GESTURE_REQUIRED
+ERR_UPDATES_UNSUPPORTED
+ERR_PLUGIN_UPDATES_NOT_BOUND
+ERR_PLUGIN_UPDATE_BUSY
+ERR_PLUGIN_UPDATE_FAILED
+ERR_PLUGIN_UPDATE_UNSUPPORTED
+ERR_HARDLINK_NOT_ALLOWED
+ERR_MANIFEST_FILE_TOO_LARGE
+ERR_MANIFEST_HARDLINK_FORBIDDEN
+ERR_MANIFEST_READ_FAILED
+ERR_MANIFEST_SYMLINK_FORBIDDEN
+ERR_BUNDLE_DIR_LIMIT_EXCEEDED
+ERR_BUNDLE_DUPLICATE_MODULE
+ERR_BUNDLE_FILE_LIMIT_EXCEEDED
+ERR_BUNDLE_MODULE_NOT_FOUND
+ERR_BUNDLE_REGISTRY_SEALED
+ERR_BUNDLE_ROOT_NOT_FOUND
+ERR_BUNDLE_SIZE_LIMIT_EXCEEDED
+ERR_BUNDLE_SNAPSHOT_FAILED
+ERR_BUNDLE_SYMLINK_CYCLE
+ERR_BUNDLE_SYMLINK_ESCAPE
+ERR_BUNDLE_SYNTAX_INVALID
+ERR_BUNDLE_UNSAFE_PATH
+ERR_RENDERER_BUNDLE_CASE_COLLISION
+ERR_RENDERER_BUNDLE_ENTRY_ESCAPE
+ERR_RENDERER_BUNDLE_OVERLAP_FORBIDDEN
+ENOENT
+EACCES
+EPERM
+EBUSY
+ENOSPC
+EROFS
+EISDIR
+ENOTDIR
+ELOOP
+ECONNREFUSED
+ECONNRESET
+ENOTFOUND
+ETIMEDOUT
+EPIPE
+EHOSTUNREACH
+ENETUNREACH
+EAI_AGAIN
+`;
+
+/**
+ * Closed allowlist of official MCP Manager, Extenra v6.0.0 host, and POSIX diagnostic codes.
+ * Any uppercase identifier outside this registry (and outside `ERR_HTTP_[45]XX`) is never echoed.
+ *
+ * @type {ReadonlySet<string>}
+ */
+export const ALLOWED_DIAGNOSTIC_CODES = Object.freeze(
+  new Set([
+    ...Object.values(ERROR_CODES),
+    ...ALLOWED_DIAGNOSTIC_CODES_RAW.split('\n')
+      .map((line) => line.trim())
+      .filter(Boolean),
+  ])
+);
 
 const _DOMExceptionProto = typeof DOMException === 'function' ? DOMException.prototype : null;
 const _domExNameGetter =
@@ -48,7 +293,48 @@ const RAW_CONFLICT_RE = /\b(?:conflict|stale|sha256|mismatch|concurrent\s+modifi
 const RAW_UNAVAILABLE_RE = /\b(?:not\s+connected|disconnected|unavailable|service\s+unavailable|bad\s+gateway|gateway\s+timeout|not\s+running|exited|crashed|502|503|504)\b/i;
 
 /**
- * Safely reads an own data property without invoking prototype or throwing getters.
+ * Returns `true` when `code` belongs to the closed official diagnostic error code allowlist.
+ *
+ * @param {unknown} code
+ * @returns {boolean}
+ */
+export function isAllowlistedDiagnosticCode(code) {
+  if (typeof code !== 'string') return false;
+  const trimmed = code.trim();
+  if (!trimmed) return false;
+  return ALLOWED_DIAGNOSTIC_CODES.has(trimmed) || HTTP_STATUS_CODE_RE.test(trimmed);
+}
+
+function getOwnDescriptorForAllowedKey(obj, key) {
+  switch (key) {
+    case 'name':
+      return Object.getOwnPropertyDescriptor(obj, 'name');
+    case 'code':
+      return Object.getOwnPropertyDescriptor(obj, 'code');
+    case 'message':
+      return Object.getOwnPropertyDescriptor(obj, 'message');
+    case 'safeSummary':
+      return Object.getOwnPropertyDescriptor(obj, 'safeSummary');
+    case 'category':
+      return Object.getOwnPropertyDescriptor(obj, 'category');
+    case 'reason':
+      return Object.getOwnPropertyDescriptor(obj, 'reason');
+    case 'httpStatus':
+      return Object.getOwnPropertyDescriptor(obj, 'httpStatus');
+    case 'retryable':
+      return Object.getOwnPropertyDescriptor(obj, 'retryable');
+    case 'diagnostic':
+      return Object.getOwnPropertyDescriptor(obj, 'diagnostic');
+    case 'cause':
+      return Object.getOwnPropertyDescriptor(obj, 'cause');
+    default:
+      return undefined;
+  }
+}
+
+/**
+ * Safely reads an own data property from a closed set of diagnostic/error keys
+ * without invoking prototype or throwing getters.
  *
  * @param {unknown} obj
  * @param {string} key
@@ -57,7 +343,7 @@ const RAW_UNAVAILABLE_RE = /\b(?:not\s+connected|disconnected|unavailable|servic
 export function readSafeOwnDataProp(obj, key) {
   if (!obj || typeof obj !== 'object') return undefined;
   try {
-    const desc = Object.getOwnPropertyDescriptor(obj, key);
+    const desc = getOwnDescriptorForAllowedKey(obj, key);
     if (!desc || !Object.hasOwn(desc, 'value')) return undefined;
     return desc.value;
   } catch {
@@ -77,6 +363,9 @@ export function readSafeErrorStringProp(err, key) {
   if (!err || typeof err !== 'object') return '';
   const ownVal = readSafeOwnDataProp(err, key);
   if (typeof ownVal === 'string') return ownVal.slice(0, MAX_INSPECT_LEN);
+  if (key === 'name' && Object.getPrototypeOf(err) === SyntaxError.prototype) {
+    return 'SyntaxError';
+  }
   if (_DOMExceptionProto && (key === 'name' || key === 'message')) {
     try {
       if (Object.getPrototypeOf(err) === _DOMExceptionProto || err instanceof DOMException) {
@@ -93,11 +382,31 @@ export function readSafeErrorStringProp(err, key) {
   return '';
 }
 
+function decodeJsonUnicodeEscapesLinear(text) {
+  if (!text.includes('\\u')) return text;
+  return text.replace(JSON_UNICODE_ESCAPE_RE, (_, hex) => String.fromCharCode(Number.parseInt(hex, 16)));
+}
+
+function decodeAsciiPercentOnce(text) {
+  if (!text.includes('%')) return text;
+  return text.replace(ASCII_PERCENT_ESCAPE_RE, (_, hex) => String.fromCharCode(Number.parseInt(hex, 16)));
+}
+
+function decodeAsciiPercentBounded(text, maxPasses = 3) {
+  let cur = String(text || '');
+  for (let pass = 0; pass < maxPasses; pass += 1) {
+    const next = decodeAsciiPercentOnce(cur);
+    if (next === cur) break;
+    cur = next;
+  }
+  return cur;
+}
+
 function stripOuterQuotesAndTrim(raw) {
   let s = String(raw || '').trim();
   while (s.length >= 2) {
-    const first = s[0];
-    const last = s[s.length - 1];
+    const first = s.charAt(0);
+    const last = s.charAt(s.length - 1);
     if ((first === '"' && last === '"') || (first === "'" && last === "'")) {
       s = s.slice(1, -1).trim();
     } else {
@@ -129,22 +438,9 @@ function extractLastBracketSegment(key) {
  * @returns {string}
  */
 export function decodeKeyForSensitivity(rawKey) {
-  let s = String(rawKey || '');
-  if (s.includes('\\u')) {
-    s = s.replace(JSON_UNICODE_ESCAPE_RE, (_, hex) => String.fromCharCode(Number.parseInt(hex, 16)));
-  }
-  for (let pass = 0; pass < 2; pass += 1) {
-    if (!s.includes('%')) break;
-    try {
-      const decoded = decodeURIComponent(s);
-      if (decoded === s) break;
-      s = decoded;
-    } catch {
-      break;
-    }
-  }
-  const inner = extractLastBracketSegment(s);
-  return inner.trim();
+  let s = decodeJsonUnicodeEscapesLinear(String(rawKey || ''));
+  s = decodeAsciiPercentBounded(s, 3);
+  return extractLastBracketSegment(s).trim();
 }
 
 /**
@@ -161,142 +457,102 @@ export function isSensitiveKeyName(rawKey) {
   return rawTrimmed !== decoded && SENSITIVE_KEY_RE.test(rawTrimmed);
 }
 
-function isUrlBoundaryChar(ch) {
+function scrubAuthorityUserinfo(authority) {
+  if (!authority) return authority;
+  const decoded = authority.includes('%') ? decodeAsciiPercentBounded(authority, 3) : authority;
+  const atIdx = decoded.lastIndexOf('@');
+  if (atIdx <= 0) return authority;
+  const userinfo = decoded.slice(0, atIdx);
+  const hostPart = decoded.slice(atIdx + 1);
+  const prefix = userinfo.includes(':') ? 'REDACTED:REDACTED@' : 'REDACTED@';
+  return `${prefix}${hostPart}`;
+}
+
+function redactSchemeSeparatorsLinear(text) {
+  return text.replace(EMBEDDED_SCHEME_AUTHORITY_RE, (full, sep, auth) => {
+    const scrubbed = scrubAuthorityUserinfo(auth);
+    return scrubbed === auth ? full : `${sep}${scrubbed}`;
+  });
+}
+
+function redactLeadingSchemeRelative(text) {
+  return text.replace(SCHEME_RELATIVE_AUTHORITY_RE, (full, lead, sep, auth) => {
+    const scrubbed = scrubAuthorityUserinfo(auth);
+    return scrubbed === auth ? full : `${lead}${sep}${scrubbed}`;
+  });
+}
+
+function hasAnyAuthoritySeparator(text) {
+  return text.includes('//') || text.includes('\\\\') || text.includes('/\\') || text.includes('\\/');
+}
+
+function redactEmbeddedUserinfo(text) {
+  if (!text) return text;
+  const hasEncoded = text.includes('%');
+  const working = hasEncoded ? decodeAsciiPercentBounded(text, 3) : text;
+  if (!working.includes('@')) return text;
+  if (!hasAnyAuthoritySeparator(working)) return text;
+  const afterRelative = redactLeadingSchemeRelative(working);
+  const afterSchemes = redactSchemeSeparatorsLinear(afterRelative);
+  return afterSchemes === working ? text : afterSchemes;
+}
+
+function looksLikeEncodedUrlToken(token) {
+  if (!token.includes('%')) return false;
+  const decoded = decodeAsciiPercentBounded(token, 3);
+  if (decoded === token) return false;
   return (
-    ch === ' ' ||
-    ch === '\t' ||
-    ch === '\r' ||
-    ch === '\n' ||
-    ch === '"' ||
-    ch === '<' ||
-    ch === '>' ||
-    ch === '`' ||
-    ch === '{' ||
-    ch === '}' ||
-    ch === '[' ||
-    ch === ']'
+    decoded.includes('=') ||
+    (decoded.includes('@') &&
+      (SCHEME_RELATIVE_PREFIX_RE.test(decoded) ||
+        decoded.includes('://') ||
+        decoded.includes(':\\\\') ||
+        decoded.includes(':/\\') ||
+        decoded.includes(':\\/')))
   );
 }
 
-const EMBEDDED_SCHEME_SEP_RE = /(?:%(?:25)*3a|:)(?:%(?:25)*2f|\/){2}/gi;
-const ENCODED_AUTH_TERMINATOR_RE = /^%(?:25)*(?:2f|3f|23|5c|20|09|0a|0d)/i;
-const EMBEDDED_AT_RE = /(?:@|%(?:25)*40)/gi;
-const EMBEDDED_COLON_RE = /(?::|%(?:25)*3a)/i;
-
-/**
- * Single-pass linear-time redaction of embedded `scheme://user:pass@host` or `scheme://user@host`
- * credentials inside a URL or URL segment, including percent-encoded (`%40`, `%3A`, `%3A%2F%2F`)
- * and double-encoded (`%2540`, `%253A`, `%253A%252F%252F`) variants. Does NOT stop on RFC 3986
- * single quotes (`'`) inside userinfo so passwords containing `'` are fully redacted up to `@`.
- *
- * @param {string} text
- * @returns {string}
- */
-function redactEmbeddedUserinfo(text) {
-  if (!text) return text;
-  const hasSep = text.includes('://') || /%(?:25)*(?:3a|2f)/i.test(text);
-  if (!hasSep) return text;
-  const hasAt = text.includes('@') || /%(?:25)*40/i.test(text);
-  if (!hasAt) return text;
-
-  let out = '';
-  let i = 0;
-  const len = text.length;
-  EMBEDDED_SCHEME_SEP_RE.lastIndex = 0;
-  let match;
-  while ((match = EMBEDDED_SCHEME_SEP_RE.exec(text)) !== null) {
-    if (match.index < i) continue;
-    const authStart = match.index + match[0].length;
-    let p = authStart;
-    while (p < len) {
-      const ch = text[p];
-      if (ch === '/' || ch === '?' || ch === '#' || ch === '\\' || isUrlBoundaryChar(ch)) {
-        break;
-      }
-      if (ch === '%' && ENCODED_AUTH_TERMINATOR_RE.test(text.slice(p, p + 16))) {
-        break;
-      }
-      p += 1;
+function redactRawUrlToken(token) {
+  const eqIdx = token.indexOf('=');
+  if (eqIdx > 0) {
+    const rawKey = token.slice(0, eqIdx);
+    const rawVal = token.slice(eqIdx + 1);
+    if (isSensitiveKeyName(rawKey)) {
+      return rawVal === 'REDACTED' ? token : `${rawKey}=REDACTED`;
     }
-    const authority = text.slice(authStart, p);
-    let lastAtStart = -1;
-    let lastAtEnd = -1;
-    if (authority.includes('@') || authority.includes('%')) {
-      EMBEDDED_AT_RE.lastIndex = 0;
-      let atMatch;
-      while ((atMatch = EMBEDDED_AT_RE.exec(authority)) !== null) {
-        lastAtStart = atMatch.index;
-        lastAtEnd = atMatch.index + atMatch[0].length;
-      }
+    if (
+      rawVal &&
+      (rawVal.includes('://') ||
+        rawVal.includes('@') ||
+        rawVal.includes('%') ||
+        SCHEME_RELATIVE_PREFIX_RE.test(rawVal))
+    ) {
+      const nextVal = redactUrlParamValue(rawVal, 1);
+      return nextVal === rawVal ? token : `${rawKey}=${nextVal}`;
     }
-    if (lastAtStart > 0) {
-      const userinfo = authority.slice(0, lastAtStart);
-      const hasColon = EMBEDDED_COLON_RE.test(userinfo);
-      out += text.slice(i, authStart);
-      out += hasColon ? 'REDACTED:REDACTED@' : 'REDACTED@';
-      i = authStart + lastAtEnd;
-      EMBEDDED_SCHEME_SEP_RE.lastIndex = i;
-    } else {
-      out += text.slice(i, authStart);
-      i = authStart;
-    }
+    return token;
   }
-  out += text.slice(i);
-  return out;
+  if (looksLikeEncodedUrlToken(token)) {
+    return redactPercentEncodedParams(token);
+  }
+  return token;
 }
 
 function redactRawUrlParams(segment) {
   if (!segment || (!segment.includes('=') && !segment.includes('%'))) return segment;
-  let working = segment;
-  const parts = working.split(/([&;?/#])/);
+  const parts = segment.split(/([&;?/#])/);
   let changed = false;
-  for (let i = 0; i < parts.length; i += 2) {
-    const token = parts[i];
-    if (!token) continue;
-    const eqIdx = token.indexOf('=');
-    if (eqIdx > 0) {
-      const rawKey = token.slice(0, eqIdx);
-      const rawVal = token.slice(eqIdx + 1);
-      if (isSensitiveKeyName(rawKey)) {
-        if (rawVal !== 'REDACTED') {
-          parts[i] = `${rawKey}=REDACTED`;
-          changed = true;
-        }
-      } else if (rawVal && (rawVal.includes('://') || rawVal.includes('%3A%2F%2F') || rawVal.includes('%3a%2f%2f') || rawVal.includes('@'))) {
-        const nextVal = redactUrlParamValue(rawVal, 1);
-        if (nextVal !== rawVal) {
-          parts[i] = `${rawKey}=${nextVal}`;
-          changed = true;
-        }
-      }
-    } else if (
-      token.includes('%3D') ||
-      token.includes('%3d') ||
-      ((token.includes('%40') || token.includes('%2540')) &&
-        (/%3a%2f%2f/i.test(token) || /%253a%252f%252f/i.test(token)))
-    ) {
-      const nextToken = redactPercentEncodedParams(token);
-      if (nextToken !== token) {
-        parts[i] = nextToken;
-        changed = true;
-      }
-    }
-  }
-  return changed ? parts.join('') : segment;
+  const mapped = parts.map((token, idx) => {
+    if (idx % 2 === 1 || !token) return token;
+    const nextToken = redactRawUrlToken(token);
+    if (nextToken !== token) changed = true;
+    return nextToken;
+  });
+  return changed ? mapped.join('') : segment;
 }
 
 function redactPercentEncodedParams(token) {
-  let decoded = token;
-  for (let pass = 0; pass < 2; pass += 1) {
-    if (!/%[0-9a-fA-F]{2}/.test(decoded)) break;
-    try {
-      const next = decodeURIComponent(decoded);
-      if (next === decoded) break;
-      decoded = next;
-    } catch {
-      break;
-    }
-  }
+  const decoded = decodeAsciiPercentBounded(token, 3);
   if (decoded === token) return token;
   const redacted = redactUrlSegment(decoded, 1);
   if (redacted === decoded) return token;
@@ -309,6 +565,11 @@ function redactUrlSegment(segment, depth = 0) {
   return redactRawUrlParams(afterUserinfo);
 }
 
+function looksLikeUrlOrSchemeRelative(candidate) {
+  const trimmed = candidate.trim();
+  return URL_SCHEME_PREFIX_RE.test(trimmed) || SCHEME_RELATIVE_PREFIX_RE.test(trimmed);
+}
+
 /**
  * Redacts a single URL query parameter value (which may itself be a nested URL or percent-encoded KV string).
  *
@@ -318,125 +579,107 @@ function redactUrlSegment(segment, depth = 0) {
  */
 export function redactUrlParamValue(val, depth = 0) {
   if (typeof val !== 'string' || !val || depth > 3) return String(val || '');
-  let candidate = val;
-  for (let pass = 0; pass < 3; pass += 1) {
-    if (/^[a-z][a-z0-9+.-]*:\/\//i.test(candidate.trim())) {
-      return redactUrlInternal(candidate, depth + 1);
-    }
-    if (!/%[0-9a-fA-F]{2}/.test(candidate)) break;
-    try {
-      const next = decodeURIComponent(candidate);
-      if (next === candidate) break;
-      candidate = next;
-    } catch {
-      break;
-    }
+  const trimmed = val.trim();
+  if (looksLikeUrlOrSchemeRelative(trimmed)) {
+    return redactUrlInternal(trimmed, depth + 1);
   }
-  if (/^[a-z][a-z0-9+.-]*:\/\//i.test(candidate.trim())) {
-    return redactUrlInternal(candidate, depth + 1);
+  const decoded = trimmed.includes('%') ? decodeAsciiPercentBounded(trimmed, 3) : trimmed;
+  if (looksLikeUrlOrSchemeRelative(decoded)) {
+    return redactUrlInternal(decoded, depth + 1);
   }
-  if (candidate.includes('://') || candidate.includes('@') || candidate.includes('=') || val.includes('%')) {
-    return redactUrlSegment(candidate, depth + 1);
+  if (decoded.includes('://') || decoded.includes('@') || decoded.includes('=') || val.includes('%')) {
+    const scrubbed = redactUrlSegment(decoded, depth + 1);
+    return scrubbed === decoded ? val : scrubbed;
   }
   return val;
+}
+
+function redactParsedSearchParams(parsed, depth) {
+  let queryChanged = false;
+  const nextEntries = Array.from(parsed.searchParams.entries(), ([key, val]) => {
+    const decKey = key.includes('%') ? decodeKeyForSensitivity(key) : key;
+    if (decKey.includes('=')) {
+      const eqIdx = decKey.indexOf('=');
+      const subKey = decKey.slice(0, eqIdx);
+      if (isSensitiveKeyName(subKey)) {
+        queryChanged = true;
+        return [subKey, 'REDACTED'];
+      }
+    }
+    if (isSensitiveKeyName(key)) {
+      if (val !== 'REDACTED') {
+        queryChanged = true;
+        return [key, 'REDACTED'];
+      }
+      return [key, val];
+    }
+    if (
+      val &&
+      (val.includes('://') || val.includes('@') || val.includes('=') || val.includes('%') || SCHEME_RELATIVE_PREFIX_RE.test(val))
+    ) {
+      const nextVal = redactUrlParamValue(val, depth);
+      if (nextVal !== val) {
+        queryChanged = true;
+        return [key, nextVal];
+      }
+    }
+    return [key, val];
+  });
+  if (queryChanged) {
+    parsed.search = new URLSearchParams(nextEntries).toString();
+  }
+}
+
+function hasInspectableUrlChars(part) {
+  return Boolean(
+    part && (part.includes('%') || part.includes('=') || part.includes('@') || part.includes('://') || part.includes(':\\'))
+  );
 }
 
 function redactUrlInternal(rawUrl, depth = 0) {
   if (typeof rawUrl !== 'string' || !rawUrl.trim()) return '';
   if (depth > 3) return redactUrlSegment(rawUrl, depth);
-  const trimmed = rawUrl.trim();
-  const parsed = URL.parse(trimmed);
-  if (!parsed) {
-    let decoded = trimmed;
-    for (let pass = 0; pass < 3; pass += 1) {
-      if (!/%[0-9a-fA-F]{2}/.test(decoded)) break;
-      try {
-        const next = decodeURIComponent(decoded);
-        if (next === decoded) break;
-        decoded = next;
-      } catch {
-        break;
-      }
-    }
-    if (decoded !== trimmed && URL.parse(decoded)) {
-      return redactUrlInternal(decoded, depth + 1);
-    }
-    return redactUrlSegment(decoded, depth);
+  // Per WHATWG URL preprocessing, strip ASCII tabs and newlines inside URL strings before parsing/scanning.
+  const cleaned = rawUrl.replace(/[\t\r\n]+/g, '').trim();
+  if (!cleaned) return '';
+
+  const decodedLead = cleaned.includes('%') ? decodeAsciiPercentBounded(cleaned, 3) : cleaned;
+  if (SCHEME_RELATIVE_PREFIX_RE.test(cleaned) || SCHEME_RELATIVE_PREFIX_RE.test(decodedLead)) {
+    const baseStr = SCHEME_RELATIVE_PREFIX_RE.test(cleaned) ? cleaned : decodedLead;
+    const scrubbedRel = redactUrlSegment(baseStr, depth);
+    return scrubbedRel;
   }
-  if (/^[a-z][a-z0-9+.-]*:\/\/[^/?#]*%(?:25)*40/i.test(trimmed)) {
-    const scrubbedAuth = redactEmbeddedUserinfo(trimmed);
-    if (scrubbedAuth !== trimmed) {
-      return redactUrlInternal(scrubbedAuth, depth + 1);
+
+  const preScrubbed = redactEmbeddedUserinfo(cleaned);
+  if (preScrubbed !== cleaned) {
+    return redactUrlInternal(preScrubbed, depth + 1);
+  }
+
+  const parsed = URL.parse(cleaned);
+  if (!parsed) {
+    if (decodedLead !== cleaned && URL.parse(decodedLead)) {
+      return redactUrlInternal(decodedLead, depth + 1);
     }
+    return redactUrlSegment(decodedLead, depth);
   }
   if (parsed.origin === 'null' && parsed.protocol !== 'file:') {
-    return redactUrlSegment(trimmed, depth);
+    return redactUrlSegment(cleaned, depth);
   }
   if (parsed.username) parsed.username = 'REDACTED';
   if (parsed.password) parsed.password = 'REDACTED';
-  if (
-    parsed.pathname &&
-    (parsed.pathname.includes('%') ||
-      parsed.pathname.includes('=') ||
-      parsed.pathname.includes('@') ||
-      parsed.pathname.includes('://'))
-  ) {
+  if (hasInspectableUrlChars(parsed.pathname)) {
     const nextPath = redactUrlSegment(parsed.pathname, depth + 1);
     if (nextPath !== parsed.pathname) {
       parsed.pathname = nextPath;
       if (parsed.pathname !== nextPath) {
-        return redactUrlSegment(trimmed, depth);
+        return redactUrlSegment(cleaned, depth);
       }
     }
   }
   if (parsed.search) {
-    // Single-pass O(N) query reconstruction: never call searchParams.set() in a loop.
-    const nextEntries = [];
-    let queryChanged = false;
-    for (const [key, val] of parsed.searchParams.entries()) {
-      const decKey = key.includes('%') ? decodeKeyForSensitivity(key) : key;
-      if (decKey.includes('=')) {
-        const eqIdx = decKey.indexOf('=');
-        const subKey = decKey.slice(0, eqIdx);
-        if (isSensitiveKeyName(subKey)) {
-          nextEntries.push([subKey, 'REDACTED']);
-          queryChanged = true;
-          continue;
-        }
-      }
-      if (isSensitiveKeyName(key)) {
-        if (val !== 'REDACTED') {
-          nextEntries.push([key, 'REDACTED']);
-          queryChanged = true;
-        } else {
-          nextEntries.push([key, val]);
-        }
-      } else if (
-        val &&
-        (val.includes('://') || val.includes('@') || val.includes('=') || val.includes('%'))
-      ) {
-        const nextVal = redactUrlParamValue(val, depth);
-        if (nextVal !== val) {
-          nextEntries.push([key, nextVal]);
-          queryChanged = true;
-        } else {
-          nextEntries.push([key, val]);
-        }
-      } else {
-        nextEntries.push([key, val]);
-      }
-    }
-    if (queryChanged) {
-      parsed.search = new URLSearchParams(nextEntries).toString();
-    }
+    redactParsedSearchParams(parsed, depth);
   }
-  if (
-    parsed.hash &&
-    (parsed.hash.includes('%') ||
-      parsed.hash.includes('=') ||
-      parsed.hash.includes('@') ||
-      parsed.hash.includes('://'))
-  ) {
+  if (hasInspectableUrlChars(parsed.hash)) {
     const nextHash = redactUrlSegment(parsed.hash, depth + 1);
     if (nextHash !== parsed.hash) {
       parsed.hash = nextHash;
@@ -470,24 +713,33 @@ export function maskSecretMap(mapObj) {
   return masked;
 }
 
+function isUrlOrEncodedUrlArg(value) {
+  const trimmed = value.replace(/[\t\r\n]+/g, '').trim();
+  if (!trimmed) return false;
+  if (looksLikeUrlOrSchemeRelative(trimmed)) return true;
+  if (!trimmed.includes('%')) return false;
+  const decoded = decodeAsciiPercentBounded(trimmed, 3);
+  return looksLikeUrlOrSchemeRelative(decoded);
+}
+
 /**
- * Redacts credentials inside a single CLI argument string (URLs, sensitive `key=value`, `Header: value`, or auth schemes).
+ * Redacts credentials inside a single CLI argument string (URLs, encoded URLs, sensitive `key=value`, `Header: value`, or auth schemes).
  *
  * @param {string} arg
  * @returns {string}
  */
 export function redactCliArgValue(arg) {
   if (typeof arg !== 'string' || !arg) return '';
-  if (/^[a-z][a-z0-9+.-]*:\/\//i.test(arg.trim())) {
+  if (isUrlOrEncodedUrlArg(arg)) {
     return redactUrl(arg);
   }
   const kvMatch = SENSITIVE_ARG_KV_RE.exec(arg);
   if (kvMatch) {
     const [, rawKey, sep, rawVal] = kvMatch;
-    if (isSensitiveKeyName(rawKey)) {
+    if (SENSITIVE_ARG_FLAG_RE.test(rawKey) || isSensitiveKeyName(rawKey)) {
       return `${rawKey}${sep}REDACTED`;
     }
-    if (/^[a-z][a-z0-9+.-]*:\/\//i.test(rawVal.trim())) {
+    if (isUrlOrEncodedUrlArg(rawVal)) {
       return `${rawKey}${sep}${redactUrl(rawVal)}`;
     }
     if (AUTH_SCHEME_VALUE_RE.test(rawVal.trim())) {
@@ -497,7 +749,7 @@ export function redactCliArgValue(arg) {
   if (AUTH_SCHEME_VALUE_RE.test(arg.trim())) {
     return 'REDACTED';
   }
-  if (arg.includes('://') || arg.includes('?') || arg.includes('&')) {
+  if (arg.includes('://') || arg.includes(':\\') || arg.includes('?') || arg.includes('&') || arg.includes('%')) {
     return redactUrlSegment(arg, 0);
   }
   return arg;
@@ -522,23 +774,19 @@ function isSensitiveArgFlag(arg) {
  */
 export function redactArgsList(args) {
   if (!Array.isArray(args)) return [];
-  const out = [];
   let redactNext = false;
-  for (const item of args) {
+  return args.map((item) => {
     const str = typeof item === 'string' ? item : String(item ?? '');
     if (redactNext) {
-      out.push(str ? 'REDACTED' : '');
       redactNext = false;
-      continue;
+      return str ? 'REDACTED' : '';
     }
     if (isSensitiveArgFlag(str)) {
-      out.push(str);
       redactNext = true;
-      continue;
+      return str;
     }
-    out.push(redactCliArgValue(str));
-  }
-  return out;
+    return redactCliArgValue(str);
+  });
 }
 
 function redactExtensionValue(value, depth = 0) {
@@ -592,81 +840,54 @@ export function redactServerSpec(spec) {
   return out;
 }
 
-/**
- * Normalizes an Extenra v5.0.0 `HostDiagnostic` object or error into a safe allowlisted summary.
- * Never echoes raw arbitrary error text.
- *
- * @param {unknown} input
- * @param {string} [fallbackCode='ERR_UNKNOWN']
- * @returns {Readonly<{ code: string, category: string, safeSummary: string }>}
- */
-export function classifyDiagnostic(input, fallbackCode = 'ERR_UNKNOWN') {
-  const safeFallback = STRICT_CODE_RE.test(String(fallbackCode || '')) ? String(fallbackCode) : 'ERR_UNKNOWN';
-
-  if (input && typeof input === 'object') {
-    const diagCode = readSafeOwnDataProp(input, 'code');
-    const diagSummary = readSafeOwnDataProp(input, 'safeSummary');
-    const diagCategory = readSafeOwnDataProp(input, 'category');
-    if (typeof diagCode === 'string' && STRICT_CODE_RE.test(diagCode.trim()) && typeof diagSummary === 'string' && diagSummary.trim()) {
-      return Object.freeze({
-        code: diagCode.trim(),
-        category: typeof diagCategory === 'string' && diagCategory.trim() ? diagCategory.trim() : 'internal',
-        safeSummary: diagSummary.trim().slice(0, 160),
-      });
-    }
-  }
-
-  let errName = '';
-  let errCode = '';
-  let rawText = '';
-  if (typeof input === 'string') {
-    rawText = input.slice(0, MAX_INSPECT_LEN);
-  } else if (input && typeof input === 'object') {
-    errName = readSafeErrorStringProp(input, 'name');
-    errCode = readSafeErrorStringProp(input, 'code');
-    rawText = readSafeErrorStringProp(input, 'message');
-  }
-
-  const trimmedRaw = rawText.trim();
-  const trimmedCode = errCode.trim();
-
-  if (trimmedCode && STRICT_CODE_RE.test(trimmedCode)) {
-    return Object.freeze({ code: trimmedCode, category: inferCategoryFromCode(trimmedCode), safeSummary: trimmedCode });
-  }
-  if (trimmedRaw && STRICT_CODE_RE.test(trimmedRaw)) {
-    return Object.freeze({ code: trimmedRaw, category: inferCategoryFromCode(trimmedRaw), safeSummary: trimmedRaw });
-  }
-  const embeddedErrCode = trimmedRaw.match(/(?:^|[\s:(\[])(ERR_[A-Z0-9_]{2,64})(?=$|[\s:)\],;])/);
-  if (embeddedErrCode) {
-    const extracted = embeddedErrCode[1];
-    return Object.freeze({ code: extracted, category: inferCategoryFromCode(extracted), safeSummary: extracted });
-  }
-
-  if (errName === 'AbortError' || errName === 'TimeoutError') {
+function tryClassifyStructuredHostDiagnostic(input) {
+  if (!input || typeof input !== 'object') return null;
+  const diagCode = readSafeOwnDataProp(input, 'code');
+  const diagSummary = readSafeOwnDataProp(input, 'safeSummary');
+  const diagCategory = readSafeOwnDataProp(input, 'category');
+  if (
+    typeof diagCode === 'string' &&
+    isAllowlistedDiagnosticCode(diagCode) &&
+    typeof diagSummary === 'string' &&
+    diagSummary.trim()
+  ) {
     return Object.freeze({
-      code: errName === 'AbortError' ? 'ERR_ABORTED' : 'ERR_TIMEOUT',
-      category: 'timeout',
-      safeSummary: errName === 'AbortError' ? 'Request aborted' : 'Request timed out',
+      code: diagCode.trim(),
+      category: typeof diagCategory === 'string' && diagCategory.trim() ? diagCategory.trim() : 'internal',
+      safeSummary: diagSummary.trim().slice(0, 160),
     });
   }
+  return null;
+}
 
-  const combined = `${errName} ${trimmedRaw}`;
+function tryExtractAllowlistedCode(trimmedCode, trimmedRaw) {
+  if (isAllowlistedDiagnosticCode(trimmedCode)) return trimmedCode;
+  if (isAllowlistedDiagnosticCode(trimmedRaw)) return trimmedRaw;
+  const embeddedErrCode = /(?:^|[\s:(\[])(ERR_[A-Z0-9_]{2,64})(?=$|[\s:)\],;])/.exec(trimmedRaw);
+  if (embeddedErrCode && isAllowlistedDiagnosticCode(embeddedErrCode[1])) {
+    return embeddedErrCode[1];
+  }
+  return null;
+}
+
+function classifyHttpStatusCode(combined) {
   const httpMatch = RAW_HTTP_STATUS_RE.exec(combined);
-  if (httpMatch) {
-    const status = Number(httpMatch[1]);
-    if (status === 401 || status === 403) {
-      return Object.freeze({ code: `ERR_HTTP_${status}`, category: 'auth', safeSummary: `HTTP ${status} authentication error` });
-    }
-    if (status === 429) {
-      return Object.freeze({ code: 'ERR_HTTP_429', category: 'rate_limit', safeSummary: 'HTTP 429 rate limit exceeded' });
-    }
-    return Object.freeze({
-      code: `ERR_HTTP_${status}`,
-      category: status >= 500 ? 'unavailable' : 'validation',
-      safeSummary: `HTTP ${status} error`,
-    });
+  if (!httpMatch) return null;
+  const status = Number(httpMatch[1]);
+  if (status === 401 || status === 403) {
+    return Object.freeze({ code: `ERR_HTTP_${status}`, category: 'auth', safeSummary: `HTTP ${status} authentication error` });
   }
+  if (status === 429) {
+    return Object.freeze({ code: 'ERR_HTTP_429', category: 'rate_limit', safeSummary: 'HTTP 429 rate limit exceeded' });
+  }
+  return Object.freeze({
+    code: `ERR_HTTP_${status}`,
+    category: status >= 500 ? 'unavailable' : 'validation',
+    safeSummary: `HTTP ${status} error`,
+  });
+}
 
+function classifyByPattern(errName, combined) {
   if (RAW_AUTH_RE.test(combined)) {
     return Object.freeze({ code: 'ERR_AUTH_REQUIRED', category: 'auth', safeSummary: 'Authentication required or rejected' });
   }
@@ -691,12 +912,63 @@ export function classifyDiagnostic(input, fallbackCode = 'ERR_UNKNOWN') {
   if (RAW_UNAVAILABLE_RE.test(combined)) {
     return Object.freeze({ code: 'ERR_UNAVAILABLE', category: 'unavailable', safeSummary: 'Service unavailable' });
   }
+  return null;
+}
 
-  return Object.freeze({
-    code: safeFallback,
-    category: 'internal',
-    safeSummary: trimmedRaw ? 'Operation failed (details redacted)' : '',
-  });
+/**
+ * Normalizes an Extenra v6.0.0 `HostDiagnostic` object or error into a safe closed-allowlist summary.
+ * Never echoes arbitrary `ERR_*` tokens or raw free-text error messages.
+ *
+ * @param {unknown} input
+ * @param {string} [fallbackCode='ERR_UNKNOWN']
+ * @returns {Readonly<{ code: string, category: string, safeSummary: string }>}
+ */
+export function classifyDiagnostic(input, fallbackCode = 'ERR_UNKNOWN') {
+  const safeFallback = isAllowlistedDiagnosticCode(fallbackCode) ? String(fallbackCode).trim() : 'ERR_UNKNOWN';
+
+  const structured = tryClassifyStructuredHostDiagnostic(input);
+  if (structured) return structured;
+
+  let errName = '';
+  let errCode = '';
+  let rawText = '';
+  if (typeof input === 'string') {
+    rawText = input.slice(0, MAX_INSPECT_LEN);
+  } else if (input && typeof input === 'object') {
+    errName = readSafeErrorStringProp(input, 'name');
+    errCode = readSafeErrorStringProp(input, 'code');
+    rawText = readSafeErrorStringProp(input, 'message');
+  }
+
+  const trimmedRaw = rawText.trim();
+  const trimmedCode = errCode.trim();
+  const allowlistedCode = tryExtractAllowlistedCode(trimmedCode, trimmedRaw);
+  if (allowlistedCode) {
+    return Object.freeze({
+      code: allowlistedCode,
+      category: inferCategoryFromCode(allowlistedCode),
+      safeSummary: allowlistedCode,
+    });
+  }
+
+  if (errName === 'AbortError' || errName === 'TimeoutError') {
+    return Object.freeze({
+      code: errName === 'AbortError' ? 'ERR_ABORTED' : 'ERR_TIMEOUT',
+      category: 'timeout',
+      safeSummary: errName === 'AbortError' ? 'Request aborted' : 'Request timed out',
+    });
+  }
+
+  const combined = `${errName} ${trimmedRaw}`;
+  return (
+    classifyHttpStatusCode(combined) ||
+    classifyByPattern(errName, combined) ||
+    Object.freeze({
+      code: safeFallback,
+      category: 'internal',
+      safeSummary: trimmedRaw ? 'Operation failed (details redacted)' : '',
+    })
+  );
 }
 
 function inferCategoryFromCode(code) {
@@ -712,8 +984,8 @@ function inferCategoryFromCode(code) {
 
 /**
  * Fail-Closed Zero-Raw-Echo error message sanitizer.
- * Never echoes arbitrary free-text error strings; returns only allowlisted error codes
- * or fixed safe diagnostic summaries.
+ * Never echoes arbitrary free-text error strings or unallowlisted `ERR_*` tokens;
+ * returns only allowlisted error codes or fixed safe diagnostic summaries.
  *
  * @param {unknown} message
  * @returns {string}

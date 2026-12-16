@@ -2,23 +2,24 @@
 /**
  * Zero-Dependency Modular Public HTTPS Userscript Builder (`scripts/build-userscript.mjs`).
  *
- * Emits Extenra (`extenra` v5.0.0+)-compatible modular `@require` Userscript artifacts:
+ * Emits Extenra (`extenra` v6.0.1+)-compatible modular `AddonManifest.v4` `@require` Userscript artifacts:
  * - `antigravity-mcp-manager.user.js`
  * - `antigravity-mcp-manager.meta.js`
  * - `build-manifest.json`
  *
  * Guarantees:
  * - Zero external npm dependencies (Node 24+ built-ins only) so 3-OS CI passes standalone.
- * - Matches Extenra `extenra --build-addon-userscript` (`addon-host` alias) contract
- *   (`schemaVersion: 3`, `apiVersion: 3`, Remote-Web-sanitized `permissions` stripping
- *   desktop-only `configBridge`/`localLoopback`, fail-closed `trustLevel: "restricted"`,
- *   `@namespace https://github.com/jaeseongs95/extenra`,
- *   pinned `@require https://github.com/jaeseongs95/extenra/releases/download/v5.0.0/antigravity-remote-host.lib.js#sha256=<64hex>`,
- *   `@inject-into content`, `GM_*` grants).
+ * - Matches Extenra `extenra --build-addon-userscript` (`addon-host` alias) `AddonManifest.v4` contract:
+ *   `schemaVersion: 4`, `apiVersion: 3`, `sourceSchemaVersion: 4`, Remote-Web-sanitized `permissions`
+ *   stripping desktop-only `configBridge`/`localLoopback`, fail-closed `trustLevel: "restricted"`,
+ *   `rendererBundleSha256`, `entryKey`, `registerModules(__defineJs, __defineJson)` with full GM_*
+ *   lexical shadowing, `@namespace https://github.com/jaeseongs95/extenra`,
+ *   pinned `@require https://github.com/jaeseongs95/extenra/releases/download/v6.0.1/antigravity-remote-host.lib.js#sha256=<64hex>`,
+ *   `@inject-into content`, and `GM_*` grants.
  * - Windows FS safety: validates all input and output paths with ancestor/leaf `lstatSync`
  *   (no `existsSync` precheck), blocking symlinks/NTFS junctions, UNC shares, NTFS ADS (`:`),
  *   and Windows reserved DOS device names.
- * - `--check` verifies syntax (`node --check`), zero unsafe DOM/eval sinks, renderer bundle parity,
+ * - `--check` verifies syntax (`node --check`), zero unsafe DOM/eval sinks, modular renderer bundle parity,
  *   and byte-exact determinism across two independent temp builds.
  */
 
@@ -27,8 +28,9 @@ import crypto from 'node:crypto';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
+import vm from 'node:vm';
 import { fileURLToPath } from 'node:url';
-import { RENDERER_OUTPUT_PATH, assembleRendererSource } from './build-renderer.mjs';
+import { checkRendererBundle, computeRendererBundleSha256, walkConfinedBundleDir } from './build-renderer.mjs';
 import {
   CONTROL_CHAR_RE,
   assertSafeLocalDirPath,
@@ -36,6 +38,7 @@ import {
   assertSafeOutputTarget,
   assertSafePluginId,
   assertSafeVersion,
+  isUnsafeWindowsSegment,
   lstatSafeNoFollow,
   prepareSafeOutputDir,
   readRegularFileNoFollow,
@@ -49,9 +52,9 @@ export const ROOT_DIR = path.resolve(__dirname, '..');
 export const DEFAULT_OUT_DIR = path.join(ROOT_DIR, 'dist', 'userscript');
 export const DEFAULT_NAMESPACE = 'https://github.com/jaeseongs95/extenra';
 export const DEFAULT_HOST_LIB_SHA256 =
-  '90de856905d1012be9931bcb72c3ecebb51cb279a811acd92602b3b0fdb4df76';
+  '2e8297ef8281167b5b547691e64012f21283233fc827d9207ebf64db4aa32359';
 export const DEFAULT_HOST_LIB_BASE_URL =
-  'https://github.com/jaeseongs95/extenra/releases/download/v5.0.0/antigravity-remote-host.lib.js';
+  'https://github.com/jaeseongs95/extenra/releases/download/v6.0.1/antigravity-remote-host.lib.js';
 export const DEFAULT_HOST_LIB_URL = `${DEFAULT_HOST_LIB_BASE_URL}#sha256=${DEFAULT_HOST_LIB_SHA256}`;
 export const DEFAULT_UPDATE_BASE_URL =
   'https://github.com/jaeseongs95/antigravity-mcp-manager/releases/latest/download';
@@ -65,10 +68,39 @@ export const REMOTE_WEB_PROFILE = Object.freeze({
 });
 export const USERSCRIPT_GRANTS = Object.freeze(['GM_getValue', 'GM_setValue', 'GM_deleteValue']);
 
+export const REMOTE_WRAPPER_PARAMS = Object.freeze([
+  'module',
+  'exports',
+  'require',
+  'GM',
+  'GM_xmlhttpRequest',
+  'GM_getValue',
+  'GM_setValue',
+  'GM_deleteValue',
+  'GM_listValues',
+  'GM_addStyle',
+  'GM_info',
+  'GM_openInTab',
+  'GM_registerMenuCommand',
+  'GM_notification',
+  'GM_download',
+  'GM_cookie',
+  'unsafeWindow',
+  '__addonHostRemoteRuntime',
+]);
+
 const SRI_SHA256_HASH_RE = /^#sha256=([a-f0-9]{64})$/i;
 const HEX_SHA256_RE = /^[a-f0-9]{64}$/i;
 const LINE_SEP_RE = /[\r\n\u2028\u2029]/;
 const META_CLOSE_MARKER_RE = /==\/?UserScript==/i;
+const SHEBANG_PREFIX_RE = /^#![^\r\n\u2028\u2029]*(?:\r\n|[\r\n\u2028\u2029])?/;
+const FORBIDDEN_RAW_SOURCE_RE = /[\u2028\u2029]|<\/script|<!--|-->/i;
+const SAFE_MODULE_KEY_RE = /^(?!\/)(?![A-Za-z]:)(?!.*(?:^|\/)\.\.?(?:\/|$))[^\0\r\n\\]{1,512}$/;
+const DANGEROUS_JSON_KEYS = new Set(['__proto__', 'constructor', 'prototype']);
+const MAX_BUNDLE_FILES = 256;
+const MAX_SINGLE_FILE_BYTES = 2 * 1024 * 1024;
+const MAX_BUNDLE_TOTAL_BYTES = 8 * 1024 * 1024;
+const MAX_JSON_MODULE_DEPTH = 64;
 
 const FORBIDDEN_SINK_PATTERNS = Object.freeze([
   /\.innerHTML\b/,
@@ -82,6 +114,12 @@ const FORBIDDEN_SINK_PATTERNS = Object.freeze([
   /\bnew\s+Function\s*\(/,
   /\bnew\s+(?:Shared)?Worker\s*\(/,
 ]);
+
+function compareAscii(a, b) {
+  if (a < b) return -1;
+  if (a > b) return 1;
+  return 0;
+}
 
 function toLf(text) {
   return String(text || '').replace(/\r\n/g, '\n');
@@ -217,6 +255,52 @@ function serializeSafeInlineJson(value) {
     .replace(/\u2029/g, '\\u2029');
 }
 
+function parseSafeBundleJson(rawText, moduleKey) {
+  let parsed;
+  try {
+    parsed = JSON.parse(rawText, (key, val) => {
+      if (DANGEROUS_JSON_KEYS.has(key)) {
+        throw new Error(`ERR_UNSAFE_JSON_PROTO_KEY:${moduleKey}:${key}`);
+      }
+      return val;
+    });
+  } catch (err) {
+    if (err instanceof Error && err.message.startsWith('ERR_UNSAFE_JSON_PROTO_KEY:')) {
+      throw err;
+    }
+    throw new Error(`ERR_BUNDLE_SYNTAX_INVALID:${moduleKey}:invalid-json`);
+  }
+  if (parsed !== null && typeof parsed === 'object') {
+    const stack = [{ val: parsed, depth: 0 }];
+    while (stack.length > 0) {
+      const frame = stack.pop();
+      if (frame.depth >= MAX_JSON_MODULE_DEPTH) {
+        throw new Error(`ERR_JSON_MAX_DEPTH_EXCEEDED:${moduleKey}`);
+      }
+      const cur = frame.val;
+      const nextDepth = frame.depth + 1;
+      if (Array.isArray(cur)) {
+        for (const item of cur) {
+          if (item !== null && typeof item === 'object') {
+            stack.push({ val: item, depth: nextDepth });
+          }
+        }
+      } else {
+        for (const key of Object.keys(cur)) {
+          if (DANGEROUS_JSON_KEYS.has(key)) {
+            throw new Error(`ERR_UNSAFE_JSON_PROTO_KEY:${moduleKey}:${key}`);
+          }
+          const child = cur[key];
+          if (child !== null && typeof child === 'object') {
+            stack.push({ val: child, depth: nextDepth });
+          }
+        }
+      }
+    }
+  }
+  return parsed;
+}
+
 function sanitizeRemotePermissions(rawPerms, finalTrustLevel) {
   if (!rawPerms || typeof rawPerms !== 'object') return null;
   const out = {};
@@ -243,40 +327,179 @@ function sanitizeRemotePermissions(rawPerms, finalTrustLevel) {
   return out;
 }
 
-function resolveConfinedRendererFile(realPluginDir, relRenderer) {
-  if (typeof relRenderer !== 'string' || !relRenderer) {
-    throw new Error('ERR_MISSING_RENDERER_SCRIPT');
+function normalizeRelativePosixSpec(rawRel, errCode) {
+  if (typeof rawRel !== 'string' || !rawRel.trim()) {
+    throw new Error(`${errCode}:EMPTY`);
   }
-  if (isUnsafeLocalPath(relRenderer)) {
-    throw new Error(`ERR_RENDERER_UNSAFE_PATH:${relRenderer}`);
+  const trimmed = rawRel.trim();
+  if (isUnsafeLocalPath(trimmed) || trimmed.startsWith('/') || trimmed.includes('\\') || trimmed.includes(':')) {
+    throw new Error(`${errCode}:${rawRel}`);
   }
-  const absRenderer = path.resolve(realPluginDir, relRenderer);
-  const relCheck = path.relative(realPluginDir, absRenderer);
+  const segs = trimmed.split('/');
+  for (const seg of segs) {
+    if (!seg || seg === '.' || seg === '..' || isUnsafeWindowsSegment(seg)) {
+      throw new Error(`${errCode}:${rawRel}`);
+    }
+  }
+  return segs.join('/');
+}
+
+function resolveConfinedBundleRoot(realPluginDir, rawRootDir) {
+  const relRoot = normalizeRelativePosixSpec(rawRootDir, 'ERR_RENDERER_UNSAFE_PATH');
+  const absRoot = path.resolve(realPluginDir, ...relRoot.split('/'));
+  const relCheck = path.relative(realPluginDir, absRoot);
   if (!relCheck || relCheck.startsWith('..') || path.isAbsolute(relCheck)) {
-    throw new Error(`ERR_RENDERER_OUTSIDE_PLUGIN_DIR:${relRenderer}`);
+    throw new Error(`ERR_RENDERER_OUTSIDE_PLUGIN_DIR:${rawRootDir}`);
   }
   const parts = relCheck.split(path.sep).filter(Boolean);
   let cur = realPluginDir;
-  for (let i = 0; i < parts.length; i += 1) {
-    cur = path.join(cur, parts[i]);
+  for (const part of parts) {
+    cur = path.join(cur, part);
     const st = lstatSafeNoFollow(cur);
-    const isLeaf = i === parts.length - 1;
     if (!st) {
-      throw new Error(`ERR_RENDERER_NOT_FOUND:${relRenderer}`);
+      throw new Error(`ERR_RENDERER_NOT_FOUND:${rawRootDir}`);
     }
     if (st.isSymbolicLink()) {
-      throw new Error(`ERR_RENDERER_SYMLINK_ESCAPE:${relRenderer}`);
+      throw new Error(`ERR_RENDERER_SYMLINK_ESCAPE:${rawRootDir}`);
     }
-    if (isLeaf ? !st.isFile() : !st.isDirectory()) {
-      throw new Error(`ERR_RENDERER_NOT_FOUND:${relRenderer}`);
+    if (!st.isDirectory()) {
+      throw new Error(`ERR_RENDERER_NOT_FOUND:${rawRootDir}`);
     }
   }
-  const realRenderer = fs.realpathSync(absRenderer);
-  const realRelCheck = path.relative(realPluginDir, realRenderer);
+  const realBundleRoot = fs.realpathSync(absRoot);
+  const realRelCheck = path.relative(realPluginDir, realBundleRoot);
   if (!realRelCheck || realRelCheck.startsWith('..') || path.isAbsolute(realRelCheck)) {
-    throw new Error(`ERR_RENDERER_SYMLINK_ESCAPE:${relRenderer}`);
+    throw new Error(`ERR_RENDERER_SYMLINK_ESCAPE:${rawRootDir}`);
   }
-  return realRenderer;
+  return realBundleRoot;
+}
+
+/**
+ * Snapshots a confined `AddonManifest.v4` modular renderer bundle directory into sorted file buffers
+ * and computes its exact Extenra v6.0.1 domain-separated Merkle SHA-256 digest.
+ *
+ * @param {string} realPluginDir
+ * @param {{ rootDir?: string, entryFile?: string, format?: string } | null | undefined} bundleSpec
+ * @returns {{ files: Map<string, Buffer>, entryKey: string, format: 'cjs', bundleSha256: string, fileCount: number, totalBytes: number }}
+ */
+export function snapshotRendererBundle(realPluginDir, bundleSpec) {
+  if (!bundleSpec || typeof bundleSpec !== 'object') {
+    throw new Error('ERR_MISSING_RENDERER_BUNDLE');
+  }
+  const format = typeof bundleSpec.format === 'string' ? bundleSpec.format.trim() : '';
+  if (format !== 'cjs') {
+    throw new Error(`ERR_UNSUPPORTED_RENDERER_BUNDLE_FORMAT:${format}`);
+  }
+  const entryKey = normalizeRelativePosixSpec(bundleSpec.entryFile, 'ERR_RENDERER_UNSAFE_PATH');
+  if (!entryKey.endsWith('.js') && !entryKey.endsWith('.cjs')) {
+    throw new Error(`ERR_RENDERER_UNSAFE_PATH:${entryKey}`);
+  }
+  const realBundleRoot = resolveConfinedBundleRoot(realPluginDir, bundleSpec.rootDir);
+
+  const files = new Map();
+  const seenLower = new Set();
+  let totalBytes = 0;
+
+  walkConfinedBundleDir(realBundleRoot, {
+    symlinkErrCode: 'ERR_RENDERER_SYMLINK_ESCAPE',
+    unsafeErrCode: 'ERR_RENDERER_UNSAFE_PATH',
+    validateEntryName(name) {
+      if (isUnsafeWindowsSegment(name)) {
+        throw new Error(`ERR_RENDERER_UNSAFE_PATH:${name}`);
+      }
+    },
+    onFile(relPosix, childAbs) {
+      const lower = relPosix.toLowerCase();
+      if (!lower.endsWith('.js') && !lower.endsWith('.cjs') && !lower.endsWith('.json')) {
+        throw new Error(`ERR_BUNDLE_UNSAFE_PATH:${relPosix}`);
+      }
+      if (seenLower.has(lower)) {
+        throw new Error(`ERR_RENDERER_BUNDLE_CASE_COLLISION:${relPosix}`);
+      }
+      seenLower.add(lower);
+      if (files.size >= MAX_BUNDLE_FILES) {
+        throw new Error(`ERR_BUNDLE_FILE_LIMIT_EXCEEDED:${files.size + 1}`);
+      }
+      const buf = readRegularFileNoFollow(childAbs);
+      if (buf.length > MAX_SINGLE_FILE_BYTES) {
+        throw new Error(`ERR_BUNDLE_SIZE_LIMIT_EXCEEDED:${relPosix}`);
+      }
+      totalBytes += buf.length;
+      if (totalBytes > MAX_BUNDLE_TOTAL_BYTES) {
+        throw new Error(`ERR_BUNDLE_SIZE_LIMIT_EXCEEDED:${totalBytes}`);
+      }
+      files.set(relPosix, buf);
+    },
+  });
+  if (!files.has(entryKey)) {
+    throw new Error(`ERR_RENDERER_NOT_FOUND:${entryKey}`);
+  }
+  const bundleSha256 = computeRendererBundleSha256(files, format, entryKey);
+  return {
+    files,
+    entryKey,
+    format,
+    bundleSha256,
+    fileCount: files.size,
+    totalBytes,
+  };
+}
+
+function preprocessJsModuleSource(buf, moduleKey) {
+  let raw = toLf(buf.toString('utf8'));
+  if (raw.charCodeAt(0) === 0xfeff) {
+    raw = raw.slice(1);
+  }
+  if (FORBIDDEN_RAW_SOURCE_RE.test(raw)) {
+    throw new Error(`ERR_BUNDLE_SYNTAX_INVALID:${moduleKey}:forbidden-raw-sequence`);
+  }
+  if (raw.startsWith('#!')) {
+    raw = raw.replace(SHEBANG_PREFIX_RE, '');
+  }
+  try {
+    vm.compileFunction(`'use strict';\n${raw}\n`, REMOTE_WRAPPER_PARAMS, { filename: moduleKey });
+  } catch (err) {
+    const msg = err instanceof Error ? err.message : String(err);
+    throw new Error(`ERR_BUNDLE_SYNTAX_INVALID:${moduleKey}:${msg}`);
+  }
+  return raw;
+}
+
+/**
+ * Emits a deterministic `function(__defineJs, __defineJson) { ... }` source matching Extenra v6.0.1
+ * `plugin-module-emitter.js` (Remote Web surface with full GM_* lexical parameter shadowing).
+ *
+ * @param {Map<string, Buffer>} filesMap
+ * @returns {string}
+ */
+export function emitRemoteRegisterModulesSource(filesMap) {
+  const paramList = REMOTE_WRAPPER_PARAMS.join(', ');
+  const sortedKeys = Array.from(filesMap.keys()).toSorted(compareAscii);
+  if (sortedKeys.length === 0) {
+    throw new Error('ERR_BUNDLE_SYNTAX_INVALID:empty-bundle');
+  }
+  const lines = ['function(__defineJs, __defineJson) {', "'use strict';"];
+  for (const posixKey of sortedKeys) {
+    if (!SAFE_MODULE_KEY_RE.test(posixKey)) {
+      throw new Error(`ERR_BUNDLE_SYNTAX_INVALID:unsafe-key:${posixKey}`);
+    }
+    const rawBuf = filesMap.get(posixKey);
+    const keyLiteral = serializeSafeInlineJson(posixKey);
+    const lowerKey = posixKey.toLowerCase();
+    if (lowerKey.endsWith('.json')) {
+      const parsed = parseSafeBundleJson(rawBuf.toString('utf8'), posixKey);
+      const jsonStringLiteral = serializeSafeInlineJson(JSON.stringify(parsed));
+      lines.push(`__defineJson(${keyLiteral}, ${jsonStringLiteral});`);
+    } else {
+      const cleaned = preprocessJsModuleSource(rawBuf, posixKey);
+      lines.push(`__defineJs(${keyLiteral}, function(${paramList}) {`);
+      lines.push("'use strict';");
+      lines.push(cleaned);
+      lines.push('});');
+    }
+  }
+  lines.push('}');
+  return lines.join('\n');
 }
 
 function checkJsSyntaxWithNode(source) {
@@ -337,7 +560,8 @@ function safeUserscriptOutputPath(realOutDir, fileName) {
 }
 
 /**
- * Builds deterministic modular Remote Web Userscript artifacts (`*.user.js`, `*.meta.js`, `build-manifest.json`).
+ * Builds deterministic modular `AddonManifest.v4` Remote Web Userscript artifacts
+ * (`*.user.js`, `*.meta.js`, `build-manifest.json`).
  *
  * @param {{ manifestPath?: string, pluginDir?: string, outDir?: string, hostLibUrl?: string, hostLibSha256?: string | null, hostLibFile?: string | null, updateBaseUrl?: string | null, namespace?: string, nodeVersion?: string }} [options]
  * @returns {{ ok: true, buildManifest: Record<string, unknown>, userscriptPath: string, metaPath: string, buildManifestPath: string }}
@@ -354,7 +578,6 @@ export function buildUserscriptArtifacts({
   nodeVersion = process.versions.node,
 } = {}) {
   assertSupportedNodeVersion(nodeVersion);
-  // Validate output directory and input paths BEFORE reading or writing any files.
   assertSafeLocalDirPath(outDir, 'ERR_USERSCRIPT_UNSAFE_OUT_DIR', 'ERR_USERSCRIPT_SYMLINK_FORBIDDEN');
   const safeManifestPath = assertSafeLocalFilePath(manifestPath, {
     unsafeErrCode: 'ERR_USERSCRIPT_UNSAFE_MANIFEST_PATH',
@@ -368,14 +591,18 @@ export function buildUserscriptArtifacts({
   );
 
   const manifest = JSON.parse(readRegularFileNoFollow(safeManifestPath).toString('utf8'));
-  if (manifest.schemaVersion !== 3) {
+  if (manifest.schemaVersion !== 4) {
     throw new Error(`ERR_UNSUPPORTED_SCHEMA_VERSION:${manifest.schemaVersion}`);
   }
-  const realRenderer = resolveConfinedRendererFile(realPluginDir, manifest.entry?.rendererScript);
-
-  const rendererBuf = readRegularFileNoFollow(realRenderer);
-  const rendererSha256 = sha256Hex(rendererBuf);
-  const rendererSource = toLf(rendererBuf.toString('utf8'));
+  const bundleSnap = snapshotRendererBundle(realPluginDir, manifest.entry?.rendererBundle);
+  const declaredSha = manifest.integrity?.rendererBundleSha256 || null;
+  if (declaredSha && declaredSha !== bundleSnap.bundleSha256) {
+    throw new Error(
+      `ERR_MANIFEST_BUNDLE_INTEGRITY_MISMATCH:expected=${bundleSnap.bundleSha256},declared=${declaredSha}`
+    );
+  }
+  const rendererBundleSha256 = bundleSnap.bundleSha256;
+  const registerModulesSource = emitRemoteRegisterModulesSource(bundleSnap.files);
 
   const safeNamespace = assertSafeNamespace(namespace);
   const safeHostLibUrl = normalizeHostLibUrl(hostLibUrl, { hostLibSha256, hostLibFile });
@@ -398,9 +625,9 @@ export function buildUserscriptArtifacts({
   const remotePermissions = sanitizeRemotePermissions(manifest.permissions, finalTrustLevel);
 
   const pluginMeta = {
-    schemaVersion: 3,
+    schemaVersion: 4,
     apiVersion: 3,
-    sourceSchemaVersion: 3,
+    sourceSchemaVersion: 4,
     pluginId,
     displayName,
     version,
@@ -421,7 +648,7 @@ export function buildUserscriptArtifacts({
     `// @name         ${displayName} (${REMOTE_WEB_PROFILE.displayName})`,
     `// @namespace    ${safeNamespace}`,
     `// @version      ${version}`,
-    `// @description  Modular AddonManifest.v3 Remote Web Userscript for ${displayName}`,
+    `// @description  Modular AddonManifest.v4 Remote Web Userscript for ${displayName}`,
     ...REMOTE_WEB_PROFILE.allowedOrigins.map((origin) => `// @match        ${origin}/*`),
     '// @run-at       document-idle',
     '// @inject-into  content',
@@ -439,23 +666,21 @@ export function buildUserscriptArtifacts({
     pluginMeta: ${serializeSafeInlineJson(pluginMeta)},
     settingsSpec: null,
     initialSettingsSnapshot: null,
-    rendererSha256: ${serializeSafeInlineJson(rendererSha256)},
-    run: function(addonHost) {
-      'use strict';
-${rendererSource}
-    }
+    rendererBundleSha256: ${serializeSafeInlineJson(rendererBundleSha256)},
+    entryKey: ${serializeSafeInlineJson(bundleSnap.entryKey)},
+    registerModules: ${registerModulesSource}
   }`;
 
   const bodySource = `'use strict';
-(function() {
-  var rt = typeof globalThis !== 'undefined' ? globalThis.__addonHostRemoteRuntime : null;
+(function(__desc) {
+  const rt = typeof globalThis !== 'undefined' ? globalThis.__addonHostRemoteRuntime : null;
   if (!rt || typeof rt.registerAddon !== 'function' || typeof rt.bootRemoteWebHost !== 'function') {
     if (typeof console !== 'undefined' && typeof console.warn === 'function') {
       console.warn('[addon-host-remote] @require host library missing for ${pluginId}');
     }
     return;
   }
-  rt.registerAddon(${addonLiteral});
+  rt.registerAddon(__desc);
   Promise.resolve(rt.bootRemoteWebHost())
     .then(function(res) {
       if (res && res.ok === false && typeof console !== 'undefined' && typeof console.warn === 'function') {
@@ -467,7 +692,7 @@ ${rendererSource}
         console.warn('[addon-host-remote] boot failed (${pluginId}):', err && err.message ? err.message : String(err));
       }
     });
-})();
+})(${addonLiteral});
 `;
 
   const userscriptSource = `${metaSource}${bodySource}`;
@@ -491,11 +716,7 @@ ${rendererSource}
     [metaFile]: Buffer.from(metaSource, 'utf8'),
     [userscriptFile]: Buffer.from(userscriptSource, 'utf8'),
   };
-  const fileNames = [metaFile, userscriptFile].toSorted((a, b) => {
-    if (a < b) return -1;
-    if (a > b) return 1;
-    return 0;
-  });
+  const fileNames = [metaFile, userscriptFile].toSorted(compareAscii);
   const fileHashes = {};
   const rootLines = [];
   for (const name of fileNames) {
@@ -512,7 +733,8 @@ ${rendererSource}
     profileId: REMOTE_WEB_PROFILE.id,
     pluginId,
     version,
-    rendererSha256,
+    rendererBundleSha256,
+    entryKey: bundleSnap.entryKey,
     hostLibUrl: safeHostLibUrl,
     updateBaseUrl: safeUpdateBaseUrl,
     connectHosts: [],
@@ -565,11 +787,7 @@ function parseCliArgs(argv) {
 if (process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {
   assertSupportedNodeVersion();
   const opts = parseCliArgs(process.argv.slice(2));
-  const actualRenderer = fs.readFileSync(RENDERER_OUTPUT_PATH, 'utf8');
-  if (actualRenderer !== assembleRendererSource()) {
-    process.stderr.write('addon-renderer.js is out of sync with renderer/*.mjs. Run `npm run build:renderer` first.\n');
-    process.exit(1);
-  }
+  checkRendererBundle();
 
   if (opts.check) {
     const tmpA = fs.mkdtempSync(path.join(os.tmpdir(), 'agy-mcp-us-a-'));
@@ -594,7 +812,7 @@ if (process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.me
         process.exit(1);
       }
       process.stdout.write(
-        `OK deterministic modular Userscript (${a.buildManifest.userscriptFile}, sha8=${a.buildManifest.buildSha8}, rendererSha256=${a.buildManifest.rendererSha256.slice(0, 12)}...)\n`
+        `OK deterministic modular Userscript (${a.buildManifest.userscriptFile}, sha8=${a.buildManifest.buildSha8}, rendererBundleSha256=${a.buildManifest.rendererBundleSha256.slice(0, 12)}...)\n`
       );
     } finally {
       fs.rmSync(tmpA, { recursive: true, force: true });

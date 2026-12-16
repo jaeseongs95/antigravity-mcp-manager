@@ -2,9 +2,10 @@
 /**
  * Zero-Dependency Deterministic Release Archive & SHA256SUMS Builder (`scripts/build-release-archive.mjs`).
  *
- * Emits Extenra v4.0.0+ trusted-asset-verifier / github-addon-installer compatible release assets:
- * - `antigravity-mcp-manager-v<version>.tar.gz` (deterministic POSIX USTAR tar + gzip)
- * - `SHA256SUMS.txt` (SHA-256 manifest for archive, renderer bundle, and userscript assets)
+ * Emits Extenra v6.0.1+ trusted-asset-verifier / github-addon-installer compatible `AddonManifest.v4` release assets:
+ * - `antigravity-mcp-manager-v<version>.tar.gz` (deterministic POSIX USTAR tar + gzip including `bundle/renderer/**`)
+ * - `antigravity-mcp-manager.user.js` & `antigravity-mcp-manager.meta.js` (modular `@require` Userscript)
+ * - `SHA256SUMS.txt` (SHA-256 manifest for archive and userscript assets)
  *
  * Guarantees:
  * - Zero external dependencies (Node 24+ built-ins only).
@@ -20,8 +21,8 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import zlib from 'node:zlib';
 import { assertSupportedNodeVersion } from '../src/adapters/node-version-guard.mjs';
-import { assembleRendererSource } from './build-renderer.mjs';
-import { buildUserscriptArtifacts } from './build-userscript.mjs';
+import { checkRendererBundle } from './build-renderer.mjs';
+import { buildUserscriptArtifacts, snapshotRendererBundle } from './build-userscript.mjs';
 import {
   CONTROL_CHAR_RE,
   assertSafeLocalDirPath,
@@ -49,10 +50,9 @@ export const RELEASE_ROOT_FILES = Object.freeze([
   'CHANGELOG.md',
   'CHANGELOG.ko.md',
   'assets/logo.svg',
-  'bundle/addon-renderer.js',
 ]);
 
-export const RELEASE_RECURSIVE_DIRS = Object.freeze(['src']);
+export const RELEASE_RECURSIVE_DIRS = Object.freeze(['bundle/renderer', 'src']);
 
 function sha256Hex(bufOrStr) {
   return crypto.hash('sha256', bufOrStr, 'hex');
@@ -353,11 +353,23 @@ export function buildReleaseArtifacts({
   assertSafeRelativePosixPath(rootPrefix);
   assertSafeRelativePosixPath(archiveName);
 
-  const rendererPath = path.join(realRoot, 'bundle', 'addon-renderer.js');
-  const rendererBytes = readRegularFileNoFollow(rendererPath);
+  if (manifest.schemaVersion !== 4) {
+    throw new Error(`ERR_RELEASE_UNSUPPORTED_SCHEMA_VERSION:${manifest.schemaVersion}`);
+  }
+  const bundleSnap = snapshotRendererBundle(realRoot, manifest.entry?.rendererBundle);
+  const declaredBundleSha = manifest.integrity?.rendererBundleSha256 || null;
+  if (declaredBundleSha && declaredBundleSha !== bundleSnap.bundleSha256) {
+    throw new Error('ERR_RELEASE_RENDERER_BUNDLE_STALE');
+  }
   if (realRoot === fs.realpathSync(ROOT_DIR)) {
-    const assembled = Buffer.from(assembleRendererSource(), 'utf8');
-    if (!rendererBytes.equals(assembled)) {
+    try {
+      checkRendererBundle({
+        rootDir: realRoot,
+        outputDir: path.join(realRoot, 'bundle', 'renderer'),
+        manifestPath: path.join(realRoot, 'addon-manifest.json'),
+        nodeVersion,
+      });
+    } catch {
       throw new Error('ERR_RELEASE_RENDERER_BUNDLE_STALE');
     }
   }
@@ -380,14 +392,8 @@ export function buildReleaseArtifacts({
   const archivePath = safeReleaseOutputPath(realOutDir, archiveName);
   fs.writeFileSync(archivePath, archiveBuf);
 
-  const rendererAssetName = 'addon-renderer.js';
-  const rendererAssetPath = safeReleaseOutputPath(realOutDir, rendererAssetName);
-  fs.writeFileSync(rendererAssetPath, rendererBytes);
-  const rendererSha256 = sha256Hex(rendererBytes);
-
   const checksumEntries = [
     { fileName: archiveName, sha256: archiveSha256, size: archiveBuf.length, path: archivePath },
-    { fileName: rendererAssetName, sha256: rendererSha256, size: rendererBytes.length, path: rendererAssetPath },
   ];
 
   if (includeUserscript) {
@@ -432,6 +438,7 @@ export function buildReleaseArtifacts({
     archivePath,
     archiveSha256,
     archiveSize: archiveBuf.length,
+    rendererBundleSha256: bundleSnap.bundleSha256,
     checksumsPath,
     checksumsSha256,
     checksumEntries,

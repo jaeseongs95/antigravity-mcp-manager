@@ -6,7 +6,7 @@ Antigravity Desktop과 Remote Web에 Antigravity MCP Manager를 설치하고, �
 
 ## 사전 요구사항
 
-- [Extenra](https://github.com/jaeseongs95/extenra) `v5.0.0+` (`extenra --upgrade`로 먼저 업그레이드; Node.js 24 런타임 정렬·격리된 인플레이스 업데이트 스테이징·`AddonManifest.v3.update` 메타데이터·신뢰 GitHub 설치/업데이트·모바일 우선 Remote Web 및 워크스페이스 iframe·백업 복원·서버별 `refresh-server` 및 실시간 갱신·OAuth 지원 필수)
+- [Extenra](https://github.com/jaeseongs95/extenra) `v6.0.1+` (`extenra --upgrade`로 먼저 업그레이드; Node.js 24 런타임 정렬·`AddonManifest.v4` 다중 파일 모듈형 렌더러 번들·격리된 인플레이스 업데이트 스테이징·신뢰 GitHub 설치/업데이트·모바일 우선 Remote Web 및 워크스페이스 iframe·백업 복원·서버별 `refresh-server` 및 실시간 갱신·OAuth 지원 필수)
 - 소스 빌드 시: Node.js `>= 24.0.0`
 
 ## Antigravity Desktop 설치
@@ -81,7 +81,7 @@ npm run check:userscript
    extenra --upgrade
    ```
 2. Antigravity Desktop을 종료한 뒤 `~/.gemini/config/plugins/antigravity-mcp-manager/`에 새 릴리즈 파일을 반영합니다.
-3. 갱신된 `bundle/addon-renderer.js`의 SHA-256 신뢰 핀을 재승인하고 상태를 확인합니다:
+3. 갱신된 `bundle/renderer/` Merkle SHA-256 신뢰 핀을 재승인하고 상태를 확인합니다:
    ```bash
    extenra --validate ~/.gemini/config/plugins/antigravity-mcp-manager/addon-manifest.json
    extenra trust approve antigravity-mcp-manager
@@ -93,6 +93,6 @@ npm run check:userscript
 
 | 증상 | 원인 | 해결 방법 |
 | --- | --- | --- |
-| `unapprovedTrustedAddons`에 애드온이 표시됨 | 업데이트로 `bundle/addon-renderer.js` 해시가 변경됨 | `extenra trust approve antigravity-mcp-manager` 실행 후 `extenra --doctor`로 재확인합니다. |
+| `unapprovedTrustedAddons`에 애드온이 표시됨 | 업데이트로 `bundle/renderer/` 번들 해시가 변경됨 | `extenra trust approve antigravity-mcp-manager` 실행 후 `extenra --doctor`로 재확인합니다. |
 | Remote Web에서 `ERR_REMOTE_HOST_NOT_CONNECTED` 표시 | Host Bridge 미연결 또는 Desktop 오프라인 | **Addons → Host Bridge**에서 페어링하거나 오프라인 초안 편집 후 JSON으로 내보냅니다. |
 | Userscript 빌드 시 SRI 오류 발생 | 사용자 지정 `--host-lib-url`에 `#sha256=` 누락 또는 해시 불일치 | `--host-lib-sha256 <64-hex>` 또는 `--host-lib-file <path>`를 지정합니다([설정 레퍼런스](../reference/configuration.ko.md#userscript-빌드-cli-옵션)). |

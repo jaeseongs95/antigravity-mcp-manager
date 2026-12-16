@@ -18,16 +18,14 @@ import {
   normalizeSafeOAuthUrl,
 } from './host-config-store.mjs';
 import { createVisibilityAwarePoller } from './host-runtime.mjs';
+import NATIVE_PANEL_STATIC_I18N from './native-panel-i18n.json' with { type: 'json' };
 
 export const NATIVE_PANEL_ATTR = 'data-agy-mcp-native-panel';
 
 function buildBilingualI18n(entries) {
-  const en = {};
-  const ko = {};
-  for (const [key, pair] of Object.entries(entries)) {
-    en[key] = pair[0];
-    ko[key] = pair[1];
-  }
+  const pairs = Object.entries(entries);
+  const en = Object.fromEntries(pairs.map(([key, pair]) => [key, pair.at(0)]));
+  const ko = Object.fromEntries(pairs.map(([key, pair]) => [key, pair.at(1)]));
   return {
     en: Object.freeze(en),
     ko: Object.freeze(ko),
@@ -35,23 +33,7 @@ function buildBilingualI18n(entries) {
 }
 
 export const NATIVE_PANEL_I18N = Object.freeze(buildBilingualI18n({
-  appTitle: ['MCP Manager', 'MCP 매니저'],
-  langAria: ['Language', '언어 선택'],
-  loading: ['Loading…', '불러오는 중…'],
-  bridgeConnected: ['Host Bridge Connected', '호스트 브리지 연결됨'],
-  remoteBridgeDisconnectedBadge: ['Host Bridge Disconnected', '호스트 브리지 미연결'],
-  remoteBridgeDisconnectedTitle: ['Desktop Host Bridge Not Connected', '데스크톱 호스트 브리지 미연결'],
-  remoteBridgeDisconnectedNotice: [
-    'Connect your Desktop host in the bottom-right Addons → Host Bridge tab on Remote Web.',
-    '원격 웹 우측 하단 Addons → Host Bridge 탭에서 데스크톱 호스트를 연결하세요.',
-  ],
-  openHostBridgeSettings: ['Open Host Bridge', '호스트 브리지 연결'],
-  remoteDraftBadge: ['Remote Draft (Browser)', '원격 초안 (브라우저 저장)'],
-  refresh: ['Reload Config', '설정 다시 읽기'],
-  refreshTitle: [
-    'Reload mcp_config.json and plugin MCP configs from disk, and refresh host MCP servers when supported',
-    '디스크의 mcp_config.json·플러그인 MCP 설정을 다시 읽고, 호스트 지원 시 Antigravity MCP 서버 목록도 갱신합니다',
-  ],
+  ...NATIVE_PANEL_STATIC_I18N,
   reloadedConfigNotice: [
     (count) => `Reloaded mcp_config.json from disk (${count} global server${count === 1 ? '' : 's'}).`,
     (count) => `설정 파일을 다시 불러왔습니다 (전역 서버 ${count}개).`,
@@ -68,21 +50,10 @@ export const NATIVE_PANEL_I18N = Object.freeze(buildBilingualI18n({
     (count) => `Reloaded browser draft (${count} server${count === 1 ? '' : 's'}).`,
     (count) => `임시 초안을 다시 불러왔습니다 (서버 ${count}개).`,
   ],
-  savedAndHostRefreshedNotice: [
-    'Saved mcp_config.json and refreshed Antigravity MCP servers.',
-    'mcp_config.json을 저장하고 Antigravity MCP 서버 목록을 갱신했습니다.',
-  ],
-  savedPendingHostRefreshNotice: [
-    'Saved mcp_config.json. Automatic host refresh requires Extenra v3.3.11+ (start a new turn or restart Antigravity if the native MCP Servers list does not update immediately).',
-    'mcp_config.json에 저장했습니다. 즉시 자동 갱신은 Extenra v3.3.11+가 필요하며, 기본 MCP 서버 목록에 바로 보이지 않으면 새 대화를 시작하거나 Antigravity를 재시작하세요.',
-  ],
   savedHostRefreshFailedNotice: [
     (reason) => `Saved mcp_config.json, but host MCP refresh failed${reason ? ` (${reason})` : ''}. Retry host refresh or start a new turn to update the native MCP Servers list.`,
     (reason) => `mcp_config.json에 저장했으나 호스트 MCP 목록 갱신에 실패했습니다${reason ? ` (${reason})` : ''}. 호스트 갱신 재시도 또는 새 대화 시작 후 확인해 주세요.`,
   ],
-  retryHostRefresh: ['Retry Host Refresh', '호스트 갱신 재시도'],
-  refreshServer: ['Refresh', '갱신'],
-  refreshingServer: ['Refreshing…', '갱신 중…'],
   refreshServerTitle: [
     (name) => `Reload tools and metadata for "${name}"`,
     (name) => `"${name}" 서버의 메타데이터와 도구 목록을 새로 불러옵니다`,
@@ -117,147 +88,39 @@ export const NATIVE_PANEL_I18N = Object.freeze(buildBilingualI18n({
     (name, reason) => `Failed to refresh "${name}"${reason ? ` (${reason})` : ''}.`,
     (name, reason) => `"${name}" 메타데이터 갱신에 실패했습니다${reason ? ` (${reason})` : ''}.`,
   ],
-  hostRefreshSucceededNotice: ['Refreshed Antigravity MCP servers.', 'Antigravity MCP 서버 목록을 갱신했습니다.'],
   hostRefreshFailedNotice: [
     (reason) => `Host MCP refresh failed${reason ? ` (${reason})` : ''}. Start a new turn or restart Antigravity to sync.`,
     (reason) => `호스트 MCP 목록 갱신에 실패했습니다${reason ? ` (${reason})` : ''}. 새 대화를 시작하거나 Antigravity를 재시작하세요.`,
-  ],
-  addServer: ['+ Add Server', '+ 서버 추가'],
-  tabServers: ['Servers', '서버 목록'],
-  tabRaw: ['Raw JSON', '원본 JSON'],
-  remoteDraftHint: [
-    'Browser-local draft (ctx.storage). Import or export mcp_config.json to sync with Desktop.',
-    '브라우저 저장소(ctx.storage) 기반 원격 초안입니다. PC와 동기화하려면 mcp_config.json을 가져오거나 내보내세요.',
   ],
   remoteStorageQuota: [
     (usedKb = '0', maxKb = '0', pct = 0) => `Storage: ${usedKb} / ${maxKb} KB (${pct}%)`,
     (usedKb = '0', maxKb = '0', pct = 0) => `저장소: ${usedKb} / ${maxKb} KB (${pct}%)`,
   ],
-  storagePersistenceVolatile: [
-    'Temporary memory (clears on reload — download JSON to keep)',
-    '임시 메모리 저장(새로고침 시 초기화 — JSON 다운로드 권장)',
-  ],
   storagePersistenceDurable: [
     (mode = 'storage') => `Persistent (${mode})`,
     (mode = 'storage') => `영구 저장 (${mode})`,
   ],
-  importJsonFile: ['Import JSON', 'JSON 가져오기'],
-  copyJson: ['Copy JSON', 'JSON 복사'],
-  downloadJson: ['Download JSON', 'JSON 다운로드'],
-  copiedJsonNotice: ['Copied mcp_config.json to clipboard.', 'mcp_config.json을 클립보드에 복사했습니다.'],
-  downloadedJsonNotice: ['Downloaded mcp_config.json.', 'mcp_config.json 파일을 다운로드했습니다.'],
-  importedJsonNotice: ['Imported mcp_config.json into browser draft.', 'JSON 파일을 브라우저 초안으로 가져왔습니다.'],
-  importJsonFailed: ['Failed to import JSON file.', 'JSON 파일 가져오기에 실패했습니다.'],
-  copyJsonFailed: [
-    'Clipboard copy unavailable. Use Raw JSON or Download JSON.',
-    '클립보드 복사를 사용할 수 없습니다. 원본 JSON 또는 다운로드를 이용해 주세요.',
-  ],
-  downloadJsonFailed: ['Failed to download mcp_config.json.', 'mcp_config.json 다운로드에 실패했습니다.'],
-  loadFailed: ['Failed to load MCP configuration.', 'MCP 설정을 불러오지 못했습니다.'],
-  saveFailed: ['Save failed.', '저장에 실패했습니다.'],
-  cloneFailed: ['Clone failed.', '복제에 실패했습니다.'],
-  importFailed: ['Import failed.', '가져오기에 실패했습니다.'],
-  rawSaveFailed: ['Raw JSON save failed.', '원본 JSON 저장에 실패했습니다.'],
-  toggleFailed: ['Toggle failed.', '상태 변경에 실패했습니다.'],
-  deleteFailed: ['Delete failed.', '삭제에 실패했습니다.'],
-  restoreFailed: ['Restore failed.', '백업 복원에 실패했습니다.'],
-  conflictMessage: [
-    'mcp_config.json changed on disk (Conflict). Reload latest before retrying.',
-    '디스크의 mcp_config.json이 변경되었습니다 (충돌). 최신 상태를 불러온 뒤 다시 시도하세요.',
-  ],
-  reloadLatest: ['Reload Latest', '최신 상태 불러오기'],
   confirmStdioTitle: [
     (name) => `Confirm Local Stdio Command: ${name || ''}`,
     (name) => `로컬 Stdio 명령 확인: ${name || ''}`,
   ],
-  rawStdioPreviewName: ['mcp_config.json (Raw JSON)', 'mcp_config.json (원본 JSON)'],
-  rawStdioPreviewCmd: ['Contains Stdio command server(s)', 'Stdio 명령어 서버가 포함되어 있습니다'],
-  confirmAndSave: ['Confirm & Save', '확인 후 저장'],
-  cancel: ['Cancel', '취소'],
   brokenJsonTitle: [
     (loc) => `Broken mcp_config.json detected${loc}`,
     (loc) => `손상된 mcp_config.json 감지${loc}`,
   ],
-  brokenJsonFallback: [
-    'File cannot be parsed as JSON. Structured edits are blocked to prevent data loss.',
-    'JSON 구문 오류가 있어 데이터 손실을 막기 위해 구조화 편집이 차단되었습니다.',
-  ],
-  configCorruptDesktopRecoveryTitle: [
-    'Desktop Recovery Required for mcp_config.json',
-    'mcp_config.json Desktop 복구 필요',
-  ],
-  configCorruptDesktopRecoveryBody: [
-    'The Desktop host mcp_config.json is corrupt and cannot be overwritten from Remote Web. Open Antigravity Desktop to repair or restore from backup.',
-    'Desktop 호스트의 mcp_config.json이 손상되어 Remote Web에서 덮어쓸 수 없습니다. Antigravity Desktop에서 직접 복구하거나 백업을 복원하세요.',
-  ],
-  restoreBackup: ['Restore Last Good Backup', '마지막 정상 백업 복원'],
-  smartPasteTitle: ['Declarative Smart Paste', '스마트 붙여넣기 (JSON / URL)'],
-  smartPastePlaceholder: [
-    'Paste mcpServers JSON or https://... Streamable HTTP URL (raw shell commands are rejected)',
-    'mcpServers JSON 또는 https://... Streamable HTTP URL을 붙여넣으세요 (일반 셸 명령은 거부됨)',
-  ],
-  previewPaste: ['Preview Paste', '미리보기'],
-  loadIntoEditor: ['Load into Editor', '편집기로 불러오기'],
-  useMcpRemoteTemplate: ['Use mcp-remote Stdio Template', 'mcp-remote Stdio 템플릿 사용'],
-  hideQuickPaste: ['Hide', '닫기'],
-  quickPasteBtn: ['Quick Paste JSON / URL', 'JSON / URL 빠른 붙여넣기'],
-  settingsSubtitle: [
-    'Manage global MCP servers in ~/.gemini/config/mcp_config.json and inspect plugin servers.',
-    '~/.gemini/config/mcp_config.json의 전역 MCP 서버를 관리하고 플러그인 서버를 확인합니다.',
-  ],
-  kvKeyPlaceholder: ['KEY', '키 (KEY)'],
-  kvValuePlaceholder: ['VALUE (masked)', '값 (마스킹됨)'],
-  remove: ['Remove', '제거'],
   addKvItem: [(label) => `+ Add ${label}`, (label) => `+ ${label} 추가`],
   editServerTitle: [(name) => `Edit Server: ${name}`, (name) => `서버 편집: ${name}`],
-  addGlobalServerTitle: ['Add Global MCP Server', '전역 MCP 서버 추가'],
-  serverNameLabel: ['Server Name', '서버 이름'],
-  transportLabel: ['Transport', '전송 방식'],
-  transportHttpOption: ['Streamable HTTP (url)', 'Streamable HTTP (URL)'],
-  transportStdioOption: ['Stdio (local command)', 'Stdio (로컬 명령어)'],
-  commandLabel: ['Command', '명령어'],
-  argsLabel: ['Arguments (one per line)', '인자 (한 줄에 하나씩)'],
-  envVarLabel: ['Environment Variable', '환경 변수'],
-  endpointUrlLabel: ['Endpoint URL', '엔드포인트 URL'],
-  httpHeaderLabel: ['HTTP Header', 'HTTP 헤더'],
-  save: ['Save', '저장'],
   legacyDetected: [
     (count) => `Legacy config detected (${count} server(s))`,
     (count) => `이전 설정 파일 감지됨 (서버 ${count}개)`,
   ],
   importNamed: [(name) => `Import "${name}"`, (name) => `"${name}" 가져오기`],
-  dismiss: ['Dismiss', '닫기'],
   globalServersTitle: [(count) => `Global MCP Servers (${count})`, (count) => `전역 MCP 서버 (${count})`],
   pluginServersTitle: [
     (count) => `Plugin MCP Servers (Read-Only · ${count})`,
     (count) => `플러그인 MCP 서버 (읽기 전용 · ${count})`,
   ],
-  noGlobalServers: ['No global MCP servers configured yet.', '등록된 전역 MCP 서버가 없습니다.'],
-  statusDisabled: ['Disabled', '비활성화됨'],
-  statusReady: ['Ready', '준비됨'],
-  statusPending: ['Connecting…', '연결 중'],
-  statusError: ['Error', '오류'],
-  statusDisabledByAdmin: ['Disabled by Admin', '관리자 비활성화'],
-  statusConfigured: ['Configured', '설정됨'],
-  authAuthenticated: ['Authenticated', '인증됨'],
-  authRequired: ['Auth Required', '인증 필요'],
-  authenticate: ['Authenticate', '인증하기'],
-  authenticating: ['Authenticating…', '인증 중…'],
-  signOut: ['Sign Out', '로그아웃'],
   oauthFlowTitle: [(name) => `OAuth Sign-In: ${name || ''}`, (name) => `OAuth 인증: ${name || ''}`],
-  oauthOpenPage: ['Open Sign-In Page', '인증 페이지 열기'],
-  oauthPasteHint: [
-    'Open the sign-in page, copy the authorization code, and paste it below to complete authentication.',
-    '인증 페이지를 열어 로그인한 뒤 발급된 인증 코드를 아래에 붙여넣고 인증을 완료하세요.',
-  ],
-  oauthRemoteOpenHint: [
-    'Open the sign-in page in a new tab to complete login, then click Check Status.',
-    '새 탭에서 인증 페이지를 열어 로그인을 완료한 뒤 상태 확인을 누르세요.',
-  ],
-  oauthCodeLabel: ['Authorization Code', '인증 코드'],
-  oauthCodePlaceholder: ['Paste authorization code', '인증 코드를 붙여넣으세요'],
-  oauthCompleteBtn: ['Complete Sign-In', '인증 완료'],
-  oauthCheckStatusBtn: ['Check Status', '상태 확인'],
   oauthBrowserOpenedNotice: [
     (name) => `Opened browser for "${name}" OAuth sign-in. Complete login in your browser; status updates automatically.`,
     (name) => `"${name}" MCP 인증 페이지를 브라우저에서 열었습니다. 브라우저에서 로그인을 완료하면 상태가 자동으로 갱신됩니다.`,
@@ -278,15 +141,10 @@ export const NATIVE_PANEL_I18N = Object.freeze(buildBilingualI18n({
     (name, reason) => `Failed to complete OAuth sign-in for "${name}"${reason ? ` (${reason})` : ''}.`,
     (name, reason) => `"${name}" OAuth 인증 완료 처리에 실패했습니다${reason ? ` (${reason})` : ''}.`,
   ],
-  oauthCodeRequired: ['Please enter the authorization code.', '인증 코드를 입력해 주세요.'],
   oauthDisconnectConfirmTitle: [(name) => `Sign Out: ${name || ''}`, (name) => `로그아웃: ${name || ''}`],
   oauthDisconnectConfirmMessage: [
     (name) => `Disconnect the saved OAuth session for "${name}"?`,
     (name) => `"${name}" MCP 서버의 저장된 OAuth 인증을 해제할까요?`,
-  ],
-  oauthDisconnectConfirmDetail: [
-    'You will need to sign in again before this MCP server can access authenticated tools.',
-    '인증이 필요한 도구를 다시 사용하려면 재인증해야 합니다.',
   ],
   oauthDisconnectedNotice: [(name) => `Signed out of "${name}".`, (name) => `"${name}" MCP 인증을 해제했습니다.`],
   oauthDisconnectFailed: [
@@ -294,11 +152,6 @@ export const NATIVE_PANEL_I18N = Object.freeze(buildBilingualI18n({
     (name, reason) => `"${name}" 로그아웃에 실패했습니다${reason ? ` (${reason})` : ''}.`,
   ],
   toolsSuffix: [(count) => ` · ${count} tools`, (count) => ` · 도구 ${count}개`],
-  transportUnknown: ['unknown', '알 수 없음'],
-  enable: ['Enable', '활성화'],
-  disable: ['Disable', '비활성화'],
-  edit: ['Edit', '편집'],
-  delete: ['Delete', '삭제'],
   pluginBadge: [
     (name, disabled) => `Plugin · ${name}${disabled ? ' (Disabled)' : ''}`,
     (name, disabled) => `플러그인 · ${name}${disabled ? ' (비활성화됨)' : ''}`,
@@ -307,25 +160,13 @@ export const NATIVE_PANEL_I18N = Object.freeze(buildBilingualI18n({
     (name) => `Collides with global "${name}"`,
     (name) => `전역 "${name}"과 이름 충돌`,
   ],
-  cloneToGlobal: ['Clone to Global', '전역으로 복제'],
-  validateAndSaveRaw: ['Validate & Save Raw JSON', '검증 후 원본 JSON 저장'],
-  checkUpdates: ['Check Updates', '업데이트 확인'],
-  checkingUpdates: ['Checking…', '확인 중…'],
   updateAvailableBanner: [
     (latest, current) => `Update available: v${latest} (current v${current || '?'})`,
     (latest, current) => `새 업데이트 있음: v${latest} (현재 v${current || '?'})`,
   ],
-  updateNow: ['Update Now', '지금 업데이트'],
-  updatingNow: ['Updating…', '업데이트 중…'],
-  updateViewRelease: ['Release Notes', '릴리즈 노트'],
-  updateConfirmTitle: ['Update Antigravity MCP Manager', 'Antigravity MCP 매니저 업데이트'],
   updateConfirmMessage: [
     (latest) => `Download and apply verified release v${latest}?`,
     (latest) => `검증된 릴리즈 v${latest}을(를) 다운로드하여 적용할까요?`,
-  ],
-  updateConfirmDetail: [
-    'Your saved mcp_config.json and plugin data directory are preserved. Trusted plugins require SHA-256 trust confirmation after update.',
-    '기존 mcp_config.json과 플러그인 data 폴더는 보존됩니다. 신뢰(trusted) 플러그인은 업데이트 후 SHA-256 신뢰 승인이 필요합니다.',
   ],
   updateUpToDateNotice: [
     (ver) => `Antigravity MCP Manager is up to date (v${ver}).`,
@@ -346,10 +187,6 @@ export const NATIVE_PANEL_I18N = Object.freeze(buildBilingualI18n({
       `v${ver || 'latest'} requires explicit host approval${expandedText ? ` (permission changes: ${expandedText})` : ''}. Apply the update in Extenra Settings -> Addon Manager.`,
     (ver, expandedText) =>
       `v${ver || '최신'} 업데이트는 보안 정책상 호스트의 명시적 승인이 필요합니다${expandedText ? ` (권한 변경: ${expandedText})` : ''}. Extenra 설정 → 애드온 관리에서 업데이트를 승인·적용하세요.`,
-  ],
-  updateUserGestureNotice: [
-    'Please click Update Now directly to authorize the update request.',
-    '업데이트를 요청하려면 지금 업데이트 버튼을 직접 다시 클릭해 주세요.',
   ],
   updateCheckFailedNotice: [
     (reason) => `Update check failed${reason ? ` (${reason})` : ''}.`,
@@ -377,33 +214,14 @@ export const NATIVE_PANEL_I18N = Object.freeze(buildBilingualI18n({
     (ver) =>
       `${ver ? `v${ver}의 ` : ''}SHA-256 신뢰 승인이 대기 중입니다. Extenra 설정 → 네이티브 호스트 애드온 목록에서 승인해 활성화하세요.`,
   ],
-  deleteConfirmTitle: ['Delete MCP Server', 'MCP 서버 삭제'],
   deleteConfirmMessage: [
     (name = '') => `Delete global MCP server "${name}" from mcp_config.json?`,
     (name = '') => `전역 mcp_config.json에서 "${name}" 서버를 삭제할까요?`,
   ],
-  deleteConfirmDetail: [
-    'A backup snapshot is kept automatically before modifying mcp_config.json.',
-    'mcp_config.json을 수정하기 전에 자동으로 백업 스냅샷이 보관됩니다.',
-  ],
-  restoreConfirmTitle: ['Restore Configuration Backup', '설정 백업 복원'],
-  restoreConfirmMessage: [
-    'Overwrite current mcp_config.json with the selected backup snapshot?',
-    '선택한 백업 스냅샷으로 현재 mcp_config.json을 덮어쓸까요?',
-  ],
-  restoreConfirmDetail: [
-    'Current unsaved changes will be replaced using CAS conflict protection.',
-    '현재 설정은 CAS 충돌 보호를 거쳐 선택한 백업 내용으로 복원됩니다.',
-  ],
-  latestBackupLabel: ['Latest backup snapshot', '가장 최근 백업 스냅샷'],
-  backupsBtn: ['Backups', '백업 목록'],
-  backupsTitle: ['Configuration Backups', '설정 백업 이력'],
-  backupsLoading: ['Loading backups…', '백업 목록 불러오는 중…'],
-  backupsEmpty: ['No backups available yet.', '저장된 백업이 아직 없습니다.'],
-  backupsLoadFailed: ['Failed to load backup list.', '백업 목록을 불러오지 못했습니다.'],
-  restoreSelectedBackup: ['Restore', '복원'],
-  closeBtn: ['Close', '닫기'],
 }));
+
+const NATIVE_PANEL_I18N_EN_MAP = new Map(Object.entries(NATIVE_PANEL_I18N.en));
+const NATIVE_PANEL_I18N_KO_MAP = new Map(Object.entries(NATIVE_PANEL_I18N.ko));
 
 /**
  * Maps a server's live runtime and OAuth state into a localized badge label, tone, and action flags.
@@ -485,25 +303,50 @@ export function resolveRuntimeStatusPresentation(server, t) {
   };
 }
 
-const SAFE_EL_ATTR_MAP = Object.freeze({
-  accept: 'accept',
-  autocomplete: 'autocomplete',
-  for: 'for',
-  href: 'href',
-  id: 'id',
-  placeholder: 'placeholder',
-  rel: 'rel',
-  role: 'role',
-  rows: 'rows',
-  selected: 'selected',
-  target: 'target',
-  title: 'title',
-  type: 'type',
-});
+function createSafeElement(doc, tag) {
+  switch (tag) {
+    case 'a': return doc.createElement('a');
+    case 'button': return doc.createElement('button');
+    case 'div': return doc.createElement('div');
+    case 'fieldset': return doc.createElement('fieldset');
+    case 'h1': return doc.createElement('h1');
+    case 'h2': return doc.createElement('h2');
+    case 'header': return doc.createElement('header');
+    case 'input': return doc.createElement('input');
+    case 'label': return doc.createElement('label');
+    case 'legend': return doc.createElement('legend');
+    case 'option': return doc.createElement('option');
+    case 'section': return doc.createElement('section');
+    case 'select': return doc.createElement('select');
+    case 'span': return doc.createElement('span');
+    case 'strong': return doc.createElement('strong');
+    case 'textarea': return doc.createElement('textarea');
+    default: throw new Error(`ERR_FORBIDDEN_DOM_TAG:${String(tag)}`);
+  }
+}
+
+function setLiteralDataOrAriaAttr(node, key, attrVal) {
+  switch (key) {
+    case 'data-testid': node.setAttribute('data-testid', attrVal); return true;
+    case 'data-secret-input': node.setAttribute('data-secret-input', attrVal); return true;
+    case 'data-agy-mcp-native-panel': node.setAttribute('data-agy-mcp-native-panel', attrVal); return true;
+    case 'data-agy-mcp-surface': node.setAttribute('data-agy-mcp-surface', attrVal); return true;
+    case 'data-agy-mcp-inline': node.setAttribute('data-agy-mcp-inline', attrVal); return true;
+    case 'data-agy-mcp-lang': node.setAttribute('data-agy-mcp-lang', attrVal); return true;
+    case 'data-agy-mcp-lang-btn': node.setAttribute('data-agy-mcp-lang-btn', attrVal); return true;
+    case 'data-agy-mcp-mode': node.setAttribute('data-agy-mcp-mode', attrVal); return true;
+    case 'aria-busy': node.setAttribute('aria-busy', attrVal); return true;
+    case 'aria-label': node.setAttribute('aria-label', attrVal); return true;
+    case 'aria-pressed': node.setAttribute('aria-pressed', attrVal); return true;
+    case 'aria-selected': node.setAttribute('aria-selected', attrVal); return true;
+    default: return false;
+  }
+}
 
 /**
- * Sets a DOM attribute strictly through the explicit allowlist, blocking unknown attributes,
- * event-handler attributes, and unsafe `href` schemes.
+ * Sets a DOM attribute strictly through a closed literal allowlist, blocking unknown attributes,
+ * event-handler attributes, and unsafe `href` schemes while keeping every `setAttribute` sink
+ * statically verifiable by Extenra v6.0.0 cross-module AST analysis.
  *
  * @param {{ setAttribute: (name: string, value: string) => void }} node
  * @param {string} key
@@ -514,26 +357,31 @@ export function setSafeElementAttr(node, key, attrVal) {
   if (!node || typeof node.setAttribute !== 'function' || typeof key !== 'string' || !key) {
     return false;
   }
-  if (key.startsWith('data-')) {
-    node.setAttribute(`data-${key.slice(5)}`, attrVal);
+  if (setLiteralDataOrAriaAttr(node, key, attrVal)) {
     return true;
   }
-  if (key.startsWith('aria-')) {
-    node.setAttribute(`aria-${key.slice(5)}`, attrVal);
-    return true;
+  switch (key) {
+    case 'accept': node.setAttribute('accept', attrVal); return true;
+    case 'autocomplete': node.setAttribute('autocomplete', attrVal); return true;
+    case 'for': node.setAttribute('for', attrVal); return true;
+    case 'id': node.setAttribute('id', attrVal); return true;
+    case 'placeholder': node.setAttribute('placeholder', attrVal); return true;
+    case 'rel': node.setAttribute('rel', attrVal); return true;
+    case 'role': node.setAttribute('role', attrVal); return true;
+    case 'rows': node.setAttribute('rows', attrVal); return true;
+    case 'selected': node.setAttribute('selected', attrVal); return true;
+    case 'target': node.setAttribute('target', attrVal); return true;
+    case 'title': node.setAttribute('title', attrVal); return true;
+    case 'type': node.setAttribute('type', attrVal); return true;
+    case 'href': {
+      const safeHref = normalizeSafeOAuthUrl(attrVal);
+      if (!safeHref) return false;
+      node.setAttribute('href', safeHref);
+      return true;
+    }
+    default:
+      return false;
   }
-  if (!Object.hasOwn(SAFE_EL_ATTR_MAP, key)) {
-    return false;
-  }
-  const attrName = SAFE_EL_ATTR_MAP[key];
-  if (attrName === 'href') {
-    const safeHref = normalizeSafeOAuthUrl(attrVal);
-    if (!safeHref) return false;
-    node.setAttribute('href', safeHref);
-    return true;
-  }
-  node.setAttribute(attrName, attrVal);
-  return true;
 }
 
 /**
@@ -653,9 +501,8 @@ export function createNativeMcpPanel({
   }
 
   function t(key, ...args) {
-    const lang = getLang();
-    const dict = NATIVE_PANEL_I18N[lang] || NATIVE_PANEL_I18N.en;
-    const entry = dict[key] !== undefined ? dict[key] : NATIVE_PANEL_I18N.en[key];
+    const map = getLang() === 'ko' ? NATIVE_PANEL_I18N_KO_MAP : NATIVE_PANEL_I18N_EN_MAP;
+    const entry = map.has(key) ? map.get(key) : NATIVE_PANEL_I18N_EN_MAP.get(key);
     return typeof entry === 'function' ? entry(...args) : entry;
   }
 
@@ -692,22 +539,18 @@ export function createNativeMcpPanel({
       .split(/\s+/)
       .filter(Boolean);
     const has = parts.includes(token);
-    if (enabled && !has) parts.push(token);
-    else if (!enabled && has) parts.splice(parts.indexOf(token), 1);
-    node.className = parts.join(' ');
+    const nextParts = enabled ? (has ? parts : [...parts, token]) : parts.filter((p) => p !== token);
+    node.className = nextParts.join(' ');
   }
 
 
-
-  function toDataAttrName(camelKey) {
-    return `data-${String(camelKey).replace(/[A-Z]/g, (ch) => `-${ch.toLowerCase()}`)}`;
-  }
 
   function applyElementDataset(node, datasetObj) {
-    for (const [dk, dv] of Object.entries(datasetObj)) {
-      if (dv !== undefined && dv !== null) {
-        node.setAttribute(toDataAttrName(dk), String(dv));
-      }
+    if (datasetObj.testid !== undefined && datasetObj.testid !== null) {
+      node.setAttribute('data-testid', String(datasetObj.testid));
+    }
+    if (datasetObj.secretInput !== undefined && datasetObj.secretInput !== null) {
+      node.setAttribute('data-secret-input', String(datasetObj.secretInput));
     }
   }
 
@@ -730,21 +573,12 @@ export function createNativeMcpPanel({
   }
 
   function el(tag, props, ...children) {
-    const node = doc.createElement(tag);
+    const node = createSafeElement(doc, tag);
     const deferredValue = props ? applyElementProps(node, props) : undefined;
-    const flatChildren = [];
-    for (const child of children) {
-      if (child === null || child === undefined || child === false) continue;
-      if (Array.isArray(child)) {
-        for (const c of child) {
-          if (c !== null && c !== undefined && c !== false) flatChildren.push(c);
-        }
-      } else {
-        flatChildren.push(child);
-      }
-    }
-    if (flatChildren.length === 1 && typeof flatChildren[0] === 'string' && typeof doc.createTextNode !== 'function') {
-      node.textContent = flatChildren[0];
+    const flatChildren = children.flat(1).filter((c) => c !== null && c !== undefined && c !== false);
+    const firstChild = flatChildren.at(0);
+    if (flatChildren.length === 1 && typeof firstChild === 'string' && typeof doc.createTextNode !== 'function') {
+      node.textContent = firstChild;
     } else {
       for (const c of flatChildren) {
         node.appendChild(typeof c === 'string' ? createTextChild(c) : c);
@@ -970,8 +804,8 @@ export function createNativeMcpPanel({
 
   function scrubSensitiveState({ keepRawIfMalformed = false, clearSnapshot = false } = {}) {
     if (editorState) {
-      editorState.envRows = [];
-      editorState.headerRows = [];
+      editorState.envRows.clear();
+      editorState.headerRows.clear();
       editorState = null;
     }
     scrubOAuthFlowState();
@@ -1262,8 +1096,9 @@ export function createNativeMcpPanel({
                   if (!canExternal || !flow.authUrl.startsWith('https://')) return;
                   ev.preventDefault();
                   void Promise.resolve(runtime.openExternal(flow.authUrl)).then((res) => {
-                    if (!res?.ok && win && typeof win.open === 'function') {
-                      win.open(flow.authUrl, '_blank', 'noopener,noreferrer');
+                    if (!res?.ok && !disposed) {
+                      setBanner('warn', t('oauthOpenExternalFailed'));
+                      runtime.showToast?.({ message: t('oauthOpenExternalFailed'), variant: 'warning' });
                     }
                   });
                 },
@@ -1586,16 +1421,18 @@ export function createNativeMcpPanel({
   }
 
   function mapToKvRows(record) {
-    return Object.entries(record || {}).map(([key, value]) => ({ key, value }));
+    const out = new Map();
+    for (const [key, value] of Object.entries(record || {})) {
+      out.set(Symbol('kv'), { key, value });
+    }
+    return out;
   }
 
   function kvRowsToMap(rows) {
-    const out = {};
-    for (const row of rows) {
-      const k = row.key.trim();
-      if (k) out[k] = row.value;
-    }
-    return Object.keys(out).length > 0 ? out : null;
+    const pairs = Array.from(rows.values())
+      .map((row) => [row.key.trim(), row.value])
+      .filter(([k]) => Boolean(k));
+    return pairs.length > 0 ? Object.fromEntries(pairs) : null;
   }
 
   function openEditorForServer(serverEntry = null) {
@@ -1614,8 +1451,8 @@ export function createNativeMcpPanel({
       url: isEdit ? spec.url || spec.serverUrl || '' : '',
       command: isEdit ? spec.command || '' : '',
       argsText: isEdit ? safeArgs : '',
-      envRows: isEdit ? mapToKvRows(spec.env) : [],
-      headerRows: isEdit ? mapToKvRows(spec.headers) : [],
+      envRows: isEdit ? mapToKvRows(spec.env) : new Map(),
+      headerRows: isEdit ? mapToKvRows(spec.headers) : new Map(),
       disabled: isEdit ? Boolean(serverEntry.disabled) : false,
     };
     activeTab = 'servers';
@@ -2223,22 +2060,29 @@ export function createNativeMcpPanel({
   async function confirmPendingStdio() {
     if (!pendingStdioConfirm || disposed) return;
     const { kind, payload, successNoticeKey } = pendingStdioConfirm;
-    const dispatch = {
-      upsert: () => submitEditor(true),
-      clone: () =>
-        submitClonePlugin(
+    switch (kind) {
+      case 'upsert':
+        await submitEditor(true);
+        break;
+      case 'clone':
+        await submitClonePlugin(
           {
             pluginId: payload.pluginId || null,
             pluginDir: payload.pluginDir,
             name: payload.serverName,
           },
           true
-        ),
-      legacy: () => submitImportLegacy({ name: payload.serverName }, true),
-      raw: () => submitRawJson(true, payload?.rawText ?? null, successNoticeKey || null),
-    };
-    const action = dispatch[kind];
-    if (action) await action();
+        );
+        break;
+      case 'legacy':
+        await submitImportLegacy({ name: payload.serverName }, true);
+        break;
+      case 'raw':
+        await submitRawJson(true, payload?.rawText ?? null, successNoticeKey || null);
+        break;
+      default:
+        break;
+    }
   }
 
   async function handleToggleDisabled(server) {
@@ -2386,41 +2230,36 @@ export function createNativeMcpPanel({
   }
 
   function renderBackupsCard() {
-    const bodyNodes = [];
-    if (backupsLoading) {
-      bodyNodes.push(el('div', { className: 'mcp-empty' }, t('backupsLoading')));
-    } else if (backupsError) {
-      bodyNodes.push(el('div', { className: 'mcp-banner mcp-banner-error' }, backupsError));
-    } else if (backupsList.length === 0) {
-      bodyNodes.push(el('div', { className: 'mcp-empty' }, t('backupsEmpty')));
-    } else {
-      for (const b of backupsList) {
-        const kb = (Math.max(0, Number(b.sizeBytes) || 0) / 1024).toFixed(1);
-        const meta = b.modifiedAt ? `${b.modifiedAt} · ${kb} KB` : `${kb} KB`;
-        bodyNodes.push(
-          el(
-            'div',
-            { className: 'mcp-server-header', dataset: { testid: `backup-item-${b.fileName}` } },
-            el(
-              'div',
-              null,
-              el('span', { className: 'mcp-server-name' }, b.fileName),
-              el('div', { className: 'mcp-subtitle' }, meta)
-            ),
-            el(
-              'button',
-              {
-                type: 'button',
-                className: 'mcp-btn mcp-btn-sm',
-                dataset: { testid: `btn-restore-backup-${b.fileName}` },
-                onClick: () => void handleRestoreBackup(b.fileName),
-              },
-              t('restoreSelectedBackup')
-            )
-          )
-        );
-      }
-    }
+    const bodyNodes = backupsLoading
+      ? [el('div', { className: 'mcp-empty' }, t('backupsLoading'))]
+      : backupsError
+        ? [el('div', { className: 'mcp-banner mcp-banner-error' }, backupsError)]
+        : backupsList.length === 0
+          ? [el('div', { className: 'mcp-empty' }, t('backupsEmpty'))]
+          : backupsList.map((b) => {
+              const kb = (Math.max(0, Number(b.sizeBytes) || 0) / 1024).toFixed(1);
+              const meta = b.modifiedAt ? `${b.modifiedAt} · ${kb} KB` : `${kb} KB`;
+              return el(
+                'div',
+                { className: 'mcp-server-header', dataset: { testid: `backup-item-${b.fileName}` } },
+                el(
+                  'div',
+                  null,
+                  el('span', { className: 'mcp-server-name' }, b.fileName),
+                  el('div', { className: 'mcp-subtitle' }, meta)
+                ),
+                el(
+                  'button',
+                  {
+                    type: 'button',
+                    className: 'mcp-btn mcp-btn-sm',
+                    dataset: { testid: `btn-restore-backup-${b.fileName}` },
+                    onClick: () => void handleRestoreBackup(b.fileName),
+                  },
+                  t('restoreSelectedBackup')
+                )
+              );
+            });
     return el(
       'div',
       { className: 'mcp-card', dataset: { testid: 'backups-card' } },
@@ -2593,7 +2432,7 @@ export function createNativeMcpPanel({
         latestVersion: appliedVer,
         pendingTrustApproval: Boolean(res.requiresTrustApproval),
       };
-      const shaPrefix = res.liveRendererSha256 ? res.liveRendererSha256.slice(0, 12) : '';
+      const shaPrefix = res.liveRendererBundleSha256 ? res.liveRendererBundleSha256.slice(0, 12) : '';
       const msg = res.requiresTrustApproval
         ? t('updateTrustApprovalNotice', appliedVer, shaPrefix)
         : t('updateAppliedNotice', appliedVer);
@@ -2777,64 +2616,63 @@ export function createNativeMcpPanel({
       renderAll();
     }
 
-    const previewNodes = [];
-    if (pastePreview) {
-      if (pastePreview.errors?.length) {
-        previewNodes.push(el('div', { className: 'mcp-banner mcp-banner-error' }, pastePreview.errors.join(' ')));
-      }
-      for (const entry of pastePreview.entries || []) {
-        previewNodes.push(
-          el(
-            'div',
-            { className: 'mcp-card', dataset: { testid: 'paste-preview-entry' } },
+    const previewNodes = pastePreview
+      ? [
+          pastePreview.errors?.length
+            ? el('div', { className: 'mcp-banner mcp-banner-error' }, pastePreview.errors.join(' '))
+            : null,
+          ...(pastePreview.entries || []).map((entry) =>
             el(
               'div',
-              { className: 'mcp-server-header' },
-              el('span', { className: 'mcp-server-name' }, entry.name),
-              el('span', { className: 'mcp-badge mcp-badge-muted' }, entry.transport || t('transportUnknown'))
-            ),
-            entry.warnings?.length ? el('div', { className: 'mcp-badge mcp-badge-warn' }, entry.warnings.join(' ')) : null,
-            el(
-              'div',
-              { className: 'mcp-row-actions' },
+              { className: 'mcp-card', dataset: { testid: 'paste-preview-entry' } },
               el(
-                'button',
-                {
-                  type: 'button',
-                  className: 'mcp-btn mcp-btn-primary mcp-btn-sm',
-                  dataset: { testid: 'btn-load-paste-entry' },
-                  onClick: () => {
-                    openEditorForServer({ name: entry.name, spec: entry.spec, disabled: false });
-                    editorState.mode = 'create';
-                    editorState.originalName = null;
-                    pastePreview = null;
-                    renderAll();
-                  },
-                },
-                t('loadIntoEditor')
+                'div',
+                { className: 'mcp-server-header' },
+                el('span', { className: 'mcp-server-name' }, entry.name),
+                el('span', { className: 'mcp-badge mcp-badge-muted' }, entry.transport || t('transportUnknown'))
               ),
-              entry.mcpRemotePreview
-                ? el(
-                    'button',
-                    {
-                      type: 'button',
-                      className: 'mcp-btn mcp-btn-sm',
-                      onClick: () => {
-                        openEditorForServer({ name: entry.name, spec: entry.mcpRemotePreview, disabled: false });
-                        editorState.mode = 'create';
-                        editorState.originalName = null;
-                        pastePreview = null;
-                        renderAll();
-                      },
+              entry.warnings?.length ? el('div', { className: 'mcp-badge mcp-badge-warn' }, entry.warnings.join(' ')) : null,
+              el(
+                'div',
+                { className: 'mcp-row-actions' },
+                el(
+                  'button',
+                  {
+                    type: 'button',
+                    className: 'mcp-btn mcp-btn-primary mcp-btn-sm',
+                    dataset: { testid: 'btn-load-paste-entry' },
+                    onClick: () => {
+                      openEditorForServer({ name: entry.name, spec: entry.spec, disabled: false });
+                      editorState.mode = 'create';
+                      editorState.originalName = null;
+                      pastePreview = null;
+                      renderAll();
                     },
-                    t('useMcpRemoteTemplate')
-                  )
-                : null
+                  },
+                  t('loadIntoEditor')
+                ),
+                entry.mcpRemotePreview
+                  ? el(
+                      'button',
+                      {
+                        type: 'button',
+                        className: 'mcp-btn mcp-btn-sm',
+                        onClick: () => {
+                          openEditorForServer({ name: entry.name, spec: entry.mcpRemotePreview, disabled: false });
+                          editorState.mode = 'create';
+                          editorState.originalName = null;
+                          pastePreview = null;
+                          renderAll();
+                        },
+                      },
+                      t('useMcpRemoteTemplate')
+                    )
+                  : null
+              )
             )
-          )
-        );
-      }
-    }
+          ),
+        ].filter(Boolean)
+      : [];
 
     return el(
       'section',
@@ -2883,7 +2721,7 @@ export function createNativeMcpPanel({
       { className: 'mcp-field mcp-kv-group' },
       el('legend', { className: 'mcp-kv-legend' }, label)
     );
-    rows.forEach((row, idx) => {
+    Array.from(rows.entries()).forEach(([rowId, row], idx) => {
       container.appendChild(
         el(
           'div',
@@ -2916,7 +2754,7 @@ export function createNativeMcpPanel({
               type: 'button',
               className: 'mcp-btn mcp-btn-danger mcp-btn-sm',
               onClick: () => {
-                rows.splice(idx, 1);
+                rows.delete(rowId);
                 renderAll();
               },
             },
@@ -2932,7 +2770,7 @@ export function createNativeMcpPanel({
           type: 'button',
           className: 'mcp-btn mcp-btn-sm',
           onClick: () => {
-            rows.push({ key: '', value: '' });
+            rows.set(Symbol('kv'), { key: '', value: '' });
             renderAll();
           },
         },
@@ -3167,62 +3005,60 @@ export function createNativeMcpPanel({
     if (isRemoteBridgeDisconnectedMode()) {
       return [renderRemoteBridgeDisconnectedNotice({ card: true })];
     }
-    const nodes = [];
-    if (shouldShowRemoteBridgeGuide()) {
-      nodes.push(renderRemoteBridgeDisconnectedNotice({ card: false }));
-    }
-    if (isRemoteDraftMode()) {
-      nodes.push(renderRemoteIoBar());
-    }
-    if (pendingStdioConfirm && (pendingStdioConfirm.kind === 'clone' || pendingStdioConfirm.kind === 'legacy' || (isRemoteDraftMode() && pendingStdioConfirm.kind === 'raw'))) {
-      nodes.push(renderStdioConfirmPanel());
-    }
-
-    if (snapshot?.legacyImport?.exists && !legacyDismissed) {
-      nodes.push(
-        el(
-          'div',
-          { className: 'mcp-banner mcp-banner-warn', dataset: { testid: 'legacy-import-banner' } },
-          el('strong', null, t('legacyDetected', snapshot.legacyImport.servers.length)),
-          el('div', { className: 'mcp-server-meta' }, snapshot.legacyImport.displayPath),
-          el(
+    const remoteGuideNode = shouldShowRemoteBridgeGuide() ? renderRemoteBridgeDisconnectedNotice({ card: false }) : null;
+    const remoteIoNode = isRemoteDraftMode() ? renderRemoteIoBar() : null;
+    const stdioConfirmNode =
+      pendingStdioConfirm &&
+      (pendingStdioConfirm.kind === 'clone' ||
+        pendingStdioConfirm.kind === 'legacy' ||
+        (isRemoteDraftMode() && pendingStdioConfirm.kind === 'raw'))
+        ? renderStdioConfirmPanel()
+        : null;
+    const legacyBannerNode =
+      snapshot?.legacyImport?.exists && !legacyDismissed
+        ? el(
             'div',
-            { className: 'mcp-banner-actions' },
-            snapshot.legacyImport.servers.map((ls) =>
+            { className: 'mcp-banner mcp-banner-warn', dataset: { testid: 'legacy-import-banner' } },
+            el('strong', null, t('legacyDetected', snapshot.legacyImport.servers.length)),
+            el('div', { className: 'mcp-server-meta' }, snapshot.legacyImport.displayPath),
+            el(
+              'div',
+              { className: 'mcp-banner-actions' },
+              snapshot.legacyImport.servers.map((ls) =>
+                el(
+                  'button',
+                  {
+                    type: 'button',
+                    className: 'mcp-btn mcp-btn-sm',
+                    dataset: { testid: `btn-import-legacy-${ls.name}` },
+                    onClick: () => void submitImportLegacy(ls, false),
+                  },
+                  t('importNamed', ls.name)
+                )
+              ),
               el(
                 'button',
                 {
                   type: 'button',
                   className: 'mcp-btn mcp-btn-sm',
-                  dataset: { testid: `btn-import-legacy-${ls.name}` },
-                  onClick: () => void submitImportLegacy(ls, false),
+                  onClick: () => {
+                    legacyDismissed = true;
+                    renderAll();
+                  },
                 },
-                t('importNamed', ls.name)
+                t('dismiss')
               )
-            ),
-            el(
-              'button',
-              {
-                type: 'button',
-                className: 'mcp-btn mcp-btn-sm',
-                onClick: () => {
-                  legacyDismissed = true;
-                  renderAll();
-                },
-              },
-              t('dismiss')
             )
           )
-        )
-      );
-    }
+        : null;
 
+    let topCardNode = null;
     if (editorState) {
-      nodes.push(renderEditorCard());
+      topCardNode = renderEditorCard();
     } else if (!snapshot?.globalConfig?.malformed) {
-      if (!smartPasteOpen) {
-        nodes.push(
-          el(
+      topCardNode = smartPasteOpen
+        ? renderSmartPasteCard()
+        : el(
             'div',
             { className: 'mcp-toolbar-row' },
             el('span', { className: 'mcp-subtitle' }, t('settingsSubtitle')),
@@ -3262,27 +3098,18 @@ export function createNativeMcpPanel({
                 t('quickPasteBtn')
               )
             )
-          )
-        );
-      } else {
-        nodes.push(renderSmartPasteCard());
-      }
+          );
     }
 
-    if (backupsPanelOpen && canListBackups()) {
-      nodes.push(renderBackupsCard());
-    }
-
-    if (oauthFlowState) {
-      nodes.push(renderOAuthFlowCard());
-    }
+    const backupsCardNode = backupsPanelOpen && canListBackups() ? renderBackupsCard() : null;
+    const oauthCardNode = oauthFlowState ? renderOAuthFlowCard() : null;
 
     const formatTransport = (tr) =>
       tr === TRANSPORT_KINDS.STREAMABLE_HTTP ? 'HTTP' : tr === TRANSPORT_KINDS.STDIO ? 'Stdio' : tr || t('transportUnknown');
     const oauthSupported = canUseOAuth();
     const serverRefreshSupported = canUseServerRefresh();
     const globalServers = snapshot?.globalConfig?.servers || [];
-    nodes.push(el('h2', { className: 'mcp-section-title' }, t('globalServersTitle', globalServers.length)));
+    const globalTitleNode = el('h2', { className: 'mcp-section-title' }, t('globalServersTitle', globalServers.length));
     const globalList = el('div', { className: 'mcp-server-list' });
     for (const s of globalServers) {
       const stView = resolveRuntimeStatusPresentation(s, t);
@@ -3419,12 +3246,13 @@ export function createNativeMcpPanel({
     if (globalServers.length === 0) {
       globalList.appendChild(el('div', { className: 'mcp-empty-row' }, t('noGlobalServers')));
     }
-    nodes.push(globalList);
 
     const pluginServers = snapshot?.pluginServers || [];
+    let pluginTitleNode = null;
+    let pluginList = null;
     if (pluginServers.length > 0) {
-      nodes.push(el('h2', { className: 'mcp-section-title' }, t('pluginServersTitle', pluginServers.length)));
-      const pluginList = el('div', { className: 'mcp-server-list' });
+      pluginTitleNode = el('h2', { className: 'mcp-section-title' }, t('pluginServersTitle', pluginServers.length));
+      pluginList = el('div', { className: 'mcp-server-list' });
       for (const ps of pluginServers) {
         const collision = (snapshot.collisions?.pluginCollisions || []).find(
           (c) => c.pluginDir === ps.pluginDir && c.serverName === ps.name
@@ -3467,10 +3295,21 @@ export function createNativeMcpPanel({
           )
         );
       }
-      nodes.push(pluginList);
     }
 
-    return nodes;
+    return [
+      remoteGuideNode,
+      remoteIoNode,
+      stdioConfirmNode,
+      legacyBannerNode,
+      topCardNode,
+      backupsCardNode,
+      oauthCardNode,
+      globalTitleNode,
+      globalList,
+      pluginTitleNode,
+      pluginList,
+    ].filter(Boolean);
   }
 
   function renderRawTab() {

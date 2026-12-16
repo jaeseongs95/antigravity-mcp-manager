@@ -437,15 +437,15 @@ export function createMcpV3Shell({
   let settingsOverlayHandle = null;
   let fullModalPanel = null;
   let settingsCanvasPanel = null;
-  const commandHandles = [];
+  let commandHandles = [];
   const disposableStore =
     typeof runtime.createDisposableStore === 'function' ? runtime.createDisposableStore() : null;
-  const fallbackDisposables = [];
+  const fallbackDisposables = new Map();
 
   function trackDisposable(entry) {
     if (!entry) return entry;
     if (disposableStore) return disposableStore.add(entry);
-    fallbackDisposables.push(entry);
+    fallbackDisposables.set(Symbol('disposable'), entry);
     return entry;
   }
 
@@ -1084,16 +1084,16 @@ export function createMcpV3Shell({
         disposableStore.dispose();
       } catch {}
     }
-    for (let i = fallbackDisposables.length - 1; i >= 0; i -= 1) {
-      const entry = fallbackDisposables[i];
+    const fallbackSnapshot = Array.from(fallbackDisposables.values()).reverse();
+    fallbackDisposables.clear();
+    for (const entry of fallbackSnapshot) {
       try {
         if (typeof entry === 'function') entry();
         else if (typeof entry?.dispose === 'function') entry.dispose();
         else if (typeof entry?.unregister === 'function') entry.unregister();
       } catch {}
     }
-    fallbackDisposables.length = 0;
-    commandHandles.length = 0;
+    commandHandles = [];
     if (quickPanelHandle) {
       try {
         quickPanelHandle.close();
@@ -1226,7 +1226,7 @@ export function createMcpV3Shell({
         ),
       },
     ];
-    commandHandles.push(...registeredCommands);
+    commandHandles = registeredCommands;
 
     trackDisposable(
       runtime.onStorageChange((ev) => {
