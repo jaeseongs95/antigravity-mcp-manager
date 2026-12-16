@@ -413,7 +413,7 @@ test('NMCP-TC-051 (Scripts Unit): covers build-userscript.mjs validation, SRI fi
     const isolatedBundleDir = path.join(tmpDir, 'isolated-out', 'renderer');
     const assembled = assembleRendererBundle();
     const built = buildRendererBundle({ outputDir: isolatedBundleDir });
-    assert.equal(built.outputDir, isolatedBundleDir);
+    assert.equal(built.outputDir, fs.realpathSync(isolatedBundleDir));
     assert.equal(built.fileCount, assembled.fileCount);
     assert.equal(built.bundleSha256, assembled.bundleSha256);
     assert.equal(checkRendererBundle({ outputDir: isolatedBundleDir, manifestPath: null }).bundleSha256, assembled.bundleSha256);
