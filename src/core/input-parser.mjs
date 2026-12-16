@@ -148,13 +148,18 @@ export function parseDeclarativeInput(rawInput) {
 
   // Case A: { "mcpServers": { "name": { ... } } }
   if (isPlainObject(parsed.mcpServers)) {
-    const entries = [];
-    for (const [k, v] of Object.entries(parsed.mcpServers)) {
-      if (FORBIDDEN_OBJECT_KEYS.has(k)) {
-        return { ok: false, sourceKind: 'json_map', entries: [], errors: [`Forbidden server key "${k}".`], warnings: [] };
-      }
-      entries.push(buildEntryPreview(k, v));
+    const rawEntries = Object.entries(parsed.mcpServers);
+    const forbiddenEntry = rawEntries.find(([k]) => FORBIDDEN_OBJECT_KEYS.has(k));
+    if (forbiddenEntry) {
+      return {
+        ok: false,
+        sourceKind: 'json_map',
+        entries: [],
+        errors: [`Forbidden server key "${forbiddenEntry[0]}".`],
+        warnings: [],
+      };
     }
+    const entries = rawEntries.map(([k, v]) => buildEntryPreview(k, v));
     if (entries.length === 0) {
       return { ok: false, sourceKind: 'json_map', entries: [], errors: ['"mcpServers" object is empty.'], warnings: [] };
     }

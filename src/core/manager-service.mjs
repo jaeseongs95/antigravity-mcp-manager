@@ -17,15 +17,13 @@ import {
 import { parseDeclarativeInput } from './input-parser.mjs';
 import { ERROR_CODES, MCP_SERVER_STATUS, isPlainObject } from './model.mjs';
 import { DEFAULT_GENERIC_DIALECT, assertConfigStorePort } from './ports.mjs';
-import { REDACTED_MASK, classifyDiagnostic, redactArgsList, redactCliArgValue, redactErrorMessage, redactServerSpec, redactUrlParamValue } from './secret-redactor.mjs';
+import { REDACTED_MASK, classifyDiagnostic, isAllowlistedDiagnosticCode, redactArgsList, redactCliArgValue, redactErrorMessage, redactServerSpec, redactUrlParamValue } from './secret-redactor.mjs';
 import { sha256Hex } from './sha256.mjs';
 import { normalizeSafeOAuthUrl, validateServerName, validateServerSpec } from './validator.mjs';
 
-const SAFE_ERROR_CODE_RE = /^[A-Z][A-Z0-9_]{1,63}$/;
-
 function sanitizeErrorCode(rawCode, fallbackCode) {
   const clean = typeof rawCode === 'string' ? rawCode.trim() : '';
-  return SAFE_ERROR_CODE_RE.test(clean) ? clean : fallbackCode;
+  return isAllowlistedDiagnosticCode(clean) ? clean : fallbackCode;
 }
 
 function restoreMaskedUrlQuery(existingUrl, incomingUrl) {
@@ -33,23 +31,25 @@ function restoreMaskedUrlQuery(existingUrl, incomingUrl) {
   const prev = URL.parse(existingUrl.trim());
   const next = URL.parse(incomingUrl.trim());
   if (prev && next && prev.origin === next.origin && prev.pathname === next.pathname) {
-    const restoredEntries = [];
-    const seenByKey = new Map();
+    const prevIterByKey = new Map();
     let changed = false;
-    for (const [k, v] of next.searchParams.entries()) {
-      const occIdx = seenByKey.get(k) || 0;
-      seenByKey.set(k, occIdx + 1);
+    const restoredEntries = Array.from(next.searchParams.entries(), ([k, v]) => {
       if (prev.searchParams.has(k)) {
-        const prevVals = prev.searchParams.getAll(k);
-        const prevVal = occIdx < prevVals.length ? prevVals[occIdx] : prevVals[prevVals.length - 1];
+        let tracker = prevIterByKey.get(k);
+        if (!tracker) {
+          const allVals = prev.searchParams.getAll(k);
+          tracker = { iter: allVals.values(), last: allVals.at(-1) };
+          prevIterByKey.set(k, tracker);
+        }
+        const step = tracker.iter.next();
+        const prevVal = step.done ? tracker.last : step.value;
         if (v === 'REDACTED' || (typeof prevVal === 'string' && prevVal !== v && redactUrlParamValue(prevVal) === v)) {
-          restoredEntries.push([k, prevVal]);
           changed = true;
-          continue;
+          return [k, prevVal];
         }
       }
-      restoredEntries.push([k, v]);
-    }
+      return [k, v];
+    });
     if (changed) {
       next.search = new URLSearchParams(restoredEntries).toString();
       return next.href;
@@ -221,86 +221,93 @@ export class McpManagerService {
       }
     }
 
-    const pluginServers = [];
-    for (const pFile of pluginReads) {
-      const pParsed = await parseConfigDocument(pFile.rawText, true, this.dialect.serversRootKey);
-      if (!pParsed.ok) continue;
-      const pluginScope = pFile.pluginScope || 'global';
-      const pluginId = pFile.pluginId || `${pluginScope}:${pFile.pluginDir}`;
-      const normDisplayPath = normalizePathForMatch(pFile.displayPath);
-      const pathMatchedPlugin = normDisplayPath
-        ? runtimePluginsList.find((rp) => {
-            const normRpPath = normalizePathForMatch(rp?.path);
-            return normRpPath && (normDisplayPath === normRpPath || normDisplayPath.startsWith(`${normRpPath}/`));
-          }) || null
-        : null;
-      const livePlugin =
-        runtimePluginsById.get(pluginId) ||
-        pathMatchedPlugin ||
-        (pluginScope === 'global'
-          ? runtimeGlobalPluginsByDir.get(pFile.pluginDir)
-          : runtimeWorkspacePluginsByDir.get(pFile.pluginDir)) ||
-        null;
-      for (const [sName, sSpec] of Object.entries(pParsed.servers)) {
-        const val = validateServerSpec(sSpec);
-        const rt = runtime.servers && Object.hasOwn(runtime.servers, sName) ? normalizeRuntimeServer(runtime.servers[sName]) : null;
-        pluginServers.push({
-          name: sName,
-          pluginId,
-          pluginScope,
-          pluginName: pFile.pluginName,
-          pluginDir: pFile.pluginDir,
-          pluginDisabled: livePlugin ? Boolean(livePlugin.disabled) : false,
-          displayPath: pFile.displayPath,
-          transport: val.transport,
-          disabled: Boolean(sSpec?.disabled),
-          spec: redactServerSpec(sSpec),
-          runtime: rt,
-          readOnly: true,
+    const pluginServerGroups = await Promise.all(
+      pluginReads.map(async (pFile) => {
+        const pParsed = await parseConfigDocument(pFile.rawText, true, this.dialect.serversRootKey);
+        if (!pParsed.ok) return [];
+        const pluginScope = pFile.pluginScope || 'global';
+        const pluginId = pFile.pluginId || `${pluginScope}:${pFile.pluginDir}`;
+        const normDisplayPath = normalizePathForMatch(pFile.displayPath);
+        const pathMatchedPlugin = normDisplayPath
+          ? runtimePluginsList.find((rp) => {
+              const normRpPath = normalizePathForMatch(rp?.path);
+              return normRpPath && (normDisplayPath === normRpPath || normDisplayPath.startsWith(`${normRpPath}/`));
+            }) || null
+          : null;
+        const livePlugin =
+          runtimePluginsById.get(pluginId) ||
+          pathMatchedPlugin ||
+          (pluginScope === 'global'
+            ? runtimeGlobalPluginsByDir.get(pFile.pluginDir)
+            : runtimeWorkspacePluginsByDir.get(pFile.pluginDir)) ||
+          null;
+        return Object.entries(pParsed.servers).map(([sName, sSpec]) => {
+          const val = validateServerSpec(sSpec);
+          const rt =
+            runtime.servers && Object.hasOwn(runtime.servers, sName)
+              ? normalizeRuntimeServer(runtime.servers[sName])
+              : null;
+          return {
+            name: sName,
+            pluginId,
+            pluginScope,
+            pluginName: pFile.pluginName,
+            pluginDir: pFile.pluginDir,
+            pluginDisabled: livePlugin ? Boolean(livePlugin.disabled) : false,
+            displayPath: pFile.displayPath,
+            transport: val.transport,
+            disabled: Boolean(sSpec?.disabled),
+            spec: redactServerSpec(sSpec),
+            runtime: rt,
+            readOnly: true,
+          };
         });
-      }
-    }
+      })
+    );
+    const pluginServers = pluginServerGroups.flat();
 
     const legacyRead = this.configStore.readLegacyConfig
       ? await this.configStore.readLegacyConfig().catch(() => ({ exists: false, rawText: '', displayPath: '' }))
       : { exists: false, rawText: '', displayPath: '' };
 
-    const legacyServers = [];
+    let legacyServers = [];
     if (legacyRead.exists) {
       const lParsed = await parseConfigDocument(legacyRead.rawText, true, this.dialect.serversRootKey);
       if (lParsed.ok) {
-        for (const [sName, sSpec] of Object.entries(lParsed.servers)) {
+        legacyServers = Object.entries(lParsed.servers).map(([sName, sSpec]) => {
           const val = validateServerSpec(sSpec);
-          legacyServers.push({
+          return {
             name: sName,
             transport: val.transport,
             spec: redactServerSpec(sSpec),
             valid: val.ok,
             warnings: val.warnings,
-          });
-        }
-      }
-    }
-
-    const globalServers = [];
-    if (parsedGlobal.ok) {
-      for (const [sName, sSpec] of Object.entries(parsedGlobal.servers)) {
-        const val = validateServerSpec(sSpec);
-        const rt = runtime.servers && Object.hasOwn(runtime.servers, sName) ? normalizeRuntimeServer(runtime.servers[sName]) : null;
-        globalServers.push({
-          name: sName,
-          transport: val.transport,
-          disabled: Boolean(sSpec?.disabled),
-          spec: redactServerSpec(sSpec),
-          validation: {
-            ok: val.ok,
-            errors: val.errors,
-            warnings: val.warnings,
-          },
-          runtime: rt,
+          };
         });
       }
     }
+
+    const globalServers = parsedGlobal.ok
+      ? Object.entries(parsedGlobal.servers).map(([sName, sSpec]) => {
+          const val = validateServerSpec(sSpec);
+          const rt =
+            runtime.servers && Object.hasOwn(runtime.servers, sName)
+              ? normalizeRuntimeServer(runtime.servers[sName])
+              : null;
+          return {
+            name: sName,
+            transport: val.transport,
+            disabled: Boolean(sSpec?.disabled),
+            spec: redactServerSpec(sSpec),
+            validation: {
+              ok: val.ok,
+              errors: val.errors,
+              warnings: val.warnings,
+            },
+            runtime: rt,
+          };
+        })
+      : [];
 
     const collisions = detectCollisions(
       globalServers.map((s) => s.name),
@@ -538,29 +545,34 @@ export class McpManagerService {
       };
     }
 
-    const errors = [];
-    const allWarnings = [];
-    const stdioServers = [];
-    const seenLower = new Set();
-    for (const [sName, sSpec] of Object.entries(parsedNext.servers)) {
+    const seenLower = new Map();
+    const checked = Object.entries(parsedNext.servers).map(([sName, sSpec]) => {
       const nc = validateServerName(sName);
-      if (!nc.ok) errors.push(...nc.errors.map((e) => `[${sName}] ${e}`));
       const lower = sName.toLowerCase();
-      if (seenLower.has(lower)) errors.push(`Duplicate server name "${sName}" (case-insensitive).`);
-      seenLower.add(lower);
+      const isDuplicate = seenLower.has(lower);
+      seenLower.set(lower, true);
       const sc = validateServerSpec(sSpec);
-      if (!sc.ok) errors.push(...sc.errors.map((e) => `[${sName}] ${e}`));
-      if (sc.warnings.length > 0) allWarnings.push(...sc.warnings.map((w) => `[${sName}] ${w}`));
-      if (sc.requiresStdioConfirmation) {
-        stdioServers.push({
-          name: sName,
-          command: redactCliArgValue(sSpec.command),
-          args: Array.isArray(sSpec.args) ? redactArgsList(sSpec.args) : [],
-          envKeys: isPlainObject(sSpec.env) ? Object.keys(sSpec.env) : [],
-          warnings: sc.warnings,
-        });
-      }
-    }
+      return {
+        errors: [
+          ...(!nc.ok ? nc.errors.map((e) => `[${sName}] ${e}`) : []),
+          ...(isDuplicate ? [`Duplicate server name "${sName}" (case-insensitive).`] : []),
+          ...(!sc.ok ? sc.errors.map((e) => `[${sName}] ${e}`) : []),
+        ],
+        warnings: sc.warnings.length > 0 ? sc.warnings.map((w) => `[${sName}] ${w}`) : [],
+        stdioServer: sc.requiresStdioConfirmation
+          ? {
+              name: sName,
+              command: redactCliArgValue(sSpec.command),
+              args: Array.isArray(sSpec.args) ? redactArgsList(sSpec.args) : [],
+              envKeys: isPlainObject(sSpec.env) ? Object.keys(sSpec.env) : [],
+              warnings: sc.warnings,
+            }
+          : null,
+      };
+    });
+    const errors = checked.flatMap((c) => c.errors);
+    const allWarnings = checked.flatMap((c) => c.warnings);
+    const stdioServers = checked.map((c) => c.stdioServer).filter(Boolean);
     if (errors.length > 0) {
       return { ok: false, code: ERROR_CODES.VALIDATION_ERROR, errors };
     }

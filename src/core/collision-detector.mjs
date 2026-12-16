@@ -17,34 +17,30 @@
  * @returns {CollisionReport}
  */
 export function detectCollisions(globalServerNames = [], pluginServers = []) {
-  const globalCaseDuplicates = [];
   const seenGlobal = new Map();
-
-  for (const name of globalServerNames) {
+  const globalCaseDuplicates = Array.from(globalServerNames, (name) => {
     const lower = String(name).toLowerCase();
     if (seenGlobal.has(lower)) {
-      globalCaseDuplicates.push({
+      return {
         existingName: seenGlobal.get(lower),
         conflictingName: name,
-      });
-    } else {
-      seenGlobal.set(lower, name);
+      };
     }
-  }
+    seenGlobal.set(lower, name);
+    return null;
+  }).filter(Boolean);
 
-  const pluginCollisions = [];
-  for (const entry of pluginServers) {
+  const pluginCollisions = Array.from(pluginServers, (entry) => {
     const lower = String(entry.name || '').toLowerCase();
-    if (seenGlobal.has(lower)) {
-      pluginCollisions.push({
-        serverName: entry.name,
-        globalName: seenGlobal.get(lower),
-        pluginName: entry.pluginName,
-        pluginDir: entry.pluginDir,
-        exactMatch: seenGlobal.get(lower) === entry.name,
-      });
-    }
-  }
+    if (!seenGlobal.has(lower)) return null;
+    return {
+      serverName: entry.name,
+      globalName: seenGlobal.get(lower),
+      pluginName: entry.pluginName,
+      pluginDir: entry.pluginDir,
+      exactMatch: seenGlobal.get(lower) === entry.name,
+    };
+  }).filter(Boolean);
 
   return {
     globalCaseDuplicates,

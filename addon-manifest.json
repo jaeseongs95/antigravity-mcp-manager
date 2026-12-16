@@ -1,11 +1,11 @@
 {
-  "$schema": "https://github.com/jaeseongs95/extenra/schemas/addon-manifest.v3.schema.json",
-  "schemaVersion": 3,
+  "$schema": "https://github.com/jaeseongs95/extenra/schemas/addon-manifest.v4.schema.json",
+  "schemaVersion": 4,
   "apiVersion": 3,
   "pluginId": "antigravity-mcp-manager",
   "displayName": "Antigravity MCP Manager",
   "description": "Safe visual manager for global MCP servers in mcp_config.json with read-only plugin inventory, Extenra Desktop & Unified Remote Host Bridge Config Bridge, and Remote Web storage draft sync.",
-  "version": "6.0.0",
+  "version": "7.0.0",
   "trustLevel": "trusted",
   "compatibility": {
     "surfaces": [
@@ -16,13 +16,20 @@
       "antigravity-desktop",
       "antigravity-remote-web"
     ],
-    "minHostVersion": "5.0.0"
+    "minHostVersion": "6.0.1"
   },
   "capabilities": [
     "renderer"
   ],
   "entry": {
-    "rendererScript": "bundle/addon-renderer.js"
+    "rendererBundle": {
+      "rootDir": "bundle/renderer",
+      "entryFile": "index.js",
+      "format": "cjs"
+    }
+  },
+  "integrity": {
+    "rendererBundleSha256": "7d35104d3ec9616320775351f441cedc4121e869c32b7bdb528d120075a780e5"
   },
   "permissions": {
     "ui": {
