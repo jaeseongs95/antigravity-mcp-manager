@@ -1506,6 +1506,7 @@ test('NMCP-TC-065 (Native Panel Extenra v3.5.0 Integration Unit): covers openHos
   let bridgeDialogCalls = 0;
   const openExternalCalls = [];
   const winOpenCalls = [];
+  const toasts = [];
   const confirmCalls = [];
   const clipCalls = [];
   const exportCalls = [];
@@ -1520,7 +1521,9 @@ test('NMCP-TC-065 (Native Panel Extenra v3.5.0 Integration Unit): covers openHos
     hasRemoteHostBridge: () => false,
     resolveEffectiveLang: () => 'en',
     writeSavedLang: () => true,
-    showToast: () => {},
+    showToast: (t) => {
+      toasts.push(t);
+    },
     confirm: async (opts) => {
       confirmCalls.push(opts);
       return true;
@@ -1679,9 +1682,11 @@ test('NMCP-TC-065 (Native Panel Extenra v3.5.0 Integration Unit): covers openHos
   assert.deepEqual(openExternalCalls, ['https://oauth.example.com/authorize']);
 
   externalReturn = { ok: false, reason: 'ERR_BLOCKED' };
+  const toastsBeforeFail = toasts.length;
   linkEl.dispatch('click', { preventDefault: () => {} });
   await flushAsync();
-  assert.equal(winOpenCalls.length, 1);
+  assert.equal(winOpenCalls.length, 0, 'Must never fall back to forbidden win.open sink');
+  assert.ok(toasts.length > toastsBeforeFail, 'Must surface warning toast when openExternal fails');
 
   // Start OAuth with http://127.0.0.1 loopback URL -> must NOT call openExternal or preventDefault
   authUrlToReturn = 'http://127.0.0.1:8765/callback';
@@ -1720,7 +1725,7 @@ test('NMCP-TC-067B (Native Panel Extenra v3.7.0 ctx.updates UI Unit): check upda
     applied: true,
     version: '4.7.0',
     requiresTrustApproval: true,
-    liveRendererSha256: 'c'.repeat(64),
+    liveRendererBundleSha256: 'c'.repeat(64),
     reason: null,
   };
 
@@ -1871,7 +1876,7 @@ test('NMCP-TC-067B (Native Panel Extenra v3.7.0 ctx.updates UI Unit): check upda
     applied: true,
     version: '4.7.0',
     requiresTrustApproval: true,
-    liveRendererSha256: 'c'.repeat(64),
+    liveRendererBundleSha256: 'c'.repeat(64),
     reason: null,
   };
   byTestId(panel.element, 'btn-apply-update').click();
@@ -2354,10 +2359,10 @@ test('NMCP-TC-071B (Native Panel Extenra SDK v4.10.0 UX Unit): renders storage p
   byTestId(panel.element, 'btn-close-backups').click();
   assert.equal(byTestId(panel.element, 'backups-card'), null);
 
-  listBackupsImpl = async () => ({ ok: false, errors: ['ERR_BACKUP_LIST'] });
+  listBackupsImpl = async () => ({ ok: false, errors: ['ERR_CONFIG_BACKUP_LIST_FAILED'] });
   byTestId(panel.element, 'btn-toggle-backups').click();
   await flushAsync();
-  assert.ok(byTestId(panel.element, 'backups-card').textContent.includes('ERR_BACKUP_LIST'));
+  assert.ok(byTestId(panel.element, 'backups-card').textContent.includes('ERR_CONFIG_BACKUP_LIST_FAILED'));
   byTestId(panel.element, 'btn-toggle-backups').click(); // toggle off
   assert.equal(byTestId(panel.element, 'backups-card'), null);
 

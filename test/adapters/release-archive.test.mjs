@@ -38,10 +38,10 @@ test('NMCP-TC-068 (Release Archive & Extenra v3.7.0 Trusted Asset Parity): deter
   assert.equal(checkRes.ok, true);
   assert.match(checkRes.archiveName, /^antigravity-mcp-manager-v\d+\.\d+\.\d+\.tar\.gz$/);
   assert.match(checkRes.archiveSha256, /^[a-f0-9]{64}$/);
-  assert.ok(checkRes.fileCount >= 15);
-  assert.equal(checkRes.assetCount, 4);
+  assert.ok(checkRes.fileCount >= 30);
+  assert.equal(checkRes.assetCount, 3);
 
-  // 2. Build into temp dir and verify SHA256SUMS.txt + real Extenra v3.7.0 extractor, verifier & installer
+  // 2. Build into temp dir and verify SHA256SUMS.txt + real Extenra v6.0.1 extractor, verifier & installer
   const tmpOut = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), 'nmcp-tc068-out-')));
   const tmpExtract = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), 'nmcp-tc068-extract-')));
   const tmpInstallRoot = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), 'nmcp-tc068-install-')));
@@ -50,11 +50,11 @@ test('NMCP-TC-068 (Release Archive & Extenra v3.7.0 Trusted Asset Parity): deter
     const sumsText = fs.readFileSync(built.checksumsPath, 'utf8');
     assert.equal(sumsText.includes('\r'), false, 'SHA256SUMS.txt must use LF newlines');
     assert.ok(sumsText.includes(`${built.archiveSha256}  ${built.archiveName}\n`));
-    assert.ok(sumsText.includes('  addon-renderer.js\n'));
+    assert.equal(sumsText.includes('  addon-renderer.js\n'), false);
     assert.ok(sumsText.includes('  antigravity-mcp-manager.user.js\n'));
     assert.ok(sumsText.includes('  antigravity-mcp-manager.meta.js\n'));
 
-    await t.test('Extenra v3.7.0 extractTarGzSafe, verifyDownloadedAssetIntegrity & installAddonFromGitHub parity', async (st) => {
+    await t.test('Extenra v6.0.1 extractTarGzSafe, verifyDownloadedAssetIntegrity & installAddonFromGitHub parity', async (st) => {
       const extenraRoot = resolveExtenraRoot();
       if (!extenraRoot) {
         if (process.env.CI === 'true') {
@@ -100,18 +100,21 @@ test('NMCP-TC-068 (Release Archive & Extenra v3.7.0 Trusted Asset Parity): deter
       assert.equal(integrity.verifiedByDigest, true);
       assert.equal(integrity.verifiedByChecksums, true);
 
-      // Verify real Extenra extractTarGzSafe extracts addon-manifest.json, plugin.json + assets/logo.svg, package.json, and bundle/addon-renderer.js
+      // Verify real Extenra extractTarGzSafe extracts addon-manifest.json, plugin.json + assets/logo.svg, package.json, and modular bundle/renderer/**
       const extracted = extractTarGzSafe(archiveBuf, tmpExtract);
       assert.equal(extracted.fileCount, built.fileCount);
       assert.equal(fs.existsSync(path.join(tmpExtract, 'addon-manifest.json')), true);
       assert.equal(fs.existsSync(path.join(tmpExtract, 'plugin.json')), true);
       assert.equal(fs.existsSync(path.join(tmpExtract, 'assets', 'logo.svg')), true);
       assert.equal(fs.existsSync(path.join(tmpExtract, 'package.json')), true);
-      assert.equal(fs.existsSync(path.join(tmpExtract, 'bundle', 'addon-renderer.js')), true);
+      assert.equal(fs.existsSync(path.join(tmpExtract, 'bundle', 'renderer', 'index.js')), true);
+      assert.equal(fs.existsSync(path.join(tmpExtract, 'bundle', 'renderer', 'renderer', 'native-panel-i18n.json')), true);
       const extractedManifest = JSON.parse(fs.readFileSync(path.join(tmpExtract, 'addon-manifest.json'), 'utf8'));
       const extractedPluginJson = JSON.parse(fs.readFileSync(path.join(tmpExtract, 'plugin.json'), 'utf8'));
+      assert.equal(extractedManifest.schemaVersion, 4);
       assert.equal(extractedManifest.pluginId, 'antigravity-mcp-manager');
       assert.equal(extractedManifest.version, built.version);
+      assert.equal(extractedManifest.integrity.rendererBundleSha256, built.rendererBundleSha256);
       assert.equal(extractedPluginJson.logo, 'assets/logo.svg');
       assert.deepEqual(
         fs.readFileSync(path.join(tmpExtract, ...extractedPluginJson.logo.split('/'))),
@@ -132,7 +135,7 @@ test('NMCP-TC-068 (Release Archive & Extenra v3.7.0 Trusted Asset Parity): deter
         repoUrl: 'https://github.com/jaeseongs95/antigravity-mcp-manager',
         addonsDir,
         pluginsRootDir,
-        hostVersion: '5.0.0',
+        hostVersion: '6.0.1',
         profile: {
           id: 'antigravity-desktop',
           compatibleHostProfiles: ['antigravity-desktop', 'antigravity-remote-web'],
@@ -161,7 +164,9 @@ test('NMCP-TC-068 (Release Archive & Extenra v3.7.0 Trusted Asset Parity): deter
       assert.equal(installRes.version, built.version);
       assert.equal(installRes.verifiedTier, 'release-checksum-verified');
       assert.equal(installRes.assetSha256, built.archiveSha256);
+      assert.equal(installRes.liveRendererBundleSha256, built.rendererBundleSha256);
       assert.equal(fs.existsSync(path.join(installedPluginDir, 'assets', 'logo.svg')), true);
+      assert.equal(fs.existsSync(path.join(installedPluginDir, 'bundle', 'renderer', 'index.js')), true);
 
       fs.mkdirSync(path.join(installedPluginDir, 'data'), { recursive: true });
       fs.writeFileSync(path.join(installedPluginDir, 'data', 'state.json'), '{"kept":true}', 'utf8');
@@ -276,14 +281,14 @@ test('NMCP-TC-068 (Release Archive & Extenra v3.7.0 Trusted Asset Parity): deter
 
     // Reject pre-existing directory/junction at output target file inside a real outDir
     const hostileOutDir = path.join(tmpJail, 'hostile-out');
-    fs.mkdirSync(path.join(hostileOutDir, 'addon-renderer.js'), { recursive: true });
+    fs.mkdirSync(path.join(hostileOutDir, 'SHA256SUMS.txt'), { recursive: true });
     assert.throws(
       () => buildReleaseArtifacts({ rootDir: ROOT_DIR, outDir: hostileOutDir, includeUserscript: false }),
       /ERR_RELEASE_SYMLINK_FORBIDDEN/
     );
 
     fs.mkdirSync(path.join(tmpRepo, 'assets'), { recursive: true });
-    fs.mkdirSync(path.join(tmpRepo, 'bundle'), { recursive: true });
+    fs.mkdirSync(path.join(tmpRepo, 'bundle', 'renderer'), { recursive: true });
     assert.throws(() => collectReleaseFilePaths(tmpRepo), /ERR_RELEASE_MISSING_ENTRY/);
     for (const rel of [
       'addon-manifest.json',
@@ -295,10 +300,10 @@ test('NMCP-TC-068 (Release Archive & Extenra v3.7.0 Trusted Asset Parity): deter
       'CHANGELOG.md',
       'CHANGELOG.ko.md',
       'assets/logo.svg',
-      'bundle/addon-renderer.js',
     ]) {
       fs.writeFileSync(path.join(tmpRepo, ...rel.split('/')), '{}', 'utf8');
     }
+    fs.writeFileSync(path.join(tmpRepo, 'bundle', 'renderer', 'index.js'), 'module.exports = function() {};\n', 'utf8');
     assert.throws(() => collectReleaseFilePaths(tmpRepo), /ERR_RELEASE_REQUIRED_DIR_MISSING/);
 
     // Invalid manifest meta, plugin.json logo validation, slash-in-pluginId junction escape, Windows reserved pluginId & invalid version
@@ -360,17 +365,18 @@ test('NMCP-TC-068 (Release Archive & Extenra v3.7.0 Trusted Asset Parity): deter
     fs.writeFileSync(path.join(tmpRepo, 'package.json'), JSON.stringify({ version: '1.0.0' }), 'utf8');
     fs.writeFileSync(path.join(tmpRepo, 'addon-manifest.json'), JSON.stringify({ pluginId: 'demo', version: '1.0.0' }), 'utf8');
 
-    // Junction at bundle/ must be rejected BEFORE reading bundle/addon-renderer.js
+    // Junction at bundle/renderer must be rejected BEFORE reading modular bundle files
     fs.rmSync(path.join(tmpRepo, 'bundle'), { recursive: true, force: true });
-    fs.writeFileSync(path.join(tmpOutside, 'addon-renderer.js'), '// outside', 'utf8');
+    fs.mkdirSync(path.join(tmpOutside, 'renderer'), { recursive: true });
+    fs.writeFileSync(path.join(tmpOutside, 'renderer', 'index.js'), '// outside', 'utf8');
     fs.symlinkSync(tmpOutside, path.join(tmpRepo, 'bundle'), linkType);
     assert.throws(
       () => buildReleaseArtifacts({ rootDir: tmpRepo, outDir: path.join(tmpJail, 'safe-out'), includeUserscript: false }),
       /ERR_RELEASE_SYMLINK_FORBIDDEN/
     );
     fs.rmSync(path.join(tmpRepo, 'bundle'), { force: true });
-    fs.mkdirSync(path.join(tmpRepo, 'bundle'), { recursive: true });
-    fs.writeFileSync(path.join(tmpRepo, 'bundle', 'addon-renderer.js'), '{}', 'utf8');
+    fs.mkdirSync(path.join(tmpRepo, 'bundle', 'renderer'), { recursive: true });
+    fs.writeFileSync(path.join(tmpRepo, 'bundle', 'renderer', 'index.js'), 'module.exports = function() {};\n', 'utf8');
 
     fs.writeFileSync(path.join(tmpOutside, 'secret.txt'), 'outside', 'utf8');
     fs.symlinkSync(tmpOutside, path.join(tmpRepo, 'src', 'linked-outside'), linkType);

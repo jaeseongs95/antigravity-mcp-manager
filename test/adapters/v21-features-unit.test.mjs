@@ -7,12 +7,13 @@ import path from 'node:path';
 import vm from 'node:vm';
 import { fileURLToPath } from 'node:url';
 
-import { RENDERER_OUTPUT_PATH } from '../../scripts/build-renderer.mjs';
+import { RENDERER_BUNDLE_DIR } from '../../scripts/build-renderer.mjs';
 import { startDesktopMcpServer } from '../../src/adapters/antigravity/desktop-server.mjs';
 import { NATIVE_PANEL_I18N } from '../../src/adapters/antigravity/renderer/native-mcp-panel.mjs';
 import { SHELL_I18N, V3_IDS } from '../../src/adapters/antigravity/renderer/mcp-v3-shell.mjs';
 import {
   buildExtenraKernelBootScript,
+  buildModularRendererBrowserScript,
   launchCdpSession,
   requireChromiumOrSkip,
   requireExtenraKernelOrSkip,
@@ -22,7 +23,6 @@ import {
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const ROOT_DIR = path.resolve(__dirname, '../..');
 const APP_JS_PATH = path.join(ROOT_DIR, 'src', 'ui', 'app.js');
-const RENDERER_PATH = RENDERER_OUTPUT_PATH;
 const MANIFEST_PATH = path.join(ROOT_DIR, 'addon-manifest.json');
 
 function httpRequest({ port, method = 'GET', reqPath = '/', headers = {}, body = null }) {
@@ -305,10 +305,11 @@ test('NMCP-TC-025 (Unit): Shipped v3 I18N dictionaries (NATIVE_PANEL_I18N + SHEL
   assert.equal(SHELL_I18N.ko.toggledToast('ledger', true).includes('비활성화'), true);
   assert.equal(SHELL_I18N.ko.toggledToast('ledger', false).includes('활성화'), true);
 
-  // 3. Verify assembled bundle/addon-renderer.js actually ships both v3 dictionaries
-  const bundleSrc = fs.readFileSync(RENDERER_PATH, 'utf8');
-  assert.equal(bundleSrc.includes('const NATIVE_PANEL_I18N = Object.freeze('), true);
-  assert.equal(bundleSrc.includes('const SHELL_I18N = Object.freeze('), true);
+  // 3. Verify modular bundle/renderer/** actually ships both v3 dictionaries
+  const panelBundleSrc = fs.readFileSync(path.join(RENDERER_BUNDLE_DIR, 'renderer', 'native-mcp-panel.js'), 'utf8');
+  const shellBundleSrc = fs.readFileSync(path.join(RENDERER_BUNDLE_DIR, 'renderer', 'mcp-v3-shell.js'), 'utf8');
+  assert.equal(panelBundleSrc.includes('const NATIVE_PANEL_I18N = Object.freeze('), true);
+  assert.equal(shellBundleSrc.includes('const SHELL_I18N = Object.freeze('), true);
 
   // 4. Standalone src/ui/app.js dictionary parity
   const src = fs.readFileSync(APP_JS_PATH, 'utf8');
@@ -330,7 +331,7 @@ test('NMCP-TC-026 (Real Chromium + Real Extenra Kernel CDP): AddonContextV3 swit
   if (!browserBin) return;
 
   const kernelBundleSrc = fs.readFileSync(kernelBundlePath, 'utf8');
-  const rendererSrc = fs.readFileSync(RENDERER_PATH, 'utf8');
+  const rendererBootScript = buildModularRendererBrowserScript(ROOT_DIR, { mode: 'kernel' });
   const manifest = JSON.parse(fs.readFileSync(MANIFEST_PATH, 'utf8'));
   const kernelBootScript = buildExtenraKernelBootScript(manifest, {
     surface: 'desktop',
@@ -349,7 +350,7 @@ test('NMCP-TC-026 (Real Chromium + Real Extenra Kernel CDP): AddonContextV3 swit
     }
     if (req.url === '/addon-renderer.js') {
       res.writeHead(200, { 'Content-Type': 'application/javascript; charset=utf-8' });
-      res.end(`(function(addonHost){ ${rendererSrc} })(window.__EXTENRA_TEST__.ctx);`);
+      res.end(rendererBootScript);
       return;
     }
     res.writeHead(200, { 'Content-Type': 'text/html; charset=utf-8' });

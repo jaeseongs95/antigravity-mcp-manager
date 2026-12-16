@@ -357,8 +357,8 @@ test('NMCP-TC-080: Extenra v5.0.0 diagnostic consumption, ERR_CONFIG_CORRUPT_DES
   assert.ok(css.includes('.mcp-empty, .mcp-empty-row'));
   assert.ok(css.includes('@media (max-width: 420px)'));
 
-  const bundleSrc = fs.readFileSync(path.join(ROOT_DIR, 'bundle/addon-renderer.js'), 'utf8');
-  assert.ok(bundleSrc.includes('whenDomReady().then(startShell).catch('));
+  const bundleEntrySrc = fs.readFileSync(path.join(ROOT_DIR, 'bundle/renderer/index.js'), 'utf8');
+  assert.ok(bundleEntrySrc.includes('runtime.whenDomReady()'));
 
   // Desktop server splits 400 invalid JSON vs 500 handler error
   const tmpHome = fs.mkdtempSync(path.join(os.tmpdir(), 'agymcp-v600-'));

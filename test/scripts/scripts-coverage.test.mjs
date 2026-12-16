@@ -12,13 +12,16 @@ import {
   DEFAULT_HOST_LIB_BASE_URL,
   DEFAULT_HOST_LIB_URL,
   buildUserscriptArtifacts,
+  emitRemoteRegisterModulesSource,
   normalizeHostLibUrl,
+  snapshotRendererBundle,
   verifyUserscriptSafety,
 } from '../../scripts/build-userscript.mjs';
 import {
-  RENDERER_OUTPUT_PATH,
-  assembleRendererSource,
-  buildRendererFile,
+  RENDERER_BUNDLE_DIR,
+  assembleRendererBundle,
+  buildRendererBundle,
+  checkRendererBundle,
 } from '../../scripts/build-renderer.mjs';
 import { collectTestFiles, runAllTests } from '../../scripts/run-tests.mjs';
 import {
@@ -70,14 +73,16 @@ test('NMCP-TC-051 (Scripts Unit): covers build-userscript.mjs validation, SRI fi
       DEFAULT_HOST_LIB_BASE_URL
     );
 
-    // Invalid pluginId, missing renderer, and symlink escape confinement
+    // Invalid pluginId, missing renderer, and symlink escape confinement (AddonManifest.v4)
     const badIdDir = path.join(tmpDir, 'bad-id-plugin');
-    fs.mkdirSync(badIdDir, { recursive: true });
-    fs.writeFileSync(path.join(badIdDir, 'r.js'), 'const x = 1;\n', 'utf8');
+    const badIdBundleDir = path.join(badIdDir, 'bundle', 'renderer');
+    fs.mkdirSync(badIdBundleDir, { recursive: true });
+    fs.writeFileSync(path.join(badIdBundleDir, 'index.js'), 'module.exports = function() {};\n', 'utf8');
+    const v4BundleEntry = { rootDir: 'bundle/renderer', entryFile: 'index.js', format: 'cjs' };
     const badIdManifest = path.join(badIdDir, 'addon-manifest.json');
     fs.writeFileSync(
       badIdManifest,
-      JSON.stringify({ schemaVersion: 3, pluginId: '../evil', entry: { rendererScript: 'r.js' } }),
+      JSON.stringify({ schemaVersion: 4, pluginId: '../evil', entry: { rendererBundle: v4BundleEntry } }),
       'utf8'
     );
     assert.throws(
@@ -89,7 +94,7 @@ test('NMCP-TC-051 (Scripts Unit): covers build-userscript.mjs validation, SRI fi
     for (const reservedId of ['CON', 'PRN', 'AUX', 'NUL', 'COM1', 'LPT9', 'con.addon', 'demo.']) {
       fs.writeFileSync(
         badIdManifest,
-        JSON.stringify({ schemaVersion: 3, pluginId: reservedId, version: '1.0.0', entry: { rendererScript: 'r.js' } }),
+        JSON.stringify({ schemaVersion: 4, pluginId: reservedId, version: '1.0.0', entry: { rendererBundle: v4BundleEntry } }),
         'utf8'
       );
       assert.throws(
@@ -103,7 +108,7 @@ test('NMCP-TC-051 (Scripts Unit): covers build-userscript.mjs validation, SRI fi
     const validMetaManifest = path.join(badIdDir, 'valid-meta.json');
     fs.writeFileSync(
       validMetaManifest,
-      JSON.stringify({ schemaVersion: 3, pluginId: 'safe-id', displayName: 'Safe Addon', version: '1.0.0', entry: { rendererScript: 'r.js' } }),
+      JSON.stringify({ schemaVersion: 4, pluginId: 'safe-id', displayName: 'Safe Addon', version: '1.0.0', entry: { rendererBundle: v4BundleEntry } }),
       'utf8'
     );
     for (const badNs of [
@@ -131,7 +136,7 @@ test('NMCP-TC-051 (Scripts Unit): covers build-userscript.mjs validation, SRI fi
     for (const badDisp of ['Evil\n// @grant unsafeWindow', '   ']) {
       fs.writeFileSync(
         badDisplayManifest,
-        JSON.stringify({ schemaVersion: 3, pluginId: 'safe-id', displayName: badDisp, version: '1.0.0', entry: { rendererScript: 'r.js' } }),
+        JSON.stringify({ schemaVersion: 4, pluginId: 'safe-id', displayName: badDisp, version: '1.0.0', entry: { rendererBundle: v4BundleEntry } }),
         'utf8'
       );
       assert.throws(
@@ -139,22 +144,22 @@ test('NMCP-TC-051 (Scripts Unit): covers build-userscript.mjs validation, SRI fi
         /ERR_INVALID_DISPLAY_NAME/
       );
     }
-    // Renderer script pointing to a directory must fail closed with ERR_RENDERER_NOT_FOUND
-    fs.mkdirSync(path.join(badIdDir, 'renderer-as-dir'), { recursive: true });
-    const dirRendererManifest = path.join(badIdDir, 'dir-renderer.json');
+    // Renderer bundle root pointing to a regular file must fail closed with ERR_RENDERER_NOT_FOUND
+    fs.writeFileSync(path.join(badIdDir, 'renderer-as-file.js'), 'module.exports = {};\n', 'utf8');
+    const fileRootManifest = path.join(badIdDir, 'file-root-renderer.json');
     fs.writeFileSync(
-      dirRendererManifest,
-      JSON.stringify({ schemaVersion: 3, pluginId: 'safe-id', version: '1.0.0', entry: { rendererScript: 'renderer-as-dir' } }),
+      fileRootManifest,
+      JSON.stringify({ schemaVersion: 4, pluginId: 'safe-id', version: '1.0.0', entry: { rendererBundle: { rootDir: 'renderer-as-file.js', entryFile: 'index.js', format: 'cjs' } } }),
       'utf8'
     );
     assert.throws(
-      () => buildUserscriptArtifacts({ manifestPath: dirRendererManifest, pluginDir: badIdDir, outDir: path.join(tmpDir, 'ok-out') }),
+      () => buildUserscriptArtifacts({ manifestPath: fileRootManifest, pluginDir: badIdDir, outDir: path.join(tmpDir, 'ok-out') }),
       /ERR_RENDERER_NOT_FOUND/
     );
     const badVerManifest = path.join(badIdDir, 'bad-ver.json');
     fs.writeFileSync(
       badVerManifest,
-      JSON.stringify({ schemaVersion: 3, pluginId: 'safe-id', displayName: 'Safe', version: '1.0.0\n// @grant unsafeWindow', entry: { rendererScript: 'r.js' } }),
+      JSON.stringify({ schemaVersion: 4, pluginId: 'safe-id', displayName: 'Safe', version: '1.0.0\n// @grant unsafeWindow', entry: { rendererBundle: v4BundleEntry } }),
       'utf8'
     );
     assert.throws(
@@ -189,12 +194,12 @@ test('NMCP-TC-051 (Scripts Unit): covers build-userscript.mjs validation, SRI fi
       /ERR_USERSCRIPT_SYMLINK_FORBIDDEN/
     );
     const linkedSubDir = path.join(badIdDir, 'linked-sub');
-    fs.writeFileSync(path.join(outsideTarget, 'outside.js'), 'const leaked = 1;\n', 'utf8');
+    fs.writeFileSync(path.join(outsideTarget, 'index.js'), 'module.exports = function() {};\n', 'utf8');
     fs.symlinkSync(outsideTarget, linkedSubDir, linkType);
     const symRendererManifest = path.join(badIdDir, 'sym-renderer.json');
     fs.writeFileSync(
       symRendererManifest,
-      JSON.stringify({ schemaVersion: 3, pluginId: 'safe-id', version: '1.0.0', entry: { rendererScript: 'linked-sub/outside.js' } }),
+      JSON.stringify({ schemaVersion: 4, pluginId: 'safe-id', version: '1.0.0', entry: { rendererBundle: { rootDir: 'linked-sub', entryFile: 'index.js', format: 'cjs' } } }),
       'utf8'
     );
     assert.throws(
@@ -204,7 +209,7 @@ test('NMCP-TC-051 (Scripts Unit): covers build-userscript.mjs validation, SRI fi
     const adsRendererManifest = path.join(badIdDir, 'ads-renderer.json');
     fs.writeFileSync(
       adsRendererManifest,
-      JSON.stringify({ schemaVersion: 3, pluginId: 'safe-id', version: '1.0.0', entry: { rendererScript: 'r.js:$DATA' } }),
+      JSON.stringify({ schemaVersion: 4, pluginId: 'safe-id', version: '1.0.0', entry: { rendererBundle: { rootDir: 'bundle/renderer', entryFile: 'index.js:$DATA', format: 'cjs' } } }),
       'utf8'
     );
     assert.throws(
@@ -249,7 +254,7 @@ test('NMCP-TC-051 (Scripts Unit): covers build-userscript.mjs validation, SRI fi
     const missingRendererManifest = path.join(badIdDir, 'missing-renderer.json');
     fs.writeFileSync(
       missingRendererManifest,
-      JSON.stringify({ schemaVersion: 3, pluginId: 'valid-id', entry: { rendererScript: 'missing.js' } }),
+      JSON.stringify({ schemaVersion: 4, pluginId: 'valid-id', entry: { rendererBundle: { rootDir: 'bundle/renderer', entryFile: 'missing.js', format: 'cjs' } } }),
       'utf8'
     );
     assert.throws(
@@ -268,16 +273,16 @@ test('NMCP-TC-051 (Scripts Unit): covers build-userscript.mjs validation, SRI fi
 
     // 3. buildUserscriptArtifacts error branches & optional permissions sanitization
     const badSchemaPath = path.join(tmpDir, 'bad-schema.json');
-    fs.writeFileSync(badSchemaPath, JSON.stringify({ schemaVersion: 2 }), 'utf8');
+    fs.writeFileSync(badSchemaPath, JSON.stringify({ schemaVersion: 3 }), 'utf8');
     assert.throws(() => buildUserscriptArtifacts({ manifestPath: badSchemaPath, outDir: tmpDir }), /ERR_UNSUPPORTED_SCHEMA_VERSION/);
 
     const noRendererPath = path.join(tmpDir, 'no-renderer.json');
-    fs.writeFileSync(noRendererPath, JSON.stringify({ schemaVersion: 3, entry: {} }), 'utf8');
-    assert.throws(() => buildUserscriptArtifacts({ manifestPath: noRendererPath, outDir: tmpDir }), /ERR_MISSING_RENDERER_SCRIPT/);
+    fs.writeFileSync(noRendererPath, JSON.stringify({ schemaVersion: 4, entry: {} }), 'utf8');
+    assert.throws(() => buildUserscriptArtifacts({ manifestPath: noRendererPath, outDir: tmpDir }), /ERR_MISSING_RENDERER_BUNDLE/);
 
     const escapePath = path.join(tmpDir, 'escape.json');
-    fs.writeFileSync(escapePath, JSON.stringify({ schemaVersion: 3, entry: { rendererScript: '../outside.js' } }), 'utf8');
-    assert.throws(() => buildUserscriptArtifacts({ manifestPath: escapePath, pluginDir: tmpDir, outDir: tmpDir }), /ERR_RENDERER_OUTSIDE_PLUGIN_DIR/);
+    fs.writeFileSync(escapePath, JSON.stringify({ schemaVersion: 4, entry: { rendererBundle: { rootDir: '../outside', entryFile: 'index.js', format: 'cjs' } } }), 'utf8');
+    assert.throws(() => buildUserscriptArtifacts({ manifestPath: escapePath, pluginDir: tmpDir, outDir: tmpDir }), /ERR_RENDERER_UNSAFE_PATH/);
 
     assert.throws(
       () => buildUserscriptArtifacts({ outDir: tmpDir, updateBaseUrl: 'http://insecure.example' }),
@@ -294,18 +299,20 @@ test('NMCP-TC-051 (Scripts Unit): covers build-userscript.mjs validation, SRI fi
 
     // Manifest with net/dom/events/services permissions -> exercises sanitizeRemotePermissions full paths
     const richPluginDir = path.join(tmpDir, 'rich-plugin');
-    fs.mkdirSync(richPluginDir, { recursive: true });
-    fs.writeFileSync(path.join(richPluginDir, 'r.js'), 'const ok = 1;\n', 'utf8');
+    const richBundleDir = path.join(richPluginDir, 'bundle', 'renderer');
+    fs.mkdirSync(richBundleDir, { recursive: true });
+    fs.writeFileSync(path.join(richBundleDir, 'index.js'), 'module.exports = function() { return 1; };\n', 'utf8');
+    fs.writeFileSync(path.join(richBundleDir, 'data.json'), '{"hello":"world"}\n', 'utf8');
     const richManifest = path.join(richPluginDir, 'addon-manifest.json');
     fs.writeFileSync(
       richManifest,
       JSON.stringify({
-        schemaVersion: 3,
+        schemaVersion: 4,
         pluginId: 'rich-test',
         displayName: 'Rich Test',
         version: '1.0.0',
         capabilities: ['renderer', 'configBridge'],
-        entry: { rendererScript: 'r.js' },
+        entry: { rendererBundle: { rootDir: 'bundle/renderer', entryFile: 'index.js', format: 'cjs' } },
         permissions: {
           ui: { modals: true },
           storage: { maxBytes: 1024 },
@@ -393,16 +400,119 @@ test('NMCP-TC-051 (Scripts Unit): covers build-userscript.mjs validation, SRI fi
     );
     assert.equal(cliCheck.status, 0, cliCheck.stderr);
 
-    // 5. build-renderer.mjs assembleRendererSource & isolated buildRendererFile parity (F11: never mutate tracked addon-renderer.js)
-    const trackedRendererPath = RENDERER_OUTPUT_PATH;
-    const trackedMtimeBefore = fs.statSync(trackedRendererPath).mtimeMs;
-    const isolatedRendererPath = path.join(tmpDir, 'isolated-out', 'addon-renderer.js');
-    const assembled = assembleRendererSource();
-    const built = buildRendererFile({ outputPath: isolatedRendererPath });
-    assert.equal(built.outputPath, isolatedRendererPath);
-    assert.equal(built.bytes, Buffer.byteLength(assembled, 'utf8'));
-    assert.equal(fs.readFileSync(isolatedRendererPath, 'utf8'), assembled);
-    assert.equal(fs.statSync(trackedRendererPath).mtimeMs, trackedMtimeBefore, 'Tracked addon-renderer.js must not be touched by tests');
+    const rendererCliCheck = spawnSync(
+      process.execPath,
+      [path.join(ROOT_DIR, 'scripts', 'build-renderer.mjs'), '--check'],
+      { encoding: 'utf8', cwd: ROOT_DIR }
+    );
+    assert.equal(rendererCliCheck.status, 0, rendererCliCheck.stderr);
+
+    // 5. build-renderer.mjs assembleRendererBundle & isolated buildRendererBundle parity (never mutate tracked bundle/renderer)
+    const trackedEntryPath = path.join(RENDERER_BUNDLE_DIR, 'index.js');
+    const trackedMtimeBefore = fs.statSync(trackedEntryPath).mtimeMs;
+    const isolatedBundleDir = path.join(tmpDir, 'isolated-out', 'renderer');
+    const assembled = assembleRendererBundle();
+    const built = buildRendererBundle({ outputDir: isolatedBundleDir });
+    assert.equal(built.outputDir, isolatedBundleDir);
+    assert.equal(built.fileCount, assembled.fileCount);
+    assert.equal(built.bundleSha256, assembled.bundleSha256);
+    assert.equal(checkRendererBundle({ outputDir: isolatedBundleDir, manifestPath: null }).bundleSha256, assembled.bundleSha256);
+    assert.equal(fs.statSync(trackedEntryPath).mtimeMs, trackedMtimeBefore, 'Tracked bundle/renderer must not be touched by tests');
+
+    // 5a. Stale artifact pruning, drift detection, manifest SHA mismatch, and modular bundle fail-closed guards
+    const staleDir = path.join(isolatedBundleDir, 'stale-dir');
+    fs.mkdirSync(staleDir, { recursive: true });
+    fs.writeFileSync(path.join(staleDir, 'orphan.js'), '// stale\n', 'utf8');
+    assert.throws(
+      () => checkRendererBundle({ outputDir: isolatedBundleDir, manifestPath: null }),
+      /ERR_RENDERER_BUNDLE_DRIFT/
+    );
+    const rebuilt = buildRendererBundle({ outputDir: isolatedBundleDir });
+    assert.equal(rebuilt.bundleSha256, assembled.bundleSha256);
+    assert.equal(fs.existsSync(staleDir), false, 'buildRendererBundle must prune stale files and empty directories');
+
+    const badManifestPath = path.join(tmpDir, 'bad-manifest.json');
+    fs.writeFileSync(
+      badManifestPath,
+      JSON.stringify({ schemaVersion: 4, integrity: { rendererBundleSha256: '0'.repeat(64) } }),
+      'utf8'
+    );
+    assert.throws(
+      () => checkRendererBundle({ outputDir: isolatedBundleDir, manifestPath: badManifestPath }),
+      /ERR_MANIFEST_BUNDLE_INTEGRITY_MISMATCH/
+    );
+
+    const driftedEntryPath = path.join(isolatedBundleDir, 'index.js');
+    const savedEntry = fs.readFileSync(driftedEntryPath);
+    fs.writeFileSync(driftedEntryPath, Buffer.concat([savedEntry, Buffer.from('\n// drift\n')]));
+    assert.throws(
+      () => checkRendererBundle({ outputDir: isolatedBundleDir, manifestPath: null }),
+      /ERR_RENDERER_BUNDLE_DRIFT/
+    );
+    fs.writeFileSync(driftedEntryPath, savedEntry);
+
+    // snapshotRendererBundle & emitRemoteRegisterModulesSource security boundaries
+    assert.throws(() => snapshotRendererBundle(richPluginDir, null), /ERR_MISSING_RENDERER_BUNDLE/);
+    assert.throws(
+      () => snapshotRendererBundle(richPluginDir, { format: 'esm', rootDir: 'bundle/renderer', entryFile: 'index.js' }),
+      /ERR_UNSUPPORTED_RENDERER_BUNDLE_FORMAT/
+    );
+    assert.throws(
+      () => snapshotRendererBundle(richPluginDir, { format: 'cjs', rootDir: 'bundle/renderer', entryFile: 'index.json' }),
+      /ERR_RENDERER_UNSAFE_PATH/
+    );
+    assert.throws(
+      () => snapshotRendererBundle(richPluginDir, { format: 'cjs', rootDir: '../escape', entryFile: 'index.js' }),
+      /ERR_RENDERER_UNSAFE_PATH/
+    );
+    assert.throws(
+      () => snapshotRendererBundle(richPluginDir, { format: 'cjs', rootDir: 'missing-dir', entryFile: 'index.js' }),
+      /ERR_RENDERER_NOT_FOUND/
+    );
+    assert.throws(
+      () => snapshotRendererBundle(richPluginDir, { format: 'cjs', rootDir: 'bundle/renderer', entryFile: 'missing.js' }),
+      /ERR_RENDERER_NOT_FOUND/
+    );
+    const badExtDir = path.join(tmpDir, 'bad-ext-plugin');
+    fs.mkdirSync(path.join(badExtDir, 'bundle', 'renderer'), { recursive: true });
+    fs.writeFileSync(path.join(badExtDir, 'bundle', 'renderer', 'index.js'), 'module.exports = {};\n', 'utf8');
+    fs.writeFileSync(path.join(badExtDir, 'bundle', 'renderer', 'notes.txt'), 'forbidden\n', 'utf8');
+    assert.throws(
+      () => snapshotRendererBundle(badExtDir, { format: 'cjs', rootDir: 'bundle/renderer', entryFile: 'index.js' }),
+      /ERR_BUNDLE_UNSAFE_PATH/
+    );
+
+    assert.throws(() => emitRemoteRegisterModulesSource(new Map()), /ERR_BUNDLE_SYNTAX_INVALID:empty-bundle/);
+    assert.throws(
+      () => emitRemoteRegisterModulesSource(new Map([['../evil.js', Buffer.from('module.exports = 1;')]])),
+      /ERR_BUNDLE_SYNTAX_INVALID:unsafe-key/
+    );
+    assert.throws(
+      () => emitRemoteRegisterModulesSource(new Map([['index.js', Buffer.from('const x = "</script>";')]])),
+      /ERR_BUNDLE_SYNTAX_INVALID:index\.js:forbidden-raw-sequence/
+    );
+    assert.throws(
+      () => emitRemoteRegisterModulesSource(new Map([['index.js', Buffer.from('function ( {')]])),
+      /ERR_BUNDLE_SYNTAX_INVALID:index\.js:/
+    );
+    assert.throws(
+      () => emitRemoteRegisterModulesSource(new Map([['bad.json', Buffer.from('{"__proto__":{"polluted":true}}')]])),
+      /ERR_UNSAFE_JSON_PROTO_KEY:bad\.json:__proto__/
+    );
+    assert.throws(
+      () => emitRemoteRegisterModulesSource(new Map([['bad.json', Buffer.from('{invalid-json')]])),
+      /ERR_BUNDLE_SYNTAX_INVALID:bad\.json:invalid-json/
+    );
+    let deepJson = '{"leaf":1}';
+    for (let i = 0; i < 70; i += 1) deepJson = `{"n":${deepJson}}`;
+    assert.throws(
+      () => emitRemoteRegisterModulesSource(new Map([['deep.json', Buffer.from(deepJson)]])),
+      /ERR_JSON_MAX_DEPTH_EXCEEDED:deep\.json/
+    );
+    const bomJs = emitRemoteRegisterModulesSource(
+      new Map([['index.js', Buffer.from('\uFEFF#!/usr/bin/env node\nmodule.exports = 1;\n', 'utf8')]])
+    );
+    assert.ok(bomJs.includes('__defineJs("index.js"'));
 
     // 5b. build-renderer.mjs fs-safety: block NTFS junctions/symlinks on output & rootDir, unsafe paths, and trailing-space reserved names
     const rendererOutside = fs.mkdtempSync(path.join(os.tmpdir(), 'agy-mcp-renderer-out-'));
@@ -411,38 +521,37 @@ test('NMCP-TC-051 (Scripts Unit): covers build-userscript.mjs validation, SRI fi
       const juncOut = path.join(tmpDir, 'renderer-junc-out');
       fs.symlinkSync(rendererOutside, juncOut, linkType);
       assert.throws(
-        () => buildRendererFile({ outputPath: path.join(juncOut, 'addon-renderer.js') }),
+        () => buildRendererBundle({ outputDir: juncOut }),
         /ERR_RENDERER_SYMLINK_FORBIDDEN/
       );
       assert.throws(
-        () => buildRendererFile({ outputPath: path.join(juncOut, 'nested', 'addon-renderer.js') }),
+        () => buildRendererBundle({ outputDir: path.join(juncOut, 'nested') }),
         /ERR_RENDERER_SYMLINK_FORBIDDEN/
       );
-      assert.deepEqual(fs.readdirSync(rendererOutside), [], 'Junction outputPath must not write outside');
+      assert.deepEqual(fs.readdirSync(rendererOutside), [], 'Junction outputDir must not write outside');
 
-      const hostileDirLeaf = path.join(tmpDir, 'renderer-hostile-leaf', 'addon-renderer.js');
-      fs.mkdirSync(hostileDirLeaf, { recursive: true });
+      const hostileFileLeaf = path.join(tmpDir, 'renderer-hostile-file');
+      fs.writeFileSync(hostileFileLeaf, 'not-a-dir', 'utf8');
       assert.throws(
-        () => buildRendererFile({ outputPath: hostileDirLeaf }),
-        /ERR_RENDERER_SYMLINK_FORBIDDEN/
+        () => buildRendererBundle({ outputDir: hostileFileLeaf }),
+        /ERR_RENDERER_UNSAFE_OUTPUT/
       );
 
       const juncRoot = path.join(tmpDir, 'renderer-junc-root');
       fs.symlinkSync(ROOT_DIR, juncRoot, linkType);
-      assert.throws(() => assembleRendererSource({ rootDir: juncRoot }), /ERR_RENDERER_SYMLINK_FORBIDDEN/);
+      assert.throws(() => assembleRendererBundle({ rootDir: juncRoot }), /ERR_RENDERER_SYMLINK_FORBIDDEN/);
 
       for (const badOut of [
-        '\\\\attacker.example\\share\\out.js',
-        '\\/attacker.example/share/out.js',
-        '/\\attacker.example/share/out.js',
-        'C:rel\\out.js',
-        'C:\\temp\\out.js:$DATA',
-        path.join(tmpDir, 'CON ', 'out.js'),
+        '\\\\attacker.example\\share\\out',
+        '\\/attacker.example/share/out',
+        '/\\attacker.example/share/out',
+        'C:rel\\out',
+        'C:\\temp\\out:$DATA',
+        path.join(tmpDir, 'CON ', 'out'),
         path.join(tmpDir, 'NUL .txt'),
         path.join(tmpDir, 'trailing-space '),
-        `${path.join(tmpDir, 'dir-only')}${path.sep}`,
       ]) {
-        assert.throws(() => buildRendererFile({ outputPath: badOut }), /ERR_RENDERER_UNSAFE_OUTPUT/);
+        assert.throws(() => buildRendererBundle({ outputDir: badOut }), /ERR_RENDERER_UNSAFE_OUTPUT/);
       }
       for (const badName of ['CON ', 'NUL .txt', 'foo ', 'foo.', 'COM0', 'LPT0 .js']) {
         assert.throws(() => assertSafeSingleFileName(badName), /ERR_UNSAFE_FILE_NAME/);

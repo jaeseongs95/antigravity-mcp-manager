@@ -223,7 +223,8 @@ test('NMCP-TC-045 (Host Config Store Unit): covers all scope checks, error code 
     ['ERR_CONFIG_INVALID_JSON', ERROR_CODES.VALIDATION_ERROR],
     ['ERR_CONFIG_SYMLINK_FORBIDDEN', ERROR_CODES.WRITE_JAIL_VIOLATION],
     ['ERR_CONFIG_SCOPE_READ_ONLY:custom', ERROR_CODES.WRITE_JAIL_VIOLATION],
-    ['CUSTOM_UNKNOWN_CODE', 'CUSTOM_UNKNOWN_CODE'],
+    ['ERR_CONFIG_BACKUP_LIST_FAILED', 'ERR_CONFIG_BACKUP_LIST_FAILED'],
+    ['CUSTOM_UNKNOWN_CODE', ERROR_CODES.IO_ERROR],
   ];
   for (const [reason, expectedCode] of mapCases) {
     writeImpl = async () => ({ ok: false, reason, currentSha256: 'abc' });
@@ -1720,7 +1721,7 @@ test('NMCP-TC-067A (Extenra v3.7.0 host-runtime updates facade coverage): suppor
         pluginId: 'antigravity-mcp-manager',
         version: '4.7.0',
         requiresTrustApproval: true,
-        liveRendererSha256: 'b'.repeat(64),
+        liveRendererBundleSha256: 'b'.repeat(64),
         verifiedTier: 'release-checksum-verified',
         signatureVerified: false,
         reason: null,
@@ -1746,7 +1747,7 @@ test('NMCP-TC-067A (Extenra v3.7.0 host-runtime updates facade coverage): suppor
   assert.equal(req.requiresTrustApproval, true);
   assert.equal(req.requiresHostApproval, false);
   assert.deepEqual(req.expandedPermissions, []);
-  assert.equal(req.liveRendererSha256, 'b'.repeat(64));
+  assert.equal(req.liveRendererBundleSha256, 'b'.repeat(64));
 
   // Extenra v3.8.2+ requiresHostApproval & expandedPermissions preservation + redaction
   const { ctx: hostApproveCtx } = makeBaseCtx({

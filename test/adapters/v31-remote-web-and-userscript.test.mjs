@@ -18,7 +18,6 @@ import {
   normalizeHostLibUrl,
   verifyUserscriptSafety,
 } from '../../scripts/build-userscript.mjs';
-import { RENDERER_OUTPUT_PATH } from '../../scripts/build-renderer.mjs';
 import { createHostRuntime } from '../../src/adapters/antigravity/renderer/host-runtime.mjs';
 import {
   STORAGE_DRAFT_DISPLAY_PATH,
@@ -31,6 +30,7 @@ import { McpManagerService } from '../../src/core/manager-service.mjs';
 import { ERROR_CODES } from '../../src/core/model.mjs';
 import {
   buildAddonContextV3HarnessScript,
+  buildModularRendererBrowserScript,
   launchCdpSession,
   requireChromiumOrSkip,
   waitUntil,
@@ -131,7 +131,7 @@ test('NMCP-TC-034 (Unit): StorageDraftConfigStore & host-runtime route Remote We
   assert.equal(bigRes.code, ERROR_CODES.VALIDATION_ERROR);
 });
 
-test('NMCP-TC-035 (Unit): build-userscript.mjs produces deterministic AddonManifest.v3 @require Userscript with sanitized Remote Web permissions (configBridge stripped, trustLevel restricted, zero unsafe sinks)', () => {
+test('NMCP-TC-035 (Unit): build-userscript.mjs produces deterministic AddonManifest.v4 @require Userscript with sanitized Remote Web permissions (configBridge stripped, trustLevel restricted, registerModules + rendererBundleSha256, zero unsafe sinks)', () => {
   const tmpA = fs.mkdtempSync(path.join(os.tmpdir(), 'agy-mcp-us-v3-a-'));
   const tmpB = fs.mkdtempSync(path.join(os.tmpdir(), 'agy-mcp-us-v3-b-'));
   try {
@@ -204,7 +204,8 @@ test('NMCP-TC-035 (Unit): build-userscript.mjs produces deterministic AddonManif
 
     assert.equal(registered.length, 1);
     assert.equal(bootCount, 1);
-    assert.equal(registered[0].pluginMeta.schemaVersion, 3);
+    assert.equal(registered[0].pluginMeta.schemaVersion, 4);
+    assert.equal(registered[0].pluginMeta.sourceSchemaVersion, 4);
     assert.equal(registered[0].pluginMeta.apiVersion, 3);
     assert.equal(registered[0].pluginMeta.trustLevel, 'restricted');
     assert.equal(registered[0].pluginMeta.hasConfigBridge, false);
@@ -213,7 +214,10 @@ test('NMCP-TC-035 (Unit): build-userscript.mjs produces deterministic AddonManif
     assert.equal(registered[0].pluginMeta.permissions.net, undefined);
     assert.equal(registered[0].pluginMeta.permissions.dom, undefined);
     assert.equal(registered[0].pluginMeta.permissions.storage.maxBytes, 262144);
-    assert.equal(typeof registered[0].run, 'function');
+    assert.match(String(registered[0].rendererBundleSha256 || ''), /^[a-f0-9]{64}$/);
+    assert.equal(registered[0].entryKey, 'index.js');
+    assert.equal(typeof registered[0].registerModules, 'function');
+    assert.equal(registered[0].run, undefined);
   } finally {
     fs.rmSync(tmpA, { recursive: true, force: true });
     fs.rmSync(tmpB, { recursive: true, force: true });
@@ -225,7 +229,7 @@ test('NMCP-TC-036 (Real Chromium CDP E2E): Remote Web AddonContextV3 opens unifi
   if (!browserBin) return;
 
   const manifest = JSON.parse(fs.readFileSync(MANIFEST_PATH, 'utf8'));
-  const rendererSrc = fs.readFileSync(RENDERER_OUTPUT_PATH, 'utf8');
+  const rendererSrc = buildModularRendererBrowserScript(ROOT_DIR, { mode: 'harness' });
   const hostHarness = buildAddonContextV3HarnessScript(manifest, { surface: 'remote-web', locale: 'en-US' });
 
   const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'agy-mcp-remote-v3-cdp-'));

@@ -147,10 +147,10 @@ test('NMCP-TC-015 & NMCP-TC-016: Sidecar security middleware enforces Host/Origi
   assert.equal(statusForErrorCode(ERROR_CODES.CONFIRMATION_REQUIRED), 428);
   assert.equal(statusForErrorCode(ERROR_CODES.CONFLICT), 409);
 
-  // Scan ALL runtime source files under src/** plus shipped bundle/addon-renderer.js for child_process
+  // Scan ALL runtime source files under src/** plus shipped modular bundle/renderer/** for child_process
   const runtimeFiles = [
     ...collectRuntimeSourceFiles(path.join(ROOT_DIR, 'src')),
-    path.join(ROOT_DIR, 'bundle', 'addon-renderer.js'),
+    ...collectRuntimeSourceFiles(path.join(ROOT_DIR, 'bundle', 'renderer')),
   ];
   assert.ok(runtimeFiles.length >= 20, `Expected full src/** + bundle runtime scan, got ${runtimeFiles.length} files`);
   for (const f of runtimeFiles) {
