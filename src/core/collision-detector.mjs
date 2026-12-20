@@ -58,10 +58,8 @@ export function detectCollisions(globalServerNames = [], pluginServers = []) {
  */
 export function findCaseInsensitiveConflict(existingNames, candidateName, ignoreName = null) {
   const targetLower = String(candidateName || '').toLowerCase();
-  const ignoreLower = ignoreName ? String(ignoreName).toLowerCase() : null;
   for (const existing of existingNames) {
     if (ignoreName && existing === ignoreName) continue;
-    if (ignoreLower && existing.toLowerCase() === ignoreLower && existing === ignoreName) continue;
     if (existing.toLowerCase() === targetLower) {
       return existing;
     }

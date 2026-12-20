@@ -11,7 +11,7 @@
  */
 
 import { ERROR_CODES, FORBIDDEN_OBJECT_KEYS, MCP_SERVER_STATUS } from '../../../core/model.mjs';
-import { isAllowlistedDiagnosticCode, redactErrorMessage } from '../../../core/secret-redactor.mjs';
+import { classifyDiagnostic, isAllowlistedDiagnosticCode, redactErrorMessage } from '../../../core/secret-redactor.mjs';
 import { isSafeOAuthUrl, normalizeSafeOAuthUrl } from '../../../core/validator.mjs';
 
 export { isSafeOAuthUrl, normalizeSafeOAuthUrl };
@@ -602,16 +602,13 @@ export function createHostBridgeConfigStore(ctx) {
 function normalizeDiagnosticObject(raw) {
   if (!raw || typeof raw !== 'object') return null;
   const rawCode = typeof raw.code === 'string' && raw.code.trim() ? raw.code.trim() : null;
-  const code = rawCode && isAllowlistedDiagnosticCode(rawCode) ? rawCode : null;
-  const safeSummary =
-    typeof raw.safeSummary === 'string' && raw.safeSummary.trim()
-      ? raw.safeSummary.replace(/[\x00-\x1f\x7f]/g, ' ').trim().slice(0, 160)
-      : null;
-  if (!code && !safeSummary) return null;
+  if (!rawCode || !isAllowlistedDiagnosticCode(rawCode)) return null;
+  const normalized = classifyDiagnostic(raw, rawCode);
   return {
-    ...(code ? { code } : {}),
-    ...(safeSummary ? { safeSummary } : {}),
-    redacted: Boolean(raw.redacted ?? true),
+    code: normalized.code,
+    category: normalized.category,
+    safeSummary: normalized.safeSummary,
+    redacted: true,
   };
 }
 

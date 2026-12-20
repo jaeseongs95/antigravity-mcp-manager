@@ -43,9 +43,9 @@ function hasForbiddenKeyRecursive(node) {
     }
     return null;
   }
-  for (const key of Object.keys(node)) {
+  for (const [key, value] of Object.entries(node)) {
     if (FORBIDDEN_OBJECT_KEYS.has(key)) return key;
-    const hit = hasForbiddenKeyRecursive(node[key]);
+    const hit = hasForbiddenKeyRecursive(value);
     if (hit) return hit;
   }
   return null;

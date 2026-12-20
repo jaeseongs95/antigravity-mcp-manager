@@ -443,7 +443,7 @@ class McpManagerService {
         warnings: specCheck.warnings,
         confirmationPreview: {
           name,
-          command: unmaskedSpec.command,
+          command: redactCliArgValue(unmaskedSpec.command),
           args: redactArgsList(unmaskedSpec.args || []),
           envKeys: isPlainObject(unmaskedSpec.env) ? Object.keys(unmaskedSpec.env) : [],
           warnings: specCheck.warnings,

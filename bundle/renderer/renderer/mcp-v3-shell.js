@@ -600,6 +600,19 @@ function createMcpV3Shell({
     return typeof runtime.redactText === 'function' ? runtime.redactText(text) : redactErrorMessage(text);
   }
 
+  function resolveCommandLabel(d, labelKey) {
+    switch (labelKey) {
+      case 'cmdOpenManager':
+        return d.cmdOpenManager;
+      case 'cmdOpenPanel':
+        return d.cmdOpenPanel;
+      case 'cmdOpenSettings':
+        return d.cmdOpenSettings;
+      default:
+        return '';
+    }
+  }
+
   function syncAllUi() {
     if (disposed) return;
     const d = dict();
@@ -608,7 +621,7 @@ function createMcpV3Shell({
     for (const entry of commandHandles) {
       if (entry?.handle && typeof entry.handle.update === 'function') {
         try {
-          entry.handle.update({ label: d[entry.labelKey] });
+          entry.handle.update({ label: resolveCommandLabel(d, entry.labelKey) });
         } catch {}
       }
     }
@@ -681,7 +694,7 @@ function createMcpV3Shell({
         const joinedErr = (Array.isArray(snap?.errors) && snap.errors.length ? snap.errors.join(' ') : '') || dict().loadErrorAlert;
         if (
           snap?.code === CONFIG_CORRUPT_DESKTOP_RECOVERY_REQUIRED_CODE ||
-          joinedErr.includes(ERROR_CODES.CONFIG_CORRUPT_DESKTOP_RECOVERY_REQUIRED)
+          (Array.isArray(snap?.errors) && snap.errors.includes(ERROR_CODES.CONFIG_CORRUPT_DESKTOP_RECOVERY_REQUIRED))
         ) {
           configCorruptDesktopRecovery = true;
           latestSnapshot = null;
@@ -700,7 +713,7 @@ function createMcpV3Shell({
       const errMsg = String(err?.message || '');
       if (
         errCode === CONFIG_CORRUPT_DESKTOP_RECOVERY_REQUIRED_CODE ||
-        errMsg.includes(ERROR_CODES.CONFIG_CORRUPT_DESKTOP_RECOVERY_REQUIRED)
+        errMsg === ERROR_CODES.CONFIG_CORRUPT_DESKTOP_RECOVERY_REQUIRED
       ) {
         configCorruptDesktopRecovery = true;
         latestSnapshot = null;
@@ -1017,6 +1030,7 @@ function createMcpV3Shell({
       lang: getLang(),
       errorMessage: latestError,
       remoteBridgeConnected: isRemoteBridgeConnected(),
+      configCorruptDesktopRecovery,
       supportsOAuth: supportsOAuth(),
       supportsServerRefresh: supportsServerRefresh(),
       refreshBusyServer,
@@ -1195,7 +1209,7 @@ function createMcpV3Shell({
       })
     );
 
-    const registeredCommands = [
+    commandHandles = [
       {
         labelKey: 'cmdOpenManager',
         handle: trackDisposable(
@@ -1228,7 +1242,6 @@ function createMcpV3Shell({
         ),
       },
     ];
-    commandHandles = registeredCommands;
 
     trackDisposable(
       runtime.onStorageChange((ev) => {

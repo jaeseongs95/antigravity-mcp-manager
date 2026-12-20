@@ -13,16 +13,16 @@
   "remoteDraftBadge": ["Remote Draft (Browser)", "원격 초안 (브라우저 저장)"],
   "refresh": ["Reload Config", "설정 다시 읽기"],
   "refreshTitle": [
-    "Reload mcp_config.json and plugin MCP configs from disk, and refresh host MCP servers when supported",
-    "디스크의 mcp_config.json·플러그인 MCP 설정을 다시 읽고, 호스트 지원 시 Antigravity MCP 서버 목록도 갱신합니다"
+    "Reload Config — reload mcp_config.json and plugin MCP configs from disk, and refresh host MCP servers when supported",
+    "설정 다시 읽기 — 디스크의 mcp_config.json·플러그인 MCP 설정을 다시 읽고, 호스트 지원 시 Antigravity MCP 서버 목록도 갱신합니다"
   ],
   "savedAndHostRefreshedNotice": [
     "Saved mcp_config.json and refreshed Antigravity MCP servers.",
     "mcp_config.json을 저장하고 Antigravity MCP 서버 목록을 갱신했습니다."
   ],
   "savedPendingHostRefreshNotice": [
-    "Saved mcp_config.json. Automatic host refresh requires Extenra v3.3.11+ (start a new turn or restart Antigravity if the native MCP Servers list does not update immediately).",
-    "mcp_config.json에 저장했습니다. 즉시 자동 갱신은 Extenra v3.3.11+가 필요하며, 기본 MCP 서버 목록에 바로 보이지 않으면 새 대화를 시작하거나 Antigravity를 재시작하세요."
+    "Saved mcp_config.json. Automatic host refresh requires Extenra v6.0.1+ (start a new turn or restart Antigravity if the native MCP Servers list does not update immediately).",
+    "mcp_config.json에 저장했습니다. 즉시 자동 갱신은 Extenra v6.0.1+가 필요하며, 기본 MCP 서버 목록에 바로 보이지 않으면 새 대화를 시작하거나 Antigravity를 재시작하세요."
   ],
   "retryHostRefresh": ["Retry Host Refresh", "호스트 갱신 재시도"],
   "refreshServer": ["Refresh", "갱신"],
@@ -31,6 +31,12 @@
   "addServer": ["+ Add Server", "+ 서버 추가"],
   "tabServers": ["Servers", "서버 목록"],
   "tabRaw": ["Raw JSON", "원본 JSON"],
+  "tabsAria": ["MCP Manager views", "MCP 매니저 보기"],
+  "rawJsonLabel": ["Raw mcp_config.json content", "원본 mcp_config.json 내용"],
+  "confirmDiscardRawDraft": [
+    "Discard unsaved Raw JSON edits?",
+    "저장하지 않은 원본 JSON 변경 사항을 버릴까요?"
+  ],
   "remoteDraftHint": [
     "Browser-local draft (ctx.storage). Import or export mcp_config.json to sync with Desktop.",
     "브라우저 저장소(ctx.storage) 기반 원격 초안입니다. PC와 동기화하려면 mcp_config.json을 가져오거나 내보내세요."
@@ -126,6 +132,10 @@
   "oauthOpenExternalFailed": [
     "Could not launch the external browser automatically. Open the sign-in link manually.",
     "외부 브라우저를 자동으로 열지 못했습니다. 인증 링크를 직접 열어 진행해 주세요."
+  ],
+  "openExternalFailed": [
+    "Could not open the external link automatically. Please open it manually.",
+    "외부 링크를 자동으로 열지 못했습니다. 직접 열어 확인해 주세요."
   ],
   "oauthPasteHint": [
     "Open the sign-in page, copy the authorization code, and paste it below to complete authentication.",

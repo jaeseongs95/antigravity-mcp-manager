@@ -10,6 +10,7 @@
  */
 
 import { ERROR_CODES } from '../../../core/model.mjs';
+import { redactErrorMessage } from '../../../core/secret-redactor.mjs';
 import { sha256Hex } from '../../../core/sha256.mjs';
 
 export const STORAGE_DRAFT_SCHEMA_VERSION = 1;
@@ -128,8 +129,8 @@ export function createStorageDraftConfigStore(storage, { key = STORAGE_DRAFT_KEY
         backupFileName: null,
       };
     } catch (err) {
-      const rawReason = String(err?.code || err?.message || '').trim();
-      if (rawReason.includes('ERR_STORAGE_CONFLICT')) {
+      const errCode = typeof err?.code === 'string' ? err.code.trim() : '';
+      if (errCode === 'ERR_STORAGE_CONFLICT' || errCode === ERROR_CODES.CONFLICT) {
         const latest = await readCurrentState();
         return {
           ok: false,
@@ -139,14 +140,16 @@ export function createStorageDraftConfigStore(storage, { key = STORAGE_DRAFT_KEY
         };
       }
       const isValidation =
-        rawReason.includes('QUOTA') ||
-        rawReason.includes('TOO_LARGE') ||
-        rawReason.includes('INVALID') ||
-        rawReason.includes('PROTO');
+        errCode === 'ERR_STORAGE_QUOTA_EXCEEDED' ||
+        errCode === 'ERR_STORAGE_INVALID_JSON' ||
+        errCode === 'ERR_STORAGE_UNSAFE_PROTO_KEY' ||
+        errCode === 'ERR_FILE_TOO_LARGE' ||
+        errCode === ERROR_CODES.VALIDATION_ERROR ||
+        errCode === ERROR_CODES.MALFORMED_JSON;
       return {
         ok: false,
         code: isValidation ? ERROR_CODES.VALIDATION_ERROR : ERROR_CODES.IO_ERROR,
-        error: rawReason || 'Failed to persist MCP draft to ctx.storage.',
+        error: redactErrorMessage(err) || 'Failed to persist MCP draft to ctx.storage.',
         actualSha256: cur.sha256,
       };
     }

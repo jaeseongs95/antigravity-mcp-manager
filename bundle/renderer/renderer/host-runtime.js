@@ -41,7 +41,7 @@ function normalizeLangCode(raw) {
 /**
  * Creates a visibility-aware bounded polling scheduler that pauses while hidden and resumes immediately when visible.
  *
- * @param {{ runtime?: Record<string, Function>, intervalMs?: number, maxAttempts?: number, isActive?: () => boolean, onTick: (ctx: { target: unknown, attempts: number, isLastAttempt: boolean, isCurrent: () => boolean }) => Promise<boolean> | boolean }} options
+ * @param {{ runtime?: Record<string, unknown>, intervalMs?: number, maxAttempts?: number, isActive?: () => boolean, onTick: (ctx: { target: unknown, attempts: number, isLastAttempt: boolean, isCurrent: () => boolean }) => Promise<boolean> | boolean }} options
  * @returns {Readonly<{ start: (nextTarget: unknown) => void, stop: () => void, onVisibility: (visible: boolean) => void }>}
  */
 function createVisibilityAwarePoller({

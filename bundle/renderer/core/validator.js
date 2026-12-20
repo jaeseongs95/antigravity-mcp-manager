@@ -47,7 +47,7 @@ function isStrictSemver(rawVersion) {
  * @returns {boolean}
  */
 function isLoopbackHostname(hostname) {
-  const clean = String(hostname || '').trim().toLowerCase().replace(/^\[|\]$/g, '');
+  const clean = String(hostname || '').trim().toLowerCase().replace(/^\[|]$/g, '');
   return clean === 'localhost' || clean === '127.0.0.1' || clean === '::1';
 }
 

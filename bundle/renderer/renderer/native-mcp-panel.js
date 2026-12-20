@@ -56,8 +56,8 @@ const NATIVE_PANEL_I18N = Object.freeze(buildBilingualI18n({
     (reason) => `mcp_config.json에 저장했으나 호스트 MCP 목록 갱신에 실패했습니다${reason ? ` (${reason})` : ''}. 호스트 갱신 재시도 또는 새 대화 시작 후 확인해 주세요.`,
   ],
   refreshServerTitle: [
-    (name) => `Reload tools and metadata for "${name}"`,
-    (name) => `"${name}" 서버의 메타데이터와 도구 목록을 새로 불러옵니다`,
+    (name) => `Refresh "${name}" tools and metadata`,
+    (name) => `"${name}" 갱신 (메타데이터와 도구 목록 새로 불러오기)`,
   ],
   serverRefreshedNotice: [
     (name, toolCount) =>
@@ -279,7 +279,7 @@ function resolveRuntimeStatusPresentation(server, t) {
       statusClass = 'mcp-badge-err';
     }
   } else {
-    statusText = `${rt.status || t('statusConfigured')}${rt.toolCount ? t('toolsSuffix', rt.toolCount) : ''}`;
+    statusText = `${t('statusConfigured')}${rt.toolCount ? t('toolsSuffix', rt.toolCount) : ''}`;
     statusClass = errorText ? 'mcp-badge-err' : 'mcp-badge-muted';
   }
 
@@ -336,8 +336,15 @@ function setLiteralDataOrAriaAttr(node, key, attrVal) {
     case 'data-agy-mcp-lang': node.setAttribute('data-agy-mcp-lang', attrVal); return true;
     case 'data-agy-mcp-lang-btn': node.setAttribute('data-agy-mcp-lang-btn', attrVal); return true;
     case 'data-agy-mcp-mode': node.setAttribute('data-agy-mcp-mode', attrVal); return true;
+    case 'data-agy-mcp-theme': node.setAttribute('data-agy-mcp-theme', attrVal); return true;
     case 'aria-busy': node.setAttribute('aria-busy', attrVal); return true;
+    case 'aria-controls': node.setAttribute('aria-controls', attrVal); return true;
+    case 'aria-describedby': node.setAttribute('aria-describedby', attrVal); return true;
+    case 'aria-invalid': node.setAttribute('aria-invalid', attrVal); return true;
     case 'aria-label': node.setAttribute('aria-label', attrVal); return true;
+    case 'aria-labelledby': node.setAttribute('aria-labelledby', attrVal); return true;
+    case 'aria-live': node.setAttribute('aria-live', attrVal); return true;
+    case 'aria-modal': node.setAttribute('aria-modal', attrVal); return true;
     case 'aria-pressed': node.setAttribute('aria-pressed', attrVal); return true;
     case 'aria-selected': node.setAttribute('aria-selected', attrVal); return true;
     default: return false;
@@ -371,6 +378,8 @@ function setSafeElementAttr(node, key, attrVal) {
     case 'role': node.setAttribute('role', attrVal); return true;
     case 'rows': node.setAttribute('rows', attrVal); return true;
     case 'selected': node.setAttribute('selected', attrVal); return true;
+    case 'spellcheck': node.setAttribute('spellcheck', attrVal); return true;
+    case 'tabindex': node.setAttribute('tabindex', attrVal); return true;
     case 'target': node.setAttribute('target', attrVal); return true;
     case 'title': node.setAttribute('title', attrVal); return true;
     case 'type': node.setAttribute('type', attrVal); return true;
@@ -426,13 +435,13 @@ function createNativeMcpPanel({
   let activeTab = 'servers';
 
   function getPanelMode() {
-    if (fixedMode) return fixedMode;
-    const liveMode =
-      typeof runtime.getConfigStoreMode === 'function' ? runtime.getConfigStoreMode() : CONFIG_STORE_MODES.HOST_BRIDGE;
-    if (remoteBridgeDisconnected && liveMode !== CONFIG_STORE_MODES.REMOTE_DRAFT) {
+    const baseMode =
+      fixedMode ||
+      (typeof runtime.getConfigStoreMode === 'function' ? runtime.getConfigStoreMode() : CONFIG_STORE_MODES.HOST_BRIDGE);
+    if (remoteBridgeDisconnected && baseMode !== CONFIG_STORE_MODES.REMOTE_DRAFT) {
       return CONFIG_STORE_MODES.REMOTE_BRIDGE_DISCONNECTED;
     }
-    return liveMode;
+    return baseMode;
   }
 
   function isRemoteDraftMode() {
@@ -469,6 +478,8 @@ function createNativeMcpPanel({
   let oauthFlowState = null;
   let storageQuota = null;
   let storageQuotaSeq = 0;
+  let activeRemoteIoBarEl = null;
+  let activeStorageQuotaNode = null;
   let backupsPanelOpen = false;
   let backupsLoading = false;
   let backupsList = [];
@@ -478,6 +489,22 @@ function createNativeMcpPanel({
   let updateApplying = false;
   let unsubscribeUpdates = null;
   let unsubscribeVisibility = null;
+  let unsubscribeTheme = null;
+
+  function resolvePanelTheme(rawMode = null) {
+    const candidate = rawMode && typeof rawMode === 'object' ? rawMode.mode : rawMode;
+    if (candidate === 'light' || candidate === 'dark') return candidate;
+    if (typeof runtime.getThemeMode === 'function') {
+      try {
+        return runtime.getThemeMode() === 'light' ? 'light' : 'dark';
+      } catch {
+        return 'dark';
+      }
+    }
+    return 'dark';
+  }
+
+  let themeMode = resolvePanelTheme();
 
   function canUseUpdates() {
     const isRemoteSurface = typeof runtime.getSurface === 'function' && runtime.getSurface() === ADDON_SURFACES.REMOTE_WEB;
@@ -595,6 +622,7 @@ function createNativeMcpPanel({
     [NATIVE_PANEL_ATTR]: 'true',
     'data-agy-mcp-surface': surface,
     'data-agy-mcp-mode': getPanelMode(),
+    'data-agy-mcp-theme': themeMode,
     ...(inline ? { 'data-agy-mcp-inline': 'true' } : {}),
   });
   const shell = el('div', { className: 'mcp-shell' });
@@ -661,7 +689,22 @@ function createNativeMcpPanel({
     type: 'button',
     className: 'mcp-btn',
     dataset: { testid: 'btn-refresh' },
-    onClick: () => void loadSnapshot(activeTab === 'raw', { notifyUser: true }),
+    onClick: async () => {
+      if (rawDraftDirty && typeof runtime.confirm === 'function') {
+        const epoch = disconnectEpoch;
+        const ok = await runtime.confirm({
+          title: t('refresh'),
+          message: t('confirmDiscardRawDraft'),
+          variant: 'warning',
+          confirmLabel: t('refresh'),
+          cancelLabel: t('cancel'),
+        });
+        if (!ok || disposed || epoch !== disconnectEpoch) return;
+        rawDraft = '';
+        rawDraftDirty = false;
+      }
+      void loadSnapshot(activeTab === 'raw', { notifyUser: true });
+    },
   });
   const btnAdd = el('button', {
     type: 'button',
@@ -680,36 +723,71 @@ function createNativeMcpPanel({
   headerEl.appendChild(titleGroup);
   headerEl.appendChild(actionsGroup);
 
-  const tabsEl = el('div', { className: 'mcp-tabs', role: 'tablist' });
+  function switchToTab(nextTab, { focusTab = false } = {}) {
+    if (nextTab === 'raw') {
+      activeTab = 'raw';
+      pastePreview = null;
+      scrubSensitiveState({ keepRawIfMalformed: true, keepRawIfDirty: true });
+      renderAll();
+      if (focusTab && typeof tabRaw.focus === 'function') {
+        tabRaw.focus();
+      }
+      if (!rawDraftDirty && !configCorruptDesktopRecovery && !isRemoteBridgeDisconnectedMode()) {
+        void loadSnapshot(true);
+      }
+      return;
+    }
+    activeTab = 'servers';
+    pastePreview = null;
+    scrubSensitiveState({ keepRawIfMalformed: true, keepRawIfDirty: true });
+    renderAll();
+    if (focusTab && typeof tabServers.focus === 'function') {
+      tabServers.focus();
+    }
+  }
+
+  const tabsEl = el('div', {
+    className: 'mcp-tabs',
+    role: 'tablist',
+    'aria-label': t('tabsAria'),
+    onKeydown: (e) => {
+      if (isImeComposing(e)) return;
+      if (e.key !== 'ArrowLeft' && e.key !== 'ArrowRight' && e.key !== 'Home' && e.key !== 'End') return;
+      e.preventDefault();
+      const goRaw = e.key === 'End' ? true : e.key === 'Home' ? false : activeTab === 'servers';
+      switchToTab(goRaw ? 'raw' : 'servers', { focusTab: true });
+    },
+  });
   const tabServers = el('button', {
     type: 'button',
+    id: 'mcp-tab-servers',
     className: 'mcp-tab',
     role: 'tab',
+    'aria-controls': 'mcp-panel-servers',
+    tabindex: '0',
     dataset: { testid: 'tab-servers' },
-    onClick: () => {
-      activeTab = 'servers';
-      pastePreview = null;
-      scrubSensitiveState({ keepRawIfMalformed: true });
-      renderAll();
-    },
+    onClick: () => switchToTab('servers'),
   });
   const tabRaw = el('button', {
     type: 'button',
+    id: 'mcp-tab-raw',
     className: 'mcp-tab',
     role: 'tab',
+    'aria-controls': 'mcp-panel-raw',
+    tabindex: '-1',
     dataset: { testid: 'tab-raw' },
-    onClick: () => {
-      activeTab = 'raw';
-      pastePreview = null;
-      scrubSensitiveState({ keepRawIfMalformed: true });
-      void loadSnapshot(true);
-    },
+    onClick: () => switchToTab('raw'),
   });
   tabsEl.appendChild(tabServers);
   tabsEl.appendChild(tabRaw);
 
   const bannerRegion = el('div', { className: 'mcp-banner-region' });
-  const mainRegion = el('div', { className: 'mcp-main-region' });
+  const mainRegion = el('div', {
+    id: 'mcp-panel-servers',
+    className: 'mcp-main-region',
+    role: 'tabpanel',
+    'aria-labelledby': 'mcp-tab-servers',
+  });
 
   shell.appendChild(headerEl);
   shell.appendChild(tabsEl);
@@ -803,7 +881,7 @@ function createNativeMcpPanel({
     }
   }
 
-  function scrubSensitiveState({ keepRawIfMalformed = false, clearSnapshot = false } = {}) {
+  function scrubSensitiveState({ keepRawIfMalformed = false, keepRawIfDirty = false, clearSnapshot = false } = {}) {
     if (editorState) {
       editorState.envRows.clear();
       editorState.headerRows.clear();
@@ -813,7 +891,10 @@ function createNativeMcpPanel({
     pendingStdioConfirm = null;
     pastePreview = null;
     pasteInputDraft = '';
-    if (!keepRawIfMalformed || !snapshot?.globalConfig?.malformed) {
+    const preserveRaw =
+      (keepRawIfMalformed && Boolean(snapshot?.globalConfig?.malformed)) ||
+      (keepRawIfDirty && rawDraftDirty);
+    if (!preserveRaw) {
       rawDraft = '';
       rawDraftDirty = false;
     }
@@ -872,6 +953,7 @@ function createNativeMcpPanel({
     mutationToken += 1;
     const alreadyCleanDisconnected =
       remoteBridgeDisconnected &&
+      !configCorruptDesktopRecovery &&
       !editorState &&
       !oauthFlowState &&
       !pendingStdioConfirm &&
@@ -892,6 +974,9 @@ function createNativeMcpPanel({
     busy = false;
     mutating = false;
     remoteBridgeDisconnected = true;
+    configCorruptDesktopRecovery = false;
+    activeRemoteIoBarEl = null;
+    activeStorageQuotaNode = null;
     bannerState = null;
     if (!alreadyCleanDisconnected) {
       syncStaticLabels();
@@ -1101,6 +1186,11 @@ function createNativeMcpPanel({
                       setBanner('warn', t('oauthOpenExternalFailed'));
                       runtime.showToast?.({ message: t('oauthOpenExternalFailed'), variant: 'warning' });
                     }
+                  }).catch(() => {
+                    if (!disposed) {
+                      setBanner('warn', t('oauthOpenExternalFailed'));
+                      runtime.showToast?.({ message: t('oauthOpenExternalFailed'), variant: 'warning' });
+                    }
                   });
                 },
               },
@@ -1171,8 +1261,10 @@ function createNativeMcpPanel({
     );
   }
 
-  function setBanner(kind, message, actions = []) {
-    bannerState = { kind, message, actions };
+  function setBanner(kind, message, actions = [], opts = {}) {
+    const messageKey = typeof opts?.messageKey === 'string' ? opts.messageKey : null;
+    const messageArgs = Array.isArray(opts?.messageArgs) ? opts.messageArgs : null;
+    bannerState = { kind, message, actions, messageKey, messageArgs };
     renderBanners();
   }
 
@@ -1545,11 +1637,15 @@ function createNativeMcpPanel({
         const joinedErr = (data?.errors || [t('loadFailed')]).join(' ');
         if (
           data?.code === CONFIG_CORRUPT_DESKTOP_RECOVERY_REQUIRED_CODE ||
-          joinedErr.includes(ERROR_CODES.CONFIG_CORRUPT_DESKTOP_RECOVERY_REQUIRED)
+          (Array.isArray(data?.errors) &&
+            data.errors.some((e) => {
+              const s = String(e || '').trim();
+              return s === ERROR_CODES.CONFIG_CORRUPT_DESKTOP_RECOVERY_REQUIRED || s === CONFIG_CORRUPT_DESKTOP_RECOVERY_REQUIRED_CODE;
+            }))
         ) {
           configCorruptDesktopRecovery = true;
           snapshot = null;
-          setBanner('error', t('configCorruptDesktopRecoveryBody'));
+          setBanner('error', t('configCorruptDesktopRecoveryBody'), [], { messageKey: 'configCorruptDesktopRecoveryBody' });
           syncStaticLabels();
           renderAll();
           return;
@@ -1595,11 +1691,12 @@ function createNativeMcpPanel({
       const errMsg = String(err?.message || '');
       if (
         errCode === CONFIG_CORRUPT_DESKTOP_RECOVERY_REQUIRED_CODE ||
-        errMsg.includes(ERROR_CODES.CONFIG_CORRUPT_DESKTOP_RECOVERY_REQUIRED)
+        errMsg.trim() === ERROR_CODES.CONFIG_CORRUPT_DESKTOP_RECOVERY_REQUIRED ||
+        errMsg.trim() === CONFIG_CORRUPT_DESKTOP_RECOVERY_REQUIRED_CODE
       ) {
         configCorruptDesktopRecovery = true;
         snapshot = null;
-        setBanner('error', t('configCorruptDesktopRecoveryBody'));
+        setBanner('error', t('configCorruptDesktopRecoveryBody'), [], { messageKey: 'configCorruptDesktopRecoveryBody' });
         syncStaticLabels();
         renderAll();
         return;
@@ -1807,7 +1904,9 @@ function createNativeMcpPanel({
     if (typeof snapshot?.globalConfig?.rawText === 'string' && snapshot.globalConfig.rawText.trim()) {
       return snapshot.globalConfig.rawText;
     }
+    const epoch = disconnectEpoch;
     const fresh = await service.getSnapshot({ includeRawText: true });
+    if (disposed || epoch !== disconnectEpoch) return null;
     if (fresh?.ok && typeof fresh.globalConfig?.rawText === 'string' && fresh.globalConfig.rawText.trim()) {
       return fresh.globalConfig.rawText;
     }
@@ -1820,15 +1919,14 @@ function createNativeMcpPanel({
       await loadSnapshot(true);
       if (!snapshot || disposed) return;
     }
-    rawDraft = String(rawText ?? '');
-    rawDraftDirty = true;
-    await submitRawJson(false, rawDraft, 'importedJsonNotice');
+    await submitRawJson(false, String(rawText ?? ''), 'importedJsonNotice');
   }
 
   async function handleCopyJson() {
     if (disposed) return;
     try {
       const text = await resolveExportRawText();
+      if (disposed || text === null) return;
       const canHostClipboard =
         typeof runtime.hasClipboardWrite === 'function'
           ? runtime.hasClipboardWrite()
@@ -1862,6 +1960,7 @@ function createNativeMcpPanel({
     if (disposed) return;
     try {
       const text = await resolveExportRawText();
+      if (disposed || text === null) return;
       const canHostExport =
         typeof runtime.hasFilesExport === 'function'
           ? runtime.hasFilesExport()
@@ -1945,7 +2044,38 @@ function createNativeMcpPanel({
     if (disposed || seq !== storageQuotaSeq) return;
     storageQuota = next;
     if (isRemoteDraftMode()) {
-      renderAll();
+      updateStorageQuotaInPlace();
+    }
+  }
+
+  function updateStorageQuotaInPlace() {
+    if (!activeRemoteIoBarEl || !activeRemoteIoBarEl.parentNode) return;
+    const nextBadge = renderStorageQuotaBadge();
+    if (activeStorageQuotaNode && activeStorageQuotaNode.parentNode === activeRemoteIoBarEl) {
+      if (nextBadge) {
+        if (typeof activeRemoteIoBarEl.replaceChild === 'function') {
+          activeRemoteIoBarEl.replaceChild(nextBadge, activeStorageQuotaNode);
+        } else if (typeof activeRemoteIoBarEl.insertBefore === 'function') {
+          activeRemoteIoBarEl.insertBefore(nextBadge, activeStorageQuotaNode);
+          activeRemoteIoBarEl.removeChild(activeStorageQuotaNode);
+        } else {
+          activeRemoteIoBarEl.removeChild(activeStorageQuotaNode);
+          activeRemoteIoBarEl.appendChild(nextBadge);
+        }
+      } else {
+        activeRemoteIoBarEl.removeChild(activeStorageQuotaNode);
+      }
+      activeStorageQuotaNode = nextBadge;
+      return;
+    }
+    if (nextBadge) {
+      const refNode = activeRemoteIoBarEl.childNodes?.[1] || null;
+      if (typeof activeRemoteIoBarEl.insertBefore === 'function' && refNode) {
+        activeRemoteIoBarEl.insertBefore(nextBadge, refNode);
+      } else {
+        activeRemoteIoBarEl.appendChild(nextBadge);
+      }
+      activeStorageQuotaNode = nextBadge;
     }
   }
 
@@ -2014,11 +2144,12 @@ function createNativeMcpPanel({
       },
     });
 
-    return el(
+    const quotaBadge = renderStorageQuotaBadge();
+    const barEl = el(
       'div',
       { className: 'mcp-remote-io-bar', dataset: { testid: 'remote-io-bar' } },
       el('span', { className: 'mcp-remote-io-hint' }, t('remoteDraftHint')),
-      renderStorageQuotaBadge(),
+      quotaBadge,
       renderStoragePersistenceBadge(),
       fileInput,
       el(
@@ -2056,6 +2187,9 @@ function createNativeMcpPanel({
         )
       )
     );
+    activeRemoteIoBarEl = barEl;
+    activeStorageQuotaNode = quotaBadge;
+    return barEl;
   }
 
   async function confirmPendingStdio() {
@@ -2483,7 +2617,15 @@ function createNativeMcpPanel({
                     onClick: (e) => {
                       if (typeof runtime.canOpenExternal === 'function' && runtime.canOpenExternal()) {
                         e.preventDefault();
-                        void runtime.openExternal(safeReleaseUrl);
+                        void Promise.resolve(runtime.openExternal(safeReleaseUrl)).then((res) => {
+                          if (!res?.ok && !disposed) {
+                            setBanner('warn', t('openExternalFailed'));
+                          }
+                        }).catch(() => {
+                          if (!disposed) {
+                            setBanner('warn', t('openExternalFailed'));
+                          }
+                        });
                       }
                     },
                   },
@@ -2566,10 +2708,17 @@ function createNativeMcpPanel({
                   ? 'mcp-banner-info'
                   : 'mcp-banner-warn'
             }`,
-            role: 'alert',
+            role: bannerState.kind === 'info' ? 'status' : 'alert',
+            'aria-live': bannerState.kind === 'info' ? 'polite' : 'assertive',
             dataset: { testid: 'status-banner' },
           },
-          el('div', null, bannerState.message),
+          el(
+            'div',
+            null,
+            bannerState.messageKey
+              ? t(bannerState.messageKey, ...(bannerState.messageArgs || []))
+              : bannerState.message
+          ),
           bannerState.actions?.length
             ? el(
                 'div',
@@ -2595,8 +2744,11 @@ function createNativeMcpPanel({
 
   function renderSmartPasteCard() {
     const inputEl = el('textarea', {
+      id: 'mcp-smart-paste-input',
       rows: '3',
       className: 'mcp-textarea',
+      'aria-label': t('smartPasteTitle'),
+      spellcheck: 'false',
       value: pasteInputDraft,
       placeholder: t('smartPastePlaceholder'),
       dataset: { testid: 'smart-paste-input' },
@@ -2613,7 +2765,12 @@ function createNativeMcpPanel({
     });
 
     function runPreview() {
-      pastePreview = service.previewSmartPaste(inputEl.value || pasteInputDraft);
+      try {
+        pastePreview = service.previewSmartPaste(inputEl.value || pasteInputDraft);
+      } catch (err) {
+        pastePreview = null;
+        setBanner('error', redactText(err?.message || '') || t('loadFailed'));
+      }
       renderAll();
     }
 
@@ -2681,7 +2838,7 @@ function createNativeMcpPanel({
       el(
         'div',
         { className: 'mcp-server-header' },
-        el('strong', null, t('smartPasteTitle')),
+        el('label', { for: 'mcp-smart-paste-input' }, el('strong', null, t('smartPasteTitle'))),
         el(
           'button',
           {
@@ -2732,6 +2889,7 @@ function createNativeMcpPanel({
             className: 'mcp-input',
             placeholder: t('kvKeyPlaceholder'),
             'aria-label': `${label} ${t('kvKeyPlaceholder')} ${idx + 1}`,
+            spellcheck: 'false',
             value: row.key,
             onInput: (e) => {
               row.key = e.target.value;
@@ -2754,6 +2912,7 @@ function createNativeMcpPanel({
             {
               type: 'button',
               className: 'mcp-btn mcp-btn-danger mcp-btn-sm',
+              'aria-label': `${t('remove')} ${label} ${idx + 1}`,
               onClick: () => {
                 rows.delete(rowId);
                 renderAll();
@@ -2850,6 +3009,7 @@ function createNativeMcpPanel({
                 id: 'mcp-stdio-command-input',
                 type: 'text',
                 className: 'mcp-input',
+                spellcheck: 'false',
                 value: editorState.command,
                 placeholder: 'node / npx / uvx',
                 dataset: { testid: 'input-stdio-command' },
@@ -2866,6 +3026,7 @@ function createNativeMcpPanel({
                 id: 'mcp-stdio-args-input',
                 rows: '3',
                 className: 'mcp-textarea',
+                spellcheck: 'false',
                 value: editorState.argsText,
                 dataset: { testid: 'input-stdio-args' },
                 onInput: (e) => {
@@ -2884,6 +3045,7 @@ function createNativeMcpPanel({
                 id: 'mcp-http-url-input',
                 type: 'text',
                 className: 'mcp-input',
+                spellcheck: 'false',
                 value: editorState.url,
                 placeholder: 'https://example.com/mcp',
                 dataset: { testid: 'input-http-url' },
@@ -3000,11 +3162,11 @@ function createNativeMcpPanel({
   }
 
   function renderServersTab() {
-    if (configCorruptDesktopRecovery) {
-      return [renderConfigCorruptDesktopRecoveryNotice()];
-    }
     if (isRemoteBridgeDisconnectedMode()) {
       return [renderRemoteBridgeDisconnectedNotice({ card: true })];
+    }
+    if (configCorruptDesktopRecovery) {
+      return [renderConfigCorruptDesktopRecoveryNotice()];
     }
     const remoteGuideNode = shouldShowRemoteBridgeGuide() ? renderRemoteBridgeDisconnectedNotice({ card: false }) : null;
     const remoteIoNode = isRemoteDraftMode() ? renderRemoteIoBar() : null;
@@ -3317,8 +3479,14 @@ function createNativeMcpPanel({
     if (isRemoteBridgeDisconnectedMode()) {
       return [renderRemoteBridgeDisconnectedNotice({ card: true })];
     }
+    if (configCorruptDesktopRecovery) {
+      return [renderConfigCorruptDesktopRecoveryNotice()];
+    }
     const ta = el('textarea', {
+      id: 'mcp-raw-json-textarea',
       className: 'mcp-textarea mcp-mono',
+      'aria-label': t('rawJsonLabel'),
+      spellcheck: 'false',
       value: rawDraft,
       dataset: { testid: 'raw-json-textarea' },
       onInput: (e) => {
@@ -3358,6 +3526,7 @@ function createNativeMcpPanel({
     const currentMode = getPanelMode();
     root.setAttribute('data-agy-mcp-lang', lang);
     root.setAttribute('data-agy-mcp-mode', currentMode);
+    root.setAttribute('data-agy-mcp-theme', themeMode);
     if (titleEl) titleEl.textContent = t('appTitle');
     statusBadge.className =
       currentMode === CONFIG_STORE_MODES.REMOTE_BRIDGE_DISCONNECTED
@@ -3391,19 +3560,27 @@ function createNativeMcpPanel({
     btnRefresh.setAttribute('title', t('refreshTitle'));
     btnRefresh.setAttribute('aria-label', t('refreshTitle'));
     btnAdd.textContent = t('addServer');
+    tabsEl.setAttribute('aria-label', t('tabsAria'));
     tabServers.textContent = t('tabServers');
     tabRaw.textContent = t('tabRaw');
   }
 
   function renderAll() {
     if (disposed) return;
-    setClassFlag(tabServers, 'active', activeTab === 'servers');
-    tabServers.setAttribute('aria-selected', String(activeTab === 'servers'));
-    setClassFlag(tabRaw, 'active', activeTab === 'raw');
-    tabRaw.setAttribute('aria-selected', String(activeTab === 'raw'));
+    const isRaw = activeTab === 'raw';
+    setClassFlag(tabServers, 'active', !isRaw);
+    tabServers.setAttribute('aria-selected', String(!isRaw));
+    tabServers.setAttribute('tabindex', isRaw ? '-1' : '0');
+    setClassFlag(tabRaw, 'active', isRaw);
+    tabRaw.setAttribute('aria-selected', String(isRaw));
+    tabRaw.setAttribute('tabindex', isRaw ? '0' : '-1');
+    mainRegion.setAttribute('id', isRaw ? 'mcp-panel-raw' : 'mcp-panel-servers');
+    mainRegion.setAttribute('aria-labelledby', isRaw ? 'mcp-tab-raw' : 'mcp-tab-servers');
     renderBanners();
+    activeRemoteIoBarEl = null;
+    activeStorageQuotaNode = null;
     clearNode(mainRegion);
-    const content = activeTab === 'raw' ? renderRawTab() : renderServersTab();
+    const content = isRaw ? renderRawTab() : renderServersTab();
     for (const node of content) {
       if (node) mainRegion.appendChild(node);
     }
@@ -3433,6 +3610,14 @@ function createNativeMcpPanel({
       } catch {}
       unsubscribeVisibility = null;
     }
+    if (typeof unsubscribeTheme === 'function') {
+      try {
+        unsubscribeTheme();
+      } catch {}
+      unsubscribeTheme = null;
+    }
+    activeRemoteIoBarEl = null;
+    activeStorageQuotaNode = null;
     scrubSensitiveState({ keepRawIfMalformed: false, clearSnapshot: true });
     smartPasteOpen = false;
     backupsPanelOpen = false;
@@ -3456,6 +3641,14 @@ function createNativeMcpPanel({
       if (disposed) return;
       oauthPoller.onVisibility(ev?.visible);
       serverRefreshPoller.onVisibility(ev?.visible);
+    });
+  }
+
+  if (typeof runtime.onThemeChange === 'function') {
+    unsubscribeTheme = runtime.onThemeChange((nextTheme) => {
+      if (disposed) return;
+      themeMode = resolvePanelTheme(nextTheme);
+      root.setAttribute('data-agy-mcp-theme', themeMode);
     });
   }
 

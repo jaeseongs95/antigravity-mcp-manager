@@ -15,7 +15,7 @@
  *   that never echoes quoted document excerpts (double or single quotes).
  */
 
-import { ERROR_CODES, isPlainObject } from './model.mjs';
+import { ERROR_CODES, createImmutableStringSet, isPlainObject } from './model.mjs';
 
 /**
  * UI display placeholder for redacted secret map values.
@@ -26,12 +26,13 @@ export const REDACTED_MASK = '••••••••';
 
 const HTTP_STATUS_CODE_RE = /^ERR_(?:(?:REMOTE_BRIDGE|REMOTE|NET|HOST_REFRESH|UPDATE|GITHUB|MCP)_)?HTTP_[1-5][0-9]{2}$/;
 const SENSITIVE_KEY_RE = /(?:^|[^a-z0-9])(?:token|api[_-]?key|apikey|secret|password|passwd|pwd|auth(?:orization)?|credential|cred|private[_-]?key|access[_-]?key|client[_-]?secret|session(?:[_-]?id)?|cookie|bearer|jwt|oauth|refresh|signature|sig|code|key)(?:$|[^a-z0-9])/i;
-const SENSITIVE_ARG_FLAG_RE = /^--?(?:token|api[-_]?key|apikey|secret|password|passwd|pwd|auth(?:orization)?|header|H|cookie|bearer|access[-_]?token|client[-_]?secret|session[-_]?token|private[-_]?key)$/i;
+const SENSITIVE_ARG_FLAG_RE = /^--?(?:token|api[-_]?key|apikey|secret|password|passwd|pwd|auth(?:orization)?|header|hdr|headers|add[-_]?header|set[-_]?header|extra[-_]?header|H|cookie|bearer|access[-_]?token|client[-_]?secret|session[-_]?token|private[-_]?key)$/i;
 const SENSITIVE_ARG_KV_RE = /^([a-z0-9_.-]+)[ \t]*([=:])[ \t]*(\S[^\r\n]*)$/i;
+const HEADER_VALUE_KV_RE = /^([a-z0-9][a-z0-9_-]*)[ \t]*:[ \t]*(\S[^\r\n]*)$/i;
 const AUTH_SCHEME_VALUE_RE = /^(?:bearer|basic|digest|hawk|token|apikey|api-key|ntlm|dpop|vapid|aws4-hmac-sha256|oauth)[ \t]+\S/i;
 const URL_SCHEME_PREFIX_RE = /^[a-z][a-z0-9+.-]*:(?:\/\/|\\\\|\/\\|\\\/)/i;
 const SCHEME_RELATIVE_PREFIX_RE = /^(?:\/\/|\\\\|\/\\|\\\/)/;
-const SCHEME_RELATIVE_AUTHORITY_RE = /(^|[\s"'=(])(\/\/|\\\\|\/\\|\\\/)([^/?#\\\s"<>`{}[\]]+)/g;
+const SCHEME_RELATIVE_AUTHORITY_RE = /(^|[\s"'=(,;#?&<>{}[\]|`])(\/\/|\\\\|\/\\|\\\/)([^/?#\\\s"<>`{}[\]]+)/g;
 const EMBEDDED_SCHEME_AUTHORITY_RE = /(:(?:\/\/|\\\\|\/\\|\\\/))([^/?#\\\s"<>`{}[\]]+)/g;
 const JSON_UNICODE_ESCAPE_RE = /\\u([0-9A-Fa-f]{4})/g;
 const ASCII_PERCENT_ESCAPE_RE = /%([0-7][0-9A-Fa-f])/g;
@@ -267,13 +268,46 @@ EAI_AGAIN
  *
  * @type {ReadonlySet<string>}
  */
-export const ALLOWED_DIAGNOSTIC_CODES = Object.freeze(
-  new Set([
-    ...Object.values(ERROR_CODES),
-    ...ALLOWED_DIAGNOSTIC_CODES_RAW.split('\n')
-      .map((line) => line.trim())
-      .filter(Boolean),
-  ])
+export const ALLOWED_DIAGNOSTIC_CODES = createImmutableStringSet([
+  ...Object.values(ERROR_CODES),
+  ...ALLOWED_DIAGNOSTIC_CODES_RAW.split('\n')
+    .map((line) => line.trim())
+    .filter(Boolean),
+]);
+
+export const ALLOWED_DIAGNOSTIC_CATEGORIES = createImmutableStringSet([
+  'auth',
+  'network',
+  'timeout',
+  'validation',
+  'permission',
+  'conflict',
+  'filesystem',
+  'unavailable',
+  'rate_limit',
+  'internal',
+]);
+
+const DIAGNOSTIC_SAFE_SUMMARIES = Object.freeze(
+  Object.assign(Object.create(null), {
+    ERR_AUTH_REQUIRED: 'Authentication is required.',
+    ERR_MCP_AUTH_REQUIRED: 'Authentication required for this server.',
+    ERR_MCP_AUTH_EXPIRED: 'Authentication expired',
+    ERR_NETWORK: 'Network request failed.',
+    ERR_TIMEOUT: 'Operation timed out.',
+    ERR_ABORTED: 'Request aborted.',
+    ERR_RATE_LIMITED: 'Rate limit exceeded.',
+    ERR_UNAVAILABLE: 'Service is temporarily unavailable.',
+    ERR_CONFLICT: 'Resource conflict occurred.',
+    ERR_CONFIG_CORRUPT_DESKTOP_RECOVERY_REQUIRED:
+      'Configuration file is corrupt and must be recovered in the Desktop application.',
+    ERR_REMOTE_HOST_NOT_CONNECTED: 'Remote host bridge is not connected.',
+    ERR_REMOTE_BRIDGE_TIMEOUT: 'Remote host bridge request timed out.',
+    ERR_HOST_REFRESH_TIMEOUT: 'Host configuration refresh timed out.',
+    ERR_HOST_REFRESH_REQUEST_FAILED: 'Host configuration refresh request failed.',
+    ERR_HOST_REFRESH_UNSUPPORTED: 'Host configuration refresh is not supported for this scope.',
+    ERR_HOST_REFRESH_LS_UNAVAILABLE: 'Host language server endpoint is unavailable.',
+  })
 );
 
 const _DOMExceptionProto = typeof DOMException === 'function' ? DOMException.prototype : null;
@@ -486,12 +520,37 @@ function hasAnyAuthoritySeparator(text) {
   return text.includes('//') || text.includes('\\\\') || text.includes('/\\') || text.includes('\\/');
 }
 
+function decodeForAuthorityScan(text) {
+  if (!text.includes('%')) return text;
+  // Peel nested %25 and percent-encoded ASCII identifier/:/@ bytes (never %2F, %3F, %23, %5C, %20)
+  // so encoded delimiters inside userinfo do not truncate the authority token before '@'.
+  let cur = text;
+  for (let pass = 0; pass < 3; pass += 1) {
+    const next = cur.replace(
+      /%(25|3[0-9aA]|4[0-9a-fA-F]|5[0-9aAbBd-fD-F]|6[1-9a-fA-F]|7[0-9a-fA-F])/g,
+      (_, hex) => String.fromCharCode(Number.parseInt(hex, 16))
+    );
+    if (next === cur) break;
+    cur = next;
+  }
+  return cur.replace(
+    /(^|[\s"'=(,;#?&<>{}[\]|`:])((?:%2[fF]|%5[cC]|\/|\\){2})/g,
+    (full, lead, sep) => (sep.includes('%') ? `${lead}//` : full)
+  );
+}
+
 function redactEmbeddedUserinfo(text) {
   if (!text) return text;
-  const hasEncoded = text.includes('%');
-  const working = hasEncoded ? decodeAsciiPercentBounded(text, 3) : text;
-  if (!working.includes('@')) return text;
-  if (!hasAnyAuthoritySeparator(working)) return text;
+  // Pass 1: scrub raw text first so percent-encoded delimiters (%2F, %3F, %23, %5C, %20) stay inside userinfo.
+  if (hasAnyAuthoritySeparator(text) && (text.includes('@') || text.includes('%'))) {
+    const rawAfterRel = redactLeadingSchemeRelative(text);
+    const rawAfterSchemes = redactSchemeSeparatorsLinear(rawAfterRel);
+    if (rawAfterSchemes !== text) return rawAfterSchemes;
+  }
+  if (!text.includes('%')) return text;
+  // Pass 2: peel %25 / : / @ and paired authority separators only, leaving single %2F/%3F/%23/%5C/%20 encoded.
+  const working = decodeForAuthorityScan(text);
+  if (!working.includes('@') || !hasAnyAuthoritySeparator(working)) return text;
   const afterRelative = redactLeadingSchemeRelative(working);
   const afterSchemes = redactSchemeSeparatorsLinear(afterRelative);
   return afterSchemes === working ? text : afterSchemes;
@@ -583,6 +642,10 @@ export function redactUrlParamValue(val, depth = 0) {
   if (looksLikeUrlOrSchemeRelative(trimmed)) {
     return redactUrlInternal(trimmed, depth + 1);
   }
+  const rawScrubbed = redactEmbeddedUserinfo(trimmed);
+  if (rawScrubbed !== trimmed) {
+    return redactUrlInternal(rawScrubbed, depth + 1);
+  }
   const decoded = trimmed.includes('%') ? decodeAsciiPercentBounded(trimmed, 3) : trimmed;
   if (looksLikeUrlOrSchemeRelative(decoded)) {
     return redactUrlInternal(decoded, depth + 1);
@@ -646,8 +709,7 @@ function redactUrlInternal(rawUrl, depth = 0) {
   const decodedLead = cleaned.includes('%') ? decodeAsciiPercentBounded(cleaned, 3) : cleaned;
   if (SCHEME_RELATIVE_PREFIX_RE.test(cleaned) || SCHEME_RELATIVE_PREFIX_RE.test(decodedLead)) {
     const baseStr = SCHEME_RELATIVE_PREFIX_RE.test(cleaned) ? cleaned : decodedLead;
-    const scrubbedRel = redactUrlSegment(baseStr, depth);
-    return scrubbedRel;
+    return redactUrlSegment(baseStr, depth);
   }
 
   const preScrubbed = redactEmbeddedUserinfo(cleaned);
@@ -690,6 +752,7 @@ function redactUrlInternal(rawUrl, depth = 0) {
 
 /**
  * Redacts embedded credentials and sensitive query/path/fragment parameters from a URL string in linear time `O(N)`.
+ * Note: opaque `mailto:user@host` addresses without authority separators (`//`) are intentionally preserved.
  *
  * @param {string} rawUrl
  * @returns {string}
@@ -739,17 +802,22 @@ export function redactCliArgValue(arg) {
     if (SENSITIVE_ARG_FLAG_RE.test(rawKey) || isSensitiveKeyName(rawKey)) {
       return `${rawKey}${sep}REDACTED`;
     }
-    if (isUrlOrEncodedUrlArg(rawVal)) {
-      return `${rawKey}${sep}${redactUrl(rawVal)}`;
+    const unwrappedVal = stripOuterQuotesAndTrim(rawVal);
+    if (isUrlOrEncodedUrlArg(unwrappedVal)) {
+      return `${rawKey}${sep}${redactUrl(unwrappedVal)}`;
     }
-    if (AUTH_SCHEME_VALUE_RE.test(rawVal.trim())) {
+    if (AUTH_SCHEME_VALUE_RE.test(unwrappedVal)) {
+      return `${rawKey}${sep}REDACTED`;
+    }
+    const hdrMatch = HEADER_VALUE_KV_RE.exec(unwrappedVal);
+    if (hdrMatch && (isSensitiveKeyName(hdrMatch[1]) || AUTH_SCHEME_VALUE_RE.test(hdrMatch[2].trim()))) {
       return `${rawKey}${sep}REDACTED`;
     }
   }
   if (AUTH_SCHEME_VALUE_RE.test(arg.trim())) {
     return 'REDACTED';
   }
-  if (arg.includes('://') || arg.includes(':\\') || arg.includes('?') || arg.includes('&') || arg.includes('%')) {
+  if (hasAnyAuthoritySeparator(arg) || arg.includes('?') || arg.includes('&') || arg.includes('%')) {
     return redactUrlSegment(arg, 0);
   }
   return arg;
@@ -843,18 +911,16 @@ export function redactServerSpec(spec) {
 function tryClassifyStructuredHostDiagnostic(input) {
   if (!input || typeof input !== 'object') return null;
   const diagCode = readSafeOwnDataProp(input, 'code');
-  const diagSummary = readSafeOwnDataProp(input, 'safeSummary');
   const diagCategory = readSafeOwnDataProp(input, 'category');
-  if (
-    typeof diagCode === 'string' &&
-    isAllowlistedDiagnosticCode(diagCode) &&
-    typeof diagSummary === 'string' &&
-    diagSummary.trim()
-  ) {
+  if (typeof diagCode === 'string' && isAllowlistedDiagnosticCode(diagCode)) {
+    const code = diagCode.trim();
+    const rawCat = typeof diagCategory === 'string' ? diagCategory.trim() : '';
+    const category = ALLOWED_DIAGNOSTIC_CATEGORIES.has(rawCat) ? rawCat : inferCategoryFromCode(code);
+    const safeSummary = Object.hasOwn(DIAGNOSTIC_SAFE_SUMMARIES, code) ? DIAGNOSTIC_SAFE_SUMMARIES[code] : code;
     return Object.freeze({
-      code: diagCode.trim(),
-      category: typeof diagCategory === 'string' && diagCategory.trim() ? diagCategory.trim() : 'internal',
-      safeSummary: diagSummary.trim().slice(0, 160),
+      code,
+      category,
+      safeSummary,
     });
   }
   return null;
