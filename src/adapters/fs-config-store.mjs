@@ -4,17 +4,20 @@
  */
 
 import fs from 'node:fs';
-import os from 'node:os';
 import path from 'node:path';
 import crypto from 'node:crypto';
 import { setTimeout as sleepAsync } from 'node:timers/promises';
 import { ERROR_CODES } from '../core/model.mjs';
 import { sanitizeJsonParseErrorMessage } from '../core/secret-redactor.mjs';
 import { sha256Hex } from '../core/sha256.mjs';
-import { isUnsafeLocalPath, workspaceUriToLocalPath } from './antigravity/paths.mjs';
+import { isUnsafeLocalPath, normalizeOsTempAlias, workspaceUriToLocalPath } from './antigravity/paths.mjs';
+
+export { normalizeOsTempAlias };
 
 const LOCK_STALE_MS = 15000;
 const RETRYABLE_RENAME_CODES = new Set(['EBUSY', 'EPERM', 'EACCES']);
+const IGNORABLE_CHMOD_CODES = new Set(['ENOTSUP', 'ENOSYS', 'EINVAL']);
+const IGNORABLE_PLUGIN_FS_CODES = new Set(['ENOENT', 'ENOTDIR', 'EACCES', 'EPERM', 'ELOOP']);
 const OPEN_NOFOLLOW_RDONLY = fs.constants.O_RDONLY | (fs.constants.O_NOFOLLOW || 0);
 
 function readRegularFileNoFollow(filePath) {
@@ -25,6 +28,12 @@ function readRegularFileNoFollow(filePath) {
     if (!st.isFile()) {
       throw Object.assign(
         new Error('Write jail violation: target path is not a regular file.'),
+        { code: ERROR_CODES.WRITE_JAIL_VIOLATION }
+      );
+    }
+    if (st.nlink > 1) {
+      throw Object.assign(
+        new Error('Write jail violation: hardlinked file is forbidden.'),
         { code: ERROR_CODES.WRITE_JAIL_VIOLATION }
       );
     }
@@ -63,7 +72,7 @@ function assertCanonicalWriteTarget(globalConfigPath) {
     );
   }
   const normalizedSlashes = resolved.replace(/\\/g, '/').toLowerCase();
-  if (normalizedSlashes.includes('/plugins/')) {
+  if (normalizedSlashes.split('/').slice(0, -1).includes('plugins')) {
     throw Object.assign(
       new Error('Write jail violation: plugin mcp_config.json files are strictly read-only.'),
       { code: ERROR_CODES.WRITE_JAIL_VIOLATION }
@@ -76,22 +85,6 @@ function assertCanonicalWriteTarget(globalConfigPath) {
     );
   }
   return resolved;
-}
-
-/**
- * Resolves OS temporary directory aliases (e.g. macOS `/var` -> `/private/var`) to their real prefix.
- *
- * @param {string} absPath
- * @returns {string}
- */
-export function normalizeOsTempAlias(absPath) {
-  const tmpPrefix = path.resolve(os.tmpdir());
-  const realTmp = fs.realpathSync(tmpPrefix);
-  const rel = path.relative(tmpPrefix, absPath);
-  if (!rel.startsWith('..') && !path.isAbsolute(rel)) {
-    return rel ? path.join(realTmp, rel) : realTmp;
-  }
-  return absPath;
 }
 
 /**
@@ -255,7 +248,7 @@ async function writePrivateBackup(backupDir, rawText) {
   }
   const resolvedBackupDir = path.resolve(backupDir);
   const normalizedBackupDir = resolvedBackupDir.replace(/\\/g, '/').toLowerCase();
-  if (normalizedBackupDir.includes('/plugins/')) {
+  if (normalizedBackupDir.split('/').includes('plugins')) {
     throw Object.assign(
       new Error('Write jail violation: backupDir must not reside inside /plugins/.'),
       { code: ERROR_CODES.WRITE_JAIL_VIOLATION }
@@ -265,14 +258,14 @@ async function writePrivateBackup(backupDir, rawText) {
   verifyNoSymlinkInChain(backupPath, { createParent: true });
   try {
     fs.chmodSync(resolvedBackupDir, 0o700);
-  } catch {
-    // Windows ignores POSIX chmod
+  } catch (err) {
+    if (!err || !IGNORABLE_CHMOD_CODES.has(err.code)) throw err;
   }
   await atomicWriteSameFs(backupPath, rawText);
   try {
     fs.chmodSync(backupPath, 0o600);
-  } catch {
-    // Windows ignores POSIX chmod
+  } catch (err) {
+    if (!err || !IGNORABLE_CHMOD_CODES.has(err.code)) throw err;
   }
   return backupPath;
 }
@@ -285,8 +278,11 @@ function isPathInsideDir(childReal, parentReal) {
 function lstatSafe(targetPath) {
   try {
     return fs.lstatSync(targetPath);
-  } catch {
-    return null;
+  } catch (err) {
+    if (err && (err.code === 'ENOENT' || err.code === 'ENOTDIR')) {
+      return null;
+    }
+    throw err;
   }
 }
 
@@ -483,8 +479,9 @@ export function createFsConfigStore({
         rootReal = resolveSafePluginRoot(root, pluginScope, wsPath);
         if (!rootReal) continue;
         entries = fs.readdirSync(rootReal, { withFileTypes: true });
-      } catch {
-        continue;
+      } catch (err) {
+        if (err && IGNORABLE_PLUGIN_FS_CODES.has(err.code)) continue;
+        throw err;
       }
       for (const entry of entries) {
         if (entry.isSymbolicLink() || !entry.isDirectory()) continue;
@@ -530,8 +527,11 @@ export function createFsConfigStore({
             rawText,
             displayPath: realMcp,
           });
-        } catch {
-          // Skip unreadable or escaped plugin config
+        } catch (err) {
+          if (err && (IGNORABLE_PLUGIN_FS_CODES.has(err.code) || err.code === ERROR_CODES.WRITE_JAIL_VIOLATION)) {
+            continue;
+          }
+          throw err;
         }
       }
     }
@@ -543,6 +543,10 @@ export function createFsConfigStore({
       return { exists: false, rawText: '', displayPath: legacyConfigPath || '' };
     }
     try {
+      const rawStat = lstatSafe(legacyConfigPath);
+      if (rawStat && rawStat.isDirectory()) {
+        return { exists: false, rawText: '', displayPath: legacyConfigPath };
+      }
       const safeLegacy = verifyNoSymlinkInChain(legacyConfigPath, { createParent: false });
       const { exists, rawText } = readRegularFileNoFollow(safeLegacy);
       if (!exists) {
@@ -553,8 +557,14 @@ export function createFsConfigStore({
         rawText,
         displayPath: legacyConfigPath,
       };
-    } catch {
-      return { exists: false, rawText: '', displayPath: legacyConfigPath };
+    } catch (err) {
+      if (err && err.code === ERROR_CODES.WRITE_JAIL_VIOLATION) {
+        throw err;
+      }
+      if (err && IGNORABLE_PLUGIN_FS_CODES.has(err.code)) {
+        return { exists: false, rawText: '', displayPath: legacyConfigPath };
+      }
+      throw err;
     }
   }
 

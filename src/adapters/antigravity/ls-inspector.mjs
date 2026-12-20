@@ -13,13 +13,13 @@ import { isLoopbackHostname } from '../../core/validator.mjs';
 const LS_SERVICE_PREFIX = '/exa.language_server_pb.LanguageServerService';
 const AUTH_ERROR_RE = /\b(?:unauthorized|unauthenticated|auth(?:entication|orization)?\s+required|oauth)\b/i;
 
-function isSafeLoopbackAddress(lsAddress) {
-  if (typeof lsAddress !== 'string' || !lsAddress.trim()) return false;
+function resolveSafeLoopbackOrigin(lsAddress) {
+  if (typeof lsAddress !== 'string' || !lsAddress.trim()) return null;
   const parsed = URL.parse(`http://${lsAddress.trim()}`);
   if (!parsed || parsed.username || parsed.password || parsed.pathname !== '/' || parsed.search || parsed.hash) {
-    return false;
+    return null;
   }
-  return isLoopbackHostname(parsed.hostname);
+  return isLoopbackHostname(parsed.hostname) ? parsed.origin : null;
 }
 
 /**
@@ -37,7 +37,8 @@ export function createAntigravityLsInspector({
   const effectiveTimeoutMs = Math.max(1, Number(timeoutMs) || 2500);
 
   async function postLsReadRpc(method, bodyObj = {}, externalSignal = null) {
-    if (!isSafeLoopbackAddress(lsAddress) || !csrfToken || typeof fetchImpl !== 'function') {
+    const loopbackOrigin = resolveSafeLoopbackOrigin(lsAddress);
+    if (!loopbackOrigin || !csrfToken || typeof fetchImpl !== 'function') {
       return null;
     }
     if (externalSignal?.aborted) {
@@ -56,7 +57,7 @@ export function createAntigravityLsInspector({
       signal = AbortSignal.any([timeoutSignal, duckController.signal]);
     }
     try {
-      const url = `http://${lsAddress.trim()}${LS_SERVICE_PREFIX}/${method}`;
+      const url = `${loopbackOrigin}${LS_SERVICE_PREFIX}/${method}`;
       const res = await fetchImpl(url, {
         method: 'POST',
         headers: {
@@ -67,9 +68,21 @@ export function createAntigravityLsInspector({
         signal,
       });
       if (!res.ok) return null;
-      return await res.json();
-    } catch {
-      return null;
+      try {
+        return await res.json();
+      } catch (parseErr) {
+        if (parseErr instanceof SyntaxError) return null;
+        throw parseErr;
+      }
+    } catch (err) {
+      if (err instanceof TypeError || err?.name === 'AbortError' || err?.name === 'TimeoutError') {
+        return null;
+      }
+      const code = typeof err?.code === 'string' ? err.code : '';
+      if (/^(?:ECONNREFUSED|ECONNRESET|ENOTFOUND|ETIMEDOUT|EAI_AGAIN|EHOSTUNREACH|ENETUNREACH|EPIPE)$/.test(code)) {
+        return null;
+      }
+      throw err;
     } finally {
       if (onDuckAbort && externalSignal && typeof externalSignal.removeEventListener === 'function') {
         try {

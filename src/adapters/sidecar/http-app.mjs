@@ -25,10 +25,11 @@ import { isLoopbackHostname } from '../../core/validator.mjs';
 export const DEFAULT_MAX_BODY_BYTES = 1024 * 1024; // 1 MiB
 
 export const STRICT_SIDECAR_CSP =
-  "default-src 'none'; script-src 'self'; style-src 'self'; connect-src 'self'; img-src 'self' data:; font-src 'self' data:; frame-src 'none'; object-src 'none'; base-uri 'none'; form-action 'none'";
+  "default-src 'none'; script-src 'self'; style-src 'self'; connect-src 'self'; img-src 'self' data:; font-src 'self' data:; frame-src 'none'; frame-ancestors 'self' vscode-webview: vscode-file: antigravity: app:; object-src 'none'; base-uri 'none'; form-action 'none'";
 
 export const SECURITY_HEADERS = Object.freeze({
   'Content-Security-Policy': STRICT_SIDECAR_CSP,
+  'X-Frame-Options': 'SAMEORIGIN',
   'X-Content-Type-Options': 'nosniff',
   'Cache-Control': 'no-store',
   'Referrer-Policy': 'no-referrer',

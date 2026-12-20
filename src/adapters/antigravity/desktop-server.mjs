@@ -194,6 +194,8 @@ export async function startDesktopMcpServer({
     url,
     close: () =>
       new Promise((resolve) => {
+        server.closeIdleConnections?.();
+        server.closeAllConnections?.();
         server.close(() => resolve());
       }),
   };
