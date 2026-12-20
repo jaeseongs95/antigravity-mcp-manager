@@ -10,14 +10,18 @@
  */
 
 import fs from 'node:fs';
-import os from 'node:os';
 import path from 'node:path';
-import { isUnsafeLocalPath, isUnsafeWindowsSegment } from '../src/adapters/antigravity/paths.mjs';
+import {
+  isUnsafeLocalPath,
+  isUnsafeWindowsSegment,
+  normalizeOsTempAlias,
+} from '../src/adapters/antigravity/paths.mjs';
 
-export { isUnsafeWindowsSegment };
+export { isUnsafeWindowsSegment, normalizeOsTempAlias };
 export const CONTROL_CHAR_RE = /[\x00-\x1f\x7f]/;
 export const PLUGIN_ID_RE = /^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$/;
-export const SAFE_VERSION_RE = /^[0-9]+\.[0-9]+\.[0-9]+(?:-[0-9A-Za-z.-]{1,48})?(?:\+[0-9A-Za-z.-]{1,48})?$/;
+export const SAFE_VERSION_RE =
+  /^(?:0|[1-9][0-9]*)\.(?:0|[1-9][0-9]*)\.(?:0|[1-9][0-9]*)(?:-[0-9A-Za-z-]+(?:\.[0-9A-Za-z-]+)*)?(?:\+[0-9A-Za-z-]+(?:\.[0-9A-Za-z-]+)*)?$/;
 
 /**
  * Performs `fs.lstatSync` without following symlinks, returning `null` only on `ENOENT`.
@@ -32,22 +36,6 @@ export function lstatSafeNoFollow(targetPath) {
     if (err && err.code === 'ENOENT') return null;
     throw err;
   }
-}
-
-/**
- * Normalizes OS temp directory aliases (such as macOS `/var` -> `/private/var`) to their real path.
- *
- * @param {string} absPath
- * @returns {string}
- */
-export function normalizeOsTempAlias(absPath) {
-  const tmpPrefix = path.resolve(os.tmpdir());
-  const realTmp = fs.realpathSync(tmpPrefix);
-  const rel = path.relative(tmpPrefix, absPath);
-  if (!rel.startsWith('..') && !path.isAbsolute(rel)) {
-    return rel ? path.join(realTmp, rel) : realTmp;
-  }
-  return absPath;
 }
 
 /**
@@ -219,6 +207,9 @@ export function readRegularFileNoFollow(filePath) {
     const st = fs.fstatSync(fd);
     if (!st.isFile()) {
       throw new Error(`ERR_NON_REGULAR_FILE:${filePath}`);
+    }
+    if (st.nlink > 1) {
+      throw new Error(`ERR_HARDLINK_NOT_ALLOWED:${filePath}`);
     }
     return fs.readFileSync(fd);
   } finally {

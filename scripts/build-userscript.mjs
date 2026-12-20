@@ -28,9 +28,14 @@ import crypto from 'node:crypto';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
-import vm from 'node:vm';
 import { fileURLToPath } from 'node:url';
-import { checkRendererBundle, computeRendererBundleSha256, walkConfinedBundleDir } from './build-renderer.mjs';
+import {
+  checkRendererBundle,
+  checkWrappedFunctionSyntaxWithNode,
+  computeRendererBundleSha256,
+  walkConfinedBundleDir,
+} from './build-renderer.mjs';
+import { createImmutableStringSet } from '../src/core/model.mjs';
 import {
   CONTROL_CHAR_RE,
   assertSafeLocalDirPath,
@@ -96,7 +101,7 @@ const META_CLOSE_MARKER_RE = /==\/?UserScript==/i;
 const SHEBANG_PREFIX_RE = /^#![^\r\n\u2028\u2029]*(?:\r\n|[\r\n\u2028\u2029])?/;
 const FORBIDDEN_RAW_SOURCE_RE = /[\u2028\u2029]|<\/script|<!--|-->/i;
 const SAFE_MODULE_KEY_RE = /^(?!\/)(?![A-Za-z]:)(?!.*(?:^|\/)\.\.?(?:\/|$))[^\0\r\n\\]{1,512}$/;
-const DANGEROUS_JSON_KEYS = new Set(['__proto__', 'constructor', 'prototype']);
+const DANGEROUS_JSON_KEYS = createImmutableStringSet(['__proto__', 'constructor', 'prototype']);
 const MAX_BUNDLE_FILES = 256;
 const MAX_SINGLE_FILE_BYTES = 2 * 1024 * 1024;
 const MAX_BUNDLE_TOTAL_BYTES = 8 * 1024 * 1024;
@@ -111,7 +116,9 @@ const FORBIDDEN_SINK_PATTERNS = Object.freeze([
   /\bdocument\.(?:write|writeln)\s*\(/,
   /\.(?:createContextualFragment|parseFromString)\s*\(/,
   /\beval\s*\(/,
-  /\bnew\s+Function\s*\(/,
+  /\b(?:new\s+)?(?:Async|Generator|AsyncGenerator)?Function\s*\(/,
+  /\bvm\.(?:compileFunction|Script|runIn\w+|createContext)\s*\(/,
+  /\bnode:vm\b/,
   /\bnew\s+(?:Shared)?Worker\s*\(/,
 ]);
 
@@ -268,7 +275,7 @@ function parseSafeBundleJson(rawText, moduleKey) {
     if (err instanceof Error && err.message.startsWith('ERR_UNSAFE_JSON_PROTO_KEY:')) {
       throw err;
     }
-    throw new Error(`ERR_BUNDLE_SYNTAX_INVALID:${moduleKey}:invalid-json`);
+    throw new Error(`ERR_BUNDLE_SYNTAX_INVALID:${moduleKey}:invalid-json`, { cause: err });
   }
   if (parsed !== null && typeof parsed === 'object') {
     const stack = [{ val: parsed, depth: 0 }];
@@ -456,12 +463,7 @@ function preprocessJsModuleSource(buf, moduleKey) {
   if (raw.startsWith('#!')) {
     raw = raw.replace(SHEBANG_PREFIX_RE, '');
   }
-  try {
-    vm.compileFunction(`'use strict';\n${raw}\n`, REMOTE_WRAPPER_PARAMS, { filename: moduleKey });
-  } catch (err) {
-    const msg = err instanceof Error ? err.message : String(err);
-    throw new Error(`ERR_BUNDLE_SYNTAX_INVALID:${moduleKey}:${msg}`);
-  }
+  checkWrappedFunctionSyntaxWithNode(raw, REMOTE_WRAPPER_PARAMS, moduleKey);
   return raw;
 }
 

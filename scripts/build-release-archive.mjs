@@ -147,8 +147,8 @@ export function collectReleaseFilePaths(rootDir = ROOT_DIR) {
   let pluginMeta;
   try {
     pluginMeta = JSON.parse(readRegularFileNoFollow(path.join(realRoot, 'plugin.json')).toString('utf8'));
-  } catch {
-    throw new Error('ERR_RELEASE_INVALID_PLUGIN_JSON');
+  } catch (err) {
+    throw new Error('ERR_RELEASE_INVALID_PLUGIN_JSON', { cause: err });
   }
   if (!pluginMeta || typeof pluginMeta !== 'object' || Array.isArray(pluginMeta)) {
     throw new Error('ERR_RELEASE_INVALID_PLUGIN_JSON');
@@ -369,8 +369,12 @@ export function buildReleaseArtifacts({
         manifestPath: path.join(realRoot, 'addon-manifest.json'),
         nodeVersion,
       });
-    } catch {
-      throw new Error('ERR_RELEASE_RENDERER_BUNDLE_STALE');
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : String(err);
+      if (/^ERR_RENDERER_(?:SYMLINK|UNSAFE|MISSING)/.test(msg)) {
+        throw err;
+      }
+      throw new Error('ERR_RELEASE_RENDERER_BUNDLE_STALE', { cause: err });
     }
   }
 
