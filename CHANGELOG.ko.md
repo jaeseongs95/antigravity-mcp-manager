@@ -13,7 +13,7 @@
 
 ### 보안 강화 (Security)
 - 코어 마스킹·호스트 설정 브리지·서비스 전 경계에 폐쇄형 공식 진단 코드 허용 목록을 적용해 미등록 오류 식별자가 UI나 API 응답에 반사되지 않도록 강화했습니다.
-- 스킴 상대 경로, 역슬래시 권한부, ASCII 공백 제어문자, 다중 퍼센트 인코딩, `--header=` CLI 인자까지 선형 시간 `O(N)`으로 일관되게 마스킹하도록 URL·인자·서버 명세 정제를 강화했습니다.
+- 추가적인 URL 권한부, 인코딩, CLI 인자 표기 형식까지 선형 시간 `O(N)`으로 일관되게 마스킹하도록 정제 처리를 강화했습니다.
 - 네이티브 패널의 DOM 요소 생성·속성 할당·외부 링크 처리를 폐쇄형 리터럴 허용 목록 및 호스트 API 전용 경로로 전환해 Extenra `v6.0.1` 교차 모듈 정적 분석을 0건 위반으로 충족합니다.
 
 ### 신규 기능 (Added)
@@ -437,6 +437,7 @@
 ### 제거
 - 구 v1.x 바이너리 패치 및 DOM 스크래핑 코드를 제거했습니다.
 
+[7.0.0]: https://github.com/jaeseongs95/antigravity-mcp-manager/compare/v6.0.0...v7.0.0
 [6.0.0]: https://github.com/jaeseongs95/antigravity-mcp-manager/compare/v5.0.1...v6.0.0
 [5.0.1]: https://github.com/jaeseongs95/antigravity-mcp-manager/compare/v5.0.0...v5.0.1
 [5.0.0]: https://github.com/jaeseongs95/antigravity-mcp-manager/compare/v4.11.3...v5.0.0
