@@ -25,13 +25,15 @@
     </header>
 
     <nav class="tabs" role="tablist" aria-label="MCP Manager Views">
-      <button id="tab-servers" type="button" role="tab" aria-selected="true" class="tab active" data-tab="servers">Servers</button>
-      <button id="tab-raw" type="button" role="tab" aria-selected="false" class="tab" data-tab="raw">Raw JSON</button>
+      <button id="tab-servers" type="button" role="tab" aria-selected="true" aria-controls="panel-servers" tabindex="0" class="tab active" data-tab="servers">Servers</button>
+      <button id="tab-raw" type="button" role="tab" aria-selected="false" aria-controls="panel-raw" tabindex="-1" class="tab" data-tab="raw">Raw JSON</button>
     </nav>
 
     <div id="banner-region" class="banner-region" aria-live="polite" data-testid="banner-region"></div>
 
-    <main id="main-region" class="main-region" data-testid="main-region"></main>
+    <main class="main-region">
+      <div id="main-region" class="main-region" role="tabpanel" aria-labelledby="tab-servers" data-testid="main-region"></div>
+    </main>
   </div>
 
   <script src="/app.js"></script>

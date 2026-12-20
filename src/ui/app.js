@@ -58,8 +58,44 @@
       document.documentElement.style.setProperty('--font-family', hostFont);
     }
     const safeColor = (v) => typeof v === 'string' && /^(?:#[0-9a-fA-F]{3,8}|rgba?\([0-9.,\s%]+\))$/.test(v.trim());
+    const parseColorLuminance = (raw) => {
+      if (typeof raw !== 'string') return null;
+      const s = raw.trim();
+      let r; let g; let b;
+      if (s.startsWith('#')) {
+        const hex = s.slice(1);
+        if (hex.length === 3 || hex.length === 4) {
+          r = parseInt(hex[0] + hex[0], 16);
+          g = parseInt(hex[1] + hex[1], 16);
+          b = parseInt(hex[2] + hex[2], 16);
+        } else if (hex.length === 6 || hex.length === 8) {
+          r = parseInt(hex.slice(0, 2), 16);
+          g = parseInt(hex.slice(2, 4), 16);
+          b = parseInt(hex.slice(4, 6), 16);
+        } else return null;
+      } else {
+        const m = /^rgba?\(\s*([0-9]{1,3})\s*[,\s]\s*([0-9]{1,3})\s*[,\s]\s*([0-9]{1,3})/.exec(s);
+        if (!m) return null;
+        r = Number(m[1]);
+        g = Number(m[2]);
+        b = Number(m[3]);
+      }
+      if (![r, g, b].every((v) => Number.isFinite(v) && v >= 0 && v <= 255)) return null;
+      const lin = (c) => {
+        const n = c / 255;
+        return n <= 0.03928 ? n / 12.92 : ((n + 0.055) / 1.055) ** 2.4;
+      };
+      return 0.2126 * lin(r) + 0.7152 * lin(g) + 0.0722 * lin(b);
+    };
     const hostBg = urlParams.get('hostBg');
-    if (safeColor(hostBg)) document.documentElement.style.setProperty('--background', hostBg.trim());
+    if (safeColor(hostBg)) {
+      const trimmedBg = hostBg.trim();
+      document.documentElement.style.setProperty('--background', trimmedBg);
+      const lum = parseColorLuminance(trimmedBg);
+      if (lum !== null) {
+        document.documentElement.setAttribute('data-theme', lum > 0.4 ? 'light' : 'dark');
+      }
+    }
     const hostFg = urlParams.get('hostFg');
     if (safeColor(hostFg)) document.documentElement.style.setProperty('--foreground', hostFg.trim());
     if (isSettingsMode && document.body) {
@@ -78,6 +114,9 @@
       addServer: '+ Add Server',
       tabServers: 'Servers',
       tabRaw: 'Raw JSON',
+      tabsAria: 'MCP Manager Views',
+      rawJsonLabel: 'Raw mcp_config.json content',
+      confirmDiscardRawDraft: 'Discard unsaved Raw JSON edits?',
       networkFailed: 'Network request failed',
       loadFailed: 'Failed to load MCP configuration',
       saveFailed: 'Save failed',
@@ -130,6 +169,9 @@
       noGlobalServers: 'No global MCP servers configured yet.',
       statusDisabled: 'Disabled',
       statusReady: 'Ready',
+      statusPending: 'Connecting…',
+      statusError: 'Error',
+      statusDisabledByAdmin: 'Disabled by Admin',
       statusConfigured: 'Configured',
       toolsSuffix: (count) => ` · ${count} tools`,
       transportUnknown: 'unknown',
@@ -152,6 +194,9 @@
       addServer: '+ 서버 추가',
       tabServers: '서버 목록',
       tabRaw: '원본 JSON',
+      tabsAria: 'MCP 매니저 보기',
+      rawJsonLabel: '원본 mcp_config.json 내용',
+      confirmDiscardRawDraft: '저장하지 않은 원본 JSON 변경 사항을 버릴까요?',
       networkFailed: '네트워크 요청에 실패했습니다.',
       loadFailed: 'MCP 설정을 불러오지 못했습니다.',
       saveFailed: '저장에 실패했습니다.',
@@ -204,6 +249,9 @@
       noGlobalServers: '등록된 전역 MCP 서버가 없습니다.',
       statusDisabled: '비활성화됨',
       statusReady: '준비됨',
+      statusPending: '연결 중',
+      statusError: '오류',
+      statusDisabledByAdmin: '관리자 비활성화',
       statusConfigured: '설정됨',
       toolsSuffix: (count) => ` · 도구 ${count}개`,
       transportUnknown: '알 수 없음',
@@ -257,12 +305,14 @@
   let smartPasteOpen = !isSettingsMode;
   let rawDraft = '';
   let rawDraftDirty = false;
+  let mutating = false;
   let snapshotRequestSeq = 0;
 
   const appTitleEl = document.getElementById('app-title');
   const mainRegion = document.getElementById('main-region');
   const bannerRegion = document.getElementById('banner-region');
   const runtimeBadge = document.getElementById('runtime-badge');
+  const tabsEl = document.querySelector('[role="tablist"]');
   const tabServers = document.getElementById('tab-servers');
   const tabRaw = document.getElementById('tab-raw');
   const btnRefresh = document.getElementById('btn-refresh');
@@ -294,6 +344,7 @@
     if (langSwitchEl) langSwitchEl.setAttribute('aria-label', t('langAria'));
     if (btnRefresh) btnRefresh.textContent = t('refresh');
     if (btnAdd) btnAdd.textContent = t('addServer');
+    if (tabsEl) tabsEl.setAttribute('aria-label', t('tabsAria'));
     if (tabServers) tabServers.textContent = t('tabServers');
     if (tabRaw) tabRaw.textContent = t('tabRaw');
     if (btnLangEn) {
@@ -317,7 +368,10 @@
     }
     if (window.parent && window.parent !== window) {
       try {
-        window.parent.postMessage({ type: 'agy-mcp-lang-change', lang: nextLang }, '*');
+        const refUrl = document.referrer ? URL.parse(document.referrer) : null;
+        if (refUrl && isTrustedParentOrigin(refUrl.origin)) {
+          window.parent.postMessage({ type: 'agy-mcp-lang-change', lang: nextLang }, refUrl.origin);
+        }
       } catch {
         // Ignore cross-origin postMessage errors
       }
@@ -398,7 +452,7 @@
     }
   }
 
-  function scrubSensitiveState({ keepRawIfMalformed = false, clearSnapshot = false } = {}) {
+  function scrubSensitiveState({ keepRawIfMalformed = false, keepRawIfDirty = false, clearSnapshot = false } = {}) {
     if (editorState) {
       editorState.envRows = [];
       editorState.headerRows = [];
@@ -407,7 +461,10 @@
     pendingStdioConfirm = null;
     pastePreview = null;
     pasteInputDraft = '';
-    if (!keepRawIfMalformed || !snapshot?.globalConfig?.malformed) {
+    const preserveRaw =
+      (keepRawIfMalformed && Boolean(snapshot?.globalConfig?.malformed)) ||
+      (keepRawIfDirty && rawDraftDirty);
+    if (!preserveRaw) {
       rawDraft = '';
       rawDraftDirty = false;
     }
@@ -526,7 +583,7 @@
   }
 
   async function submitEditor(confirmStdio = false) {
-    if (!editorState || !snapshot) return;
+    if (!editorState || !snapshot || mutating) return;
     const spec = buildSpecFromEditor();
     const payload = {
       name: editorState.name.trim(),
@@ -535,27 +592,33 @@
       expectedSha256: snapshot.globalConfig.sha256,
       confirmStdio,
     };
-    const { status, data } = await apiPost('/api/upsert', payload);
-    if (status === 428 || data.code === ERROR_CODES.CONFIRMATION_REQUIRED) {
-      pendingStdioConfirm = {
-        kind: 'upsert',
-        payload,
-        preview: normalizeStdioConfirmPreview(data, { name: payload.name, command: spec.command, args: spec.args || [] }),
-      };
+    mutating = true;
+    renderAll();
+    try {
+      const { status, data } = await apiPost('/api/upsert', payload);
+      if (status === 428 || data.code === ERROR_CODES.CONFIRMATION_REQUIRED) {
+        pendingStdioConfirm = {
+          kind: 'upsert',
+          payload,
+          preview: normalizeStdioConfirmPreview(data, { name: payload.name, command: spec.command, args: spec.args || [] }),
+        };
+        return;
+      }
+      if (status === 409 || data.code === ERROR_CODES.CONFLICT) {
+        handleConflictBanner();
+        return;
+      }
+      if (!data.ok) {
+        setBanner('error', (data.errors || [t('saveFailed')]).join(' '));
+        return;
+      }
+      scrubSensitiveState({ keepRawIfMalformed: true });
+      clearBanner();
+      await loadSnapshot(activeTab === 'raw');
+    } finally {
+      mutating = false;
       renderAll();
-      return;
     }
-    if (status === 409 || data.code === ERROR_CODES.CONFLICT) {
-      handleConflictBanner();
-      return;
-    }
-    if (!data.ok) {
-      setBanner('error', (data.errors || [t('saveFailed')]).join(' '));
-      return;
-    }
-    scrubSensitiveState({ keepRawIfMalformed: true });
-    clearBanner();
-    await loadSnapshot(activeTab === 'raw');
   }
 
   function normalizeStdioConfirmPreview(data, fallback) {
@@ -572,7 +635,7 @@
   }
 
   async function submitClonePlugin(ps, confirmStdio = false) {
-    if (!snapshot) return;
+    if (!snapshot || mutating) return;
     const targetName = `${ps.name}-copy`;
     const payload = {
       pluginId: ps.pluginId || null,
@@ -583,100 +646,118 @@
       expectedSha256: snapshot.globalConfig.sha256,
       confirmStdio,
     };
-    const { status, data } = await apiPost('/api/clone-plugin', payload);
-    if (status === 428 || data.code === ERROR_CODES.CONFIRMATION_REQUIRED) {
-      pendingStdioConfirm = {
-        kind: 'clone',
-        payload,
-        preview: normalizeStdioConfirmPreview(data, {
-          name: targetName,
-          command: ps.spec?.command || '',
-          args: ps.spec?.args || [],
-        }),
-      };
+    mutating = true;
+    renderAll();
+    try {
+      const { status, data } = await apiPost('/api/clone-plugin', payload);
+      if (status === 428 || data.code === ERROR_CODES.CONFIRMATION_REQUIRED) {
+        pendingStdioConfirm = {
+          kind: 'clone',
+          payload,
+          preview: normalizeStdioConfirmPreview(data, {
+            name: targetName,
+            command: ps.spec?.command || '',
+            args: ps.spec?.args || [],
+          }),
+        };
+        return;
+      }
+      if (status === 409 || data.code === ERROR_CODES.CONFLICT) {
+        handleConflictBanner();
+        return;
+      }
+      if (!data.ok) {
+        setBanner('error', (data.errors || [t('cloneFailed')]).join(' '));
+        return;
+      }
+      pendingStdioConfirm = null;
+      clearBanner();
+      await loadSnapshot(false);
+    } finally {
+      mutating = false;
       renderAll();
-      return;
     }
-    if (status === 409 || data.code === ERROR_CODES.CONFLICT) {
-      handleConflictBanner();
-      return;
-    }
-    if (!data.ok) {
-      setBanner('error', (data.errors || [t('cloneFailed')]).join(' '));
-      return;
-    }
-    pendingStdioConfirm = null;
-    clearBanner();
-    await loadSnapshot(false);
   }
 
   async function submitImportLegacy(ls, confirmStdio = false) {
-    if (!snapshot) return;
+    if (!snapshot || mutating) return;
     const payload = {
       serverName: ls.name,
       expectedSha256: snapshot.globalConfig.sha256,
       confirmStdio,
     };
-    const { status, data } = await apiPost('/api/import-legacy', payload);
-    if (status === 428 || data.code === ERROR_CODES.CONFIRMATION_REQUIRED) {
-      pendingStdioConfirm = {
-        kind: 'legacy',
-        payload,
-        preview: normalizeStdioConfirmPreview(data, {
-          name: ls.name,
-          command: ls.spec?.command || '',
-          args: ls.spec?.args || [],
-        }),
-      };
+    mutating = true;
+    renderAll();
+    try {
+      const { status, data } = await apiPost('/api/import-legacy', payload);
+      if (status === 428 || data.code === ERROR_CODES.CONFIRMATION_REQUIRED) {
+        pendingStdioConfirm = {
+          kind: 'legacy',
+          payload,
+          preview: normalizeStdioConfirmPreview(data, {
+            name: ls.name,
+            command: ls.spec?.command || '',
+            args: ls.spec?.args || [],
+          }),
+        };
+        return;
+      }
+      if (status === 409 || data.code === ERROR_CODES.CONFLICT) {
+        handleConflictBanner();
+        return;
+      }
+      if (!data.ok) {
+        setBanner('error', (data.errors || [t('importFailed')]).join(' '));
+        return;
+      }
+      pendingStdioConfirm = null;
+      clearBanner();
+      await loadSnapshot(false);
+    } finally {
+      mutating = false;
       renderAll();
-      return;
     }
-    if (status === 409 || data.code === ERROR_CODES.CONFLICT) {
-      handleConflictBanner();
-      return;
-    }
-    if (!data.ok) {
-      setBanner('error', (data.errors || [t('importFailed')]).join(' '));
-      return;
-    }
-    pendingStdioConfirm = null;
-    clearBanner();
-    await loadSnapshot(false);
   }
 
   async function submitRawJson(confirmStdio = false) {
-    if (!snapshot) return;
+    if (!snapshot || mutating) return;
     const payload = {
       rawText: rawDraft,
       expectedSha256: snapshot.globalConfig.sha256,
       confirmStdio,
     };
-    const { status, data } = await apiPost('/api/save-raw', payload);
-    if (status === 428 || data.code === ERROR_CODES.CONFIRMATION_REQUIRED) {
-      pendingStdioConfirm = {
-        kind: 'raw',
-        payload,
-        preview: normalizeStdioConfirmPreview(data, {
-          name: t('rawStdioPreviewName'),
-          command: t('rawStdioPreviewCmd'),
-          args: [],
-          envKeys: [],
-        }),
-      };
+    mutating = true;
+    renderAll();
+    try {
+      const { status, data } = await apiPost('/api/save-raw', payload);
+      if (status === 428 || data.code === ERROR_CODES.CONFIRMATION_REQUIRED) {
+        pendingStdioConfirm = {
+          kind: 'raw',
+          payload,
+          preview: normalizeStdioConfirmPreview(data, {
+            name: t('rawStdioPreviewName'),
+            command: t('rawStdioPreviewCmd'),
+            args: [],
+            envKeys: [],
+          }),
+        };
+        return;
+      }
+      if (status === 409 || data.code === ERROR_CODES.CONFLICT) {
+        handleConflictBanner();
+        return;
+      }
+      if (!data.ok) {
+        setBanner('error', (data.errors || [t('rawSaveFailed')]).join(' '));
+        return;
+      }
+      pendingStdioConfirm = null;
+      clearBanner();
+      await loadSnapshot(true);
+    } finally {
+      mutating = false;
       renderAll();
-      return;
     }
-    if (status === 409 || data.code === ERROR_CODES.CONFLICT) {
-      handleConflictBanner();
-      return;
-    }
-    if (!data.ok) {
-      setBanner('error', (data.errors || [t('rawSaveFailed')]).join(' '));
-      return;
-    }
-    pendingStdioConfirm = null;
-    clearBanner();
-    await loadSnapshot(true);
   }
 
   async function confirmPendingStdio() {
@@ -701,43 +782,59 @@
   }
 
   async function handleToggleDisabled(server) {
-    const { status, data } = await apiPost('/api/toggle-disabled', {
-      name: server.name,
-      disabled: !server.disabled,
-      expectedSha256: snapshot.globalConfig.sha256,
-    });
-    if (status === 409 || data.code === ERROR_CODES.CONFLICT) {
-      handleConflictBanner();
-      return;
+    if (!snapshot || mutating) return;
+    mutating = true;
+    renderAll();
+    try {
+      const { status, data } = await apiPost('/api/toggle-disabled', {
+        name: server.name,
+        disabled: !server.disabled,
+        expectedSha256: snapshot.globalConfig.sha256,
+      });
+      if (status === 409 || data.code === ERROR_CODES.CONFLICT) {
+        handleConflictBanner();
+        return;
+      }
+      if (!data.ok) {
+        setBanner('error', (data.errors || [t('toggleFailed')]).join(' '));
+        return;
+      }
+      clearBanner();
+      await loadSnapshot(false);
+    } finally {
+      mutating = false;
+      renderAll();
     }
-    if (!data.ok) {
-      setBanner('error', (data.errors || [t('toggleFailed')]).join(' '));
-      return;
-    }
-    clearBanner();
-    await loadSnapshot(false);
   }
 
   async function handleDelete(server) {
+    if (!snapshot || mutating) return;
     if (typeof window !== 'undefined' && typeof window.confirm === 'function') {
       if (!window.confirm(t('confirmDeleteServer', server.name))) {
         return;
       }
     }
-    const { status, data } = await apiPost('/api/delete', {
-      name: server.name,
-      expectedSha256: snapshot.globalConfig.sha256,
-    });
-    if (status === 409 || data.code === ERROR_CODES.CONFLICT) {
-      handleConflictBanner();
-      return;
+    mutating = true;
+    renderAll();
+    try {
+      const { status, data } = await apiPost('/api/delete', {
+        name: server.name,
+        expectedSha256: snapshot.globalConfig.sha256,
+      });
+      if (status === 409 || data.code === ERROR_CODES.CONFLICT) {
+        handleConflictBanner();
+        return;
+      }
+      if (!data.ok) {
+        setBanner('error', (data.errors || [t('deleteFailed')]).join(' '));
+        return;
+      }
+      clearBanner();
+      await loadSnapshot(false);
+    } finally {
+      mutating = false;
+      renderAll();
     }
-    if (!data.ok) {
-      setBanner('error', (data.errors || [t('deleteFailed')]).join(' '));
-      return;
-    }
-    clearBanner();
-    await loadSnapshot(false);
   }
 
   function renderStdioConfirmPanel() {
@@ -758,6 +855,8 @@
         el('button', {
           type: 'button',
           className: 'btn btn-primary btn-sm',
+          disabled: mutating,
+          'aria-busy': mutating ? 'true' : undefined,
           dataset: { testid: 'btn-confirm-stdio' },
           onClick: () => void confirmPendingStdio(),
         }, t('confirmAndSave')),
@@ -788,14 +887,24 @@
             el('button', {
               type: 'button',
               className: 'btn btn-secondary btn-sm',
+              disabled: mutating,
+              'aria-busy': mutating ? 'true' : undefined,
               dataset: { testid: 'btn-restore-backup' },
               onClick: async () => {
-                const { status, data } = await apiPost('/api/restore-backup', {
-                  expectedSha256: snapshot.globalConfig.sha256,
-                });
-                if (status === 409 || data.code === ERROR_CODES.CONFLICT) handleConflictBanner();
-                else if (!data.ok) setBanner('error', (data.errors || [t('restoreFailed')]).join(' '));
-                else { clearBanner(); await loadSnapshot(true); }
+                if (!snapshot || mutating) return;
+                mutating = true;
+                renderAll();
+                try {
+                  const { status, data } = await apiPost('/api/restore-backup', {
+                    expectedSha256: snapshot.globalConfig.sha256,
+                  });
+                  if (status === 409 || data.code === ERROR_CODES.CONFLICT) handleConflictBanner();
+                  else if (!data.ok) setBanner('error', (data.errors || [t('restoreFailed')]).join(' '));
+                  else { clearBanner(); await loadSnapshot(true); }
+                } finally {
+                  mutating = false;
+                  renderAll();
+                }
               },
             }, t('restoreBackup'))
           )
@@ -809,7 +918,8 @@
           'div',
           {
             className: `banner ${bannerState.kind === 'error' ? 'banner-error' : 'banner-warn'}`,
-            role: 'alert',
+            role: bannerState.kind === 'info' ? 'status' : 'alert',
+            'aria-live': bannerState.kind === 'info' ? 'polite' : 'assertive',
             dataset: { testid: 'status-banner' },
           },
           el('div', null, bannerState.message),
@@ -829,7 +939,10 @@
 
   function renderSmartPasteCard() {
     const inputEl = el('textarea', {
+      id: 'smart-paste-input',
       rows: '3',
+      'aria-label': t('smartPasteTitle'),
+      spellcheck: 'false',
       value: pasteInputDraft,
       placeholder: t('smartPastePlaceholder'),
       dataset: { testid: 'smart-paste-input' },
@@ -901,7 +1014,7 @@
       'section',
       { className: 'card' },
       el('div', { className: 'server-header' },
-        el('strong', null, t('smartPasteTitle')),
+        el('label', { for: 'smart-paste-input' }, el('strong', null, t('smartPasteTitle'))),
         isSettingsMode
           ? el('button', {
               type: 'button',
@@ -930,6 +1043,8 @@
           el('input', {
             type: 'text',
             placeholder: t('kvKeyPlaceholder'),
+            'aria-label': `${label} ${t('kvKeyPlaceholder')} ${idx + 1}`,
+            spellcheck: 'false',
             value: row.key,
             onInput: (e) => { row.key = e.target.value; onChange(); },
           }),
@@ -937,6 +1052,7 @@
             type: 'password',
             autocomplete: 'off',
             placeholder: t('kvValuePlaceholder'),
+            'aria-label': `${label} ${t('kvValuePlaceholder')} ${idx + 1}`,
             value: row.value,
             dataset: { secretInput: 'true' },
             onInput: (e) => { row.value = e.target.value; onChange(); },
@@ -944,6 +1060,7 @@
           el('button', {
             type: 'button',
             className: 'btn btn-danger btn-sm',
+            'aria-label': `${t('remove')} ${label} ${idx + 1}`,
             onClick: () => { rows.splice(idx, 1); renderAll(); },
           }, t('remove'))
         )
@@ -977,8 +1094,9 @@
       },
       el('strong', null, editorState.mode === 'edit' ? t('editServerTitle', editorState.originalName) : t('addGlobalServerTitle')),
       el('div', { className: 'field' },
-        el('label', null, t('serverNameLabel')),
+        el('label', { for: 'input-server-name' }, t('serverNameLabel')),
         el('input', {
+          id: 'input-server-name',
           type: 'text',
           value: editorState.name,
           dataset: { testid: 'input-server-name' },
@@ -986,10 +1104,11 @@
         })
       ),
       el('div', { className: 'field' },
-        el('label', null, t('transportLabel')),
+        el('label', { for: 'select-transport' }, t('transportLabel')),
         el(
           'select',
           {
+            id: 'select-transport',
             value: editorState.transport,
             onChange: (e) => { editorState.transport = e.target.value; pendingStdioConfirm = null; renderAll(); },
           },
@@ -1000,19 +1119,19 @@
       isStdio
         ? [
             el('div', { className: 'field' },
-              el('label', null, t('commandLabel')),
-              el('input', { type: 'text', value: editorState.command, placeholder: 'node / npx / uvx', onInput: (e) => { editorState.command = e.target.value; } })
+              el('label', { for: 'input-stdio-command' }, t('commandLabel')),
+              el('input', { id: 'input-stdio-command', type: 'text', spellcheck: 'false', value: editorState.command, placeholder: 'node / npx / uvx', onInput: (e) => { editorState.command = e.target.value; } })
             ),
             el('div', { className: 'field' },
-              el('label', null, t('argsLabel')),
-              el('textarea', { rows: '3', value: editorState.argsText, onInput: (e) => { editorState.argsText = e.target.value; } })
+              el('label', { for: 'input-stdio-args' }, t('argsLabel')),
+              el('textarea', { id: 'input-stdio-args', rows: '3', spellcheck: 'false', value: editorState.argsText, onInput: (e) => { editorState.argsText = e.target.value; } })
             ),
             renderKvEditor(t('envVarLabel'), editorState.envRows, () => {}),
           ]
         : [
             el('div', { className: 'field' },
-              el('label', null, t('endpointUrlLabel')),
-              el('input', { type: 'text', value: editorState.url, placeholder: 'https://example.com/mcp', onInput: (e) => { editorState.url = e.target.value; } })
+              el('label', { for: 'input-http-url' }, t('endpointUrlLabel')),
+              el('input', { id: 'input-http-url', type: 'text', spellcheck: 'false', value: editorState.url, placeholder: 'https://example.com/mcp', onInput: (e) => { editorState.url = e.target.value; } })
             ),
             renderKvEditor(t('httpHeaderLabel'), editorState.headerRows, () => {}),
           ],
@@ -1020,7 +1139,7 @@
       el(
         'div',
         { className: 'row-actions' },
-        el('button', { type: 'button', className: 'btn btn-primary', dataset: { testid: 'btn-save-server' }, onClick: () => void submitEditor(false) }, t('save')),
+        el('button', { type: 'button', className: 'btn btn-primary', disabled: mutating, 'aria-busy': mutating ? 'true' : undefined, dataset: { testid: 'btn-save-server' }, onClick: () => void submitEditor(false) }, t('save')),
         el('button', { type: 'button', className: 'btn', onClick: () => { scrubSensitiveState({ keepRawIfMalformed: true }); renderAll(); } }, t('cancel'))
       )
     );
@@ -1046,6 +1165,8 @@
               el('button', {
                 type: 'button',
                 className: 'btn btn-sm',
+                disabled: mutating,
+                'aria-busy': mutating ? 'true' : undefined,
                 dataset: { testid: `btn-import-legacy-${ls.name}` },
                 onClick: () => void submitImportLegacy(ls, false),
               }, t('importNamed', ls.name))
@@ -1086,7 +1207,13 @@
         ? t('statusDisabled')
         : s.runtime?.status === MCP_SERVER_STATUS.READY
           ? t('statusReady')
-          : s.runtime?.status || t('statusConfigured');
+          : s.runtime?.status === MCP_SERVER_STATUS.PENDING
+            ? t('statusPending')
+            : s.runtime?.status === MCP_SERVER_STATUS.ERROR
+              ? t('statusError')
+              : s.runtime?.status === MCP_SERVER_STATUS.DISABLED_BY_ADMIN
+                ? t('statusDisabledByAdmin')
+                : t('statusConfigured');
       const badgeClass = s.disabled ? 'badge-muted' : s.runtime?.error ? 'badge-err' : s.runtime?.status === MCP_SERVER_STATUS.READY ? 'badge-ok' : 'badge-muted';
       globalList.appendChild(
         el(
@@ -1103,12 +1230,12 @@
               )
             ),
             el('div', { className: 'server-meta' }, s.spec?.url || s.spec?.serverUrl || s.spec?.command || ''),
-            s.runtime?.error ? el('div', { className: 'badge badge-err' }, s.runtime.error) : null
+            s.runtime?.error ? el('div', { className: 'server-error' }, s.runtime.error) : null
           ),
           el('div', { className: 'row-actions server-row-actions' },
-            el('button', { type: 'button', className: 'btn btn-sm', onClick: () => void handleToggleDisabled(s) }, s.disabled ? t('enable') : t('disable')),
+            el('button', { type: 'button', className: 'btn btn-sm', disabled: mutating, 'aria-busy': mutating ? 'true' : undefined, onClick: () => void handleToggleDisabled(s) }, s.disabled ? t('enable') : t('disable')),
             el('button', { type: 'button', className: 'btn btn-sm', onClick: () => openEditorForServer(s) }, t('edit')),
-            el('button', { type: 'button', className: 'btn btn-danger btn-sm', onClick: () => void handleDelete(s) }, t('delete'))
+            el('button', { type: 'button', className: 'btn btn-danger btn-sm', disabled: mutating, 'aria-busy': mutating ? 'true' : undefined, onClick: () => void handleDelete(s) }, t('delete'))
           )
         )
       );
@@ -1146,6 +1273,8 @@
               el('button', {
                 type: 'button',
                 className: 'btn btn-sm',
+                disabled: mutating,
+                'aria-busy': mutating ? 'true' : undefined,
                 dataset: { testid: `btn-clone-${safePluginKey}-${ps.name}` },
                 onClick: () => void submitClonePlugin(ps, false),
               }, t('cloneToGlobal'))
@@ -1161,7 +1290,10 @@
 
   function renderRawTab() {
     const ta = el('textarea', {
+      id: 'raw-json-textarea',
       className: 'mono',
+      'aria-label': t('rawJsonLabel'),
+      spellcheck: 'false',
       value: rawDraft,
       dataset: { testid: 'raw-json-textarea' },
       onInput: (e) => { rawDraft = e.target.value; rawDraftDirty = true; },
@@ -1179,6 +1311,8 @@
           el('button', {
             type: 'button',
             className: 'btn btn-primary',
+            disabled: mutating,
+            'aria-busy': mutating ? 'true' : undefined,
             dataset: { testid: 'btn-save-raw' },
             onClick: () => void submitRawJson(false),
           }, t('validateAndSaveRaw'))
@@ -1188,31 +1322,63 @@
   }
 
   function renderAll() {
-    tabServers.classList.toggle('active', activeTab === 'servers');
-    tabServers.setAttribute('aria-selected', String(activeTab === 'servers'));
-    tabRaw.classList.toggle('active', activeTab === 'raw');
-    tabRaw.setAttribute('aria-selected', String(activeTab === 'raw'));
+    const isRaw = activeTab === 'raw';
+    tabServers.classList.toggle('active', !isRaw);
+    tabServers.setAttribute('aria-selected', String(!isRaw));
+    tabServers.setAttribute('tabindex', isRaw ? '-1' : '0');
+    tabRaw.classList.toggle('active', isRaw);
+    tabRaw.setAttribute('aria-selected', String(isRaw));
+    tabRaw.setAttribute('tabindex', isRaw ? '0' : '-1');
+    mainRegion.setAttribute('id', isRaw ? 'panel-raw' : 'panel-servers');
+    mainRegion.setAttribute('aria-labelledby', isRaw ? 'tab-raw' : 'tab-servers');
     renderBanners();
     clearNode(mainRegion);
-    const content = activeTab === 'raw' ? renderRawTab() : renderServersTab();
+    const content = isRaw ? renderRawTab() : renderServersTab();
     for (const node of content) {
       if (node) mainRegion.appendChild(node);
     }
   }
 
-  tabServers.addEventListener('click', () => {
+  function switchToTab(nextTab, { focusTab = false } = {}) {
+    if (nextTab === 'raw') {
+      activeTab = 'raw';
+      pastePreview = null;
+      scrubSensitiveState({ keepRawIfMalformed: true, keepRawIfDirty: true });
+      renderAll();
+      if (focusTab) tabRaw.focus();
+      if (!rawDraftDirty) {
+        void loadSnapshot(true);
+      }
+      return;
+    }
     activeTab = 'servers';
     pastePreview = null;
-    scrubSensitiveState({ keepRawIfMalformed: true });
+    scrubSensitiveState({ keepRawIfMalformed: true, keepRawIfDirty: true });
     renderAll();
+    if (focusTab) tabServers.focus();
+  }
+
+  tabServers.addEventListener('click', () => switchToTab('servers'));
+  tabRaw.addEventListener('click', () => switchToTab('raw'));
+  if (tabsEl) {
+    tabsEl.addEventListener('keydown', (e) => {
+      if (isImeComposing(e)) return;
+      if (e.key !== 'ArrowLeft' && e.key !== 'ArrowRight' && e.key !== 'Home' && e.key !== 'End') return;
+      e.preventDefault();
+      const goRaw = e.key === 'End' ? true : e.key === 'Home' ? false : activeTab === 'servers';
+      switchToTab(goRaw ? 'raw' : 'servers', { focusTab: true });
+    });
+  }
+  btnRefresh.addEventListener('click', () => {
+    if (rawDraftDirty && typeof window !== 'undefined' && typeof window.confirm === 'function') {
+      if (!window.confirm(t('confirmDiscardRawDraft'))) {
+        return;
+      }
+      rawDraft = '';
+      rawDraftDirty = false;
+    }
+    void loadSnapshot(activeTab === 'raw');
   });
-  tabRaw.addEventListener('click', () => {
-    activeTab = 'raw';
-    pastePreview = null;
-    scrubSensitiveState({ keepRawIfMalformed: true });
-    void loadSnapshot(true);
-  });
-  btnRefresh.addEventListener('click', () => void loadSnapshot(activeTab === 'raw'));
   btnAdd.addEventListener('click', () => openEditorForServer(null));
   if (btnLangEn) btnLangEn.addEventListener('click', () => setLanguage('en'));
   if (btnLangKo) btnLangKo.addEventListener('click', () => setLanguage('ko'));
@@ -1241,14 +1407,19 @@
     // never resolves getWorkspaceUris() until the host sends a workspace-change postMessage.
     // Subsequent workspace-change events are handled exclusively by the strict message listener above.
     if (window.sidecar && typeof window.sidecar.getWorkspaceUris === 'function') {
+      let timerId = null;
       try {
         const initialUris = await Promise.race([
           window.sidecar.getWorkspaceUris(),
-          new Promise((resolve) => setTimeout(() => resolve(null), 100)),
+          new Promise((resolve) => {
+            timerId = setTimeout(() => resolve(null), 100);
+          }),
         ]);
         if (Array.isArray(initialUris)) workspaceUris = [...initialUris];
       } catch {
         // Ignore if preload does not provide workspace list yet
+      } finally {
+        if (timerId !== null) clearTimeout(timerId);
       }
     }
     await loadSnapshot(false);
