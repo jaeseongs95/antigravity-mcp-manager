@@ -4,10 +4,10 @@ import fs from 'node:fs';
 import http from 'node:http';
 import os from 'node:os';
 import path from 'node:path';
-import vm from 'node:vm';
 import { createRequire } from 'node:module';
 import { fileURLToPath } from 'node:url';
 
+import { assembleRendererBundle } from '../../scripts/build-renderer.mjs';
 import { createHostRuntime, LANG_STORAGE_KEY } from '../../src/adapters/antigravity/renderer/host-runtime.mjs';
 import { V3_IDS, createMcpV3Shell } from '../../src/adapters/antigravity/renderer/mcp-v3-shell.mjs';
 import {
@@ -146,25 +146,33 @@ async function waitForCondition(predicate, description, timeoutMs = 4000, interv
 }
 
 function runAssembledRendererInSdkHost(host, ctx) {
-  const rendererSrc = buildModularRendererBrowserScript(ROOT_DIR, { mode: 'harness' });
-  const sandbox = {
-    window: host.win,
-    document: host.doc,
-    addonHost: ctx,
-    console,
-    setTimeout,
-    clearTimeout,
-    Promise,
-    TextEncoder,
-    Uint8Array,
-    ArrayBuffer,
-    DataView,
-    URL,
-    crypto: globalThis.crypto,
-    AbortController: globalThis.AbortController,
-  };
-  sandbox.globalThis = sandbox;
-  vm.runInNewContext(rendererSrc, sandbox, { filename: 'bundle/renderer/index.js' });
+  const assembled = assembleRendererBundle({ rootDir: ROOT_DIR });
+  const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'agy-mcp-sdk-bundle-'));
+  const prevWinDesc = Object.getOwnPropertyDescriptor(globalThis, 'window');
+  const prevDocDesc = Object.getOwnPropertyDescriptor(globalThis, 'document');
+  try {
+    fs.writeFileSync(path.join(tmpDir, 'package.json'), '{"type":"commonjs"}\n', 'utf8');
+    for (const [relKey, buf] of assembled.files.entries()) {
+      const target = path.join(tmpDir, ...relKey.split('/'));
+      fs.mkdirSync(path.dirname(target), { recursive: true });
+      fs.writeFileSync(target, buf);
+    }
+    globalThis.window = host.win;
+    globalThis.document = host.doc;
+    const activate = require(path.join(tmpDir, 'index.js'));
+    activate(ctx);
+  } finally {
+    if (prevWinDesc) Object.defineProperty(globalThis, 'window', prevWinDesc);
+    else delete globalThis.window;
+    if (prevDocDesc) Object.defineProperty(globalThis, 'document', prevDocDesc);
+    else delete globalThis.document;
+    for (const cacheKey of Object.keys(require.cache)) {
+      if (cacheKey.startsWith(tmpDir)) {
+        delete require.cache[cacheKey];
+      }
+    }
+    fs.rmSync(tmpDir, { recursive: true, force: true });
+  }
 }
 
 test('NMCP-TC-037 (@extenra/sdk v3.3.5 Desktop Parity): real createTestHost({ surface: "desktop" }) verifies minimal ISP permissions, real Antigravity v2.35.2 nested MCP header DOM section action mount (no false positives), Extenra v3.3.2+ host header [한국어|EN] switch & dynamic getTitle/setTitle (zero duplicate inner switches), mobile <=640px sheet, Tier-3 openModal CRUD, and clean disposePlugin()', async (t) => {
@@ -1523,7 +1531,7 @@ test('NMCP-TC-042 (Real Chromium CDP E2E + Real Extenra v3.3.5 kernel-bundle.cjs
   }
 });
 
-test('NMCP-TC-058 (@extenra/sdk v3.3.12 Scope Actions OAuth Parity): assembled addon-renderer.js renders live auth badges and completes REDIRECT/PASTE/disconnect flows via real createTestHost({ onConfigScopeAction }) (with v3.3.5 graceful fallback)', async (t) => {
+test('NMCP-TC-058 (@extenra/sdk v3.3.12 Scope Actions OAuth Parity): modular bundle/renderer/** renders live auth badges and completes REDIRECT/PASTE/disconnect flows via real createTestHost({ onConfigScopeAction }) (with legacy graceful fallback)', async (t) => {
   const sdk = loadAddonHostSdk();
   if (!sdk || typeof sdk.createTestHost !== 'function') {
     if (IS_CI) {
@@ -1733,7 +1741,7 @@ test('NMCP-TC-058 (@extenra/sdk v3.3.12 Scope Actions OAuth Parity): assembled a
   assert.equal(host.disposePlugin(manifest.pluginId), true);
 });
 
-test('NMCP-TC-063 (@extenra/sdk v3.5.0 Full-Stack Parity): assembled addon-renderer.js uses configBridge backups, item.meta, hasSectionTarget, openHostBridgeDialog, openExternal, clipboard, security.redactText, rich Quick Panel list items, and whenDomReady deferred boot', async (t) => {
+test('NMCP-TC-063 (@extenra/sdk v3.5.0 Full-Stack Parity): modular bundle/renderer/** uses configBridge backups, item.meta, hasSectionTarget, openHostBridgeDialog, openExternal, clipboard, security.redactText, rich Quick Panel list items, and whenDomReady deferred boot', async (t) => {
   const sdk = loadAddonHostSdk();
   if (!sdk || typeof sdk.createTestHost !== 'function') {
     if (IS_CI) {

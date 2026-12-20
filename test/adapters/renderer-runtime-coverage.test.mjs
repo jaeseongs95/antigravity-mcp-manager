@@ -378,12 +378,20 @@ test('NMCP-TC-046 (Host Runtime & Storage Draft Unit): covers assertAddonContext
   const failFalse = await draftStore.writeGlobalConfig({ rawText: '{"mcpServers":{}}\n', expectedSha256: snap.sha256 });
   assert.equal(failFalse.code, ERROR_CODES.IO_ERROR);
 
-  // set throwing QUOTA -> VALIDATION_ERROR, generic -> IO_ERROR
+  // set throwing structured ERR_STORAGE_QUOTA_EXCEEDED -> VALIDATION_ERROR; uncoded QUOTA message & generic -> IO_ERROR
   setBehavior = () => {
-    throw new Error('QUOTA_EXCEEDED');
+    const err = new Error('QUOTA_EXCEEDED');
+    err.code = 'ERR_STORAGE_QUOTA_EXCEEDED';
+    throw err;
   };
   const failQuota = await draftStore.writeGlobalConfig({ rawText: '{"mcpServers":{}}\n', expectedSha256: snap.sha256 });
   assert.equal(failQuota.code, ERROR_CODES.VALIDATION_ERROR);
+
+  setBehavior = () => {
+    throw new Error('QUOTA_EXCEEDED');
+  };
+  const failUncodedQuota = await draftStore.writeGlobalConfig({ rawText: '{"mcpServers":{}}\n', expectedSha256: snap.sha256 });
+  assert.equal(failUncodedQuota.code, ERROR_CODES.IO_ERROR);
 
   setBehavior = () => {
     throw new Error('DISK_FAIL');
@@ -874,7 +882,8 @@ test('NMCP-TC-047 (MCP v3 Shell Unit): covers quick toggle errors/conflicts/disc
   assert.equal(cmdHandles.length, 3);
   assert.ok(cmdHandles.every((c) => c.unregisterCount === 1), 'dispose() must unregister all 3 commands');
   assert.equal(unsubCounts.storage, 1);
-  assert.equal(unsubCounts.theme, 1);
+  assert.equal(unsubCounts.theme, themeListeners.length);
+  assert.ok(unsubCounts.theme >= 1);
   assert.equal(unsubCounts.locale, 1);
   assert.equal(unsubCounts.events, 1);
   assert.equal(shell.openSettingsPage(), null);

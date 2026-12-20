@@ -4,8 +4,8 @@ import fs from 'node:fs';
 import http from 'node:http';
 import os from 'node:os';
 import path from 'node:path';
-import vm from 'node:vm';
 import { fileURLToPath } from 'node:url';
+import { runUserscriptInChildProcess } from '../helpers/isolated-runner.mjs';
 
 import {
   DEFAULT_HOST_LIB_BASE_URL,
@@ -186,21 +186,7 @@ test('NMCP-TC-035 (Unit): build-userscript.mjs produces deterministic AddonManif
       /ERR_HOST_LIB_URL_UNSAFE/
     );
 
-    const registered = [];
-    let bootCount = 0;
-    const sandbox = { console, Promise, globalThis: null };
-    sandbox.globalThis = sandbox;
-    sandbox.__addonHostRemoteRuntime = {
-      registerAddon(desc) {
-        registered.push(desc);
-        return { ok: true };
-      },
-      bootRemoteWebHost() {
-        bootCount += 1;
-        return Promise.resolve({ ok: true });
-      },
-    };
-    vm.runInNewContext(userJs, sandbox);
+    const { registered, bootCount } = runUserscriptInChildProcess(userJs);
 
     assert.equal(registered.length, 1);
     assert.equal(bootCount, 1);
@@ -216,8 +202,8 @@ test('NMCP-TC-035 (Unit): build-userscript.mjs produces deterministic AddonManif
     assert.equal(registered[0].pluginMeta.permissions.storage.maxBytes, 262144);
     assert.match(String(registered[0].rendererBundleSha256 || ''), /^[a-f0-9]{64}$/);
     assert.equal(registered[0].entryKey, 'index.js');
-    assert.equal(typeof registered[0].registerModules, 'function');
-    assert.equal(registered[0].run, undefined);
+    assert.equal(registered[0].registerModulesType, 'function');
+    assert.equal(registered[0].runType, 'undefined');
   } finally {
     fs.rmSync(tmpA, { recursive: true, force: true });
     fs.rmSync(tmpB, { recursive: true, force: true });

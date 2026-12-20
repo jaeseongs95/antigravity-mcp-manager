@@ -4,8 +4,8 @@ import fs from 'node:fs';
 import http from 'node:http';
 import os from 'node:os';
 import path from 'node:path';
-import vm from 'node:vm';
 import { fileURLToPath } from 'node:url';
+import { loadPureCjsModule } from '../helpers/isolated-runner.mjs';
 
 import { RENDERER_BUNDLE_DIR } from '../../scripts/build-renderer.mjs';
 import { startDesktopMcpServer } from '../../src/adapters/antigravity/desktop-server.mjs';
@@ -319,8 +319,8 @@ test('NMCP-TC-025 (Unit): Shipped v3 I18N dictionaries (NATIVE_PANEL_I18N + SHEL
   const endIdx = src.indexOf(endMarker, startIdx);
   assert.ok(endIdx > startIdx, 'resolveInitialLang must follow I18N in app.js');
 
-  const dictCode = `${src.slice(startIdx, endIdx)}\nI18N;`;
-  const I18N = vm.runInNewContext(dictCode, Object.create(null));
+  const dictCode = `${src.slice(startIdx, endIdx)}\nmodule.exports = I18N;`;
+  const I18N = loadPureCjsModule(dictCode);
   assertI18nDictionaryParity(I18N, 'src/ui/app.js I18N', { minKeys: 60 });
 });
 

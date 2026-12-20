@@ -520,7 +520,7 @@ test('NMCP-TC-019 & NMCP-TC-020 / NMCP-TC-020B (Real Headless Chromium/Edge CDP 
   }
 });
 
-test('NMCP-TC-020C (Real Cross-Origin Iframe CDP E2E): Embedded cross-site iframe loads cleanly without getWorkspaceUris hang and rejects untrusted parent postMessage', async (t) => {
+test('NMCP-TC-020C (Real Clickjacking & Same-Origin Iframe CDP E2E): Cross-origin framing is blocked by CSP frame-ancestors while same-origin iframe loads without getWorkspaceUris hang and rejects untrusted postMessage', async (t) => {
   const browserBin = requireChromiumOrSkip(t);
   if (!browserBin) return;
 
@@ -585,6 +585,13 @@ test('NMCP-TC-020C (Real Cross-Origin Iframe CDP E2E): Embedded cross-site ifram
   );
   const sidecarServer = http.createServer((req, res) => {
     const pathname = new URL(req.url, 'http://127.0.0.1').pathname;
+    if (req.method === 'GET' && pathname === '/__test-same-origin-parent') {
+      res.writeHead(200, { 'Content-Type': 'text/html; charset=utf-8' });
+      res.end(
+        `<!doctype html><html><body><iframe id="aux-pane" src="/?token=${token}"></iframe></body></html>`
+      );
+      return;
+    }
     const handler = routes.get(`${req.method.toUpperCase()} ${pathname}`);
     if (!handler) {
       res.writeHead(404, { 'Content-Type': 'application/json', ...SECURITY_HEADERS });
@@ -704,74 +711,89 @@ test('NMCP-TC-020C (Real Cross-Origin Iframe CDP E2E): Embedded cross-site ifram
 
     await cdp('Page.enable');
     await cdp('Runtime.enable');
+    await cdp('Log.enable');
+    const logEntries = [];
+    ws.addEventListener('message', (ev) => {
+      try {
+        const m = JSON.parse(String(ev.data));
+        if (m.method === 'Log.entryAdded' && m.params?.entry?.text) {
+          logEntries.push(String(m.params.entry.text));
+        }
+      } catch {}
+    });
     await cdp('Target.setAutoAttach', {
       autoAttach: true,
       waitForDebuggerOnStart: false,
       flatten: true,
     });
 
+    // 1. Cross-origin parent (`http://localhost:<parentPort>`) framing MUST be blocked by CSP frame-ancestors
+    const crossHeaderRes = await fetch(`http://127.0.0.1:${sidecarPort}/?token=${token}`, {
+      headers: { 'Sec-Fetch-Site': 'cross-site' },
+    });
+    assert.equal(crossHeaderRes.status, 200);
+    assert.match(String(crossHeaderRes.headers.get('content-security-policy') || ''), /frame-ancestors 'self'/);
+    assert.equal(crossHeaderRes.headers.get('x-frame-options'), 'SAMEORIGIN');
     await cdp('Page.navigate', { url: `http://localhost:${parentPort}/` });
+    assert.equal(
+      await waitUntil(
+        () => logEntries.some((text) => /frame-ancestors|refused to frame|content security policy/i.test(text)),
+        5000,
+        40
+      ),
+      true,
+      `Cross-origin parent must be blocked from framing sidecar UI by CSP frame-ancestors; logs=${logEntries.join(' | ')}`
+    );
+    assert.equal(iframeSessionId, null, 'Cross-origin iframe must not attach as an active sidecar target');
+    assert.equal(iframeContextId, null, 'Cross-origin iframe must not expose a sidecar execution context');
 
-    const evalIframe = async (expression) => {
-      if (iframeSessionId) {
-        const res = await cdp(
-          'Runtime.evaluate',
-          { expression, awaitPromise: true, returnByValue: true },
-          iframeSessionId
-        );
-        if (res.exceptionDetails) {
-          throw new Error(`Iframe eval exception: ${res.exceptionDetails.text}`);
-        }
-        return res.result?.value;
-      }
-      assert.ok(iframeContextId, 'Cross-origin iframe execution context was not created');
+    // 2. Same-origin parent (`http://127.0.0.1:<sidecarPort>`) loads cleanly without getWorkspaceUris hang
+    await cdp('Page.navigate', { url: `http://127.0.0.1:${sidecarPort}/__test-same-origin-parent` });
+    const evalParent = async (expression) => {
       const res = await cdp('Runtime.evaluate', {
-        contextId: iframeContextId,
         expression,
         awaitPromise: true,
         returnByValue: true,
       });
       if (res.exceptionDetails) {
-        throw new Error(`Iframe eval exception: ${res.exceptionDetails.text}`);
+        throw new Error(`Parent/iframe eval exception: ${res.exceptionDetails.text}`);
       }
       return res.result?.value;
     };
-
-    assert.equal(
-      await waitUntil(() => Boolean(iframeSessionId || iframeContextId), 8000, 40),
-      true,
-      'Cross-origin iframe should load without 403'
-    );
     assert.equal(
       await waitUntil(async () => {
         try {
-          return await evalIframe(`Boolean(document.querySelector('[data-testid="global-server-iframeSrv"]'))`);
+          return await evalParent(
+            `Boolean(document.getElementById('aux-pane')?.contentDocument?.querySelector('[data-testid="global-server-iframeSrv"]'))`
+          );
         } catch {
           return false;
         }
       }, 8000, 40),
       true,
-      'Cross-origin iframe must finish init() without hanging on getWorkspaceUris() and render iframeSrv'
+      'Same-origin iframe must finish init() without hanging on getWorkspaceUris() and render iframeSrv'
     );
-    assert.ok((await evalIframe('document.styleSheets.length')) >= 1, 'Cross-origin iframe styles.css must load under strict CSP');
+    assert.ok(
+      (await evalParent(`document.getElementById('aux-pane').contentDocument.styleSheets.length`)) >= 1,
+      'Same-origin iframe styles.css must load under strict CSP'
+    );
 
-    // Untrusted cross-origin parent (http://localhost:<parentPort>) sending workspace-change MUST be ignored
-    const countBefore = await evalIframe(
-      `performance.getEntriesByType('resource').filter((e) => e.name.includes('/api/snapshot')).length`
+    // Spoofed message from non-parent source (`window.postMessage`) MUST be ignored
+    const countBefore = await evalParent(
+      `document.getElementById('aux-pane').contentWindow.performance.getEntriesByType('resource').filter((e) => e.name.includes('/api/snapshot')).length`
     );
-    assert.ok(countBefore >= 1, 'Expected initial /api/snapshot call in cross-origin iframe');
-    await cdp('Runtime.evaluate', {
-      expression: `document.getElementById('aux-pane').contentWindow.postMessage({ type: 'workspace-change', payload: { workspaceUris: ['file:///evil'] } }, '*')`,
-      returnByValue: true,
-    });
-    await evalIframe(`new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(() => setTimeout(r, 30))))`);
-    const countAfter = await evalIframe(
-      `performance.getEntriesByType('resource').filter((e) => e.name.includes('/api/snapshot')).length`
+    assert.ok(countBefore >= 1, 'Expected initial /api/snapshot call in same-origin iframe');
+    await evalParent(
+      `(() => { const w = document.getElementById('aux-pane').contentWindow; w.dispatchEvent(new w.MessageEvent('message', { data: { type: 'workspace-change', payload: { workspaceUris: ['file:///evil'] } }, origin: 'https://evil.example', source: window })); w.dispatchEvent(new w.MessageEvent('message', { data: { type: 'workspace-change', payload: { workspaceUris: ['file:///evil'] } }, origin: w.location.origin, source: w })); })()`
+    );
+    await evalParent(`new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(() => setTimeout(r, 30))))`);
+    const countAfter = await evalParent(
+      `document.getElementById('aux-pane').contentWindow.performance.getEntriesByType('resource').filter((e) => e.name.includes('/api/snapshot')).length`
     );
     assert.equal(
       countAfter,
       countBefore,
-      'Untrusted cross-origin parent postMessage must NOT trigger loadSnapshot via preload.onWorkspaceChange'
+      'Spoofed non-parent postMessage must NOT trigger loadSnapshot'
     );
     assert.equal(exceptions.length, 0, `Unexpected browser exceptions in 020C: ${exceptions.join('; ')}`);
   } finally {

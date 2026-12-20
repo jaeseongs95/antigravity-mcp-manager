@@ -95,7 +95,7 @@ test('NMCP-TC-083: Closed diagnostic code allowlist and multi-layer URL/CLI/spec
   });
   assert.equal(validHostDiag.code, 'ERR_REMOTE_BRIDGE_TIMEOUT');
   assert.equal(validHostDiag.category, 'timeout');
-  assert.equal(validHostDiag.safeSummary, 'Remote bridge timed out');
+  assert.equal(validHostDiag.safeSummary, 'Remote host bridge request timed out.');
 
   assert.equal(classifyDiagnostic('HTTP 429 Too Many Requests').code, 'ERR_HTTP_429');
   assert.equal(classifyDiagnostic('Rate limit exceeded for tenant').code, 'ERR_RATE_LIMITED');
