@@ -20,7 +20,7 @@ Extenra `v6.0.0` / `v6.0.1` introduces a clean-break manifest contract (`AddonMa
    - Preserve minimal least-privilege permissions (`ui`, `storage`, `configBridge` only).
 2. **Compile pure ESM source modules into deterministic CommonJS + JSON modules (`scripts/build-renderer.mjs`)**:
    - Emit 17 deterministic files under `bundle/renderer/` (`index.js`, `core/*.js`, `renderer/*.js`, and frozen `renderer/native-panel-i18n.json`) with zero external build dependencies.
-   - Validate every generated module with non-executing `node --check` syntax verification and enforce exact Merkle SHA-256 parity with `addon-manifest.json` via `npm run check:renderer`.
+   - Validate every generated module with a single batched non-executing `node --check` syntax pass (with per-module isolation fallback to pinpoint syntax errors) and enforce exact Merkle SHA-256 parity with `addon-manifest.json` via `npm run check:renderer`.
 3. **Adopt closed literal DOM/attribute/diagnostic contracts**:
    - Extract static EN/KO strings into a deeply frozen JSON module (`native-panel-i18n.json`) so static data carries zero JS AST overhead.
    - Enforce closed literal allowlists for element creation, safe attribute writes, and official diagnostic error codes, and remove browser `window.open` fallback in favor of host `ctx.ui.openExternal` with user-visible failure notification.
