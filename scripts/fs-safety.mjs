@@ -258,8 +258,13 @@ export function assertSafeOutputTarget(
     throw new Error(`${errCode}:${fileName}`);
   }
   const st = lstatSafeNoFollow(fullPath);
-  if (st && (st.isSymbolicLink() || !st.isFile())) {
-    throw new Error(`${symlinkErrCode}:${fileName}`);
+  if (st) {
+    if (st.isSymbolicLink() || !st.isFile()) {
+      throw new Error(`${symlinkErrCode}:${fileName}`);
+    }
+    if (st.nlink > 1) {
+      throw new Error(`ERR_HARDLINK_NOT_ALLOWED:${fileName}`);
+    }
   }
   return fullPath;
 }
