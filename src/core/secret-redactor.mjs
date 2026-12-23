@@ -32,10 +32,13 @@ const HEADER_VALUE_KV_RE = /^([a-z0-9][a-z0-9_-]*)[ \t]*:[ \t]*(\S[^\r\n]*)$/i;
 const AUTH_SCHEME_VALUE_RE = /^(?:bearer|basic|digest|hawk|token|apikey|api-key|ntlm|dpop|vapid|aws4-hmac-sha256|oauth)[ \t]+\S/i;
 const URL_SCHEME_PREFIX_RE = /^[a-z][a-z0-9+.-]*:(?:\/\/|\\\\|\/\\|\\\/)/i;
 const SCHEME_RELATIVE_PREFIX_RE = /^(?:\/\/|\\\\|\/\\|\\\/)/;
-const SCHEME_RELATIVE_AUTHORITY_RE = /(^|[\s"'=(,;#?&<>{}[\]|`])(\/\/|\\\\|\/\\|\\\/)([^/?#\\\s"<>`{}[\]]+)/g;
-const EMBEDDED_SCHEME_AUTHORITY_RE = /(:(?:\/\/|\\\\|\/\\|\\\/))([^/?#\\\s"<>`{}[\]]+)/g;
+const SCHEME_RELATIVE_AUTHORITY_RE = /(^|[^A-Za-z0-9:/\\])(\/\/|\\\\|\/\\|\\\/)([^/?#\s"<>`{}[\]]+)/g;
+const EMBEDDED_SCHEME_AUTHORITY_RE = /(:(?:\/\/|\\\\|\/\\|\\\/))([^/?#\s"<>`{}[\]]+)/g;
 const JSON_UNICODE_ESCAPE_RE = /\\u([0-9A-Fa-f]{4})/g;
-const ASCII_PERCENT_ESCAPE_RE = /%([0-7][0-9A-Fa-f])/g;
+const SENSITIVE_SHORT_FLAG_EXACT_RE = /^-(?:b|u|H|P|p)$/;
+const SENSITIVE_SHORT_FLAG_VALUE_RE = /^(-(?:b|u|H|P|p))([ \t]*)(.+)$/;
+const INLINE_SENSITIVE_CLI_FLAG_RE = /(^|[\s"'])(-(?:b|u|H|P|p)|--(?:token|api[-_]?key|apikey|secret|password|passwd|pwd|auth(?:orization)?|header|hdr|headers|add[-_]?header|set[-_]?header|extra[-_]?header|cookie|bearer|access[-_]?token|client[-_]?secret|session[-_]?token|private[-_]?key))([ \t]*=?[ \t]*)("(?:\\.|[^"\\])*"|'(?:\\.|[^'\\])*'|\S+)/g;
+const INLINE_KV_USERINFO_RE = /(^|[^A-Za-z0-9._-])([^\s/:?#"'=,;&<>`{}[\]]+:[^\s/?#"'=,;&<>`{}[\]]+@[^\s/?#"'=,;&<>`{}[\]]+)/g;
 const MAX_INSPECT_LEN = 4096;
 
 const ALLOWED_DIAGNOSTIC_CODES_RAW = `
@@ -421,15 +424,78 @@ function decodeJsonUnicodeEscapesLinear(text) {
   return text.replace(JSON_UNICODE_ESCAPE_RE, (_, hex) => String.fromCharCode(Number.parseInt(hex, 16)));
 }
 
-function decodeAsciiPercentOnce(text) {
+function isHexDigitChar(code) {
+  return (code >= 48 && code <= 57) || (code >= 65 && code <= 70) || (code >= 97 && code <= 102);
+}
+
+function isAsciiByteHexPair(text, pos) {
+  if (pos + 1 >= text.length) return false;
+  const hi = text.charCodeAt(pos);
+  const lo = text.charCodeAt(pos + 1);
+  return hi >= 48 && hi <= 55 && isHexDigitChar(lo);
+}
+
+function isAuthorityScanSafeHex(hex) {
+  const byteVal = Number.parseInt(hex, 16);
+  // Decode ASCII identifier bytes, ':', '@', and '`' / '^' / etc., while keeping
+  // single %2F (/), %3F (?), %23 (#), %5C (\), and %20 (space) encoded.
+  if (byteVal === 0x20 || byteVal === 0x23 || byteVal === 0x2f || byteVal === 0x3f || byteVal === 0x5c) {
+    return false;
+  }
+  return byteVal >= 0x21 && byteVal <= 0x7e;
+}
+
+/**
+ * Single-pass O(N) linear scanner that peels arbitrary-depth `%25` chains (e.g. `%2525253A` -> `:`)
+ * without regex backtracking.
+ */
+function peelPercent25ChainOnce(text, allowHexFn = null) {
   if (!text.includes('%')) return text;
-  return text.replace(ASCII_PERCENT_ESCAPE_RE, (_, hex) => String.fromCharCode(Number.parseInt(hex, 16)));
+  let out = '';
+  let i = 0;
+  let changed = false;
+  while (i < text.length) {
+    if (text.charCodeAt(i) !== 37 /* % */) {
+      out += text[i];
+      i += 1;
+      continue;
+    }
+    let j = i + 1;
+    let saw25 = false;
+    while (j + 1 < text.length && text.charCodeAt(j) === 50 /* 2 */ && text.charCodeAt(j + 1) === 53 /* 5 */) {
+      saw25 = true;
+      j += 2;
+    }
+    if (isAsciiByteHexPair(text, j)) {
+      const hex = text.slice(j, j + 2);
+      if (!allowHexFn || allowHexFn(hex)) {
+        out += String.fromCharCode(Number.parseInt(hex, 16));
+        i = j + 2;
+        changed = true;
+        continue;
+      }
+      if (saw25) {
+        out += `%${hex}`;
+        i = j + 2;
+        changed = true;
+        continue;
+      }
+    } else if (saw25) {
+      out += '%';
+      i = j;
+      changed = true;
+      continue;
+    }
+    out += text[i];
+    i += 1;
+  }
+  return changed ? out : text;
 }
 
 function decodeAsciiPercentBounded(text, maxPasses = 3) {
   let cur = String(text || '');
   for (let pass = 0; pass < maxPasses; pass += 1) {
-    const next = decodeAsciiPercentOnce(cur);
+    const next = peelPercent25ChainOnce(cur, null);
     if (next === cur) break;
     cur = next;
   }
@@ -498,6 +564,9 @@ function scrubAuthorityUserinfo(authority) {
   if (atIdx <= 0) return authority;
   const userinfo = decoded.slice(0, atIdx);
   const hostPart = decoded.slice(atIdx + 1);
+  if (userinfo === 'REDACTED' || userinfo === 'REDACTED:REDACTED') {
+    return `${userinfo}@${hostPart}`;
+  }
   const prefix = userinfo.includes(':') ? 'REDACTED:REDACTED@' : 'REDACTED@';
   return `${prefix}${hostPart}`;
 }
@@ -522,21 +591,32 @@ function hasAnyAuthoritySeparator(text) {
 
 function decodeForAuthorityScan(text) {
   if (!text.includes('%')) return text;
-  // Peel nested %25 and percent-encoded ASCII identifier/:/@ bytes (never %2F, %3F, %23, %5C, %20)
+  // Peel arbitrary nested %25 chains and percent-encoded ASCII bytes except single %2F/%3F/%23/%5C/%20
   // so encoded delimiters inside userinfo do not truncate the authority token before '@'.
   let cur = text;
   for (let pass = 0; pass < 3; pass += 1) {
-    const next = cur.replace(
-      /%(25|3[0-9aA]|4[0-9a-fA-F]|5[0-9aAbBd-fD-F]|6[1-9a-fA-F]|7[0-9a-fA-F])/g,
-      (_, hex) => String.fromCharCode(Number.parseInt(hex, 16))
-    );
+    const next = peelPercent25ChainOnce(cur, isAuthorityScanSafeHex);
     if (next === cur) break;
     cur = next;
   }
   return cur.replace(
-    /(^|[\s"'=(,;#?&<>{}[\]|`:])((?:%2[fF]|%5[cC]|\/|\\){2})/g,
+    /(^|[^A-Za-z0-9/\\])((?:%2[fF]|%5[cC]|\/|\\){2})/g,
     (full, lead, sep) => (sep.includes('%') ? `${lead}//` : full)
   );
+}
+
+const OPAQUE_ADDRESS_SCHEME_RE = /^(?:mailto|sip|sips|xmpp):/i;
+
+function redactBareUserinfo(text) {
+  if (!text || !text.includes('@') || !text.includes(':')) return text;
+  return text.replace(INLINE_KV_USERINFO_RE, (full, lead, token) => {
+    if (token.startsWith('REDACTED:') || token.startsWith('REDACTED@')) return full;
+    if (OPAQUE_ADDRESS_SCHEME_RE.test(token) && !token.slice(token.indexOf(':') + 1).includes(':')) {
+      return full;
+    }
+    const atIdx = token.lastIndexOf('@');
+    return `${lead}REDACTED:REDACTED@${token.slice(atIdx + 1)}`;
+  });
 }
 
 function redactEmbeddedUserinfo(text) {
@@ -597,6 +677,31 @@ function redactRawUrlToken(token) {
   return token;
 }
 
+function redactRawQueryString(rawQuery) {
+  if (!rawQuery || (!rawQuery.includes('=') && !rawQuery.includes('%') && !rawQuery.includes('@'))) {
+    return rawQuery;
+  }
+  const parts = rawQuery.split(/([&;])/);
+  let changed = false;
+  const mapped = parts.map((token, idx) => {
+    if (idx % 2 === 1 || !token) return token;
+    const eqIdx = token.indexOf('=');
+    if (eqIdx > 0) {
+      const rawVal = token.slice(eqIdx + 1);
+      // Only pre-scrub query values with raw authority separators/at-signs here so `%2F` stays intact
+      // before `URLSearchParams` decodes it; leave pure percent-encoded `k=v` strings to
+      // `redactParsedSearchParams` so `URLSearchParams` preserves encoded `&`/`=` parameter boundaries.
+      if (!hasAnyAuthoritySeparator(rawVal) && !rawVal.includes('@')) {
+        return token;
+      }
+    }
+    const nextToken = redactRawUrlToken(token);
+    if (nextToken !== token) changed = true;
+    return nextToken;
+  });
+  return changed ? mapped.join('') : rawQuery;
+}
+
 function redactRawUrlParams(segment) {
   if (!segment || (!segment.includes('=') && !segment.includes('%'))) return segment;
   const parts = segment.split(/([&;?/#])/);
@@ -652,7 +757,9 @@ export function redactUrlParamValue(val, depth = 0) {
   }
   if (decoded.includes('://') || decoded.includes('@') || decoded.includes('=') || val.includes('%')) {
     const scrubbed = redactUrlSegment(decoded, depth + 1);
-    return scrubbed === decoded ? val : scrubbed;
+    if (scrubbed !== decoded) return scrubbed;
+    const bareScrubbed = redactBareUserinfo(decoded);
+    return bareScrubbed === decoded ? val : bareScrubbed;
   }
   return val;
 }
@@ -702,8 +809,9 @@ function hasInspectableUrlChars(part) {
 function redactUrlInternal(rawUrl, depth = 0) {
   if (typeof rawUrl !== 'string' || !rawUrl.trim()) return '';
   if (depth > 3) return redactUrlSegment(rawUrl, depth);
-  // Per WHATWG URL preprocessing, strip ASCII tabs and newlines inside URL strings before parsing/scanning.
-  const cleaned = rawUrl.replace(/[\t\r\n]+/g, '').trim();
+  // Decode JSON \uXXXX escapes before WHATWG ASCII tab/CR/LF stripping and authority scanning.
+  const unicodeDecoded = rawUrl.includes('\\u') ? decodeJsonUnicodeEscapesLinear(rawUrl) : rawUrl;
+  const cleaned = unicodeDecoded.replace(/[\t\r\n]+/g, '').trim();
   if (!cleaned) return '';
 
   const decodedLead = cleaned.includes('%') ? decodeAsciiPercentBounded(cleaned, 3) : cleaned;
@@ -712,12 +820,26 @@ function redactUrlInternal(rawUrl, depth = 0) {
     return redactUrlSegment(baseStr, depth);
   }
 
-  const preScrubbed = redactEmbeddedUserinfo(cleaned);
-  if (preScrubbed !== cleaned) {
-    return redactUrlInternal(preScrubbed, depth + 1);
+  // Only pre-scrub embedded authority userinfo BEFORE query/hash delimiters so percent-encoded
+  // nested URLs inside `?next=` stay stably processed (and idempotently re-encoded) via URL.parse.
+  const qIdx = cleaned.indexOf('?');
+  const hIdx = cleaned.indexOf('#');
+  const headEnd =
+    qIdx === -1 ? (hIdx === -1 ? cleaned.length : hIdx) : hIdx === -1 ? qIdx : Math.min(qIdx, hIdx);
+  const headPart = cleaned.slice(0, headEnd);
+  const preScrubbedHead = redactEmbeddedUserinfo(headPart);
+  if (preScrubbedHead !== headPart) {
+    return redactUrlInternal(`${preScrubbedHead}${cleaned.slice(headEnd)}`, depth + 1);
   }
 
-  const parsed = URL.parse(cleaned);
+  const rawQuery = qIdx !== -1 ? cleaned.slice(qIdx + 1, hIdx === -1 ? cleaned.length : hIdx) : '';
+  const scrubbedRawQuery = rawQuery ? redactRawQueryString(rawQuery) : '';
+  const workingUrl =
+    scrubbedRawQuery !== rawQuery
+      ? `${cleaned.slice(0, qIdx + 1)}${scrubbedRawQuery}${hIdx === -1 ? '' : cleaned.slice(hIdx)}`
+      : cleaned;
+
+  const parsed = URL.parse(workingUrl);
   if (!parsed) {
     if (decodedLead !== cleaned && URL.parse(decodedLead)) {
       return redactUrlInternal(decodedLead, depth + 1);
@@ -725,7 +847,7 @@ function redactUrlInternal(rawUrl, depth = 0) {
     return redactUrlSegment(decodedLead, depth);
   }
   if (parsed.origin === 'null' && parsed.protocol !== 'file:') {
-    return redactUrlSegment(cleaned, depth);
+    return redactUrlSegment(workingUrl, depth);
   }
   if (parsed.username) parsed.username = 'REDACTED';
   if (parsed.password) parsed.password = 'REDACTED';
@@ -796,6 +918,13 @@ export function redactCliArgValue(arg) {
   if (isUrlOrEncodedUrlArg(arg)) {
     return redactUrl(arg);
   }
+  const shortMatch = SENSITIVE_SHORT_FLAG_VALUE_RE.exec(arg);
+  if (shortMatch) {
+    const [, flag, ws, rawRest] = shortMatch;
+    const unwrapped = stripOuterQuotesAndTrim(rawRest);
+    if (unwrapped === 'REDACTED') return `${flag}${ws}REDACTED`;
+    return `${flag}${ws}REDACTED`;
+  }
   const kvMatch = SENSITIVE_ARG_KV_RE.exec(arg);
   if (kvMatch) {
     const [, rawKey, sep, rawVal] = kvMatch;
@@ -817,15 +946,23 @@ export function redactCliArgValue(arg) {
   if (AUTH_SCHEME_VALUE_RE.test(arg.trim())) {
     return 'REDACTED';
   }
-  if (hasAnyAuthoritySeparator(arg) || arg.includes('?') || arg.includes('&') || arg.includes('%')) {
-    return redactUrlSegment(arg, 0);
+  let nextArg = arg;
+  if (nextArg.includes('-')) {
+    nextArg = nextArg.replace(INLINE_SENSITIVE_CLI_FLAG_RE, (full, lead, flag, sep, val) => {
+      if (stripOuterQuotesAndTrim(val) === 'REDACTED') return full;
+      return `${lead}${flag}${sep}REDACTED`;
+    });
   }
-  return arg;
+  if (hasAnyAuthoritySeparator(nextArg) || nextArg.includes('?') || nextArg.includes('&') || nextArg.includes('%')) {
+    return redactUrlSegment(nextArg, 0);
+  }
+  return nextArg;
 }
 
 function isSensitiveArgFlag(arg) {
   const trimmed = arg.trim();
   if (!trimmed || trimmed.includes('=')) return false;
+  if (SENSITIVE_SHORT_FLAG_EXACT_RE.test(trimmed)) return true;
   if (SENSITIVE_ARG_FLAG_RE.test(trimmed)) return true;
   if (/^--?[a-z0-9][a-z0-9._-]*$/i.test(trimmed)) {
     const flagName = trimmed.replace(/^-+/, '');
@@ -858,10 +995,14 @@ export function redactArgsList(args) {
 }
 
 function redactExtensionValue(value, depth = 0) {
-  if (depth > 6 || value === null || value === undefined) return value;
+  if (value === null || value === undefined) return value;
   if (typeof value === 'string') {
     if (AUTH_SCHEME_VALUE_RE.test(value.trim())) return REDACTED_MASK;
     return redactCliArgValue(value);
+  }
+  // Fail closed past max nesting depth: never return raw nested objects/arrays unredacted.
+  if (depth > 6) {
+    return REDACTED_MASK;
   }
   if (Array.isArray(value)) {
     return value.map((item) => redactExtensionValue(item, depth + 1));

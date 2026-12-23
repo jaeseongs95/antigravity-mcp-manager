@@ -257,8 +257,11 @@ function createHostRuntime({ ctx, doc = typeof document !== 'undefined' ? docume
     try {
       const stored = await v3.storage.get(LANG_STORAGE_KEY);
       savedLang = normalizeLangCode(stored);
-    } catch {
-      // Ignore storage read errors; fall back to host locale
+    } catch (err) {
+      // Fall back to host locale while preserving observability of storage read failures
+      if (typeof console !== 'undefined' && typeof console.warn === 'function') {
+        console.warn('[antigravity-mcp-manager] failed to load saved locale:', err?.code || 'ERR_STORAGE_READ_FAILED');
+      }
     }
     return resolveEffectiveLang();
   }
@@ -270,12 +273,18 @@ function createHostRuntime({ ctx, doc = typeof document !== 'undefined' ? docume
     if (typeof v3.i18n.setLocale === 'function') {
       try {
         v3.i18n.setLocale(norm, { persist: true });
-      } catch {
-        // Ignore host locale sync errors; still persist plugin storage preference
+      } catch (err) {
+        if (typeof console !== 'undefined' && typeof console.warn === 'function') {
+          console.warn('[antigravity-mcp-manager] failed to sync host locale:', err?.code || 'ERR_LOCALE_SYNC_FAILED');
+        }
       }
     }
     try {
-      Promise.resolve(v3.storage.set(LANG_STORAGE_KEY, norm)).catch(() => {});
+      Promise.resolve(v3.storage.set(LANG_STORAGE_KEY, norm)).catch((err) => {
+        if (typeof console !== 'undefined' && typeof console.warn === 'function') {
+          console.warn('[antigravity-mcp-manager] failed to persist locale:', err?.code || 'ERR_STORAGE_WRITE_FAILED');
+        }
+      });
       return true;
     } catch {
       return false;

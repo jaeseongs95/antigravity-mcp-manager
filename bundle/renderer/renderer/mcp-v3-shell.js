@@ -64,6 +64,10 @@ const SHELL_I18N = Object.freeze({
     noServersItem: 'No global MCP servers configured yet.',
     enableAction: 'Enable',
     disableAction: 'Disable',
+    disabledStatus: 'Disabled',
+    transportLegacySse: 'Legacy SSE',
+    transportUnknown: 'Unknown',
+    toolCountSuffix: (count) => `${count} tool${count === 1 ? '' : 's'}`,
     authRequiredLabel: 'Auth Required',
     authenticatedLabel: 'Authenticated',
     authenticateAction: 'Authenticate',
@@ -96,8 +100,8 @@ const SHELL_I18N = Object.freeze({
       disabled ? `Disabled "${name}".` : `Enabled "${name}".`,
     toggledPendingHostRefreshToast: (name, disabled) =>
       disabled
-        ? `Disabled "${name}" in mcp_config.json (native list syncs on next turn/restart without Extenra v3.3.11+).`
-        : `Enabled "${name}" in mcp_config.json (native list syncs on next turn/restart without Extenra v3.3.11+).`,
+        ? `Disabled "${name}" in mcp_config.json (native list syncs on next turn/restart without Extenra v6.0.1+).`
+        : `Enabled "${name}" in mcp_config.json (native list syncs on next turn/restart without Extenra v6.0.1+).`,
     toggledHostRefreshFailedToast: (name, disabled) =>
       disabled
         ? `Disabled "${name}" in mcp_config.json, but host MCP refresh did not complete.`
@@ -136,6 +140,10 @@ const SHELL_I18N = Object.freeze({
     noServersItem: '등록된 전역 MCP 서버가 없습니다.',
     enableAction: '활성화',
     disableAction: '비활성화',
+    disabledStatus: '비활성화됨',
+    transportLegacySse: '레거시 SSE',
+    transportUnknown: '알 수 없음',
+    toolCountSuffix: (count) => `도구 ${count}개`,
     authRequiredLabel: '인증 필요',
     authenticatedLabel: '인증됨',
     authenticateAction: '인증하기',
@@ -168,8 +176,8 @@ const SHELL_I18N = Object.freeze({
       disabled ? `"${name}" 서버를 비활성화했습니다.` : `"${name}" 서버를 활성화했습니다.`,
     toggledPendingHostRefreshToast: (name, disabled) =>
       disabled
-        ? `"${name}" 서버를 비활성화했습니다 (Extenra v3.3.11+ 미적용 시 다음 대화/재시작 후 기본 목록 반영).`
-        : `"${name}" 서버를 활성화했습니다 (Extenra v3.3.11+ 미적용 시 다음 대화/재시작 후 기본 목록 반영).`,
+        ? `"${name}" 서버를 비활성화했습니다 (Extenra v6.0.1+ 미적용 시 다음 대화/재시작 후 기본 목록 반영).`
+        : `"${name}" 서버를 활성화했습니다 (Extenra v6.0.1+ 미적용 시 다음 대화/재시작 후 기본 목록 반영).`,
     toggledHostRefreshFailedToast: (name, disabled) =>
       disabled
         ? `"${name}" 서버를 비활성화했으나 호스트 MCP 자동 갱신이 완료되지 않았습니다.`
@@ -226,17 +234,28 @@ function buildQuickPanelSchema({
           const needsAuth = !s.disabled && !s.runtime?.hasAuthToken && Boolean(s.runtime?.needsAuth);
           const isAuthenticated = !s.disabled && Boolean(s.runtime?.hasAuthToken);
           const statusSuffix = s.disabled
-            ? dict.disableAction
+            ? dict.disabledStatus
             : needsAuth
               ? dict.authRequiredLabel
               : isAuthenticated
                 ? dict.authenticatedLabel
                 : s.transport === TRANSPORT_KINDS.STDIO
                   ? 'Stdio'
-                  : 'HTTP';
-          const transportLabel = s.transport === TRANSPORT_KINDS.STDIO ? 'Stdio' : 'Streamable HTTP';
+                  : s.transport === TRANSPORT_KINDS.STREAMABLE_HTTP
+                    ? 'HTTP'
+                    : s.transport === TRANSPORT_KINDS.LEGACY_SSE
+                      ? dict.transportLegacySse
+                      : dict.transportUnknown;
+          const transportLabel =
+            s.transport === TRANSPORT_KINDS.STDIO
+              ? 'Stdio'
+              : s.transport === TRANSPORT_KINDS.STREAMABLE_HTTP
+                ? 'Streamable HTTP'
+                : s.transport === TRANSPORT_KINDS.LEGACY_SSE
+                  ? dict.transportLegacySse
+                  : dict.transportUnknown;
           const toolCount = Number(s.runtime?.toolCount || 0);
-          const subtitle = toolCount > 0 ? `${transportLabel} · ${toolCount} tools` : transportLabel;
+          const subtitle = toolCount > 0 ? `${transportLabel} · ${dict.toolCountSuffix(toolCount)}` : transportLabel;
           const statusBadgeVariant = s.disabled
             ? 'default'
             : needsAuth
@@ -264,7 +283,7 @@ function buildQuickPanelSchema({
           if (needsAuth && supportsOAuth) {
             return {
               id: `srv-${s.name}`,
-              label: `${s.name} · ${statusSuffix}`,
+              label: s.name,
               subtitle,
               badges,
               actions: [
@@ -284,7 +303,7 @@ function buildQuickPanelSchema({
           }
           return {
             id: `srv-${s.name}`,
-            label: `${s.name} · ${statusSuffix}`,
+            label: s.name,
             subtitle,
             badges,
             actions: [...(refreshAction ? [refreshAction] : []), toggleAction],
@@ -660,6 +679,7 @@ function createMcpV3Shell({
     stopQuickRefreshPoll();
     refreshBusyServer = null;
     remoteBridgeDisconnected = true;
+    configCorruptDesktopRecovery = false;
     latestSnapshot = null;
     latestError = '';
     propagateRemoteDisconnectedToPanels();
@@ -946,6 +966,7 @@ function createMcpV3Shell({
       onLangChange: () => syncAllUi(),
       onSnapshotChange: (snap) => {
         remoteBridgeDisconnected = false;
+        configCorruptDesktopRecovery = false;
         latestSnapshot = snap;
         latestError = '';
         syncStatusItem();
@@ -1160,7 +1181,7 @@ function createMcpV3Shell({
       );
     }
 
-    // Extenra v3.3.1+ Tier-1 Declarative Section Action:
+    // Extenra v6.0.1+ Tier-1 Declarative Section Action:
     // Mounts a host-styled action button on the Customizations -> MCP Servers section header
     // (Desktop & Remote Web) with zero plugin-side DOM scraping.
     const canMountSectionAction =

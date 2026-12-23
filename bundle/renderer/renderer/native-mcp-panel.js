@@ -782,17 +782,35 @@ function createNativeMcpPanel({
   tabsEl.appendChild(tabRaw);
 
   const bannerRegion = el('div', { className: 'mcp-banner-region' });
-  const mainRegion = el('div', {
+  const panelServers = el('div', {
     id: 'mcp-panel-servers',
     className: 'mcp-main-region',
     role: 'tabpanel',
     'aria-labelledby': 'mcp-tab-servers',
   });
+  const panelRaw = el('div', {
+    id: 'mcp-panel-raw',
+    className: 'mcp-main-region',
+    role: 'tabpanel',
+    'aria-labelledby': 'mcp-tab-raw',
+  });
+
+  function setPanelHidden(node, hidden) {
+    if (!node) return;
+    node.hidden = Boolean(hidden);
+    if (hidden) {
+      if (typeof node.setAttribute === 'function') node.setAttribute('hidden', '');
+    } else if (typeof node.removeAttribute === 'function') {
+      node.removeAttribute('hidden');
+    }
+  }
+  setPanelHidden(panelRaw, true);
 
   shell.appendChild(headerEl);
   shell.appendChild(tabsEl);
   shell.appendChild(bannerRegion);
-  shell.appendChild(mainRegion);
+  shell.appendChild(panelServers);
+  shell.appendChild(panelRaw);
   root.appendChild(shell);
 
   function redactText(text) {
@@ -814,14 +832,14 @@ function createNativeMcpPanel({
         oauthPoller.stop();
         scrubOAuthFlowState();
         const msg = t('oauthCompletedNotice', serverName);
-        setBanner('info', msg);
+        setBannerKey('info', 'oauthCompletedNotice', [serverName]);
         runtime.showToast?.({ message: msg, variant: 'success' });
         renderAll();
         return true;
       }
       if (isLastAttempt) {
         oauthPoller.stop();
-        setBanner('info', t('oauthPollTimeoutNotice', serverName));
+        setBannerKey('info', 'oauthPollTimeoutNotice', [serverName]);
         return true;
       }
       return false;
@@ -850,7 +868,7 @@ function createNativeMcpPanel({
       }
       if (isLastAttempt) {
         serverRefreshPoller.stop();
-        setBanner('info', t('serverRefreshStillLoadingNotice', serverName));
+        setBannerKey('info', 'serverRefreshStillLoadingNotice', [serverName]);
         renderAll();
         return true;
       }
@@ -930,19 +948,20 @@ function createNativeMcpPanel({
     const rt = entry?.runtime;
     if (rt && !rt.hasAuthToken && rt.needsAuth) {
       const msg = t('serverRefreshedAuthRequiredNotice', serverName);
-      setBanner('warn', msg);
+      setBannerKey('warn', 'serverRefreshedAuthRequiredNotice', [serverName]);
       runtime.showToast?.({ message: msg, variant: 'warning' });
       return;
     }
     if (rt?.status === MCP_SERVER_STATUS.ERROR) {
       const reason = rt.error ? redactText(rt.error) : '';
       const msg = t('serverRefreshedErrorNotice', serverName, reason);
-      setBanner('warn', msg);
+      setBannerKey('warn', 'serverRefreshedErrorNotice', [serverName, reason]);
       runtime.showToast?.({ message: msg, variant: 'warning' });
       return;
     }
-    const msg = t('serverRefreshedNotice', serverName, rt?.toolCount || 0);
-    setBanner('info', msg);
+    const toolCount = rt?.toolCount || 0;
+    const msg = t('serverRefreshedNotice', serverName, toolCount);
+    setBannerKey('info', 'serverRefreshedNotice', [serverName, toolCount]);
     runtime.showToast?.({ message: msg, variant: 'success' });
   }
 
@@ -1005,8 +1024,9 @@ function createNativeMcpPanel({
         return null;
       }
       if (!res?.ok) {
-        const msg = t(failureKey, serverName, formatOAuthFailureReason(res));
-        setBanner('error', msg);
+        const reason = formatOAuthFailureReason(res);
+        const msg = t(failureKey, serverName, reason);
+        setBannerKey('error', failureKey, [serverName, reason]);
         if (toastOnFailure) runtime.showToast?.({ message: msg, variant: 'warning' });
         return null;
       }
@@ -1018,7 +1038,7 @@ function createNativeMcpPanel({
         return null;
       }
       const rawReason = err?.code || err?.message || '';
-      setBanner('error', t(failureKey, serverName, redactText(rawReason)));
+      setBannerKey('error', failureKey, [serverName, redactText(rawReason)]);
       return null;
     } finally {
       if (!disposed && epoch === disconnectEpoch) {
@@ -1044,14 +1064,16 @@ function createNativeMcpPanel({
     const isPasteMode = res.mode === OAUTH_SIGN_IN_MODES.PASTE;
     if (res.opened && !isPasteMode) {
       const msg = t('oauthBrowserOpenedNotice', serverName);
-      setBanner('info', msg, [
+      setBannerKey('info', 'oauthBrowserOpenedNotice', [serverName], [
         {
           label: t('oauthCheckStatusBtn'),
+          labelKey: 'oauthCheckStatusBtn',
           testid: 'btn-check-oauth-status',
           onClick: () => void handleCheckOAuthStatus(serverName),
         },
         {
           label: t('cancel'),
+          labelKey: 'cancel',
           testid: 'btn-cancel-oauth-banner',
           onClick: () => {
             stopOAuthPoll();
@@ -1086,7 +1108,7 @@ function createNativeMcpPanel({
       stopOAuthPoll();
       scrubOAuthFlowState();
       const msg = t('oauthCompletedNotice', serverName);
-      setBanner('info', msg);
+      setBannerKey('info', 'oauthCompletedNotice', [serverName]);
       runtime.showToast?.({ message: msg, variant: 'success' });
       renderAll();
     }
@@ -1098,7 +1120,7 @@ function createNativeMcpPanel({
     const epoch = disconnectEpoch;
     const code = String(oauthFlowState.codeDraft || '').trim();
     if (!code) {
-      setBanner('warn', t('oauthCodeRequired'));
+      setBannerKey('warn', 'oauthCodeRequired');
       return;
     }
     const res = await runOAuthRequest(serverName, 'oauthCompleteFailed', {}, () =>
@@ -1108,7 +1130,7 @@ function createNativeMcpPanel({
     stopOAuthPoll();
     scrubOAuthFlowState();
     const msg = t('oauthCompletedNotice', serverName);
-    setBanner('info', msg);
+    setBannerKey('info', 'oauthCompletedNotice', [serverName]);
     runtime.showToast?.({ message: msg, variant: 'success' });
     await loadSnapshot(false);
   }
@@ -1134,7 +1156,7 @@ function createNativeMcpPanel({
     );
     if (!res || disposed || epoch !== disconnectEpoch || remoteBridgeDisconnected) return;
     const msg = t('oauthDisconnectedNotice', serverName);
-    setBanner('info', msg);
+    setBannerKey('info', 'oauthDisconnectedNotice', [serverName]);
     runtime.showToast?.({ message: msg, variant: 'success' });
     await loadSnapshot(false);
   }
@@ -1183,12 +1205,12 @@ function createNativeMcpPanel({
                   ev.preventDefault();
                   void Promise.resolve(runtime.openExternal(flow.authUrl)).then((res) => {
                     if (!res?.ok && !disposed) {
-                      setBanner('warn', t('oauthOpenExternalFailed'));
+                      setBannerKey('warn', 'oauthOpenExternalFailed');
                       runtime.showToast?.({ message: t('oauthOpenExternalFailed'), variant: 'warning' });
                     }
                   }).catch(() => {
                     if (!disposed) {
-                      setBanner('warn', t('oauthOpenExternalFailed'));
+                      setBannerKey('warn', 'oauthOpenExternalFailed');
                       runtime.showToast?.({ message: t('oauthOpenExternalFailed'), variant: 'warning' });
                     }
                   });
@@ -1208,6 +1230,7 @@ function createNativeMcpPanel({
               type: 'password',
               className: 'mcp-input',
               autocomplete: 'off',
+              spellcheck: 'false',
               placeholder: t('oauthCodePlaceholder'),
               value: flow.codeDraft,
               dataset: { testid: 'input-oauth-code', secretInput: 'true' },
@@ -1268,6 +1291,10 @@ function createNativeMcpPanel({
     renderBanners();
   }
 
+  function setBannerKey(kind, messageKey, messageArgs = [], actions = []) {
+    setBanner(kind, t(messageKey, ...messageArgs), actions, { messageKey, messageArgs });
+  }
+
   function clearBanner() {
     bannerState = null;
     renderBanners();
@@ -1323,9 +1350,10 @@ function createNativeMcpPanel({
   function setServerRefreshFailureNotice(server, reason, { withToastRetry = false } = {}) {
     const serverName = server.name;
     const msg = t('serverRefreshFailedNotice', serverName, reason);
-    setBanner('warn', msg, [
+    setBannerKey('warn', 'serverRefreshFailedNotice', [serverName, reason], [
       {
         label: t('refreshServer'),
+        labelKey: 'refreshServer',
         testid: 'btn-retry-server-refresh',
         onClick: () => void handleRefreshServer(server),
       },
@@ -1385,7 +1413,7 @@ function createNativeMcpPanel({
       }
       if (isServerMetadataLoading(snapshot, serverName) && serverRefreshPollMaxAttempts > 0) {
         const loadingMsg = t('serverRefreshingLoadingNotice', serverName);
-        setBanner('info', loadingMsg);
+        setBannerKey('info', 'serverRefreshingLoadingNotice', [serverName]);
         runtime.showToast?.({ message: loadingMsg, variant: 'info' });
         startServerRefreshPoll(serverName);
         return;
@@ -1411,6 +1439,7 @@ function createNativeMcpPanel({
     return [
       {
         label: t('retryHostRefresh'),
+        labelKey: 'retryHostRefresh',
         testid: 'btn-retry-host-refresh',
         onClick: () => void handleRetryHostRefresh(),
       },
@@ -1419,7 +1448,7 @@ function createNativeMcpPanel({
 
   function applyPostMutationSyncFeedback(data, { successNoticeKey = null } = {}) {
     if (successNoticeKey) {
-      setBanner('info', t(successNoticeKey));
+      setBannerKey('info', successNoticeKey);
       return;
     }
     if (isRemoteDraftMode()) {
@@ -1428,16 +1457,17 @@ function createNativeMcpPanel({
     }
     if (data?.hostRefreshed === true) {
       const msg = t('savedAndHostRefreshedNotice');
-      setBanner('info', msg);
+      setBannerKey('info', 'savedAndHostRefreshedNotice');
       if (typeof runtime.showToast === 'function') {
         runtime.showToast({ message: msg, variant: 'success' });
       }
       return;
     }
     if (data?.hostRefreshed === false) {
-      const msg = t('savedHostRefreshFailedNotice', data.hostRefreshReason || '');
+      const reason = data.hostRefreshReason || '';
+      const msg = t('savedHostRefreshFailedNotice', reason);
       const retryActions = buildRetryHostRefreshActions();
-      setBanner('warn', msg, retryActions);
+      setBannerKey('warn', 'savedHostRefreshFailedNotice', [reason], retryActions);
       if (typeof runtime.showToast === 'function') {
         runtime.showToast({
           message: msg,
@@ -1449,7 +1479,7 @@ function createNativeMcpPanel({
       }
       return;
     }
-    setBanner('info', t('savedPendingHostRefreshNotice'));
+    setBannerKey('info', 'savedPendingHostRefreshNotice');
   }
 
   async function handleRetryHostRefresh() {
@@ -1457,6 +1487,7 @@ function createNativeMcpPanel({
     const epoch = disconnectEpoch;
     const token = ++mutationToken;
     mutating = true;
+    renderAll();
     try {
       const res = await service.refreshHostMcpServers();
       if (disposed || epoch !== disconnectEpoch) return;
@@ -1468,14 +1499,15 @@ function createNativeMcpPanel({
         const msg = t('hostRefreshSucceededNotice');
         await loadSnapshot(activeTab === 'raw', { notifyUser: false });
         if (disposed || epoch !== disconnectEpoch) return;
-        setBanner('info', msg);
+        setBannerKey('info', 'hostRefreshSucceededNotice');
         if (typeof runtime.showToast === 'function') {
           runtime.showToast({ message: msg, variant: 'success' });
         }
         return;
       }
-      const msg = t('hostRefreshFailedNotice', res?.hostRefreshReason || '');
-      setBanner('warn', msg, buildRetryHostRefreshActions());
+      const reason = res?.hostRefreshReason || '';
+      const msg = t('hostRefreshFailedNotice', reason);
+      setBannerKey('warn', 'hostRefreshFailedNotice', [reason], buildRetryHostRefreshActions());
       if (typeof runtime.showToast === 'function') {
         runtime.showToast({ message: msg, variant: 'warning' });
       }
@@ -1484,12 +1516,13 @@ function createNativeMcpPanel({
       if (isRemoteBridgeDisconnectedReason(err)) {
         markRemoteBridgeDisconnected();
       } else {
-        const msg = t('hostRefreshFailedNotice', redactText(err?.code || err?.message || ''));
-        setBanner('warn', msg, buildRetryHostRefreshActions());
+        const reason = redactText(err?.code || err?.message || '');
+        setBannerKey('warn', 'hostRefreshFailedNotice', [reason], buildRetryHostRefreshActions());
       }
     } finally {
       if (token === mutationToken) {
         mutating = false;
+        if (!disposed) renderAll();
       }
     }
   }
@@ -1499,9 +1532,12 @@ function createNativeMcpPanel({
     bannerState = {
       kind: 'warn',
       message: t('conflictMessage'),
+      messageKey: 'conflictMessage',
+      messageArgs: [],
       actions: [
         {
           label: t('reloadLatest'),
+          labelKey: 'reloadLatest',
           testid: 'btn-reload-latest',
           onClick: () => {
             clearBanner();
@@ -1573,13 +1609,13 @@ function createNativeMcpPanel({
   async function applyReloadNotifyBanner(count, seq, expectedEpoch = disconnectEpoch) {
     if (isRemoteDraftMode()) {
       const msg = t('reloadedDraftNotice', count);
-      bannerState = { kind: 'info', message: msg, actions: [] };
+      bannerState = { kind: 'info', message: msg, messageKey: 'reloadedDraftNotice', messageArgs: [count], actions: [] };
       runtime.showToast?.({ message: msg, variant: 'success' });
       return true;
     }
     if (!canRetryHostRefresh()) {
       const msg = t('reloadedConfigNotice', count);
-      bannerState = { kind: 'info', message: msg, actions: [] };
+      bannerState = { kind: 'info', message: msg, messageKey: 'reloadedConfigNotice', messageArgs: [count], actions: [] };
       runtime.showToast?.({ message: msg, variant: 'success' });
       return true;
     }
@@ -1598,20 +1634,50 @@ function createNativeMcpPanel({
       if (freshRes.status === 'stale' || freshRes.status === 'disconnected') return false;
       const freshCount = Array.isArray(snapshot?.globalConfig?.servers) ? snapshot.globalConfig.servers.length : count;
       const msg = t('reloadedAndHostRefreshedNotice', freshCount);
-      bannerState = { kind: 'info', message: msg, actions: [] };
+      bannerState = {
+        kind: 'info',
+        message: msg,
+        messageKey: 'reloadedAndHostRefreshedNotice',
+        messageArgs: [freshCount],
+        actions: [],
+      };
       runtime.showToast?.({ message: msg, variant: 'success' });
       return true;
     }
     if (hr?.supported === false) {
       const msg = t('reloadedConfigNotice', count);
-      bannerState = { kind: 'info', message: msg, actions: [] };
+      bannerState = { kind: 'info', message: msg, messageKey: 'reloadedConfigNotice', messageArgs: [count], actions: [] };
       runtime.showToast?.({ message: msg, variant: 'success' });
       return true;
     }
-    const msg = t('reloadedHostRefreshFailedNotice', count, hr?.hostRefreshReason || '');
-    bannerState = { kind: 'warn', message: msg, actions: buildRetryHostRefreshActions() };
+    const reason = hr?.hostRefreshReason || '';
+    const msg = t('reloadedHostRefreshFailedNotice', count, reason);
+    bannerState = {
+      kind: 'warn',
+      message: msg,
+      messageKey: 'reloadedHostRefreshFailedNotice',
+      messageArgs: [count, reason],
+      actions: buildRetryHostRefreshActions(),
+    };
     runtime.showToast?.({ message: msg, variant: 'warning' });
     return true;
+  }
+
+  function enterCorruptDesktopRecoveryMode() {
+    stopOAuthPoll();
+    stopServerRefreshPoll();
+    refreshBusyServer = null;
+    authBusyServer = null;
+    scrubSensitiveState({ keepRawIfMalformed: false, clearSnapshot: true });
+    smartPasteOpen = false;
+    backupsPanelOpen = false;
+    backupsList = [];
+    backupsError = '';
+    configCorruptDesktopRecovery = true;
+    // Render the recovery guidance in a single dedicated card without duplicating it in status-banner.
+    clearBanner();
+    syncStaticLabels();
+    renderAll();
   }
 
   async function loadSnapshot(includeRawText = activeTab === 'raw', { notifyUser = false } = {}) {
@@ -1634,7 +1700,7 @@ function createNativeMcpPanel({
       if (disposed || seq !== snapshotRequestSeq || epoch !== disconnectEpoch) return;
       busy = false;
       if (!data || !data.ok) {
-        const joinedErr = (data?.errors || [t('loadFailed')]).join(' ');
+        const joinedErr = Array.isArray(data?.errors) ? data.errors.join(' ').trim() : '';
         if (
           data?.code === CONFIG_CORRUPT_DESKTOP_RECOVERY_REQUIRED_CODE ||
           (Array.isArray(data?.errors) &&
@@ -1643,11 +1709,7 @@ function createNativeMcpPanel({
               return s === ERROR_CODES.CONFIG_CORRUPT_DESKTOP_RECOVERY_REQUIRED || s === CONFIG_CORRUPT_DESKTOP_RECOVERY_REQUIRED_CODE;
             }))
         ) {
-          configCorruptDesktopRecovery = true;
-          snapshot = null;
-          setBanner('error', t('configCorruptDesktopRecoveryBody'), [], { messageKey: 'configCorruptDesktopRecoveryBody' });
-          syncStaticLabels();
-          renderAll();
+          enterCorruptDesktopRecoveryMode();
           return;
         }
         if (isRemoteBridgeDisconnectedReason(data?.code || joinedErr)) {
@@ -1655,16 +1717,16 @@ function createNativeMcpPanel({
           return;
         }
         configCorruptDesktopRecovery = false;
-        setBanner('error', joinedErr);
+        if (joinedErr) setBanner('error', joinedErr);
+        else setBannerKey('error', 'loadFailed');
         syncStaticLabels();
         return;
       }
       remoteBridgeDisconnected = false;
       configCorruptDesktopRecovery = false;
       snapshot = data;
-      if (typeof data.globalConfig?.rawText === 'string' && (includeRawText || (!rawDraftDirty && !rawDraft))) {
+      if (typeof data.globalConfig?.rawText === 'string' && !rawDraftDirty && (includeRawText || !rawDraft)) {
         rawDraft = data.globalConfig.rawText;
-        if (includeRawText) rawDraftDirty = false;
       }
       if (data.globalConfig?.malformed) {
         activeTab = 'raw';
@@ -1694,11 +1756,7 @@ function createNativeMcpPanel({
         errMsg.trim() === ERROR_CODES.CONFIG_CORRUPT_DESKTOP_RECOVERY_REQUIRED ||
         errMsg.trim() === CONFIG_CORRUPT_DESKTOP_RECOVERY_REQUIRED_CODE
       ) {
-        configCorruptDesktopRecovery = true;
-        snapshot = null;
-        setBanner('error', t('configCorruptDesktopRecoveryBody'), [], { messageKey: 'configCorruptDesktopRecoveryBody' });
-        syncStaticLabels();
-        renderAll();
+        enterCorruptDesktopRecoveryMode();
         return;
       }
       if (isRemoteBridgeDisconnectedReason(err)) {
@@ -1706,7 +1764,9 @@ function createNativeMcpPanel({
         return;
       }
       configCorruptDesktopRecovery = false;
-      setBanner('error', redactText(err?.message || '') || t('loadFailed'));
+      const safeErr = redactText(err?.message || '');
+      if (safeErr) setBanner('error', safeErr);
+      else setBannerKey('error', 'loadFailed');
       syncStaticLabels();
     }
   }
@@ -1721,12 +1781,13 @@ function createNativeMcpPanel({
       handleConflictBanner();
       return false;
     }
-    const joinedErr = (data?.errors || [data?.error || t(fallbackErrorKey)]).filter(Boolean).join(' ');
+    const joinedErr = (data?.errors || [data?.error]).filter(Boolean).join(' ');
     if (isRemoteBridgeDisconnectedReason(data?.code || joinedErr)) {
       markRemoteBridgeDisconnected();
       return false;
     }
-    setBanner('error', joinedErr || t(fallbackErrorKey));
+    if (joinedErr) setBanner('error', joinedErr);
+    else setBannerKey('error', fallbackErrorKey);
     return false;
   }
 
@@ -1736,6 +1797,7 @@ function createNativeMcpPanel({
     const token = ++mutationToken;
     const isStale = () => disposed || epoch !== disconnectEpoch;
     mutating = true;
+    renderAll();
     try {
       const reloadMode = await task(isStale);
       if (isStale()) return;
@@ -1747,11 +1809,14 @@ function createNativeMcpPanel({
       if (isRemoteBridgeDisconnectedReason(err)) {
         markRemoteBridgeDisconnected();
       } else {
-        setBanner('error', redactText(err?.message || '') || t(fallbackErrorKey));
+        const safeErr = redactText(err?.message || '');
+        if (safeErr) setBanner('error', safeErr);
+        else setBannerKey('error', fallbackErrorKey);
       }
     } finally {
       if (token === mutationToken) {
         mutating = false;
+        if (!disposed) renderAll();
       }
     }
   }
@@ -1786,7 +1851,7 @@ function createNativeMcpPanel({
       if (!data.ok) {
         return handleMutationFailure(data, 'saveFailed');
       }
-      scrubSensitiveState({ keepRawIfMalformed: true });
+      scrubSensitiveState({ keepRawIfMalformed: true, keepRawIfDirty: true });
       applyPostMutationSyncFeedback(data);
       return activeTab === 'raw' ? 'raw' : 'list';
     });
@@ -1892,6 +1957,9 @@ function createNativeMcpPanel({
         return handleMutationFailure(data, 'rawSaveFailed');
       }
       pendingStdioConfirm = null;
+      if (typeof rawTextOverride !== 'string') {
+        rawDraftDirty = false;
+      }
       applyPostMutationSyncFeedback(data, { successNoticeKey });
       return activeTab === 'raw' ? 'raw' : 'list';
     });
@@ -1924,43 +1992,43 @@ function createNativeMcpPanel({
 
   async function handleCopyJson() {
     if (disposed) return;
+    const epoch = disconnectEpoch;
     try {
       const text = await resolveExportRawText();
-      if (disposed || text === null) return;
+      if (disposed || epoch !== disconnectEpoch || text === null) return;
       const canHostClipboard =
         typeof runtime.hasClipboardWrite === 'function'
           ? runtime.hasClipboardWrite()
           : typeof runtime.writeClipboardText === 'function';
       if (canHostClipboard) {
         const hostRes = await runtime.writeClipboardText(text);
+        if (disposed || epoch !== disconnectEpoch) return;
         if (hostRes?.ok) {
-          if (!disposed) {
-            setBanner('info', t('copiedJsonNotice'));
-            runtime.showToast?.({ message: t('copiedJsonNotice'), variant: 'success' });
-          }
+          setBannerKey('info', 'copiedJsonNotice');
+          runtime.showToast?.({ message: t('copiedJsonNotice'), variant: 'success' });
           return;
         }
       }
       const clipboard = win?.navigator?.clipboard;
       if (!clipboard || typeof clipboard.writeText !== 'function') {
-        setBanner('warn', t('copyJsonFailed'));
+        setBannerKey('warn', 'copyJsonFailed');
         return;
       }
       await clipboard.writeText(text);
-      if (!disposed) {
-        setBanner('info', t('copiedJsonNotice'));
-        runtime.showToast?.({ message: t('copiedJsonNotice'), variant: 'success' });
-      }
+      if (disposed || epoch !== disconnectEpoch) return;
+      setBannerKey('info', 'copiedJsonNotice');
+      runtime.showToast?.({ message: t('copiedJsonNotice'), variant: 'success' });
     } catch {
-      if (!disposed) setBanner('warn', t('copyJsonFailed'));
+      if (!disposed && epoch === disconnectEpoch) setBannerKey('warn', 'copyJsonFailed');
     }
   }
 
   async function handleDownloadJson() {
     if (disposed) return;
+    const epoch = disconnectEpoch;
     try {
       const text = await resolveExportRawText();
-      if (disposed || text === null) return;
+      if (disposed || epoch !== disconnectEpoch || text === null) return;
       const canHostExport =
         typeof runtime.hasFilesExport === 'function'
           ? runtime.hasFilesExport()
@@ -1971,18 +2039,17 @@ function createNativeMcpPanel({
           content: text,
           mimeType: 'application/json;charset=utf-8',
         });
+        if (disposed || epoch !== disconnectEpoch) return;
         if (hostRes?.ok) {
-          if (!disposed) {
-            setBanner('info', t('downloadedJsonNotice'));
-            runtime.showToast?.({ message: t('downloadedJsonNotice'), variant: 'success' });
-          }
+          setBannerKey('info', 'downloadedJsonNotice');
+          runtime.showToast?.({ message: t('downloadedJsonNotice'), variant: 'success' });
           return;
         }
       }
       const BlobCtor = win?.Blob || (typeof Blob !== 'undefined' ? Blob : null);
       const UrlApi = win?.URL || (typeof URL !== 'undefined' ? URL : null);
       if (!BlobCtor || !UrlApi || typeof UrlApi.createObjectURL !== 'function') {
-        setBanner('warn', t('downloadJsonFailed'));
+        setBannerKey('warn', 'downloadJsonFailed');
         return;
       }
       const blob = new BlobCtor([text], { type: 'application/json;charset=utf-8' });
@@ -2001,12 +2068,12 @@ function createNativeMcpPanel({
           UrlApi.revokeObjectURL(href);
         }
       }
-      if (!disposed) {
-        setBanner('info', t('downloadedJsonNotice'));
+      if (!disposed && epoch === disconnectEpoch) {
+        setBannerKey('info', 'downloadedJsonNotice');
         runtime.showToast?.({ message: t('downloadedJsonNotice'), variant: 'success' });
       }
     } catch {
-      if (!disposed) setBanner('error', t('downloadJsonFailed'));
+      if (!disposed && epoch === disconnectEpoch) setBannerKey('error', 'downloadJsonFailed');
     }
   }
 
@@ -2031,9 +2098,9 @@ function createNativeMcpPanel({
         fileInput.click();
         return;
       }
-      setBanner('error', t('importJsonFailed'));
+      setBannerKey('error', 'importJsonFailed');
     } catch {
-      if (!disposed) setBanner('error', t('importJsonFailed'));
+      if (!disposed) setBannerKey('error', 'importJsonFailed');
     }
   }
 
@@ -2136,7 +2203,7 @@ function createNativeMcpPanel({
           })
           .then((text) => handleImportJsonText(text))
           .catch(() => {
-            if (!disposed) setBanner('error', t('importJsonFailed'));
+            if (!disposed) setBannerKey('error', 'importJsonFailed');
           })
           .finally(() => {
             if (inputEl) inputEl.value = '';
@@ -2388,6 +2455,8 @@ function createNativeMcpPanel({
                   {
                     type: 'button',
                     className: 'mcp-btn mcp-btn-sm',
+                    disabled: mutating,
+                    'aria-busy': mutating ? 'true' : undefined,
                     dataset: { testid: `btn-restore-backup-${b.fileName}` },
                     onClick: () => void handleRestoreBackup(b.fileName),
                   },
@@ -2444,6 +2513,8 @@ function createNativeMcpPanel({
           {
             type: 'button',
             className: 'mcp-btn mcp-btn-primary mcp-btn-sm',
+            disabled: mutating,
+            'aria-busy': mutating ? 'true' : undefined,
             dataset: { testid: 'btn-confirm-stdio' },
             onClick: () => void confirmPendingStdio(),
           },
@@ -2494,8 +2565,9 @@ function createNativeMcpPanel({
         return;
       }
       if (!res.ok) {
-        const msg = t('updateCheckFailedNotice', res.reason || '');
-        setBanner('warn', msg);
+        const reason = res.reason || '';
+        const msg = t('updateCheckFailedNotice', reason);
+        setBannerKey('warn', 'updateCheckFailedNotice', [reason]);
         runtime.showToast?.({ message: msg, variant: 'warning' });
         return;
       }
@@ -2503,8 +2575,9 @@ function createNativeMcpPanel({
         const msg = t('updateAvailableBanner', res.latestVersion, res.currentVersion || runtime.version);
         runtime.showToast?.({ message: msg, variant: 'info' });
       } else {
-        const msg = t('updateUpToDateNotice', res.currentVersion || runtime.version || '');
-        setBanner('info', msg);
+        const ver = res.currentVersion || runtime.version || '';
+        const msg = t('updateUpToDateNotice', ver);
+        setBannerKey('info', 'updateUpToDateNotice', [ver]);
         runtime.showToast?.({ message: msg, variant: 'success' });
       }
     } finally {
@@ -2545,18 +2618,18 @@ function createNativeMcpPanel({
             ? res.expandedPermissions.filter(Boolean).join(', ')
             : '';
           const msg = t('updateHostApprovalNotice', targetVer, expandedText);
-          setBanner('info', msg);
+          setBannerKey('info', 'updateHostApprovalNotice', [targetVer, expandedText]);
           runtime.showToast?.({ message: msg, variant: 'info' });
           return;
         }
         if (reason === 'ERR_UPDATE_USER_GESTURE_REQUIRED') {
           const msg = t('updateUserGestureNotice');
-          setBanner('warn', msg);
+          setBannerKey('warn', 'updateUserGestureNotice');
           runtime.showToast?.({ message: msg, variant: 'warning' });
           return;
         }
         const msg = t('updateApplyFailedNotice', reason);
-        setBanner('error', msg);
+        setBannerKey('error', 'updateApplyFailedNotice', [reason]);
         runtime.showToast?.({ message: msg, variant: 'error' });
         return;
       }
@@ -2571,7 +2644,11 @@ function createNativeMcpPanel({
       const msg = res.requiresTrustApproval
         ? t('updateTrustApprovalNotice', appliedVer, shaPrefix)
         : t('updateAppliedNotice', appliedVer);
-      setBanner('info', msg);
+      if (res.requiresTrustApproval) {
+        setBannerKey('info', 'updateTrustApprovalNotice', [appliedVer, shaPrefix]);
+      } else {
+        setBannerKey('info', 'updateAppliedNotice', [appliedVer]);
+      }
       runtime.showToast?.({ message: msg, variant: 'success' });
     } finally {
       if (!disposed) {
@@ -2619,11 +2696,11 @@ function createNativeMcpPanel({
                         e.preventDefault();
                         void Promise.resolve(runtime.openExternal(safeReleaseUrl)).then((res) => {
                           if (!res?.ok && !disposed) {
-                            setBanner('warn', t('openExternalFailed'));
+                            setBannerKey('warn', 'openExternalFailed');
                           }
                         }).catch(() => {
                           if (!disposed) {
-                            setBanner('warn', t('openExternalFailed'));
+                            setBannerKey('warn', 'openExternalFailed');
                           }
                         });
                       }
@@ -2685,6 +2762,8 @@ function createNativeMcpPanel({
                   {
                     type: 'button',
                     className: 'mcp-btn mcp-btn-sm',
+                    disabled: mutating,
+                    'aria-busy': mutating ? 'true' : undefined,
                     dataset: { testid: 'btn-restore-backup' },
                     onClick: () => void handleRestoreBackup(),
                   },
@@ -2732,7 +2811,7 @@ function createNativeMcpPanel({
                       dataset: a.testid ? { testid: a.testid } : undefined,
                       onClick: a.onClick,
                     },
-                    a.label
+                    a.labelKey ? t(a.labelKey, ...(a.labelArgs || [])) : a.label
                   )
                 )
               )
@@ -2769,7 +2848,9 @@ function createNativeMcpPanel({
         pastePreview = service.previewSmartPaste(inputEl.value || pasteInputDraft);
       } catch (err) {
         pastePreview = null;
-        setBanner('error', redactText(err?.message || '') || t('loadFailed'));
+        const safeErr = redactText(err?.message || '');
+        if (safeErr) setBanner('error', safeErr);
+        else setBannerKey('error', 'loadFailed');
       }
       renderAll();
     }
@@ -2953,7 +3034,7 @@ function createNativeMcpPanel({
           if (e.key === 'Escape') {
             e.preventDefault();
             e.stopPropagation();
-            scrubSensitiveState({ keepRawIfMalformed: true });
+            scrubSensitiveState({ keepRawIfMalformed: true, keepRawIfDirty: true });
             renderAll();
           }
         },
@@ -2971,6 +3052,7 @@ function createNativeMcpPanel({
           id: 'mcp-server-name-input',
           type: 'text',
           className: 'mcp-input',
+          spellcheck: 'false',
           value: editorState.name,
           dataset: { testid: 'input-server-name' },
           onInput: (e) => {
@@ -3065,6 +3147,8 @@ function createNativeMcpPanel({
           {
             type: 'button',
             className: 'mcp-btn mcp-btn-primary',
+            disabled: mutating,
+            'aria-busy': mutating ? 'true' : undefined,
             dataset: { testid: 'btn-save-server' },
             onClick: () => void submitEditor(false),
           },
@@ -3077,7 +3161,7 @@ function createNativeMcpPanel({
             className: 'mcp-btn',
             dataset: { testid: 'btn-cancel-editor' },
             onClick: () => {
-              scrubSensitiveState({ keepRawIfMalformed: true });
+              scrubSensitiveState({ keepRawIfMalformed: true, keepRawIfDirty: true });
               renderAll();
             },
           },
@@ -3193,6 +3277,8 @@ function createNativeMcpPanel({
                   {
                     type: 'button',
                     className: 'mcp-btn mcp-btn-sm',
+                    disabled: mutating,
+                    'aria-busy': mutating ? 'true' : undefined,
                     dataset: { testid: `btn-import-legacy-${ls.name}` },
                     onClick: () => void submitImportLegacy(ls, false),
                   },
@@ -3268,7 +3354,13 @@ function createNativeMcpPanel({
     const oauthCardNode = oauthFlowState ? renderOAuthFlowCard() : null;
 
     const formatTransport = (tr) =>
-      tr === TRANSPORT_KINDS.STREAMABLE_HTTP ? 'HTTP' : tr === TRANSPORT_KINDS.STDIO ? 'Stdio' : tr || t('transportUnknown');
+      tr === TRANSPORT_KINDS.STREAMABLE_HTTP
+        ? 'HTTP'
+        : tr === TRANSPORT_KINDS.STDIO
+          ? 'Stdio'
+          : tr === TRANSPORT_KINDS.LEGACY_SSE
+            ? t('transportLegacySse')
+            : t('transportUnknown');
     const oauthSupported = canUseOAuth();
     const serverRefreshSupported = canUseServerRefresh();
     const globalServers = snapshot?.globalConfig?.servers || [];
@@ -3377,6 +3469,8 @@ function createNativeMcpPanel({
               {
                 type: 'button',
                 className: 'mcp-btn mcp-btn-sm',
+                disabled: mutating,
+                'aria-busy': mutating ? 'true' : undefined,
                 dataset: { testid: `btn-toggle-${s.name}` },
                 onClick: () => void handleToggleDisabled(s),
               },
@@ -3397,6 +3491,8 @@ function createNativeMcpPanel({
               {
                 type: 'button',
                 className: 'mcp-btn mcp-btn-danger mcp-btn-sm',
+                disabled: mutating,
+                'aria-busy': mutating ? 'true' : undefined,
                 dataset: { testid: `btn-delete-${s.name}` },
                 onClick: () => void handleDelete(s),
               },
@@ -3449,6 +3545,8 @@ function createNativeMcpPanel({
                 {
                   type: 'button',
                   className: 'mcp-btn mcp-btn-sm',
+                  disabled: mutating,
+                  'aria-busy': mutating ? 'true' : undefined,
                   dataset: { testid: `btn-clone-${safePluginKey}-${ps.name}` },
                   onClick: () => void submitClonePlugin(ps, false),
                 },
@@ -3511,6 +3609,8 @@ function createNativeMcpPanel({
             {
               type: 'button',
               className: 'mcp-btn mcp-btn-primary',
+              disabled: mutating,
+              'aria-busy': mutating ? 'true' : undefined,
               dataset: { testid: 'btn-save-raw' },
               onClick: () => void submitRawJson(false),
             },
@@ -3574,15 +3674,18 @@ function createNativeMcpPanel({
     setClassFlag(tabRaw, 'active', isRaw);
     tabRaw.setAttribute('aria-selected', String(isRaw));
     tabRaw.setAttribute('tabindex', isRaw ? '0' : '-1');
-    mainRegion.setAttribute('id', isRaw ? 'mcp-panel-raw' : 'mcp-panel-servers');
-    mainRegion.setAttribute('aria-labelledby', isRaw ? 'mcp-tab-raw' : 'mcp-tab-servers');
+    setPanelHidden(panelServers, isRaw);
+    setPanelHidden(panelRaw, !isRaw);
     renderBanners();
     activeRemoteIoBarEl = null;
     activeStorageQuotaNode = null;
-    clearNode(mainRegion);
+    const targetPanel = isRaw ? panelRaw : panelServers;
+    const otherPanel = isRaw ? panelServers : panelRaw;
+    clearNode(otherPanel);
+    clearNode(targetPanel);
     const content = isRaw ? renderRawTab() : renderServersTab();
     for (const node of content) {
-      if (node) mainRegion.appendChild(node);
+      if (node) targetPanel.appendChild(node);
     }
   }
 
@@ -3671,7 +3774,7 @@ function createNativeMcpPanel({
       return true;
     }
     if (editorState) {
-      scrubSensitiveState({ keepRawIfMalformed: true });
+      scrubSensitiveState({ keepRawIfMalformed: true, keepRawIfDirty: true });
       renderAll();
       return true;
     }

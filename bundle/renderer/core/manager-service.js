@@ -58,8 +58,8 @@ function restoreMaskedUrlQuery(existingUrl, incomingUrl) {
 }
 
 function restoreMaskedExtensionValue(existingVal, incomingVal, depth = 0) {
-  if (depth > 6) return incomingVal;
   if (incomingVal === REDACTED_MASK && existingVal !== undefined) return existingVal;
+  if (depth > 6) return incomingVal;
   if (typeof existingVal === 'string' && typeof incomingVal === 'string') {
     return restoreMaskedUrlQuery(existingVal, incomingVal);
   }
@@ -201,7 +201,7 @@ class McpManagerService {
       while (out.endsWith('/')) {
         out = out.slice(0, -1);
       }
-      return out.toLowerCase();
+      return out;
     };
     const runtimePluginsList = Array.isArray(runtime.plugins) ? runtime.plugins : [];
     const runtimePluginsById = new Map();

@@ -392,8 +392,12 @@
     "인증이 필요한 도구를 다시 사용하려면 재인증해야 합니다."
   ],
   "transportUnknown": [
-    "unknown",
+    "Unknown",
     "알 수 없음"
+  ],
+  "transportLegacySse": [
+    "Legacy SSE",
+    "레거시 SSE"
   ],
   "enable": [
     "Enable",

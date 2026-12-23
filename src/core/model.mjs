@@ -112,24 +112,21 @@ export function createImmutableStringSet(values) {
   }
   Object.freeze(ordered);
   const size = ordered.length;
-  const facade = {
-    get size() {
-      return size;
-    },
-    has(value) {
-      return typeof value === 'string' && inner.has(value);
-    },
-    values() {
-      return ordered.values();
-    },
-    forEach(callback, thisArg) {
-      for (const item of ordered) {
-        Reflect.apply(callback, thisArg, [item, item, facade]);
-      }
-    },
-    [Symbol.iterator]() {
-      return ordered.values();
-    },
+  const facade = Object.create(null);
+  facade.size = size;
+  facade.has = function has(value) {
+    return typeof value === 'string' && inner.has(value);
+  };
+  facade.values = function values() {
+    return ordered.values();
+  };
+  facade.forEach = function forEach(callback, thisArg) {
+    for (const item of ordered) {
+      Reflect.apply(callback, thisArg, [item, item, facade]);
+    }
+  };
+  facade[Symbol.iterator] = function iterator() {
+    return ordered.values();
   };
   return Object.freeze(facade);
 }
