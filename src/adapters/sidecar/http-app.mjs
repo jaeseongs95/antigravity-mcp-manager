@@ -6,12 +6,12 @@
  * 2. All `/api/*` endpoints are registered as `POST` ONLY.
  * 3. `attachSidecarSecurityMiddleware(server, { token, maxBodyBytes })` enforces:
  *    - Loopback-only `Host` header allowlist on ALL requests (blocks DNS rebinding -> `403`).
- *    - `Origin` + `Sec-Fetch-Site` validation on non-GET/HEAD requests (blocks cross-site CSRF -> `403`
- *      while allowing Antigravity Desktop `AUX_PANE` cross-origin `<iframe>` static `GET` loads).
+ *    - `Origin` + `Sec-Fetch-Site` validation on non-GET/HEAD requests (blocks cross-site CSRF -> `403`).
  *    - Constant-time `crypto.timingSafeEqual` `x-sidecar-token` check on non-GET/HEAD requests (`401`).
- *    - Bounded request body size (`1 MiB` default -> `413 Payload Too Large`).
- * 4. Every HTML/CSS/JS/JSON response includes strict `Content-Security-Policy`,
- *    `X-Content-Type-Options: nosniff`, `Cache-Control: no-store`, and `Referrer-Policy: no-referrer`.
+ *    - Bounded request body size (`1 MiB` default -> `413 Payload Too Large` with `Connection: close`).
+ * 4. Every HTML/CSS/JS/JSON response includes strict `Content-Security-Policy`
+ *    (`frame-ancestors 'none'`), `X-Frame-Options: DENY`, `X-Content-Type-Options: nosniff`,
+ *    `Cache-Control: no-store`, and `Referrer-Policy: no-referrer`.
  */
 
 import fs from 'node:fs';
@@ -25,11 +25,11 @@ import { isLoopbackHostname } from '../../core/validator.mjs';
 export const DEFAULT_MAX_BODY_BYTES = 1024 * 1024; // 1 MiB
 
 export const STRICT_SIDECAR_CSP =
-  "default-src 'none'; script-src 'self'; style-src 'self'; connect-src 'self'; img-src 'self' data:; font-src 'self' data:; frame-src 'none'; frame-ancestors 'self' vscode-webview: vscode-file: antigravity: app:; object-src 'none'; base-uri 'none'; form-action 'none'";
+  "default-src 'none'; script-src 'self'; style-src 'self'; connect-src 'self'; img-src 'self' data:; font-src 'self' data:; frame-src 'none'; frame-ancestors 'none'; object-src 'none'; base-uri 'none'; form-action 'none'";
 
 export const SECURITY_HEADERS = Object.freeze({
   'Content-Security-Policy': STRICT_SIDECAR_CSP,
-  'X-Frame-Options': 'SAMEORIGIN',
+  'X-Frame-Options': 'DENY',
   'X-Content-Type-Options': 'nosniff',
   'Cache-Control': 'no-store',
   'Referrer-Policy': 'no-referrer',
@@ -111,9 +111,9 @@ export function attachSidecarSecurityMiddleware(server, { token = '', maxBodyByt
   server.removeAllListeners('request');
 
   server.on('request', (req, res) => {
-    const sendJsonErr = (status, error) => {
+    const sendJsonErr = (status, error, extraHeaders = {}) => {
       if (res.headersSent) return;
-      res.writeHead(status, { 'Content-Type': 'application/json; charset=utf-8', ...SECURITY_HEADERS });
+      res.writeHead(status, { 'Content-Type': 'application/json; charset=utf-8', ...extraHeaders, ...SECURITY_HEADERS });
       res.end(JSON.stringify({ ok: false, error }));
     };
 
@@ -144,7 +144,7 @@ export function attachSidecarSecurityMiddleware(server, { token = '', maxBodyByt
 
     const declaredLen = Number(req.headers['content-length']);
     if (Number.isFinite(declaredLen) && declaredLen > maxBodyBytes) {
-      sendJsonErr(413, 'Payload Too Large');
+      sendJsonErr(413, 'Payload Too Large', { Connection: 'close' });
       req.resume();
       return;
     }

@@ -16,7 +16,7 @@ const CONTROL_CHAR_RE = /[\x00-\x1f\x7f]/;
 const LOCAL_FILE_URI_PREFIX_RE = /^file:\/\/\/(?![\\/])/i;
 const MIXED_UNC_OR_DEVICE_PREFIX_RE = /^(?:\\\\|\/\/|\\\/|\/\\)/;
 const DRIVE_RELATIVE_RE = /^[A-Za-z]:(?![\\/])/;
-const WINDOWS_RESERVED_BASE_RE = /^(?:con|prn|aux|nul|conin\$|conout\$|clock\$|com[0-9]|lpt[0-9])$/i;
+const WINDOWS_RESERVED_BASE_RE = /^(?:con|prn|aux|nul|conin\$|conout\$|clock\$|com[0-9\u00b9\u00b2\u00b3]|lpt[0-9\u00b9\u00b2\u00b3])$/i;
 
 /**
  * Resolves OS temporary directory aliases (e.g. macOS `/var` -> `/private/var`) to their real prefix.
