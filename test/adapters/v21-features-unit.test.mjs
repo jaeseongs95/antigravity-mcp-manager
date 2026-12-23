@@ -391,7 +391,7 @@ test('NMCP-TC-026 (Real Chromium + Real Extenra Kernel CDP): AddonContextV3 swit
       true
     );
 
-    // 1. Switch EN -> KO live via real Extenra v3.3.5 host header locale switcher with zero reload & assert ctx.storage persistence
+    // 1. Switch EN -> KO live via real Extenra host header locale switcher with zero reload & assert ctx.storage persistence
     await evalMain(`window.__NO_RELOAD_SENTINEL__ = 42`);
     assert.equal(
       await waitUntil(() =>

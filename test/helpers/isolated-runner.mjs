@@ -3,8 +3,19 @@ import os from 'node:os';
 import path from 'node:path';
 import { spawnSync } from 'node:child_process';
 import { createRequire } from 'node:module';
+import { DANGEROUS_ENV_KEYS } from '../../src/core/model.mjs';
 
 const req = createRequire(import.meta.url);
+
+function buildSanitizedChildEnv() {
+  const env = {};
+  for (const [key, val] of Object.entries(process.env)) {
+    if (val === undefined) continue;
+    if (DANGEROUS_ENV_KEYS.has(key.toUpperCase())) continue;
+    env[key] = val;
+  }
+  return env;
+}
 
 /**
  * Executes a generated Userscript inside an isolated Node child process (no dynamic eval or VM context).
@@ -45,6 +56,7 @@ process.stdout.write(JSON.stringify({ registered: out, bootCount }));
     const res = spawnSync(process.execPath, [runnerPath, userJsPath], {
       encoding: 'utf8',
       windowsHide: true,
+      env: buildSanitizedChildEnv(),
     });
     if (res.error) {
       throw res.error;

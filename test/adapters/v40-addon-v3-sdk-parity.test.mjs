@@ -175,7 +175,7 @@ function runAssembledRendererInSdkHost(host, ctx) {
   }
 }
 
-test('NMCP-TC-037 (@extenra/sdk v3.3.5 Desktop Parity): real createTestHost({ surface: "desktop" }) verifies minimal ISP permissions, real Antigravity v2.35.2 nested MCP header DOM section action mount (no false positives), Extenra v3.3.2+ host header [한국어|EN] switch & dynamic getTitle/setTitle (zero duplicate inner switches), mobile <=640px sheet, Tier-3 openModal CRUD, and clean disposePlugin()', async (t) => {
+test('NMCP-TC-037 (@extenra/sdk Desktop Parity): real createTestHost({ surface: "desktop" }) verifies minimal ISP permissions, real Antigravity nested MCP header DOM section action mount (no false positives), host header [한국어|EN] switch & dynamic getTitle/setTitle (zero duplicate inner switches), mobile <=640px sheet, Tier-3 openModal CRUD, and clean disposePlugin()', async (t) => {
   const sdk = loadAddonHostSdk();
   if (!sdk || typeof sdk.createTestHost !== 'function') {
     if (IS_CI) {
@@ -238,7 +238,7 @@ test('NMCP-TC-037 (@extenra/sdk v3.3.5 Desktop Parity): real createTestHost({ su
   assert.equal(sectionActions[0].id, V3_IDS.SECTION_ACTION);
   assert.equal(sectionActions[0].target, V3_IDS.SECTION_TARGET);
   assert.equal(sectionActions[0].label, 'MCP 매니저', 'Korean locale must set Korean section action label');
-  assert.equal(sectionActions[0].mounted, true, 'Extenra v3.3.1 must mount button on real Antigravity nested MCP header DOM');
+  assert.equal(sectionActions[0].mounted, true, 'Extenra host must mount button on real Antigravity nested MCP header DOM');
   assert.equal(convBtns.childNodes.length, 1, 'Decoy inside conversation-view must NEVER receive a section action');
   assert.equal(rightActions.childNodes.length, 3, 'Section action group must mount inside right-side action container');
   assert.equal(
@@ -251,7 +251,7 @@ test('NMCP-TC-037 (@extenra/sdk v3.3.5 Desktop Parity): real createTestHost({ su
   const mountedKoBtn = rightActions.querySelector(mountedBtnSelector);
   assert.ok(mountedKoBtn && mountedKoBtn.textContent.includes('MCP 매니저'));
 
-  // Extenra v3.3.1+ global locale sync (ctx.i18n.onDidChange) updates mounted DOM button in place
+  // Global locale sync (ctx.i18n.onDidChange) updates mounted DOM button in place
   // without detaching or recreating the <button> node (regression guard against periodic DOM thrashing).
   host.setLocale('en-US');
   await waitForCondition(
@@ -472,7 +472,7 @@ test('NMCP-TC-037 (@extenra/sdk v3.3.5 Desktop Parity): real createTestHost({ su
   assert.equal(host.getSettingsPages().length, 0);
 });
 
-test('NMCP-TC-038 (@extenra/sdk v3.3.5 Remote Web Parity — Disconnected): real createTestHost({ surface: "remote-web", remoteBridgeConnected: false }) omits configBridge/net/dom, mounts section action on real Antigravity DOM, uses Extenra host header locale switch without duplicates, shows Host Bridge pairing notice without plugin URL/token inputs, persists CRUD drafts via ctx.storage, renders remote-io-bar, and supports mobile sheet + disposePlugin()', async (t) => {
+test('NMCP-TC-038 (@extenra/sdk Remote Web Parity — Disconnected): real createTestHost({ surface: "remote-web", remoteBridgeConnected: false }) omits configBridge/net/dom, mounts section action on real Antigravity DOM, uses Extenra host header locale switch without duplicates, shows Host Bridge pairing notice without plugin URL/token inputs, persists CRUD drafts via ctx.storage, renders remote-io-bar, and supports mobile sheet + disposePlugin()', async (t) => {
   const sdk = loadAddonHostSdk();
   if (!sdk || typeof sdk.createTestHost !== 'function') {
     if (IS_CI) {
@@ -637,7 +637,7 @@ test('NMCP-TC-038 (@extenra/sdk v3.3.5 Remote Web Parity — Disconnected): real
   assert.equal(host.getSettingsPages().length, 0);
 });
 
-test('NMCP-TC-040 (@extenra/sdk v3.3.5 Remote Web Connected): real createTestHost({ surface: "remote-web", remoteBridgeConnected: true }) mounts section action on real Antigravity DOM and routes ctx.configBridge live to Desktop mcp_config.json without disconnected notice or plugin URL/token inputs', async (t) => {
+test('NMCP-TC-040 (@extenra/sdk Remote Web Connected): real createTestHost({ surface: "remote-web", remoteBridgeConnected: true }) mounts section action on real Antigravity DOM and routes ctx.configBridge live to Desktop mcp_config.json without disconnected notice or plugin URL/token inputs', async (t) => {
   const sdk = loadAddonHostSdk();
   if (!sdk || typeof sdk.createTestHost !== 'function') {
     if (IS_CI) {
@@ -962,7 +962,7 @@ function createStandaloneMockContext({ surface = 'desktop', locale = 'ko-KR', in
   return { ctx, statusItemCalls, sectionActionCalls, settingsPageCalls, openPanelCalls, openModalCalls, commandCalls, toastCalls, kv, disposers };
 }
 
-test('NMCP-TC-039 (Unit): Host v3.0.3 & Extenra v3.3.5 contract — Desktop omits registerStatusItem, both surfaces register Customizations MCP header section action + inline Settings Page with showLocaleSwitch/getTitle & onClose cleanup, Remote Web registers registerStatusItem, and initial language follows ctx.i18n.getLocale() with saved preference override', async () => {
+test('NMCP-TC-039 (Unit): Desktop/Remote Web surface contract — Desktop omits registerStatusItem, both surfaces register Customizations MCP header section action + inline Settings Page with showLocaleSwitch/getTitle & onClose cleanup, Remote Web registers registerStatusItem, and initial language follows ctx.i18n.getLocale() with saved preference override', async () => {
   // 1. Desktop (ko-KR, no saved preference): NO registerStatusItem, Customizations section action + inline registerSettingsPage + onClose cleanup, Korean default
   const docDesktop = createMinimalMockDoc();
   const desktop = createStandaloneMockContext({ surface: 'desktop', locale: 'ko-KR' });
@@ -1250,7 +1250,7 @@ test('NMCP-TC-041 (Unit): Remote Web unified Host Bridge handles ERR_REMOTE_HOST
   shell.dispose();
 });
 
-test('NMCP-TC-042 (Real Chromium CDP E2E + Real Extenra v3.3.5 kernel-bundle.cjs + Real Blink MutationObserver): mounted Customizations MCP header button survives 250ms idle MutationObserver window and 120ms real mouse hold with mid-click DOM mutation without node recreation, and real CDP mousePressed->mouseReleased click opens Full Editor modal cleanly', async (t) => {
+test('NMCP-TC-042 (Real Chromium CDP E2E + Real Extenra kernel-bundle.cjs + Real Blink MutationObserver): mounted Customizations MCP header button survives 250ms idle MutationObserver window and 120ms real mouse hold with mid-click DOM mutation without node recreation, and real CDP mousePressed->mouseReleased click opens Full Editor modal cleanly', async (t) => {
   const kernelBundlePath = resolveExtenraKernelBundlePath();
   if (!kernelBundlePath) {
     if (IS_CI) {
@@ -1404,7 +1404,7 @@ test('NMCP-TC-042 (Real Chromium CDP E2E + Real Extenra v3.3.5 kernel-bundle.cjs
     assert.equal(
       await waitUntil(() => evalMain(`Boolean(document.querySelector(${JSON.stringify(btnSelector)}))`), 8000, 30),
       true,
-      'Real Extenra v3.3.5 kernel must mount section action button on Antigravity MCP header DOM in Chromium'
+      'Real Extenra kernel must mount section action button on Antigravity MCP header DOM in Chromium'
     );
 
     const mountCheck = await evalMain(`(() => {
@@ -1517,7 +1517,7 @@ test('NMCP-TC-042 (Real Chromium CDP E2E + Real Extenra v3.3.5 kernel-bundle.cjs
         remainingDialogs: document.querySelectorAll('dialog[data-addon-host-owner="antigravity-mcp-manager"]').length,
       };
     })()`);
-    assert.equal(teardownCheck.kernelErrorCount, 0, 'Real Extenra v3.3.5 kernel must record 0 plugin errors');
+    assert.equal(teardownCheck.kernelErrorCount, 0, 'Real Extenra kernel must record 0 plugin errors');
     assert.equal(teardownCheck.disposed, true);
     assert.equal(teardownCheck.remainingButtons, 0);
     assert.equal(teardownCheck.remainingDialogs, 0);
@@ -1531,7 +1531,7 @@ test('NMCP-TC-042 (Real Chromium CDP E2E + Real Extenra v3.3.5 kernel-bundle.cjs
   }
 });
 
-test('NMCP-TC-058 (@extenra/sdk v3.3.12 Scope Actions OAuth Parity): modular bundle/renderer/** renders live auth badges and completes REDIRECT/PASTE/disconnect flows via real createTestHost({ onConfigScopeAction }) (with legacy graceful fallback)', async (t) => {
+test('NMCP-TC-058 (@extenra/sdk Scope Actions OAuth Parity): modular bundle/renderer/** renders live auth badges and completes REDIRECT/PASTE/disconnect flows via real createTestHost({ onConfigScopeAction }) (with legacy graceful fallback)', async (t) => {
   const sdk = loadAddonHostSdk();
   if (!sdk || typeof sdk.createTestHost !== 'function') {
     if (IS_CI) {
@@ -1646,7 +1646,7 @@ test('NMCP-TC-058 (@extenra/sdk v3.3.12 Scope Actions OAuth Parity): modular bun
   assert.ok(panelRoot, 'Full Editor Modal must mount NativeMcpPanel');
 
   if (!supportsScopeActions) {
-    // Older Extenra (e.g. v3.3.5 in CI) gracefully falls back to Configured without OAuth buttons
+    // Older Extenra hosts without scope actions gracefully fall back to Configured without OAuth buttons
     assert.equal(panelRoot.querySelector('[data-testid="status-badge-test_server_mcp"]').textContent, '설정됨');
     assert.equal(panelRoot.querySelector('[data-testid="btn-auth-test_server_mcp"]'), null);
     assert.equal(panelRoot.querySelector('[data-testid="btn-logout-prod_server_mcp"]'), null);
@@ -1655,7 +1655,7 @@ test('NMCP-TC-058 (@extenra/sdk v3.3.12 Scope Actions OAuth Parity): modular bun
     return;
   }
 
-  // Extenra v3.3.12+ live get-states + OAuth parity
+  // Live get-states + OAuth parity
   assert.ok(actionLog.some((a) => a.scopeId === 'antigravity:mcp-config' && a.actionId === 'get-states'));
   assert.equal(panelRoot.querySelector('[data-testid="auth-badge-test_server_mcp"]').textContent, '인증 필요');
   assert.equal(panelRoot.querySelector('[data-testid="btn-auth-test_server_mcp"]').textContent, '인증하기');
@@ -1737,7 +1737,7 @@ test('NMCP-TC-058 (@extenra/sdk v3.3.12 Scope Actions OAuth Parity): modular bun
     )
   );
 
-  assert.equal(host.kernel.getErrors().length, 0, 'Real Extenra v3.3.12 SDK host must record 0 plugin errors');
+  assert.equal(host.kernel.getErrors().length, 0, 'Real Extenra SDK host must record 0 plugin errors');
   assert.equal(host.disposePlugin(manifest.pluginId), true);
 });
 

@@ -667,7 +667,7 @@ test('NMCP-TC-092: NativeMcpPanel handles dirty raw confirm, APG Tabs keyboard/I
     btnPreview.click();
     await flushAsync();
     const bannerTxt = findByTestId(panel.element, 'status-banner')?.textContent || '';
-    assert.ok(bannerTxt.length > 0);
+    assert.match(bannerTxt, /ERR_INTERNAL_ERROR|Failed to load MCP configuration|MCP 설정을 불러오지|REDACTED|failed/i);
     assert.equal(bannerTxt.includes('SuperSecretPaste123'), false);
     service.previewSmartPaste = origPreview;
     panel.dispose();

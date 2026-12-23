@@ -151,24 +151,33 @@ test('NMCP-TC-086: Zero dynamic vm execution, hardened userscript sink checks, C
     assert.equal(forbiddenVmRe.test(codeOnly), false, `Forbidden dynamic vm reference in ${path.relative(ROOT_DIR, file)}`);
   }
 
-  // 2. Userscript sink guard blocks vm.* and bare Function(
+  // 2. Userscript sink guard blocks vm.*, bare Function(, comment-breakout, indirect eval, computed access, string timers, and constructor chains
   for (const bad of [
     'vm.compileFunction("return 1");',
     'vm.runInNewContext("1");',
     'const x = "node:vm";',
     'const f = Function("return 1");',
     'const g = AsyncFunction("return 1");',
+    "const a = '/*'; eval('1'); const b = '*/';",
+    '(0, eval)("1");',
+    "globalThis['ev' + 'al']('1');",
+    "setTimeout('alert(1)', 0);",
+    "setInterval('alert(1)', 100);",
+    "globalThis['Fun' + 'ction']('return 1');",
+    "({}).constructor.constructor('return 1');",
   ]) {
     assert.equal(verifyUserscriptSafety(bad).ok, false, `verifyUserscriptSafety must reject: ${bad}`);
   }
 
-  // 3. Sidecar CSP clickjacking headers
-  assert.match(STRICT_SIDECAR_CSP, /frame-ancestors 'self' vscode-webview: vscode-file: antigravity: app:/);
-  assert.equal(SECURITY_HEADERS['X-Frame-Options'], 'SAMEORIGIN');
+  // 3. Sidecar CSP clickjacking headers (strict standalone loopback denial)
+  assert.match(STRICT_SIDECAR_CSP, /frame-ancestors 'none'/);
+  assert.equal(SECURITY_HEADERS['X-Frame-Options'], 'DENY');
 
-  // 4. CI workflow enforces https:// mirror, split checkout/install, --ignore-scripts, and .npmrc cleanup
+  // 4. CI workflow enforces strict origin-only https:// mirror, split checkout/install, --ignore-scripts, and .npmrc cleanup
   const ciYml = fs.readFileSync(path.join(ROOT_DIR, '.github', 'workflows', 'ci.yml'), 'utf8');
   assert.equal(ciYml.includes('${host#http://}'), false, 'CI must not allow plaintext http:// Nexus mirror');
+  assert.match(ciYml, /URL\.parse\(raw\)/);
+  assert.match(ciYml, /parsed\.origin/);
   assert.match(ciYml, /if:\s*always\(\)/);
   assert.match(ciYml, /rm -f "\$HOME\/\.npmrc"/);
   assert.match(ciYml, /npm ci --ignore-scripts/);
@@ -218,51 +227,69 @@ test('NMCP-TC-086: Zero dynamic vm execution, hardened userscript sink checks, C
   });
   await assert.rejects(() => badInspector.inspectRuntime(), RangeError);
 
-  // 7. Hardlink rejection & readLegacyConfig WRITE_JAIL_VIOLATION rethrow
-  const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'agy-sec-reg-'));
+test('NMCP-TC-086B: Hardlink, file symlink, and directory junction defenses without silent pass', async (t) => {
+  const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'agy-sec-links-'));
   try {
-    const origFile = path.join(tmpDir, 'orig.json');
-    const hlDir = path.join(tmpDir, 'hl');
-    fs.mkdirSync(hlDir, { recursive: true });
-    const hardLink = path.join(hlDir, 'mcp_config.json');
-    fs.writeFileSync(origFile, '{"mcpServers":{}}\n', 'utf8');
-    let linked = false;
-    try {
-      fs.linkSync(origFile, hardLink);
-      linked = true;
-    } catch {
-      // Filesystem may disallow hardlinks
-    }
-    if (linked) {
+    await t.test('hardlink defense on read and fs-config-store', async (st) => {
+      const origFile = path.join(tmpDir, 'orig.json');
+      const hlDir = path.join(tmpDir, 'hl');
+      fs.mkdirSync(hlDir, { recursive: true });
+      const hardLink = path.join(hlDir, 'mcp_config.json');
+      fs.writeFileSync(origFile, '{"mcpServers":{}}\n', 'utf8');
+      try {
+        fs.linkSync(origFile, hardLink);
+      } catch (err) {
+        if (err && (err.code === 'EPERM' || err.code === 'ENOTSUP' || err.code === 'EACCES')) {
+          st.skip(`Hardlink creation unavailable on this OS/filesystem (${err.code})`);
+          return;
+        }
+        throw err;
+      }
       assert.throws(() => readScriptRegularFile(hardLink), /ERR_HARDLINK_NOT_ALLOWED/);
       const hlStore = createFsConfigStore({
         globalConfigPath: hardLink,
         backupDir: path.join(tmpDir, 'bkp'),
       });
       await assert.rejects(() => hlStore.readGlobalConfig(), (err) => err?.code === ERROR_CODES.WRITE_JAIL_VIOLATION);
-    }
+    });
 
-    const symTarget = path.join(tmpDir, 'target.json');
-    const symLegacy = path.join(tmpDir, 'legacy-link.json');
-    fs.writeFileSync(symTarget, '{"mcpServers":{}}\n', 'utf8');
-    let symlinked = false;
-    try {
-      fs.symlinkSync(symTarget, symLegacy, 'file');
-      symlinked = true;
-    } catch {
-      // Non-privileged Windows may disallow file symlinks
-    }
-    if (symlinked) {
+    await t.test('file symlink defense on readLegacyConfig', async (st) => {
+      const symTarget = path.join(tmpDir, 'target.json');
+      const symLegacy = path.join(tmpDir, 'legacy-link.json');
+      fs.writeFileSync(symTarget, '{"mcpServers":{}}\n', 'utf8');
+      try {
+        fs.symlinkSync(symTarget, symLegacy, 'file');
+      } catch (err) {
+        if (err && (err.code === 'EPERM' || err.code === 'ENOTSUP' || err.code === 'EACCES')) {
+          st.skip(`File symlink creation unavailable without elevated privilege (${err.code})`);
+          return;
+        }
+        throw err;
+      }
       const symStore = createFsConfigStore({
         globalConfigPath: path.join(tmpDir, 'mcp_config.json'),
         legacyConfigPath: symLegacy,
         backupDir: path.join(tmpDir, 'bkp2'),
       });
       await assert.rejects(() => symStore.readLegacyConfig(), (err) => err?.code === ERROR_CODES.WRITE_JAIL_VIOLATION);
-    }
+    });
+
+    await t.test('directory junction/symlink defense (always runs on non-privileged Windows)', async () => {
+      const outsideDir = path.join(tmpDir, 'outside-dir');
+      const junctionDir = path.join(tmpDir, 'junction-dir');
+      fs.mkdirSync(outsideDir, { recursive: true });
+      fs.writeFileSync(path.join(outsideDir, 'mcp_config.json'), '{"mcpServers":{}}\n', 'utf8');
+      fs.symlinkSync(outsideDir, junctionDir, 'junction');
+      const jStore = createFsConfigStore({
+        globalConfigPath: path.join(junctionDir, 'mcp_config.json'),
+        backupDir: path.join(tmpDir, 'bkp3'),
+      });
+      await assert.rejects(() => jStore.readGlobalConfig(), (err) => err?.code === ERROR_CODES.WRITE_JAIL_VIOLATION);
+    });
   } finally {
     fs.rmSync(tmpDir, { recursive: true, force: true });
   }
+});
 
   // 8. manager-service masks confirmationPreview.command in upsertServer
   const svc = new McpManagerService({

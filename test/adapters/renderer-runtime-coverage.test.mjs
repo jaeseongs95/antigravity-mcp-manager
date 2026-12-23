@@ -1053,7 +1053,7 @@ test('NMCP-TC-053 (Host Bridge & Quick Panel Host Refresh Unit): host-config-sto
   panelOpts.onAction({ actionId: 'toggle-server', payload: { name: 'veridger', disabled: true } });
   await flushAsync();
   assert.equal(toasts.at(-1).variant, 'info');
-  assert.ok(toasts.at(-1).message.includes('Extenra v3.3.11+'));
+  assert.ok(toasts.at(-1).message.includes('Extenra v6.0.1+'));
 
   // Quick Panel refresh: hostRefreshed=true (success), supported=false (standard reload success), hostRefreshed=false (warning)
   panelOpts.onAction({ actionId: 'refresh' });
@@ -1247,9 +1247,11 @@ test('NMCP-TC-056 (Host Bridge Scope Actions & Quick Panel OAuth Unit): isSafeOA
   const listNode = quickSchema.tree.children.find((n) => n.id === 'mcp-summary-section').children.find((n) => n.id === 'mcp-server-list');
   assert.equal(listNode.items[0].actionId, 'start-oauth');
   assert.equal(listNode.items[0].actionLabel, '인증하기');
-  assert.ok(listNode.items[0].label.includes('인증 필요'));
+  assert.equal(listNode.items[0].label, 'test_server_mcp');
+  assert.ok(listNode.items[0].badges.some((b) => b.label === '인증 필요'));
   assert.equal(listNode.items[1].actionId, 'toggle-server');
-  assert.ok(listNode.items[1].label.includes('인증됨'));
+  assert.equal(listNode.items[1].label, 'prod_server_mcp');
+  assert.ok(listNode.items[1].badges.some((b) => b.label === '인증됨'));
 
   // Quick Panel start-oauth: opened=true, opened=false (opens modal), failure, disconnect code, disconnect throw, generic throw
   const toasts = [];

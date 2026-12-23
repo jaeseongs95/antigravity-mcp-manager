@@ -271,7 +271,7 @@ test('NMCP-TC-015 & NMCP-TC-016: Sidecar security middleware enforces Host/Origi
       await jailApp.close();
     }
 
-    // 2d. Cross-origin iframe GET / with Sec-Fetch-Site: cross-site succeeds (200 + strict CSP) for AUX_PANE,
+    // 2d. Static GET / with Sec-Fetch-Site: cross-site still returns 200 with strict CSP/XFO: DENY,
     // while GET / with attacker Host STILL fails with 403.
     const crossSiteGet = await sendRawHttpRequest({
       port,
@@ -395,8 +395,8 @@ test('NMCP-TC-015B (Real Entrypoint): startDesktopMcpServer boots and serves src
   const port = desktop.port;
 
   try {
-    // Verify GET /, /styles.css, /app.js (strict CSP + nosniff) and /preload.js (200)
-    // including Sec-Fetch-Site: cross-site for cross-origin iframe embedding
+    // Verify GET /, /styles.css, /app.js (strict CSP + XFO: DENY + nosniff) and /preload.js (200)
+    // even when Sec-Fetch-Site: cross-site is present.
     for (const assetPath of ['/', '/styles.css', '/app.js']) {
       const assetRes = await sendRawHttpRequest({
         port,

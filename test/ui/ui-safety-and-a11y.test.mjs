@@ -33,11 +33,12 @@ test('NMCP-TC-018: styles.css binds Antigravity theme tokens in declarations, de
   assert.equal(/@import\b|url\s*\(\s*['"]?https?:/i.test(css), false, 'styles.css must not load external stylesheets/URLs');
   assert.equal((css.match(/\{/g) || []).length, (css.match(/\}/g) || []).length, 'styles.css braces must be balanced');
 
-  // Verify Antigravity theme tokens are bound in real CSS property declarations
-  assert.match(css, /:[^{};]*var\(--background\b/);
-  assert.match(css, /:[^{};]*var\(--foreground\b/);
-  assert.match(css, /:[^{};]*var\(--primary\b/);
-  assert.match(css, /:[^{};]*var\(--font-family\b/);
+  // Verify standalone palette avoids raw host token collisions while supporting validated --agy-host-* overrides
+  assert.match(css, /:[^{};]*var\(--agy-host-bg\b/);
+  assert.match(css, /:[^{};]*var\(--agy-host-fg\b/);
+  assert.match(css, /:[^{};]*var\(--agy-host-font\b/);
+  assert.match(css, /--border-control:/);
+  assert.match(css, /\.banner-info\s*\{/);
 
   // Verify @media (max-width: 420px) contains concrete responsive layout rules
   const narrowMatch = css.match(/@media\s*\(\s*max-width:\s*420px\s*\)\s*\{([\s\S]*?)\n\}/);
@@ -727,13 +728,13 @@ test('NMCP-TC-020C (Real Clickjacking & Same-Origin Iframe CDP E2E): Cross-origi
       flatten: true,
     });
 
-    // 1. Cross-origin parent (`http://localhost:<parentPort>`) framing MUST be blocked by CSP frame-ancestors
+    // 1. Cross-origin parent (`http://localhost:<parentPort>`) framing MUST be blocked by CSP frame-ancestors 'none'
     const crossHeaderRes = await fetch(`http://127.0.0.1:${sidecarPort}/?token=${token}`, {
       headers: { 'Sec-Fetch-Site': 'cross-site' },
     });
     assert.equal(crossHeaderRes.status, 200);
-    assert.match(String(crossHeaderRes.headers.get('content-security-policy') || ''), /frame-ancestors 'self'/);
-    assert.equal(crossHeaderRes.headers.get('x-frame-options'), 'SAMEORIGIN');
+    assert.match(String(crossHeaderRes.headers.get('content-security-policy') || ''), /frame-ancestors 'none'/);
+    assert.equal(crossHeaderRes.headers.get('x-frame-options'), 'DENY');
     await cdp('Page.navigate', { url: `http://localhost:${parentPort}/` });
     assert.equal(
       await waitUntil(
@@ -742,59 +743,66 @@ test('NMCP-TC-020C (Real Clickjacking & Same-Origin Iframe CDP E2E): Cross-origi
         40
       ),
       true,
-      `Cross-origin parent must be blocked from framing sidecar UI by CSP frame-ancestors; logs=${logEntries.join(' | ')}`
+      `Cross-origin parent must be blocked from framing sidecar UI by CSP frame-ancestors 'none'; logs=${logEntries.join(' | ')}`
     );
     assert.equal(iframeSessionId, null, 'Cross-origin iframe must not attach as an active sidecar target');
     assert.equal(iframeContextId, null, 'Cross-origin iframe must not expose a sidecar execution context');
 
-    // 2. Same-origin parent (`http://127.0.0.1:<sidecarPort>`) loads cleanly without getWorkspaceUris hang
+    // 2. Same-origin parent (`http://127.0.0.1:<sidecarPort>`) framing MUST also be blocked by frame-ancestors 'none' + X-Frame-Options: DENY
+    logEntries.length = 0;
     await cdp('Page.navigate', { url: `http://127.0.0.1:${sidecarPort}/__test-same-origin-parent` });
-    const evalParent = async (expression) => {
+    assert.equal(
+      await waitUntil(
+        () => logEntries.some((text) => /frame-ancestors|refused to frame|content security policy/i.test(text)),
+        5000,
+        40
+      ),
+      true,
+      `Same-origin parent must also be blocked from framing standalone UI; logs=${logEntries.join(' | ')}`
+    );
+    const sameOriginBlocked = await cdp('Runtime.evaluate', {
+      expression: `(() => { try { const doc = document.getElementById('aux-pane')?.contentDocument; return !doc || !doc.querySelector('[data-testid="global-server-iframeSrv"]'); } catch { return true; } })()`,
+      returnByValue: true,
+    });
+    assert.equal(sameOriginBlocked.result?.value, true, 'Same-origin iframe must not render standalone UI under frame-ancestors none');
+
+    // 3. Top-level standalone load renders cleanly and ignores spoofed message events
+    await cdp('Page.navigate', { url: `http://127.0.0.1:${sidecarPort}/?token=${token}` });
+    const evalTop = async (expression) => {
       const res = await cdp('Runtime.evaluate', {
         expression,
         awaitPromise: true,
         returnByValue: true,
       });
       if (res.exceptionDetails) {
-        throw new Error(`Parent/iframe eval exception: ${res.exceptionDetails.text}`);
+        throw new Error(`Top-level eval exception: ${res.exceptionDetails.text}`);
       }
       return res.result?.value;
     };
     assert.equal(
       await waitUntil(async () => {
         try {
-          return await evalParent(
-            `Boolean(document.getElementById('aux-pane')?.contentDocument?.querySelector('[data-testid="global-server-iframeSrv"]'))`
-          );
+          return await evalTop(`Boolean(document.querySelector('[data-testid="global-server-iframeSrv"]'))`);
         } catch {
           return false;
         }
       }, 8000, 40),
       true,
-      'Same-origin iframe must finish init() without hanging on getWorkspaceUris() and render iframeSrv'
+      'Top-level standalone UI must render iframeSrv cleanly'
     );
-    assert.ok(
-      (await evalParent(`document.getElementById('aux-pane').contentDocument.styleSheets.length`)) >= 1,
-      'Same-origin iframe styles.css must load under strict CSP'
+    assert.ok((await evalTop(`document.styleSheets.length`)) >= 1, 'styles.css must load under strict CSP');
+    const countBefore = await evalTop(
+      `window.performance.getEntriesByType('resource').filter((e) => e.name.includes('/api/snapshot')).length`
     );
-
-    // Spoofed message from non-parent source (`window.postMessage`) MUST be ignored
-    const countBefore = await evalParent(
-      `document.getElementById('aux-pane').contentWindow.performance.getEntriesByType('resource').filter((e) => e.name.includes('/api/snapshot')).length`
+    assert.ok(countBefore >= 1, 'Expected initial /api/snapshot call');
+    await evalTop(
+      `(() => { window.dispatchEvent(new MessageEvent('message', { data: { type: 'workspace-change', payload: { workspaceUris: ['file:///evil'] } }, origin: 'https://evil.example', source: window })); })()`
     );
-    assert.ok(countBefore >= 1, 'Expected initial /api/snapshot call in same-origin iframe');
-    await evalParent(
-      `(() => { const w = document.getElementById('aux-pane').contentWindow; w.dispatchEvent(new w.MessageEvent('message', { data: { type: 'workspace-change', payload: { workspaceUris: ['file:///evil'] } }, origin: 'https://evil.example', source: window })); w.dispatchEvent(new w.MessageEvent('message', { data: { type: 'workspace-change', payload: { workspaceUris: ['file:///evil'] } }, origin: w.location.origin, source: w })); })()`
+    await evalTop(`new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(() => setTimeout(r, 30))))`);
+    const countAfter = await evalTop(
+      `window.performance.getEntriesByType('resource').filter((e) => e.name.includes('/api/snapshot')).length`
     );
-    await evalParent(`new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(() => setTimeout(r, 30))))`);
-    const countAfter = await evalParent(
-      `document.getElementById('aux-pane').contentWindow.performance.getEntriesByType('resource').filter((e) => e.name.includes('/api/snapshot')).length`
-    );
-    assert.equal(
-      countAfter,
-      countBefore,
-      'Spoofed non-parent postMessage must NOT trigger loadSnapshot'
-    );
+    assert.equal(countAfter, countBefore, 'Spoofed postMessage must NOT trigger loadSnapshot');
     assert.equal(exceptions.length, 0, `Unexpected browser exceptions in 020C: ${exceptions.join('; ')}`);
   } finally {
     if (ws) {
