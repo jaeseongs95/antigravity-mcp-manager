@@ -29,10 +29,11 @@
       <button id="tab-raw" type="button" role="tab" aria-selected="false" aria-controls="panel-raw" tabindex="-1" class="tab" data-tab="raw">Raw JSON</button>
     </nav>
 
-    <div id="banner-region" class="banner-region" aria-live="polite" data-testid="banner-region"></div>
+    <div id="banner-region" class="banner-region" data-testid="banner-region"></div>
 
-    <main class="main-region">
-      <div id="main-region" class="main-region" role="tabpanel" aria-labelledby="tab-servers" data-testid="main-region"></div>
+    <main class="main-region" data-testid="main-region">
+      <div id="panel-servers" class="main-region" role="tabpanel" aria-labelledby="tab-servers"></div>
+      <div id="panel-raw" class="main-region" role="tabpanel" aria-labelledby="tab-raw" hidden></div>
     </main>
   </div>
 

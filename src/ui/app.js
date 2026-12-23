@@ -55,7 +55,7 @@
   (() => {
     const hostFont = urlParams.get('hostFont');
     if (hostFont && /^[a-zA-Z0-9\s,'"._-]{1,240}$/.test(hostFont)) {
-      document.documentElement.style.setProperty('--font-family', hostFont);
+      document.documentElement.style.setProperty('--agy-host-font', hostFont);
     }
     const safeColor = (v) => typeof v === 'string' && /^(?:#[0-9a-fA-F]{3,8}|rgba?\([0-9.,\s%]+\))$/.test(v.trim());
     const parseColorLuminance = (raw) => {
@@ -90,14 +90,14 @@
     const hostBg = urlParams.get('hostBg');
     if (safeColor(hostBg)) {
       const trimmedBg = hostBg.trim();
-      document.documentElement.style.setProperty('--background', trimmedBg);
+      document.documentElement.style.setProperty('--agy-host-bg', trimmedBg);
       const lum = parseColorLuminance(trimmedBg);
       if (lum !== null) {
         document.documentElement.setAttribute('data-theme', lum > 0.4 ? 'light' : 'dark');
       }
     }
     const hostFg = urlParams.get('hostFg');
-    if (safeColor(hostFg)) document.documentElement.style.setProperty('--foreground', hostFg.trim());
+    if (safeColor(hostFg)) document.documentElement.style.setProperty('--agy-host-fg', hostFg.trim());
     if (isSettingsMode && document.body) {
       document.body.classList.add('host-settings-mode');
     }
@@ -174,7 +174,8 @@
       statusDisabledByAdmin: 'Disabled by Admin',
       statusConfigured: 'Configured',
       toolsSuffix: (count) => ` · ${count} tools`,
-      transportUnknown: 'unknown',
+      transportUnknown: 'Unknown',
+      transportLegacySse: 'Legacy SSE',
       enable: 'Enable',
       disable: 'Disable',
       edit: 'Edit',
@@ -255,6 +256,7 @@
       statusConfigured: '설정됨',
       toolsSuffix: (count) => ` · 도구 ${count}개`,
       transportUnknown: '알 수 없음',
+      transportLegacySse: '레거시 SSE',
       enable: '활성화',
       disable: '비활성화',
       edit: '편집',
@@ -309,7 +311,8 @@
   let snapshotRequestSeq = 0;
 
   const appTitleEl = document.getElementById('app-title');
-  const mainRegion = document.getElementById('main-region');
+  const panelServers = document.getElementById('panel-servers');
+  const panelRaw = document.getElementById('panel-raw');
   const bannerRegion = document.getElementById('banner-region');
   const runtimeBadge = document.getElementById('runtime-badge');
   const tabsEl = document.querySelector('[role="tablist"]');
@@ -571,9 +574,8 @@
       return;
     }
     snapshot = data;
-    if (typeof data.globalConfig?.rawText === 'string' && (includeRawText || (!rawDraftDirty && !rawDraft))) {
+    if (typeof data.globalConfig?.rawText === 'string' && !rawDraftDirty && (includeRawText || !rawDraft)) {
       rawDraft = data.globalConfig.rawText;
-      if (includeRawText) rawDraftDirty = false;
     }
     if (data.globalConfig?.malformed) {
       activeTab = 'raw';
@@ -612,7 +614,7 @@
         setBanner('error', (data.errors || [t('saveFailed')]).join(' '));
         return;
       }
-      scrubSensitiveState({ keepRawIfMalformed: true });
+      scrubSensitiveState({ keepRawIfMalformed: true, keepRawIfDirty: true });
       clearBanner();
       await loadSnapshot(activeTab === 'raw');
     } finally {
@@ -752,6 +754,7 @@
         return;
       }
       pendingStdioConfirm = null;
+      rawDraftDirty = false;
       clearBanner();
       await loadSnapshot(true);
     } finally {
@@ -917,7 +920,13 @@
         el(
           'div',
           {
-            className: `banner ${bannerState.kind === 'error' ? 'banner-error' : 'banner-warn'}`,
+            className: `banner ${
+              bannerState.kind === 'error'
+                ? 'banner-error'
+                : bannerState.kind === 'info'
+                  ? 'banner-info'
+                  : 'banner-warn'
+            }`,
             role: bannerState.kind === 'info' ? 'status' : 'alert',
             'aria-live': bannerState.kind === 'info' ? 'polite' : 'assertive',
             dataset: { testid: 'status-banner' },
@@ -1087,7 +1096,7 @@
         onKeydown: (e) => {
           if (isImeComposing(e)) return;
           if (e.key === 'Escape') {
-            scrubSensitiveState({ keepRawIfMalformed: true });
+            scrubSensitiveState({ keepRawIfMalformed: true, keepRawIfDirty: true });
             renderAll();
           }
         },
@@ -1098,6 +1107,7 @@
         el('input', {
           id: 'input-server-name',
           type: 'text',
+          spellcheck: 'false',
           value: editorState.name,
           dataset: { testid: 'input-server-name' },
           onInput: (e) => { editorState.name = e.target.value; },
@@ -1140,7 +1150,7 @@
         'div',
         { className: 'row-actions' },
         el('button', { type: 'button', className: 'btn btn-primary', disabled: mutating, 'aria-busy': mutating ? 'true' : undefined, dataset: { testid: 'btn-save-server' }, onClick: () => void submitEditor(false) }, t('save')),
-        el('button', { type: 'button', className: 'btn', onClick: () => { scrubSensitiveState({ keepRawIfMalformed: true }); renderAll(); } }, t('cancel'))
+        el('button', { type: 'button', className: 'btn', onClick: () => { scrubSensitiveState({ keepRawIfMalformed: true, keepRawIfDirty: true }); renderAll(); } }, t('cancel'))
       )
     );
   }
@@ -1199,7 +1209,14 @@
       }
     }
 
-    const formatTransport = (tr) => (tr === TRANSPORT_KINDS.STREAMABLE_HTTP ? 'HTTP' : tr === TRANSPORT_KINDS.STDIO ? 'Stdio' : tr || t('transportUnknown'));
+    const formatTransport = (tr) =>
+      tr === TRANSPORT_KINDS.STREAMABLE_HTTP
+        ? 'HTTP'
+        : tr === TRANSPORT_KINDS.STDIO
+          ? 'Stdio'
+          : tr === TRANSPORT_KINDS.LEGACY_SSE
+            ? t('transportLegacySse')
+            : t('transportUnknown');
     nodes.push(el('h2', { className: 'section-title' }, t('globalServersTitle', snapshot?.globalConfig?.servers?.length || 0)));
     const globalList = el('div', { className: 'server-list' });
     for (const s of snapshot?.globalConfig?.servers || []) {
@@ -1329,13 +1346,24 @@
     tabRaw.classList.toggle('active', isRaw);
     tabRaw.setAttribute('aria-selected', String(isRaw));
     tabRaw.setAttribute('tabindex', isRaw ? '0' : '-1');
-    mainRegion.setAttribute('id', isRaw ? 'panel-raw' : 'panel-servers');
-    mainRegion.setAttribute('aria-labelledby', isRaw ? 'tab-raw' : 'tab-servers');
+    if (panelServers) {
+      panelServers.hidden = isRaw;
+      if (isRaw) panelServers.setAttribute('hidden', '');
+      else panelServers.removeAttribute('hidden');
+    }
+    if (panelRaw) {
+      panelRaw.hidden = !isRaw;
+      if (isRaw) panelRaw.removeAttribute('hidden');
+      else panelRaw.setAttribute('hidden', '');
+    }
     renderBanners();
-    clearNode(mainRegion);
+    const targetPanel = isRaw ? panelRaw : panelServers;
+    const otherPanel = isRaw ? panelServers : panelRaw;
+    clearNode(otherPanel);
+    clearNode(targetPanel);
     const content = isRaw ? renderRawTab() : renderServersTab();
     for (const node of content) {
-      if (node) mainRegion.appendChild(node);
+      if (node && targetPanel) targetPanel.appendChild(node);
     }
   }
 
@@ -1386,7 +1414,15 @@
   function isTrustedParentOrigin(origin) {
     if (!origin || origin === 'null') return false;
     if (origin === window.location.origin) return true;
-    return /^(?:vscode-webview|vscode-file|antigravity|app):/i.test(origin);
+    const parsed = URL.parse(String(origin));
+    if (!parsed || parsed.username || parsed.password) return false;
+    if (parsed.protocol === 'vscode-file:') {
+      return parsed.hostname === '' || parsed.hostname === 'vscode-app';
+    }
+    if (parsed.protocol === 'vscode-webview:' || parsed.protocol === 'antigravity:' || parsed.protocol === 'app:') {
+      return /^[a-z0-9][a-z0-9.-]*$/i.test(parsed.hostname);
+    }
+    return false;
   }
 
   window.addEventListener('message', (event) => {

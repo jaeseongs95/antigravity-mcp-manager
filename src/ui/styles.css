@@ -1,67 +1,73 @@
 :root {
-  --bg: var(--background, #0a0a0c);
-  --fg: var(--foreground, #e5e7eb);
-  /* Explicit WCAG AA high-contrast muted tone: avoid inheriting incompatible host Tailwind HSL-triplet --muted-foreground */
+  /* Explicit standalone palette: immune to incompatible external host tokens unless passed via validated query params */
+  --bg: var(--agy-host-bg, #0a0a0c);
+  --fg: var(--agy-host-fg, #e5e7eb);
   --muted: #a3b1c2;
-  --surface: var(--card, #141518);
+  --surface: #141518;
   --surface-subtle: rgba(255, 255, 255, 0.03);
   --surface-hover: rgba(255, 255, 255, 0.08);
   --tab-active-bg: rgba(148, 163, 184, 0.24);
-  --border-color: var(--border, rgba(255, 255, 255, 0.14));
+  --border-color: rgba(255, 255, 255, 0.14);
+  --border-control: #71839c;
   --border-subtle: rgba(255, 255, 255, 0.08);
   --input-bg: var(--bg);
-  --accent: var(--primary, #1d4ed8);
+  --accent: #1d4ed8;
   --accent-hover: #1e40af;
-  --accent-fg: var(--primary-foreground, #ffffff);
+  --accent-fg: #ffffff;
   --danger: #f87171;
-  --danger-border: rgba(248, 113, 113, 0.45);
+  --danger-border: #f87171;
   --danger-hover-bg: rgba(239, 68, 68, 0.14);
+  --info: #7dd3fc;
   --warn: #fbbf24;
   --ok: #4ade80;
-  --font: var(--font-family, system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif);
+  --font: var(--agy-host-font, system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif);
   --mono: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
 }
 
 @media (prefers-color-scheme: light) {
   :root:not([data-theme="dark"]) {
-    --bg: var(--background, #f8fafc);
-    --fg: var(--foreground, #0f172a);
+    --bg: var(--agy-host-bg, #f8fafc);
+    --fg: var(--agy-host-fg, #0f172a);
     --muted: #475569;
-    --surface: var(--card, #ffffff);
+    --surface: #ffffff;
     --surface-subtle: rgba(15, 23, 42, 0.03);
     --surface-hover: rgba(15, 23, 42, 0.08);
     --tab-active-bg: rgba(15, 23, 42, 0.12);
-    --border-color: var(--border, rgba(15, 23, 42, 0.2));
+    --border-color: rgba(15, 23, 42, 0.2);
+    --border-control: #64748b;
     --border-subtle: rgba(15, 23, 42, 0.12);
     --input-bg: #ffffff;
-    --accent: var(--primary, #1d4ed8);
+    --accent: #1d4ed8;
     --accent-hover: #1e40af;
-    --accent-fg: var(--primary-foreground, #ffffff);
+    --accent-fg: #ffffff;
     --danger: #b91c1c;
-    --danger-border: rgba(185, 28, 28, 0.42);
+    --danger-border: #b91c1c;
     --danger-hover-bg: rgba(185, 28, 28, 0.1);
+    --info: #075985;
     --warn: #92400e;
     --ok: #166534;
   }
 }
 
 html[data-theme="light"] {
-  --bg: var(--background, #f8fafc);
-  --fg: var(--foreground, #0f172a);
+  --bg: var(--agy-host-bg, #f8fafc);
+  --fg: var(--agy-host-fg, #0f172a);
   --muted: #475569;
-  --surface: var(--card, #ffffff);
+  --surface: #ffffff;
   --surface-subtle: rgba(15, 23, 42, 0.03);
   --surface-hover: rgba(15, 23, 42, 0.08);
   --tab-active-bg: rgba(15, 23, 42, 0.12);
-  --border-color: var(--border, rgba(15, 23, 42, 0.2));
+  --border-color: rgba(15, 23, 42, 0.2);
+  --border-control: #64748b;
   --border-subtle: rgba(15, 23, 42, 0.12);
   --input-bg: #ffffff;
-  --accent: var(--primary, #1d4ed8);
+  --accent: #1d4ed8;
   --accent-hover: #1e40af;
-  --accent-fg: var(--primary-foreground, #ffffff);
+  --accent-fg: #ffffff;
   --danger: #b91c1c;
-  --danger-border: rgba(185, 28, 28, 0.42);
+  --danger-border: #b91c1c;
   --danger-hover-bg: rgba(185, 28, 28, 0.1);
+  --info: #075985;
   --warn: #92400e;
   --ok: #166534;
 }
@@ -116,7 +122,7 @@ body.host-settings-mode .tabs {
   align-self: flex-start;
   gap: 2px;
   padding: 3px;
-  border: 1px solid var(--border-color);
+  border: 1px solid var(--border-control);
   border-radius: 9px;
   background: var(--surface-subtle);
 }
@@ -243,7 +249,7 @@ body.host-settings-mode .btn {
   border-radius: 8px;
   padding: 6px 12px;
   background: var(--surface-subtle);
-  border-color: var(--border-color);
+  border-color: var(--border-control);
   transition: background-color 120ms ease, border-color 120ms ease;
 }
 
@@ -309,7 +315,7 @@ body.host-settings-mode .btn-sm {
   align-items: center;
   gap: 2px;
   padding: 2px;
-  border: 1px solid var(--border-color);
+  border: 1px solid var(--border-control);
   border-radius: 7px;
   background: var(--surface);
 }
@@ -345,7 +351,7 @@ body.host-settings-mode .btn-sm {
 }
 
 body.host-settings-mode .lang-switch {
-  border-color: var(--border-color);
+  border-color: var(--border-control);
   border-radius: 8px;
   background: var(--surface-subtle);
   padding: 2px;
@@ -384,7 +390,7 @@ body.host-settings-mode .lang-btn.active {
 .tab.active {
   color: var(--fg);
   background: var(--surface);
-  border-color: var(--border-color);
+  border-color: var(--border-control);
 }
 
 .btn {
@@ -393,7 +399,7 @@ body.host-settings-mode .lang-btn.active {
   font-size: 12px;
   font-weight: 500;
   cursor: pointer;
-  border: 1px solid var(--border-color);
+  border: 1px solid var(--border-control);
   background: var(--surface);
   color: var(--fg);
 }
@@ -449,15 +455,16 @@ body.host-settings-mode .lang-btn.active {
 .banner {
   padding: 10px 12px;
   border-radius: 8px;
-  border: 1px solid var(--border-color);
+  border: 1px solid var(--border-control);
   background: var(--surface);
   display: flex;
   flex-direction: column;
   gap: 6px;
 }
 
-.banner-error { border-color: color-mix(in srgb, var(--danger) 60%, transparent); }
-.banner-warn { border-color: color-mix(in srgb, var(--warn) 60%, transparent); }
+.banner-error { border-color: var(--danger); }
+.banner-warn { border-color: var(--warn); }
+.banner-info { border-color: var(--info); }
 
 .banner-actions {
   display: flex;
@@ -536,7 +543,7 @@ input[type="text"], input[type="password"], select, textarea {
   width: 100%;
   background: var(--input-bg);
   color: var(--fg);
-  border: 1px solid var(--border-color);
+  border: 1px solid var(--border-control);
   border-radius: 6px;
   padding: 6px 8px;
   font-family: var(--font);
