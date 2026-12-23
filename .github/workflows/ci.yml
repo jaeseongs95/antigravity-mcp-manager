@@ -44,17 +44,24 @@ jobs:
             echo "Nexus npm mirror secrets not configured; using default npm registry."
             exit 0
           fi
-          base="${NEXUS_MIRROR_URL%/}"
-          case "$base" in
-            https://*) ;;
-            *)
-              echo "NEXUS_MIRROR_URL must use https:// scheme." >&2
-              exit 1
-              ;;
-          esac
-          host="${base#https://}"
+          validated="$(node -e '
+            const raw = process.env.NEXUS_MIRROR_URL || "";
+            if (/[\r\n\t\s]/.test(raw)) { console.error("NEXUS_MIRROR_URL contains forbidden whitespace or newline."); process.exit(1); }
+            const parsed = URL.parse(raw);
+            if (!parsed || parsed.protocol !== "https:" || parsed.username || parsed.password || parsed.search || parsed.hash || (parsed.pathname !== "/" && parsed.pathname !== "")) {
+              console.error("NEXUS_MIRROR_URL must be an origin-only https:// URL without userinfo, path, query, or fragment.");
+              process.exit(1);
+            }
+            process.stdout.write(`${parsed.origin}\n${parsed.host}\n`);
+          ')"
+          origin="$(printf '%s\n' "$validated" | sed -n '1p')"
+          host="$(printf '%s\n' "$validated" | sed -n '2p')"
+          if [ -z "$origin" ] || [ -z "$host" ]; then
+            echo "Failed to parse validated NEXUS_MIRROR_URL." >&2
+            exit 1
+          fi
           umask 077
-          printf 'registry=%s/repository/npm-group/\n//%s/repository/npm-group/:_authToken=${NEXUS_NPM_TOKEN}\n' "$base" "$host" > "$HOME/.npmrc"
+          printf 'registry=%s/repository/npm-group/\n//%s/repository/npm-group/:_authToken=${NEXUS_NPM_TOKEN}\n' "$origin" "$host" > "$HOME/.npmrc"
 
       - name: Checkout Extenra v6.0.1 (pinned commit SHA for 0-skip parity tests)
         shell: bash
