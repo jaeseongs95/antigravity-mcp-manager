@@ -420,7 +420,14 @@ test('NMCP-TC-094: Multi-layer URL/CLI/deep-extension redaction, 413 Connection:
     assert.equal(headRes.xfo, 'DENY');
 
     const over413 = await new Promise((resolve, reject) => {
-      const body = JSON.stringify({ pad: 'A'.repeat(2 * 1024 * 1024) });
+      const declaredBytes = 2 * 1024 * 1024;
+      let settled = false;
+      let responseInfo = null;
+      const done = (fn, value) => {
+        if (settled) return;
+        settled = true;
+        fn(value);
+      };
       const req = http.request({
         host: '127.0.0.1',
         port: serverInfo.port,
@@ -431,18 +438,24 @@ test('NMCP-TC-094: Multi-layer URL/CLI/deep-extension redaction, 413 Connection:
           Host: `127.0.0.1:${serverInfo.port}`,
           'x-sidecar-token': 'reg-secret-token',
           'Content-Type': 'application/json',
-          'Content-Length': Buffer.byteLength(body),
+          'Content-Length': declaredBytes,
         },
       }, (res) => {
+        responseInfo = { status: res.statusCode, conn: res.headers.connection };
         res.resume();
-        res.on('end', () => resolve({ status: res.statusCode, conn: res.headers.connection }));
+        res.on('end', () => done(resolve, responseInfo));
+        res.on('close', () => done(resolve, responseInfo));
       });
       req.on('error', (err) => {
-        if (err?.code === 'ECONNRESET') return;
-        reject(err);
+        if (responseInfo && (err?.code === 'ECONNRESET' || err?.code === 'EPIPE')) {
+          done(resolve, responseInfo);
+          return;
+        }
+        done(reject, err);
       });
-      req.write(body);
-      req.end();
+      // Flush headers immediately so the server rejects Content-Length > 1 MiB with 413 + Connection: close
+      // without triggering a BSD/macOS loopback write-after-close ECONNRESET race.
+      req.flushHeaders();
     });
     assert.equal(over413.status, 413);
     assert.equal(String(over413.conn || '').toLowerCase(), 'close');
