@@ -21,6 +21,11 @@ import { REDACTED_MASK, classifyDiagnostic, isAllowlistedDiagnosticCode, redactA
 import { sha256Hex } from './sha256.mjs';
 import { normalizeSafeOAuthUrl, validateServerName, validateServerSpec } from './validator.mjs';
 
+function readOwnServerEntry(servers, key) {
+  if (!isPlainObject(servers) || typeof key !== 'string' || !key) return undefined;
+  return new Map(Object.entries(servers)).get(key);
+}
+
 function sanitizeErrorCode(rawCode, fallbackCode) {
   const clean = typeof rawCode === 'string' ? rawCode.trim() : '';
   return isAllowlistedDiagnosticCode(clean) ? clean : fallbackCode;
@@ -58,6 +63,20 @@ function restoreMaskedUrlQuery(existingUrl, incomingUrl) {
   return incomingUrl;
 }
 
+function restoreMaskedMapEntries(existingMap, incomingMap) {
+  if (!isPlainObject(existingMap) || !isPlainObject(incomingMap)) return incomingMap;
+  const prevEntries = new Map(Object.entries(existingMap));
+  return Object.fromEntries(
+    Object.entries(incomingMap).map(([k, v]) => {
+      if (v === REDACTED_MASK) {
+        const prevVal = prevEntries.get(k);
+        if (typeof prevVal === 'string') return [k, prevVal];
+      }
+      return [k, v];
+    })
+  );
+}
+
 function restoreMaskedExtensionValue(existingVal, incomingVal, depth = 0) {
   if (incomingVal === REDACTED_MASK && existingVal !== undefined) return existingVal;
   if (depth > 6) return incomingVal;
@@ -70,51 +89,49 @@ function restoreMaskedExtensionValue(existingVal, incomingVal, depth = 0) {
     );
   }
   if (isPlainObject(existingVal) && isPlainObject(incomingVal)) {
-    const out = { ...incomingVal };
-    for (const [k, v] of Object.entries(out)) {
-      if (Object.hasOwn(existingVal, k)) {
-        out[k] = restoreMaskedExtensionValue(existingVal[k], v, depth + 1);
-      }
-    }
-    return out;
+    const existingMap = new Map(Object.entries(existingVal));
+    return Object.fromEntries(
+      Object.entries(incomingVal).map(([k, v]) => [
+        k,
+        existingMap.has(k) ? restoreMaskedExtensionValue(existingMap.get(k), v, depth + 1) : v,
+      ])
+    );
   }
   return incomingVal;
 }
 
 function restoreMaskedSecrets(existingSpec, incomingSpec) {
   if (!isPlainObject(existingSpec) || !isPlainObject(incomingSpec)) return incomingSpec;
-  const out = { ...incomingSpec };
+  const existingMap = new Map(Object.entries(existingSpec));
   const prevUrl = typeof existingSpec.url === 'string' ? existingSpec.url : existingSpec.serverUrl;
-  if (typeof out.url === 'string' && prevUrl) {
-    out.url = restoreMaskedUrlQuery(prevUrl, out.url);
-  }
-  if (typeof out.serverUrl === 'string' && prevUrl) {
-    out.serverUrl = restoreMaskedUrlQuery(prevUrl, out.serverUrl);
-  }
-  if (Array.isArray(out.args) && Array.isArray(existingSpec.args)) {
-    const maskedPrevArgs = redactArgsList(existingSpec.args);
-    out.args = out.args.map((arg, idx) =>
-      idx < existingSpec.args.length && arg === maskedPrevArgs[idx] ? existingSpec.args[idx] : arg
-    );
-  }
-  for (const mapKey of ['env', 'headers']) {
-    if (isPlainObject(out[mapKey]) && isPlainObject(existingSpec[mapKey])) {
-      const mergedMap = { ...out[mapKey] };
-      for (const [k, v] of Object.entries(mergedMap)) {
-        if (v === REDACTED_MASK && typeof existingSpec[mapKey][k] === 'string') {
-          mergedMap[k] = existingSpec[mapKey][k];
-        }
-      }
-      out[mapKey] = mergedMap;
+  const maskedPrevArgs = Array.isArray(existingSpec.args) ? redactArgsList(existingSpec.args) : null;
+  const entries = Object.entries(incomingSpec).map(([k, v]) => {
+    if (k === 'url' && typeof v === 'string' && prevUrl) {
+      return [k, restoreMaskedUrlQuery(prevUrl, v)];
     }
-  }
-  for (const [k, v] of Object.entries(out)) {
-    if (k === 'url' || k === 'serverUrl' || k === 'args' || k === 'env' || k === 'headers') continue;
-    if (Object.hasOwn(existingSpec, k)) {
-      out[k] = restoreMaskedExtensionValue(existingSpec[k], v, 0);
+    if (k === 'serverUrl' && typeof v === 'string' && prevUrl) {
+      return [k, restoreMaskedUrlQuery(prevUrl, v)];
     }
-  }
-  return out;
+    if (k === 'args' && Array.isArray(v) && Array.isArray(existingSpec.args) && maskedPrevArgs) {
+      return [
+        k,
+        v.map((arg, idx) =>
+          idx < existingSpec.args.length && arg === maskedPrevArgs[idx] ? existingSpec.args[idx] : arg
+        ),
+      ];
+    }
+    if (k === 'env' && isPlainObject(v) && isPlainObject(existingSpec.env)) {
+      return [k, restoreMaskedMapEntries(existingSpec.env, v)];
+    }
+    if (k === 'headers' && isPlainObject(v) && isPlainObject(existingSpec.headers)) {
+      return [k, restoreMaskedMapEntries(existingSpec.headers, v)];
+    }
+    if (existingMap.has(k)) {
+      return [k, restoreMaskedExtensionValue(existingMap.get(k), v, 0)];
+    }
+    return [k, v];
+  });
+  return Object.fromEntries(entries);
 }
 
 function resolveAuthoritativeSha256(readRes, fallbackSha256) {
@@ -221,6 +238,9 @@ export class McpManagerService {
       }
     }
 
+    const runtimeServersMap =
+      runtime.servers && typeof runtime.servers === 'object' ? new Map(Object.entries(runtime.servers)) : new Map();
+
     const pluginServerGroups = await Promise.all(
       pluginReads.map(async (pFile) => {
         const pParsed = await parseConfigDocument(pFile.rawText, true, this.dialect.serversRootKey);
@@ -243,10 +263,9 @@ export class McpManagerService {
           null;
         return Object.entries(pParsed.servers).map(([sName, sSpec]) => {
           const val = validateServerSpec(sSpec);
-          const rt =
-            runtime.servers && Object.hasOwn(runtime.servers, sName)
-              ? normalizeRuntimeServer(runtime.servers[sName])
-              : null;
+          const rt = runtimeServersMap.has(sName)
+            ? normalizeRuntimeServer(runtimeServersMap.get(sName))
+            : null;
           return {
             name: sName,
             pluginId,
@@ -290,10 +309,9 @@ export class McpManagerService {
     const globalServers = parsedGlobal.ok
       ? Object.entries(parsedGlobal.servers).map(([sName, sSpec]) => {
           const val = validateServerSpec(sSpec);
-          const rt =
-            runtime.servers && Object.hasOwn(runtime.servers, sName)
-              ? normalizeRuntimeServer(runtime.servers[sName])
-              : null;
+          const rt = runtimeServersMap.has(sName)
+            ? normalizeRuntimeServer(runtimeServersMap.get(sName))
+            : null;
           return {
             name: sName,
             transport: val.transport,
@@ -429,7 +447,7 @@ export class McpManagerService {
       };
     }
 
-    const existingSpec = originalName ? parsed.servers[originalName] || null : null;
+    const existingSpec = originalName ? readOwnServerEntry(parsed.servers, originalName) || null : null;
     const unmaskedSpec = restoreMaskedSecrets(existingSpec, spec);
     const specCheck = validateServerSpec(unmaskedSpec);
     if (!specCheck.ok) {
@@ -502,12 +520,13 @@ export class McpManagerService {
       return { ok: false, code: ERROR_CODES.NOT_FOUND, errors: [`Plugin "${pluginId || pluginDir}" not found.`] };
     }
     const pParsed = await parseConfigDocument(targetPlugin.rawText, true, this.dialect.serversRootKey);
-    if (!pParsed.ok || !Object.hasOwn(pParsed.servers, serverName)) {
+    const pluginServerSpec = pParsed.ok ? readOwnServerEntry(pParsed.servers, serverName) : undefined;
+    if (!pParsed.ok || pluginServerSpec === undefined) {
       return { ok: false, code: ERROR_CODES.NOT_FOUND, errors: [`Server "${serverName}" not found in plugin "${pluginId || pluginDir}".`] };
     }
     return this.upsertServer({
       name: targetName || serverName,
-      spec: pParsed.servers[serverName],
+      spec: pluginServerSpec,
       expectedSha256,
       confirmStdio,
     });
@@ -521,12 +540,13 @@ export class McpManagerService {
       return { ok: false, code: ERROR_CODES.NOT_FOUND, errors: ['Legacy config file does not exist.'] };
     }
     const lParsed = await parseConfigDocument(legacyRead.rawText, true, this.dialect.serversRootKey);
-    if (!lParsed.ok || !Object.hasOwn(lParsed.servers, serverName)) {
+    const legacyServerSpec = lParsed.ok ? readOwnServerEntry(lParsed.servers, serverName) : undefined;
+    if (!lParsed.ok || legacyServerSpec === undefined) {
       return { ok: false, code: ERROR_CODES.NOT_FOUND, errors: [`Server "${serverName}" not found in legacy config.`] };
     }
     return this.upsertServer({
       name: targetName || serverName,
-      spec: lParsed.servers[serverName],
+      spec: legacyServerSpec,
       expectedSha256,
       confirmStdio,
     });
@@ -812,7 +832,7 @@ export class McpManagerService {
   }
 
   async _runOAuthPortAction(methodName, serverName, payload, fallbackCode, fallbackMessage, mapSuccess) {
-    if (!this.supportsOAuth() || typeof this.oauthPort[methodName] !== 'function') {
+    if (!this.supportsOAuth()) {
       return {
         ok: false,
         supported: false,
@@ -820,8 +840,31 @@ export class McpManagerService {
         errors: ['MCP OAuth is not supported by this host version.'],
       };
     }
+    let invokeRes;
     try {
-      const res = await this.oauthPort[methodName](payload);
+      switch (methodName) {
+        case 'startOAuthSignIn':
+          if (typeof this.oauthPort.startOAuthSignIn !== 'function') {
+            return { ok: false, supported: false, code: 'ERR_OAUTH_UNSUPPORTED', errors: ['MCP OAuth is not supported by this host version.'] };
+          }
+          invokeRes = await this.oauthPort.startOAuthSignIn(payload);
+          break;
+        case 'completeOAuthSignIn':
+          if (typeof this.oauthPort.completeOAuthSignIn !== 'function') {
+            return { ok: false, supported: false, code: 'ERR_OAUTH_UNSUPPORTED', errors: ['MCP OAuth is not supported by this host version.'] };
+          }
+          invokeRes = await this.oauthPort.completeOAuthSignIn(payload);
+          break;
+        case 'disconnectOAuth':
+          if (typeof this.oauthPort.disconnectOAuth !== 'function') {
+            return { ok: false, supported: false, code: 'ERR_OAUTH_UNSUPPORTED', errors: ['MCP OAuth is not supported by this host version.'] };
+          }
+          invokeRes = await this.oauthPort.disconnectOAuth(payload);
+          break;
+        default:
+          return { ok: false, supported: false, code: 'ERR_OAUTH_UNSUPPORTED', errors: ['MCP OAuth is not supported by this host version.'] };
+      }
+      const res = invokeRes;
       if (!res?.ok) {
         const rawCode = String(res?.code || res?.reason || '').trim();
         const code = sanitizeErrorCode(rawCode, fallbackCode);

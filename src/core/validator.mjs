@@ -52,6 +52,15 @@ export function isLoopbackHostname(hostname) {
   return clean === 'localhost' || clean === '127.0.0.1' || clean === '::1';
 }
 
+function isSafeOAuthUrlCandidate(rawUrl) {
+  if (typeof rawUrl !== 'string' || !rawUrl) return false;
+  if (RAW_URL_FORBIDDEN_CHAR_RE.test(rawUrl)) return false;
+  const parsed = URL.parse(rawUrl);
+  if (!parsed || parsed.username || parsed.password) return false;
+  if (parsed.protocol === 'https:') return true;
+  return parsed.protocol === 'http:' && isLoopbackHostname(parsed.hostname);
+}
+
 /**
  * Normalizes and validates an OAuth authorization URL (`https:` or loopback `http:`, no embedded credentials).
  *
@@ -59,12 +68,9 @@ export function isLoopbackHostname(hostname) {
  * @returns {string | null}
  */
 export function normalizeSafeOAuthUrl(rawUrl) {
-  if (typeof rawUrl !== 'string' || !rawUrl) return null;
-  if (RAW_URL_FORBIDDEN_CHAR_RE.test(rawUrl)) return null;
+  if (!isSafeOAuthUrlCandidate(rawUrl)) return null;
   const parsed = URL.parse(rawUrl);
-  if (!parsed || parsed.username || parsed.password) return null;
-  if (parsed.protocol === 'https:') return parsed.href;
-  if (parsed.protocol === 'http:' && isLoopbackHostname(parsed.hostname)) {
+  if (parsed && (parsed.protocol === 'https:' || parsed.protocol === 'http:')) {
     return parsed.href;
   }
   return null;

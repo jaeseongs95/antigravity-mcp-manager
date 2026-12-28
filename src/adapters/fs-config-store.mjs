@@ -53,6 +53,8 @@ function isInsidePluginTree(targetPath, pluginRoots = []) {
 function readRegularFileNoFollow(filePath) {
   let fd = null;
   let primaryErr = null;
+  let closeErrToThrow = null;
+  let result = null;
   try {
     fd = fs.openSync(filePath, OPEN_NOFOLLOW_RDONLY);
     const st = fs.fstatSync(fd);
@@ -68,31 +70,35 @@ function readRegularFileNoFollow(filePath) {
         { code: ERROR_CODES.WRITE_JAIL_VIOLATION }
       );
     }
-    return { exists: true, rawText: fs.readFileSync(fd, 'utf8') };
+    result = { exists: true, rawText: fs.readFileSync(fd, 'utf8') };
   } catch (err) {
     if (err && err.code === 'ENOENT') {
-      return { exists: false, rawText: '' };
-    }
-    if (err && err.code === 'ELOOP') {
+      result = { exists: false, rawText: '' };
+    } else if (err && err.code === 'ELOOP') {
       primaryErr = Object.assign(
         new Error(`Write jail violation: symbolic link detected at "${filePath}".`),
         { code: ERROR_CODES.WRITE_JAIL_VIOLATION, cause: err }
       );
       throw primaryErr;
+    } else {
+      primaryErr = err;
+      throw err;
     }
-    primaryErr = err;
-    throw err;
   } finally {
     if (fd !== null) {
       try {
         fs.closeSync(fd);
       } catch (closeErr) {
         if (!primaryErr && closeErr?.code !== 'EBADF') {
-          throw closeErr;
+          closeErrToThrow = closeErr;
         }
       }
     }
   }
+  if (closeErrToThrow) {
+    throw closeErrToThrow;
+  }
+  return result;
 }
 
 function assertCanonicalWriteTarget(globalConfigPath, pluginRoots = []) {
