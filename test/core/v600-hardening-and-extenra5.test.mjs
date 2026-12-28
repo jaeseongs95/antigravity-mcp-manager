@@ -35,7 +35,7 @@ import { createVisibilityAwarePoller } from '../../src/adapters/antigravity/rend
 import { buildQuickPanelSchema } from '../../src/adapters/antigravity/renderer/mcp-v3-shell.mjs';
 import { resolveRuntimeStatusPresentation, setSafeElementAttr } from '../../src/adapters/antigravity/renderer/native-mcp-panel.mjs';
 import { buildNativePanelCss } from '../../src/adapters/antigravity/renderer/addon-styles.mjs';
-import { veridgerCase, veridgerKind } from '@jaeseongs95/veridger-test-adapter/veridger-sdk.js';
+import { veridgerCase, veridgerKind } from '../helpers/veridger-adapter.mjs';
 
 veridgerKind('SEC');
 

@@ -1,6 +1,6 @@
 #!/usr/bin/env node
 /**
- * Zero-Dependency Modular Public HTTPS Userscript Builder (`scripts/build-userscript.mjs`).
+ * Modular Public HTTPS Userscript Builder (`scripts/build-userscript.mjs`).
  *
  * Emits Extenra (`extenra` v6.1.0+)-compatible modular `AddonManifest.v4` `@require` Userscript artifacts:
  * - `antigravity-mcp-manager.user.js`
@@ -8,7 +8,7 @@
  * - `build-manifest.json`
  *
  * Guarantees:
- * - Zero external npm dependencies (Node 24+ built-ins only) so 3-OS CI passes standalone.
+ * - Zero runtime npm dependencies (shipped runtime uses Node 24+ / browser built-ins only; local/CI AST safety verification uses `acorn` devDependency).
  * - Matches Extenra `extenra --build-addon-userscript` (`addon-host` alias) `AddonManifest.v4` contract:
  *   `schemaVersion: 4`, `apiVersion: 3`, `sourceSchemaVersion: 4`, Remote-Web-sanitized `permissions`
  *   stripping desktop-only `configBridge`/`localLoopback`, fail-closed `trustLevel: "restricted"`,
@@ -163,11 +163,56 @@ const FORBIDDEN_GLOBAL_IDENTS = createImmutableStringSet([
 const FORBIDDEN_TIMER_NAMES = createImmutableStringSet(['setTimeout', 'setInterval']);
 const FORBIDDEN_DOCUMENT_WRITE_PROPS = createImmutableStringSet(['write', 'writeln']);
 const FORBIDDEN_WORKER_CTORS = createImmutableStringSet(['Worker', 'SharedWorker']);
+const FORBIDDEN_BUILTIN_LOADERS = createImmutableStringSet(['getBuiltinModule']);
+const FORBIDDEN_CALL_APPLIERS = createImmutableStringSet(['call', 'apply', 'bind']);
+const FORBIDDEN_ELEMENT_TAGS = createImmutableStringSet([
+  'script',
+  'iframe',
+  'object',
+  'embed',
+  'base',
+  'meta',
+  'link',
+  'applet',
+  'frame',
+  'frameset',
+]);
+const SENSITIVE_DYNAMIC_RECEIVERS = createImmutableStringSet([
+  'globalThis',
+  'window',
+  'self',
+  'frames',
+  'parent',
+  'top',
+  'Reflect',
+  'document',
+  'process',
+]);
+const ALLOWED_USERSCRIPT_GRANTS = createImmutableStringSet(USERSCRIPT_GRANTS);
+const METADATA_DIRECTIVE_RE = /^\s*\/\/\s*@([A-Za-z0-9_-]+)(?:\s+(.*))?$/;
+const METADATA_SENSITIVE_DIRECTIVE_RE =
+  /^\s*\/\/\s*@(?:grant|require|match|include|exclude|connect|inject-into|run-at|updateURL|downloadURL)\b/i;
 
-function evalConstStringAst(node) {
-  if (!node || typeof node !== 'object') return null;
+function isForbiddenDynamicKey(propName) {
+  if (!propName) return false;
+  return (
+    FORBIDDEN_DANGEROUS_MEMBER_PROPS.has(propName) ||
+    FORBIDDEN_GLOBAL_IDENTS.has(propName) ||
+    FORBIDDEN_DOCUMENT_WRITE_PROPS.has(propName) ||
+    FORBIDDEN_TIMER_NAMES.has(propName) ||
+    FORBIDDEN_WORKER_CTORS.has(propName) ||
+    FORBIDDEN_BUILTIN_LOADERS.has(propName) ||
+    propName === 'constructor'
+  );
+}
+
+function evalConstStringAst(node, constStrings = null, depth = 0) {
+  if (!node || typeof node !== 'object' || depth > 16) return null;
   if (node.type === 'Literal' && typeof node.value === 'string') {
     return node.value;
+  }
+  if (node.type === 'Identifier' && constStrings && constStrings.has(node.name)) {
+    return constStrings.get(node.name);
   }
   if (node.type === 'TemplateLiteral') {
     let out = '';
@@ -176,7 +221,7 @@ function evalConstStringAst(node) {
       if (typeof cooked !== 'string') return null;
       out += cooked;
       if (i < node.expressions.length) {
-        const part = evalConstStringAst(node.expressions[i]);
+        const part = evalConstStringAst(node.expressions[i], constStrings, depth + 1);
         if (part === null) return null;
         out += part;
       }
@@ -184,11 +229,53 @@ function evalConstStringAst(node) {
     return out;
   }
   if (node.type === 'BinaryExpression' && node.operator === '+') {
-    const left = evalConstStringAst(node.left);
+    const left = evalConstStringAst(node.left, constStrings, depth + 1);
     if (left === null) return null;
-    const right = evalConstStringAst(node.right);
+    const right = evalConstStringAst(node.right, constStrings, depth + 1);
     if (right === null) return null;
     return left + right;
+  }
+  if (node.type === 'CallExpression') {
+    const callee = unwrapChainExpr(node.callee);
+    if (callee?.type === 'MemberExpression') {
+      const propName = getMemberPropName(callee, constStrings, depth + 1);
+      if (propName === 'join' && callee.object?.type === 'ArrayExpression') {
+        const sep =
+          node.arguments.length === 0
+            ? ','
+            : evalConstStringAst(node.arguments[0], constStrings, depth + 1);
+        if (sep === null) return null;
+        const parts = [];
+        for (const el of callee.object.elements) {
+          const s = evalConstStringAst(el, constStrings, depth + 1);
+          if (s === null) return null;
+          parts.push(s);
+        }
+        return parts.join(sep);
+      }
+      if (
+        (propName === 'fromCharCode' || propName === 'fromCodePoint') &&
+        callee.object?.type === 'Identifier' &&
+        callee.object.name === 'String' &&
+        node.arguments.length > 0 &&
+        node.arguments.length <= 64
+      ) {
+        const codes = [];
+        for (const arg of node.arguments) {
+          if (arg?.type !== 'Literal' || typeof arg.value !== 'number' || !Number.isInteger(arg.value)) {
+            return null;
+          }
+          codes.push(arg.value);
+        }
+        try {
+          return propName === 'fromCharCode'
+            ? String.fromCharCode(...codes)
+            : String.fromCodePoint(...codes);
+        } catch {
+          return null;
+        }
+      }
+    }
   }
   return null;
 }
@@ -201,13 +288,13 @@ function unwrapChainExpr(node) {
   return cur;
 }
 
-function getMemberPropName(memberNode) {
+function getMemberPropName(memberNode, constStrings = null, depth = 0) {
   if (!memberNode || memberNode.type !== 'MemberExpression') return null;
   if (!memberNode.computed && memberNode.property?.type === 'Identifier') {
     return memberNode.property.name;
   }
   if (memberNode.computed) {
-    return evalConstStringAst(memberNode.property);
+    return evalConstStringAst(memberNode.property, constStrings, depth + 1);
   }
   return null;
 }
@@ -230,38 +317,273 @@ function isNonReferenceIdentifier(parent, key) {
   return false;
 }
 
+function collectConstStringBindings(ast) {
+  const candidates = new Map();
+  const ambiguous = new Set();
+  const stack = [ast];
+  while (stack.length > 0) {
+    const node = stack.pop();
+    if (!node || typeof node !== 'object' || typeof node.type !== 'string') continue;
+    if (node.type === 'VariableDeclarator' && node.id?.type === 'Identifier' && node.init) {
+      const name = node.id.name;
+      if (candidates.has(name)) {
+        ambiguous.add(name);
+      } else {
+        candidates.set(name, node.init);
+      }
+    } else if (node.type === 'AssignmentExpression' && node.left?.type === 'Identifier') {
+      ambiguous.add(node.left.name);
+    } else if (node.type === 'UpdateExpression' && node.argument?.type === 'Identifier') {
+      ambiguous.add(node.argument.name);
+    }
+    for (const [childKey, childVal] of Object.entries(node)) {
+      if (childKey === 'loc' || childKey === 'start' || childKey === 'end') continue;
+      if (Array.isArray(childVal)) {
+        for (let i = childVal.length - 1; i >= 0; i -= 1) {
+          const item = childVal[i];
+          if (item && typeof item === 'object' && typeof item.type === 'string') stack.push(item);
+        }
+      } else if (childVal && typeof childVal === 'object' && typeof childVal.type === 'string') {
+        stack.push(childVal);
+      }
+    }
+  }
+  const resolved = new Map();
+  for (let pass = 0; pass < 4; pass += 1) {
+    let changed = false;
+    for (const [name, initNode] of candidates.entries()) {
+      if (ambiguous.has(name) || resolved.has(name)) continue;
+      const val = evalConstStringAst(initNode, resolved);
+      if (typeof val === 'string') {
+        resolved.set(name, val);
+        changed = true;
+      }
+    }
+    if (!changed) break;
+  }
+  return resolved;
+}
+
+function getSensitiveReceiverName(node, constStrings) {
+  const unwrapped = unwrapChainExpr(node);
+  if (!unwrapped) return null;
+  if (unwrapped.type === 'Identifier' && SENSITIVE_DYNAMIC_RECEIVERS.has(unwrapped.name)) {
+    return unwrapped.name;
+  }
+  if (unwrapped.type === 'MemberExpression') {
+    const prop = getMemberPropName(unwrapped, constStrings);
+    if (prop && SENSITIVE_DYNAMIC_RECEIVERS.has(prop)) return prop;
+  }
+  return null;
+}
+
+function isNamedBuiltinObject(node, targetName, constStrings) {
+  const unwrapped = unwrapChainExpr(node);
+  if (!unwrapped) return false;
+  if (unwrapped.type === 'Identifier' && unwrapped.name === targetName) return true;
+  if (unwrapped.type === 'MemberExpression') {
+    return getMemberPropName(unwrapped, constStrings) === targetName;
+  }
+  return false;
+}
+
+function resolveTimerTargetName(node, constStrings) {
+  const unwrapped = unwrapChainExpr(node);
+  if (!unwrapped) return null;
+  if (unwrapped.type === 'Identifier' && FORBIDDEN_TIMER_NAMES.has(unwrapped.name)) {
+    return unwrapped.name;
+  }
+  if (unwrapped.type === 'MemberExpression') {
+    const prop = getMemberPropName(unwrapped, constStrings);
+    if (prop && FORBIDDEN_TIMER_NAMES.has(prop)) return prop;
+  }
+  return null;
+}
+
+function verifyUserscriptMetadataHeader(source, violations) {
+  const pushOnce = (code) => {
+    if (!violations.includes(code)) violations.push(code);
+  };
+  const lines = source.split('\n');
+  let openLine = -1;
+  let closeLine = -1;
+  let sawCodeBeforeOpen = false;
+
+  for (let i = 0; i < lines.length; i += 1) {
+    const line = lines[i];
+    const trimmed = line.trim();
+    if (/^\s*\/\/\s*==UserScript==\s*$/i.test(line)) {
+      if (openLine !== -1) {
+        pushOnce('FORBIDDEN_METADATA:duplicate-open-marker');
+      } else {
+        openLine = i;
+        if (sawCodeBeforeOpen) {
+          pushOnce('FORBIDDEN_METADATA:header-not-at-top');
+        }
+      }
+      continue;
+    }
+    if (/^\s*\/\/\s*==\/UserScript==\s*$/i.test(line)) {
+      if (openLine === -1 || closeLine !== -1) {
+        pushOnce('FORBIDDEN_METADATA:spoofed-close-marker');
+      } else {
+        closeLine = i;
+      }
+      continue;
+    }
+
+    const inHeader = openLine !== -1 && closeLine === -1;
+    if (inHeader) {
+      const m = line.match(METADATA_DIRECTIVE_RE);
+      if (!m) {
+        if (trimmed && !trimmed.startsWith('//')) {
+          pushOnce('FORBIDDEN_METADATA:unclosed-header');
+          closeLine = i;
+        }
+        continue;
+      }
+      const key = m[1];
+      const val = String(m[2] || '').trim();
+      if (key === 'grant') {
+        if (!ALLOWED_USERSCRIPT_GRANTS.has(val)) {
+          pushOnce(`FORBIDDEN_METADATA:@grant:${val || 'EMPTY'}`);
+        }
+      } else if (key === 'require') {
+        try {
+          normalizeHostLibUrl(val);
+        } catch {
+          pushOnce(`FORBIDDEN_METADATA:@require:${val || 'EMPTY'}`);
+        }
+      } else if (key === 'updateURL' || key === 'downloadURL') {
+        try {
+          normalizeHttpsUrl(val, 'ERR_INVALID_META_URL');
+        } catch {
+          pushOnce(`FORBIDDEN_METADATA:@${key}`);
+        }
+      }
+      continue;
+    }
+
+    if (METADATA_SENSITIVE_DIRECTIVE_RE.test(line)) {
+      pushOnce('FORBIDDEN_METADATA:spoofed-directive');
+    }
+    if (openLine === -1 && trimmed && !trimmed.startsWith('//') && !trimmed.startsWith('#!')) {
+      sawCodeBeforeOpen = true;
+    }
+  }
+
+  if (openLine !== -1 && closeLine === -1) {
+    pushOnce('FORBIDDEN_METADATA:unclosed-header');
+  }
+}
+
+function collectDocumentAliases(ast, constStrings) {
+  const aliases = new Set(['document']);
+  const pairs = [];
+  const stack = [ast];
+  while (stack.length > 0) {
+    const node = stack.pop();
+    if (!node || typeof node !== 'object' || typeof node.type !== 'string') continue;
+    if (node.type === 'VariableDeclarator' && node.id?.type === 'Identifier' && node.init) {
+      pairs.push([node.id.name, node.init]);
+    } else if (node.type === 'AssignmentExpression' && node.left?.type === 'Identifier' && node.right) {
+      pairs.push([node.left.name, node.right]);
+    } else if (node.type === 'VariableDeclarator' && node.id?.type === 'ObjectPattern' && node.init) {
+      for (const prop of node.id.properties || []) {
+        if (prop.type !== 'Property') continue;
+        const propName = prop.computed
+          ? evalConstStringAst(prop.key, constStrings)
+          : prop.key?.type === 'Identifier'
+            ? prop.key.name
+            : prop.key?.type === 'Literal' && typeof prop.key.value === 'string'
+              ? prop.key.value
+              : null;
+        if (propName === 'document' && prop.value?.type === 'Identifier') {
+          aliases.add(prop.value.name);
+        }
+      }
+    }
+    for (const [childKey, childVal] of Object.entries(node)) {
+      if (childKey === 'loc' || childKey === 'start' || childKey === 'end') continue;
+      if (Array.isArray(childVal)) {
+        for (let i = childVal.length - 1; i >= 0; i -= 1) {
+          const item = childVal[i];
+          if (item && typeof item === 'object' && typeof item.type === 'string') stack.push(item);
+        }
+      } else if (childVal && typeof childVal === 'object' && typeof childVal.type === 'string') {
+        stack.push(childVal);
+      }
+    }
+  }
+  for (let pass = 0; pass < 4; pass += 1) {
+    let changed = false;
+    for (const [name, initNode] of pairs) {
+      if (aliases.has(name)) continue;
+      const unwrapped = unwrapChainExpr(initNode);
+      if (
+        (unwrapped?.type === 'Identifier' && aliases.has(unwrapped.name)) ||
+        (unwrapped?.type === 'MemberExpression' && getMemberPropName(unwrapped, constStrings) === 'document')
+      ) {
+        aliases.add(name);
+        changed = true;
+      }
+    }
+    if (!changed) break;
+  }
+  return aliases;
+}
+
+function isAllowedConfigBridgeWriteMember(memberNode, parent, key, documentAliases) {
+  if (!memberNode || memberNode.computed) return false;
+  const objNode = unwrapChainExpr(memberNode.object);
+  if (!objNode || objNode.type !== 'Identifier') return false;
+  if (objNode.name !== 'bridge' && objNode.name !== 'configBridge') return false;
+  if (documentAliases.has(objNode.name)) return false;
+  if (parent?.type === 'UnaryExpression' && parent.operator === 'typeof') return true;
+  if (parent?.type === 'CallExpression' && key === 'callee' && Array.isArray(parent.arguments) && parent.arguments.length >= 2) {
+    return true;
+  }
+  return false;
+}
+
 function scanSafetyAst(ast, violations) {
   const pushOnce = (code) => {
     if (!violations.includes(code)) violations.push(code);
   };
   const nodeVmSpecifier = 'node:' + 'vm';
+  const constStrings = collectConstStringBindings(ast);
+  const documentAliases = collectDocumentAliases(ast, constStrings);
   const stack = [{ node: ast, parent: null, key: null }];
 
   while (stack.length > 0) {
     const { node, parent, key } = stack.pop();
     if (!node || typeof node !== 'object' || typeof node.type !== 'string') continue;
 
+    if (node.type === 'ImportExpression') {
+      pushOnce('FORBIDDEN_SINK:import()');
+    }
+
     if (node.type === 'Literal' && node.value === nodeVmSpecifier) {
       pushOnce(`FORBIDDEN_SINK:${nodeVmSpecifier}`);
+    }
+    if (node.type === 'TemplateLiteral') {
+      const foldedTpl = evalConstStringAst(node, constStrings);
+      if (foldedTpl === nodeVmSpecifier) {
+        pushOnce(`FORBIDDEN_SINK:${nodeVmSpecifier}`);
+      }
     }
 
     if (node.type === 'ObjectPattern') {
       for (const prop of node.properties || []) {
         if (prop.type !== 'Property') continue;
         const propName = prop.computed
-          ? evalConstStringAst(prop.key)
+          ? evalConstStringAst(prop.key, constStrings)
           : prop.key?.type === 'Identifier'
             ? prop.key.name
             : prop.key?.type === 'Literal' && typeof prop.key.value === 'string'
               ? prop.key.value
               : null;
-        if (
-          propName &&
-          (FORBIDDEN_DANGEROUS_MEMBER_PROPS.has(propName) ||
-            FORBIDDEN_GLOBAL_IDENTS.has(propName) ||
-            FORBIDDEN_DOCUMENT_WRITE_PROPS.has(propName) ||
-            propName === 'constructor')
-        ) {
+        if (propName && isForbiddenDynamicKey(propName)) {
           pushOnce(`FORBIDDEN_SINK:destructure:${propName}`);
         }
       }
@@ -271,27 +593,39 @@ function scanSafetyAst(ast, violations) {
       if (FORBIDDEN_GLOBAL_IDENTS.has(node.name)) {
         pushOnce(`FORBIDDEN_SINK:${node.name}`);
       }
+      if (FORBIDDEN_BUILTIN_LOADERS.has(node.name)) {
+        pushOnce(`FORBIDDEN_SINK:${node.name}`);
+      }
     }
 
     if (node.type === 'MemberExpression') {
-      const propName = getMemberPropName(node);
+      const propName = getMemberPropName(node, constStrings);
       const objNode = unwrapChainExpr(node.object);
       if (propName) {
         if (FORBIDDEN_DANGEROUS_MEMBER_PROPS.has(propName)) {
           pushOnce(`FORBIDDEN_SINK:.${propName}`);
         }
         if (FORBIDDEN_DOCUMENT_WRITE_PROPS.has(propName)) {
-          if (node.computed || (objNode?.type === 'Identifier' && objNode.name === 'document')) {
-            pushOnce(`FORBIDDEN_SINK:document.${propName}`);
+          if (
+            propName === 'writeln' ||
+            !isAllowedConfigBridgeWriteMember(node, parent, key, documentAliases)
+          ) {
+            pushOnce(`FORBIDDEN_SINK:.${propName}`);
           }
+        }
+        if (FORBIDDEN_BUILTIN_LOADERS.has(propName)) {
+          pushOnce(`FORBIDDEN_SINK:.${propName}`);
+        }
+        if (propName === 'constructor') {
+          pushOnce('FORBIDDEN_SINK:.constructor');
         }
         if (objNode?.type === 'Identifier' && objNode.name === 'vm' && FORBIDDEN_MEMBER_PROPS.has(propName)) {
           pushOnce(`FORBIDDEN_SINK:vm.${propName}`);
         }
-        if (propName === 'constructor' && objNode?.type === 'MemberExpression') {
-          if (getMemberPropName(objNode) === 'constructor') {
-            pushOnce('FORBIDDEN_SINK:constructor.constructor');
-          }
+      } else if (node.computed) {
+        const sensitiveRecv = getSensitiveReceiverName(objNode, constStrings);
+        if (sensitiveRecv) {
+          pushOnce(`FORBIDDEN_SINK:dynamic-member:${sensitiveRecv}`);
         }
       }
     }
@@ -300,40 +634,112 @@ function scanSafetyAst(ast, violations) {
       const callee = unwrapChainExpr(node.callee);
       if (callee?.type === 'Identifier' && FORBIDDEN_WORKER_CTORS.has(callee.name)) {
         pushOnce(`FORBIDDEN_SINK:new ${callee.name}`);
+      } else if (callee?.type === 'MemberExpression') {
+        const propName = getMemberPropName(callee, constStrings);
+        if (propName && FORBIDDEN_WORKER_CTORS.has(propName)) {
+          pushOnce(`FORBIDDEN_SINK:new ${propName}`);
+        }
       }
     }
 
     if (node.type === 'CallExpression') {
       const callee = unwrapChainExpr(node.callee);
-      let timerName = null;
-      if (callee?.type === 'Identifier' && FORBIDDEN_TIMER_NAMES.has(callee.name)) {
-        timerName = callee.name;
-      } else if (callee?.type === 'MemberExpression') {
-        const propName = getMemberPropName(callee);
-        if (propName && FORBIDDEN_TIMER_NAMES.has(propName)) {
-          timerName = propName;
-        }
-        if (
-          callee.object?.type === 'Identifier' &&
-          callee.object.name === 'Reflect' &&
-          propName === 'get'
-        ) {
-          const reflectedProp = evalConstStringAst(node.arguments?.[1]);
-          if (
-            reflectedProp &&
-            (FORBIDDEN_DANGEROUS_MEMBER_PROPS.has(reflectedProp) ||
-              FORBIDDEN_DOCUMENT_WRITE_PROPS.has(reflectedProp) ||
-              FORBIDDEN_TIMER_NAMES.has(reflectedProp) ||
-              reflectedProp === 'constructor')
-          ) {
-            pushOnce(`FORBIDDEN_SINK:Reflect.get:${reflectedProp}`);
-          }
-        }
-      }
+      const timerName = resolveTimerTargetName(callee, constStrings);
       if (timerName) {
         const firstArg = node.arguments?.[0];
         if (!isFunctionCallbackAst(firstArg)) {
           pushOnce(`FORBIDDEN_SINK:${timerName}(non-function)`);
+        }
+      }
+
+      if (callee?.type === 'Identifier' && callee.name === 'require') {
+        const reqSpec = evalConstStringAst(node.arguments?.[0], constStrings);
+        if (reqSpec === null) {
+          pushOnce('FORBIDDEN_SINK:require(dynamic)');
+        } else if (reqSpec === 'vm' || reqSpec === nodeVmSpecifier) {
+          pushOnce(`FORBIDDEN_SINK:require:${reqSpec}`);
+        }
+      }
+
+      if (callee?.type === 'MemberExpression') {
+        const propName = getMemberPropName(callee, constStrings);
+        const objNode = unwrapChainExpr(callee.object);
+
+        if (propName === 'require') {
+          const reqSpec = evalConstStringAst(node.arguments?.[0], constStrings);
+          if (reqSpec === null || reqSpec === 'vm' || reqSpec === nodeVmSpecifier) {
+            pushOnce(`FORBIDDEN_SINK:require:${reqSpec || 'dynamic'}`);
+          }
+        }
+
+        if (propName && FORBIDDEN_CALL_APPLIERS.has(propName)) {
+          const indirectTimer = resolveTimerTargetName(objNode, constStrings);
+          if (indirectTimer) {
+            pushOnce(`FORBIDDEN_SINK:${indirectTimer}.${propName}`);
+          }
+        }
+
+        if (isNamedBuiltinObject(objNode, 'Reflect', constStrings)) {
+          if (propName === 'get') {
+            const reflectedProp = evalConstStringAst(node.arguments?.[1], constStrings);
+            if (reflectedProp === null) {
+              pushOnce('FORBIDDEN_SINK:Reflect.get:dynamic');
+            } else if (isForbiddenDynamicKey(reflectedProp)) {
+              pushOnce(`FORBIDDEN_SINK:Reflect.get:${reflectedProp}`);
+            }
+          } else if (propName === 'construct') {
+            pushOnce('FORBIDDEN_SINK:Reflect.construct');
+          } else if (propName === 'apply') {
+            const appliedTarget = unwrapChainExpr(node.arguments?.[0]);
+            const appliedTimer = resolveTimerTargetName(appliedTarget, constStrings);
+            if (appliedTimer) {
+              pushOnce(`FORBIDDEN_SINK:Reflect.apply:${appliedTimer}`);
+            } else if (appliedTarget?.type === 'Identifier' && FORBIDDEN_GLOBAL_IDENTS.has(appliedTarget.name)) {
+              pushOnce(`FORBIDDEN_SINK:Reflect.apply:${appliedTarget.name}`);
+            }
+          } else if (propName === 'getOwnPropertyDescriptor') {
+            const descProp = evalConstStringAst(node.arguments?.[1], constStrings);
+            if (descProp === null || isForbiddenDynamicKey(descProp) || getSensitiveReceiverName(node.arguments?.[0], constStrings)) {
+              pushOnce(`FORBIDDEN_SINK:Reflect.getOwnPropertyDescriptor:${descProp || 'dynamic'}`);
+            }
+          }
+        }
+
+        if (isNamedBuiltinObject(objNode, 'Object', constStrings)) {
+          if (propName === 'getOwnPropertyDescriptors') {
+            pushOnce('FORBIDDEN_SINK:Object.getOwnPropertyDescriptors');
+          } else if (propName === 'getOwnPropertyDescriptor') {
+            const targetRecv = getSensitiveReceiverName(node.arguments?.[0], constStrings);
+            const descProp = evalConstStringAst(node.arguments?.[1], constStrings);
+            if (targetRecv) {
+              pushOnce(`FORBIDDEN_SINK:Object.getOwnPropertyDescriptor:${targetRecv}`);
+            } else if (descProp === null || isForbiddenDynamicKey(descProp)) {
+              pushOnce(`FORBIDDEN_SINK:Object.getOwnPropertyDescriptor:${descProp || 'dynamic'}`);
+            }
+          }
+        }
+
+        if (propName === 'createElement' || propName === 'createElementNS') {
+          const tagArg = propName === 'createElement' ? node.arguments?.[0] : node.arguments?.[1];
+          const tagName = evalConstStringAst(tagArg, constStrings);
+          if (tagName === null) {
+            pushOnce(`FORBIDDEN_SINK:${propName}(dynamic)`);
+          } else if (FORBIDDEN_ELEMENT_TAGS.has(tagName.toLowerCase())) {
+            pushOnce(`FORBIDDEN_SINK:${propName}:${tagName.toLowerCase()}`);
+          }
+        }
+
+        if (propName === 'setAttribute' || propName === 'setAttributeNS') {
+          const attrArg = propName === 'setAttribute' ? node.arguments?.[0] : node.arguments?.[1];
+          const attrName = evalConstStringAst(attrArg, constStrings);
+          if (attrName === null) {
+            pushOnce(`FORBIDDEN_SINK:${propName}(dynamic)`);
+          } else {
+            const lowerAttr = attrName.toLowerCase();
+            if (lowerAttr === 'srcdoc' || lowerAttr.startsWith('on')) {
+              pushOnce(`FORBIDDEN_SINK:${propName}:${lowerAttr}`);
+            }
+          }
         }
       }
     }
@@ -769,6 +1175,7 @@ function checkJsSyntaxWithNode(source) {
 export function verifyUserscriptSafety(code) {
   const violations = [];
   const source = toLf(code);
+  verifyUserscriptMetadataHeader(source, violations);
   const syntaxErr = checkJsSyntaxWithNode(source);
   if (syntaxErr) {
     violations.push(syntaxErr);

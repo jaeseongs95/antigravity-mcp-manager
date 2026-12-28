@@ -6,12 +6,27 @@
 
 ## [Unreleased]
 
+## [7.1.0] - 2026-12-28
+
+### 보안 강화 (Security)
+- 코어 도메인 모델, 재귀적 JSON 파싱·검증, 시크릿 마스킹 전반에서 공유 환경 내장 객체 보호와 중첩 깊이 상한을 강화하고, 비평면·과다 중첩 값에 대해 Fail-Closed 처리를 적용했습니다.
+- AST 기반 유저스크립트 안전성 검증과 메타데이터 헤더 검증을 확장해 허용 `@grant` 목록, 고정 HTTPS `@require` 무결성, 동적 코드 실행 및 위험 DOM 싱크 차단을 강화했습니다.
+- 파일시스템 쓰기 격리 경계 검증, `O_CREAT | O_EXCL` 원자적 임시 파일 생성, 번들·릴리즈 아카이브 검사 시 구조화된 오류 코드 보존을 강화했습니다.
+- OAuth 외부 링크에 엄격한 정규화 HTTPS 검증을 강제하고, 임베디드 UI 경계 전반의 출처(Origin) 검증을 일관화했습니다.
+
 ### 개선 및 변경 (Changed)
 - 호스트 호환 기준을 **Extenra `v6.1.0`**(`compatibility.minHostVersion: "6.1.0"`, 패키지·플러그인·매니페스트 버전 `7.1.0`)으로 상향하고, GitHub Actions CI(`ag-addon check --policy 1 --format json`) 및 원격 웹 유저스크립트 `@require` SRI 고정을 Extenra `v6.1.0` 기준으로 갱신했습니다.
 - 네이티브 Tier-3 패널을 단일 책임 원칙에 따라 모듈화(`native-panel-i18n.mjs`, `native-panel-dom.mjs`, `native-panel-views.mjs`, `native-mcp-panel.mjs` — 총 20개 번들 파일)하고 `Map`/`Object.fromEntries` 데이터 흐름을 적용해 Extenra `v6.1.0` `AnalyzerPolicyV1` 정적 검증(`0`건 진단)을 충족합니다.
 - 원격 웹 JSON 초안 다운로드의 원시 `Blob` 객체 URL 폴백을 제거하고 Extenra 호스트 중재 `ctx.files.exportText` API로 일원화했습니다.
 - 모든 `@extenra/sdk` 패리티 테스트 및 Chromium CDP E2E 테스트를 Extenra `v6.1.0` 공개 `TestHarnessV1`(`@extenra/sdk/test-host` 및 `test-harness-browser.js`) 계약으로 이전해 closed Shadow DOM 오버레이 격리 환경에서 내부 DOM·커널 직접 접근 없이 검증합니다.
+- 선택적 테스트 리포팅 어댑터를 `optionalDependencies`로 전환하고 패키지 `files` 화이트리스트를 명시해 공개 클론 및 외부 포크 PR에서도 별도 사설 레지스트리 없이 `npm ci --ignore-scripts`, `npm run check:userscript`, `npm test`가 정상 실행되도록 개선했습니다.
 - [ADR-0004](docs/architecture/decisions/0004-extenra-v610-interface-contracts.md)를 추가하고 영문/한글 문서 및 보안 정책(`7.1.x`)을 동기화했습니다.
+
+### 버그 수정 (Fixed)
+- 원본 JSON 초안의 CAS 기준 해시 추적(`rawDraftBaseSha256`)을 보완하고 명시적 다시 불러오기·백업 복원·JSON 가져오기 경로에서 편집 상태(`rawDraftDirty`)를 일관되게 동기화했습니다.
+- OAuth 흐름, 빠른 패널 토글·갱신, JSON 내보내기·복사 작업의 비동기 동시성 및 연결 해제 에포크 가드를 보강해 스냅샷 조회 실패 시 거짓 성공 토스트나 빈 JSON 내보내기가 발생하지 않도록 수정했습니다.
+- WCAG 2.2 AA 고대비 포커스 링, 라이트·다크 배너 명도 대비, 360px/200% 확대 반응형 레이아웃, KV 행 추가 및 `Escape` 닫기 후 키보드 초점 복구, 따옴표 포함 서버명의 안전한 선택자 처리를 개선했습니다.
+- Windows 드라이브 문자 정규화를 유지하면서 POSIX 대소문자 구분 플러그인 경로 매칭을 정확히 동작하도록 수정했습니다.
 
 ## [7.0.0] - 2026-12-16
 
@@ -446,7 +461,8 @@
 ### 제거
 - 구 v1.x 바이너리 패치 및 DOM 스크래핑 코드를 제거했습니다.
 
-[Unreleased]: https://github.com/jaeseongs95/antigravity-mcp-manager/compare/v7.0.0...HEAD
+[Unreleased]: https://github.com/jaeseongs95/antigravity-mcp-manager/compare/v7.1.0...HEAD
+[7.1.0]: https://github.com/jaeseongs95/antigravity-mcp-manager/compare/v7.0.0...v7.1.0
 [7.0.0]: https://github.com/jaeseongs95/antigravity-mcp-manager/compare/v6.0.0...v7.0.0
 [6.0.0]: https://github.com/jaeseongs95/antigravity-mcp-manager/compare/v5.0.1...v6.0.0
 [5.0.1]: https://github.com/jaeseongs95/antigravity-mcp-manager/compare/v5.0.0...v5.0.1

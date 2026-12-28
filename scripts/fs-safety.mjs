@@ -289,9 +289,9 @@ export function writeFileAtomicSafe(targetPath, content, encoding) {
   const tmpPath = path.join(dir, tmpName);
   try {
     if (typeof content === 'string') {
-      fs.writeFileSync(tmpPath, content, encoding || 'utf8');
+      fs.writeFileSync(tmpPath, content, { encoding: encoding || 'utf8', flag: 'wx' });
     } else {
-      fs.writeFileSync(tmpPath, content);
+      fs.writeFileSync(tmpPath, content, { flag: 'wx' });
     }
     fs.renameSync(tmpPath, targetPath);
   } catch (writeErr) {

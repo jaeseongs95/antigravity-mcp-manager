@@ -6,7 +6,7 @@ import { sha256Hex } from '../../src/core/sha256.mjs';
 import { parseConfigDocument } from '../../src/core/document-engine.mjs';
 import { REDACTED_MASK } from '../../src/core/secret-redactor.mjs';
 import { McpManagerService } from '../../src/core/manager-service.mjs';
-import { veridgerCase, veridgerKind } from '@jaeseongs95/veridger-test-adapter/veridger-sdk.js';
+import { veridgerCase, veridgerKind } from '../helpers/veridger-adapter.mjs';
 
 veridgerKind('UNIT');
 

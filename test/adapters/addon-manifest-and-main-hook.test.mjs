@@ -18,7 +18,7 @@ import {
   assertAddonContextV3,
   createHostRuntime,
 } from '../../src/adapters/antigravity/renderer/host-runtime.mjs';
-import { veridgerCase, veridgerKind } from '@jaeseongs95/veridger-test-adapter/veridger-sdk.js';
+import { veridgerCase, veridgerKind } from '../helpers/veridger-adapter.mjs';
 
 veridgerKind('INT');
 

@@ -20,7 +20,7 @@ Open MCP Manager (Full Editor or Quick Panel) to inspect live runtime and authen
 | `Connecting…` | Host is establishing a connection to the MCP server. |
 | `Error` | Runtime reported a connection or startup failure (sensitive tokens are redacted). |
 | `Disabled` / `Disabled by Admin` | Server is disabled locally or by administrator policy. |
-| `Configured` | Host does not report live runtime state (fallback on Extenra `< v3.3.12` or offline draft mode). |
+| `Configured` | Host does not report live runtime state (fallback when a host omits `get-states` or in offline draft mode). |
 
 ## Sign In with OAuth (Desktop & Remote Web)
 
@@ -55,7 +55,7 @@ Whenever you add, edit, toggle, delete, import, or restore servers on Extenra `v
 
 | Symptom / Error Code | Cause | Resolution |
 | --- | --- | --- |
-| `ERR_OAUTH_UNSUPPORTED` | Extenra host is older than `v3.3.12` or in offline draft mode | Upgrade Extenra (`extenra --upgrade`) and pair Host Bridge on Remote Web. |
+| `ERR_OAUTH_UNSUPPORTED` | Connected host omits OAuth scope actions or panel is in offline draft mode | Upgrade Extenra (`extenra --upgrade` to `v6.1.0+`) and pair Host Bridge on Remote Web. |
 | `ERR_OAUTH_INVALID_URL` | Host returned a non-HTTPS or malformed authorization URL | Verify the MCP server's OAuth metadata configuration and retry. |
 | `ERR_HOST_REFRESH_UNSUPPORTED` | Extenra host does not support immediate host refresh | Upgrade Extenra to `v6.1.0+` or restart Antigravity manually to reload `mcp_config.json`. |
 | Redirect polling times out | Browser login was cancelled or did not finish within the polling window | Finish sign-in in the browser and click **Reload Config**, or click **Authenticate** again. |

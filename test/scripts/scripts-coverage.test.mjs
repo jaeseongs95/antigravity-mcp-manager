@@ -31,7 +31,7 @@ import {
   normalizeOsTempAlias,
   readRegularFileNoFollow,
 } from '../../scripts/fs-safety.mjs';
-import { veridgerCase, veridgerKind } from '@jaeseongs95/veridger-test-adapter/veridger-sdk.js';
+import { veridgerCase, veridgerKind } from '../helpers/veridger-adapter.mjs';
 
 veridgerKind('CLI');
 
@@ -517,13 +517,21 @@ test('NMCP-TC-051 (Scripts Unit): covers build-userscript.mjs validation, SRI fi
       fs.symlinkSync(rendererOutside, juncOut, linkType);
       assert.throws(
         () => buildRendererBundle({ outputDir: juncOut }),
-        /ERR_RENDERER_SYMLINK_FORBIDDEN/
+        (err) => err?.code === 'ERR_RENDERER_SYMLINK_FORBIDDEN'
       );
       assert.throws(
         () => buildRendererBundle({ outputDir: path.join(juncOut, 'nested') }),
-        /ERR_RENDERER_SYMLINK_FORBIDDEN/
+        (err) => err?.code === 'ERR_RENDERER_SYMLINK_FORBIDDEN'
       );
       assert.deepEqual(fs.readdirSync(rendererOutside), [], 'Junction outputDir must not write outside');
+
+      const juncInsideDir = path.join(tmpDir, 'renderer-bundle-with-junc');
+      fs.mkdirSync(juncInsideDir, { recursive: true });
+      fs.symlinkSync(rendererOutside, path.join(juncInsideDir, '_junc_entry'), linkType);
+      assert.throws(
+        () => checkRendererBundle({ outputDir: juncInsideDir, manifestPath: null }),
+        (err) => err?.code === 'ERR_RENDERER_SYMLINK_FORBIDDEN'
+      );
 
       const hostileFileLeaf = path.join(tmpDir, 'renderer-hostile-file');
       fs.writeFileSync(hostileFileLeaf, 'not-a-dir', 'utf8');
@@ -583,7 +591,7 @@ test('NMCP-TC-051 (Scripts Unit): covers build-userscript.mjs validation, SRI fi
       fs.rmSync(rendererOutside, { recursive: true, force: true });
     }
 
-    // 6. run-tests.mjs collectTestFiles & runAllTests (F13: isolated temp fixture & stripped NODE_TEST_CONTEXT avoids recursive warning)
+    // 6. run-tests.mjs collectTestFiles & runAllTests (isolated temp fixture & stripped NODE_TEST_CONTEXT avoids recursive warning)
     const discovered = collectTestFiles(path.join(ROOT_DIR, 'test'));
     assert.ok(discovered.length >= 8);
     assert.deepEqual(collectTestFiles(path.join(tmpDir, 'does-not-exist')), []);

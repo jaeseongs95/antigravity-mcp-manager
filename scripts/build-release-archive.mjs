@@ -1,6 +1,6 @@
 #!/usr/bin/env node
 /**
- * Zero-Dependency Deterministic Release Archive & SHA256SUMS Builder (`scripts/build-release-archive.mjs`).
+ * Deterministic Release Archive & SHA256SUMS Builder (`scripts/build-release-archive.mjs`).
  *
  * Emits Extenra v6.1.0+ trusted-asset-verifier / github-addon-installer compatible `AddonManifest.v4` release assets:
  * - `antigravity-mcp-manager-v<version>.tar.gz` (deterministic POSIX USTAR tar + gzip including `bundle/renderer/**`)
@@ -8,7 +8,7 @@
  * - `SHA256SUMS.txt` (SHA-256 manifest for archive and userscript assets)
  *
  * Guarantees:
- * - Zero external dependencies (Node 24+ built-ins only).
+ * - Zero runtime npm dependencies (the release archive runs on Node 24+ built-ins only; local/CI Userscript AST verification uses `acorn` devDependency).
  * - Windows FS safety: uses `lstatSync` directly (never `existsSync` precheck), rejects symlinks/junctions,
  *   traversal, UNC prefixes, NTFS ADS (`:`), and Windows reserved filenames.
  * - Cross-OS byte-exact determinism: sorted POSIX paths, fixed mtime=0, uid=0, gid=0, gzip OS byte=0x03.
@@ -44,6 +44,8 @@ const PASSTHROUGH_RENDERER_CHECK_CODES = new Set([
   'ERR_RENDERER_MISSING_MANIFEST',
   'ERR_RENDERER_MISSING_SOURCE',
   'ERR_RENDERER_UNSAFE_SOURCE',
+  'ERR_HARDLINK_NOT_ALLOWED',
+  'ERR_NON_REGULAR_FILE',
 ]);
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));

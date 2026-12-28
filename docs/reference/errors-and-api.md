@@ -25,11 +25,11 @@ This reference lists core domain error codes, Host Bridge and OAuth action error
 | Code | Category | Meaning |
 | --- | --- | --- |
 | `ERR_REMOTE_HOST_NOT_CONNECTED` | Remote Bridge | Remote Web Host Bridge is not paired, offline, read-only, or transport unavailable |
-| `ERR_HOST_REFRESH_UNSUPPORTED` | Host Refresh | Extenra host does not support `configBridge.refresh` (older than `v3.3.11`) |
+| `ERR_HOST_REFRESH_UNSUPPORTED` | Host Refresh | Connected host does not expose `configBridge.refresh` (legacy host fallback) |
 | `ERR_HOST_REFRESH_REQUEST_FAILED` | Host Refresh | Host MCP server refresh request failed |
 | `ERR_INVALID_SERVER_NAME` | Validation | Target `serverName` is empty, exceeds length limits, contains control characters, or uses a forbidden key (mapped to `VALIDATION_ERROR`) |
 | `ERR_CONFIG_ACTION_NOT_SUPPORTED` | Host Bridge | Connected host does not expose the requested scope action (triggers automatic fallback to `configBridge.refresh` for `refresh-server`) |
-| `ERR_OAUTH_UNSUPPORTED` | OAuth | Extenra host does not support scope actions (`invokeAction`, older than `v3.3.12`) or offline draft mode |
+| `ERR_OAUTH_UNSUPPORTED` | OAuth | Connected host does not expose OAuth scope actions (`invokeAction`) or panel is in offline draft mode |
 | `ERR_OAUTH_INVALID_URL` | OAuth | Returned authorization URL failed strict canonical HTTPS validation |
 | `ERR_OAUTH_START_FAILED` | OAuth | Host failed to initiate OAuth sign-in for the requested server |
 | `ERR_OAUTH_COMPLETE_FAILED` | OAuth | Host failed to complete OAuth authorization with the submitted code |
@@ -48,7 +48,7 @@ Available on Extenra `v6.1.0+` through `ctx.configBridge.invokeAction('antigravi
 | `start-oauth` | `{ serverName }` | Starts OAuth flow and returns redirect/paste metadata with validated canonical HTTPS `authUrl` |
 | `complete-oauth` | `{ serverName, authorizationCode }` | Submits pasted authorization code to complete OAuth sign-in |
 | `disconnect-oauth` | `{ serverName }` | Signs out and clears OAuth session state for the target server |
-| `refresh-server` | `{ serverName }` | Triggers a non-shallow full metadata and tool-schema reload for a single MCP server (Extenra `v3.10.0+`; falls back to `configBridge.refresh` on older hosts) |
+| `refresh-server` | `{ serverName }` | Triggers a non-shallow full metadata and tool-schema reload for a single MCP server (falls back to `configBridge.refresh` when a host omits the action) |
 
 ## Standalone Loopback HTTP Reference Adapter (`src/adapters/sidecar/http-app.mjs`)
 

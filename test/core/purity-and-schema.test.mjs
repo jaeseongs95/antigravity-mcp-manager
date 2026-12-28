@@ -10,7 +10,7 @@ import { validateServerName, validateServerSpec } from '../../src/core/validator
 import { REDACTED_MASK, redactErrorMessage, redactServerSpec, redactUrl } from '../../src/core/secret-redactor.mjs';
 import { parseDeclarativeInput } from '../../src/core/input-parser.mjs';
 import { detectCollisions } from '../../src/core/collision-detector.mjs';
-import { veridgerCase, veridgerKind } from '@jaeseongs95/veridger-test-adapter/veridger-sdk.js';
+import { veridgerCase, veridgerKind } from '../helpers/veridger-adapter.mjs';
 
 veridgerKind('UNIT');
 

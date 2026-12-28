@@ -6,12 +6,27 @@ For the Korean edition, see [CHANGELOG.ko.md](./CHANGELOG.ko.md).
 
 ## [Unreleased]
 
+## [7.1.0] - 2026-12-28
+
+### Security
+- Strengthened shared-world primitive hardening across core domain models, recursive JSON parsing/validation, and credential redaction with strict depth bounds and fail-closed handling for non-plain and deeply nested values.
+- Expanded AST-based Userscript safety verification and metadata header checks to enforce allowlisted grants, pinned HTTPS `@require` integrity, and broader dynamic code-execution and DOM sink blocking.
+- Tightened filesystem write-jail confinement, `O_CREAT | O_EXCL` atomic temporary file creation, and structured error-code preservation across bundle and release archive checks.
+- Enforced strict canonical HTTPS validation on OAuth external links and consistent origin verification across embedded UI boundaries.
+
 ### Changed
 - Upgraded host compatibility to **Extenra `v6.1.0`** (`compatibility.minHostVersion: "6.1.0"`, package/plugin/manifest version `7.1.0`), updating pinned CI checks (`ag-addon check --policy 1 --format json`) and Remote Web Userscript `@require` SRI to Extenra `v6.1.0`.
 - Decomposed the native Tier-3 panel into modular SOLID renderer units (`native-panel-i18n.mjs`, `native-panel-dom.mjs`, `native-panel-views.mjs`, and `native-mcp-panel.mjs`, totaling 20 bundle files) and adopted `Map`/`Object.fromEntries` dataflows for clean Extenra `v6.1.0` `AnalyzerPolicyV1` compliance (`0` diagnostics).
 - Replaced raw `Blob` object URL fallback for Remote Web JSON draft download with Extenra's host-mediated `ctx.files.exportText` API.
 - Migrated all `@extenra/sdk` parity tests and Chromium CDP E2E tests onto Extenra `v6.1.0` `TestHarnessV1` (`@extenra/sdk/test-host` and `test-harness-browser.js`), supporting closed Shadow DOM overlay isolation without direct internal DOM or kernel access.
+- Made the optional test-reporting adapter an `optionalDependencies` entry with a package `files` whitelist so clean public clones and fork PRs run `npm ci --ignore-scripts`, `npm run check:userscript`, and `npm test` cleanly without private registry access.
 - Added Architecture Decision Record [ADR-0004](docs/architecture/decisions/0004-extenra-v610-interface-contracts.md) and synchronized bilingual documentation and security policy (`7.1.x`).
+
+### Fixed
+- Fixed Raw JSON draft compare-and-swap (CAS) base-hash tracking (`rawDraftBaseSha256`) and synchronized dirty-draft state across explicit reload, backup restore, and JSON import flows.
+- Fixed async concurrency and disconnect-epoch guards across OAuth flows, Quick Panel server toggles/refreshes, and export/copy actions so failed snapshots never trigger false-positive success toasts or empty JSON exports.
+- Fixed WCAG 2.2 AA high-contrast focus indicators, light/dark banner contrast, 360px/200% zoom layout responsiveness, keyboard focus restoration on KV row edits and `Escape`, and safe selector handling for quoted server names.
+- Fixed case-sensitive POSIX plugin path matching while preserving Windows drive-letter normalization.
 
 ## [7.0.0] - 2026-12-16
 
@@ -446,7 +461,8 @@ For the Korean edition, see [CHANGELOG.ko.md](./CHANGELOG.ko.md).
 ### Removed
 - Removed legacy v1.x binary patching and DOM scraping code.
 
-[Unreleased]: https://github.com/jaeseongs95/antigravity-mcp-manager/compare/v7.0.0...HEAD
+[Unreleased]: https://github.com/jaeseongs95/antigravity-mcp-manager/compare/v7.1.0...HEAD
+[7.1.0]: https://github.com/jaeseongs95/antigravity-mcp-manager/compare/v7.0.0...v7.1.0
 [7.0.0]: https://github.com/jaeseongs95/antigravity-mcp-manager/compare/v6.0.0...v7.0.0
 [6.0.0]: https://github.com/jaeseongs95/antigravity-mcp-manager/compare/v5.0.1...v6.0.0
 [5.0.1]: https://github.com/jaeseongs95/antigravity-mcp-manager/compare/v5.0.0...v5.0.1

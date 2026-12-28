@@ -514,7 +514,7 @@ export function walkConfinedBundleDir(
       const st = lstatSafeNoFollow(full);
       if (!st) continue;
       if (st.isSymbolicLink()) {
-        throw new Error(`${symlinkErrCode}:${rel}`);
+        throw Object.assign(new Error(`${symlinkErrCode}:${rel}`), { code: symlinkErrCode });
       }
       if (st.isDirectory()) {
         visit(full, rel);
@@ -522,7 +522,7 @@ export function walkConfinedBundleDir(
       } else if (st.isFile()) {
         if (typeof onFile === 'function') onFile(rel, full);
       } else {
-        throw new Error(`${unsafeErrCode}:${rel}`);
+        throw Object.assign(new Error(`${unsafeErrCode}:${rel}`), { code: unsafeErrCode });
       }
     }
   }

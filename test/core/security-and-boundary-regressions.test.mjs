@@ -40,7 +40,7 @@ import {
   setSafeElementAttr,
 } from '../../src/adapters/antigravity/renderer/native-mcp-panel.mjs';
 import { createMcpV3Shell } from '../../src/adapters/antigravity/renderer/mcp-v3-shell.mjs';
-import { veridgerCase, veridgerKind } from '@jaeseongs95/veridger-test-adapter/veridger-sdk.js';
+import { veridgerCase, veridgerKind } from '../helpers/veridger-adapter.mjs';
 
 veridgerKind('SEC');
 

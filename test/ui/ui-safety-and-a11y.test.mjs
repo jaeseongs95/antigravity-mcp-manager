@@ -12,7 +12,7 @@ import { createFsConfigStore } from '../../src/adapters/fs-config-store.mjs';
 import { attachSidecarSecurityMiddleware, registerSidecarRoutes, SECURITY_HEADERS } from '../../src/adapters/sidecar/http-app.mjs';
 import { buildNativePanelCss } from '../../src/adapters/antigravity/renderer/addon-styles.mjs';
 import { getFreeTcpPort, requireChromiumOrSkip, waitUntil } from '../helpers/cdp-browser.mjs';
-import { veridgerCase, veridgerKind } from '@jaeseongs95/veridger-test-adapter/veridger-sdk.js';
+import { veridgerCase, veridgerKind } from '../helpers/veridger-adapter.mjs';
 
 veridgerKind('UI');
 

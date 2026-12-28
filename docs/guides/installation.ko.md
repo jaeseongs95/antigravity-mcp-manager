@@ -51,6 +51,7 @@ extenra --doctor
 ### 방법 B: 로컬에서 Userscript 직접 빌드
 
 ```bash
+npm ci --ignore-scripts
 npm run build:renderer
 npm run build:userscript
 npm run check:userscript

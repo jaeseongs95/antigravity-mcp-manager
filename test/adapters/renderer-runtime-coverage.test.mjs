@@ -28,7 +28,7 @@ import {
   createMcpV3Shell,
 } from '../../src/adapters/antigravity/renderer/mcp-v3-shell.mjs';
 import { ERROR_CODES } from '../../src/core/model.mjs';
-import { veridgerCase, veridgerKind } from '@jaeseongs95/veridger-test-adapter/veridger-sdk.js';
+import { veridgerCase, veridgerKind } from '../helpers/veridger-adapter.mjs';
 
 veridgerKind('INT');
 
@@ -819,7 +819,7 @@ test('NMCP-TC-047 (MCP v3 Shell Unit): covers quick toggle errors/conflicts/disc
   assert.equal(errPanel.lastState.serverCount, 1);
   assert.equal(statusHandle.lastPatch.badge, '1');
 
-  // Regression guard for F12: Quick Panel refresh action must NOT emit a false-positive success toast
+  // Regression guard: Quick Panel refresh action must NOT emit a false-positive success toast
   // when getSnapshot() returns { ok: false } or throws AFTER a prior successful snapshot
   statusSpec.onClick({});
   await flushAsync();

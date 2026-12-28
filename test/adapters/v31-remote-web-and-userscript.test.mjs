@@ -5,29 +5,9 @@ import http from 'node:http';
 import os from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { runUserscriptInChildProcess } from '../helpers/isolated-runner.mjs';
 
-import {
-  DEFAULT_HOST_LIB_BASE_URL,
-  DEFAULT_HOST_LIB_SHA256,
-  DEFAULT_HOST_LIB_URL,
-  DEFAULT_NAMESPACE,
-  DEFAULT_UPDATE_BASE_URL,
-  REMOTE_WEB_PROFILE,
-  buildUserscriptArtifacts,
-  normalizeHostLibUrl,
-  verifyUserscriptSafety,
-} from '../../scripts/build-userscript.mjs';
-import { createHostRuntime } from '../../src/adapters/antigravity/renderer/host-runtime.mjs';
-import {
-  STORAGE_DRAFT_DISPLAY_PATH,
-  STORAGE_DRAFT_KEY,
-  STORAGE_DRAFT_MAX_BYTES,
-  createStorageDraftConfigStore,
-} from '../../src/adapters/antigravity/renderer/storage-draft-config-store.mjs';
+import { STORAGE_DRAFT_KEY } from '../../src/adapters/antigravity/renderer/storage-draft-config-store.mjs';
 import { V3_IDS } from '../../src/adapters/antigravity/renderer/mcp-v3-shell.mjs';
-import { McpManagerService } from '../../src/core/manager-service.mjs';
-import { ERROR_CODES } from '../../src/core/model.mjs';
 import {
   buildExtenraKernelBootScript,
   buildModularRendererBrowserScript,
@@ -37,183 +17,13 @@ import {
   requireExtenraTestHarnessOrSkip,
   waitUntil,
 } from '../helpers/cdp-browser.mjs';
-import { veridgerCase, veridgerKind } from '@jaeseongs95/veridger-test-adapter/veridger-sdk.js';
+import { veridgerCase, veridgerKind } from '../helpers/veridger-adapter.mjs';
 
 veridgerKind('E2E');
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const ROOT_DIR = path.resolve(__dirname, '../..');
 const MANIFEST_PATH = path.join(ROOT_DIR, 'addon-manifest.json');
-
-test('NMCP-TC-034 (Unit): StorageDraftConfigStore & host-runtime route Remote Web (hasConfigBridge: false) cleanly to ctx.storage with UTF-8 SHA-256 CAS, conflict guards, and byte budget checks', veridgerCase('ANTIGRAVITY_MCP_MANAGER-TC-E2E-0005', async () => {
-  const kv = new Map();
-  const storage = {
-    get: async (k) => (kv.has(k) ? structuredClone(kv.get(k)) : undefined),
-    set: async (k, v) => {
-      kv.set(k, structuredClone(v));
-      return true;
-    },
-    onDidChange: () => () => {},
-  };
-
-  const mockRemoteCtx = Object.freeze({
-    apiVersion: 3,
-    meta: { pluginId: 'antigravity-mcp-manager', displayName: 'Antigravity MCP Manager', version: '4.0.0', trustLevel: 'restricted', sourceSchemaVersion: 3 },
-    env: {
-      surface: 'remote-web',
-      layoutMode: 'desktop',
-      capabilities: {
-        hasLocalLoopback: false,
-        hasNetHttps: false,
-        hasConfigBridge: false,
-        hasSettingsBridge: false,
-        hasDocumentTransform: false,
-      },
-    },
-    i18n: { getLocale: () => 'en-US', t: (k) => k },
-    theme: { getMode: () => 'dark', getTokens: () => ({}), getTokenCss: () => '', onDidChange: () => () => {} },
-    ui: {
-      showToast: () => ({ id: 't', dismiss() {} }),
-      confirm: async () => true,
-      prompt: async () => null,
-      registerCommand: () => ({ unregister() {}, dispose() {} }),
-      registerStatusItem: () => ({ id: 's', update() {}, dispose() {} }),
-      registerSettingsPage: () => ({ id: 'p', open() {}, update() {}, dispose() {} }),
-      openPanel: () => ({}),
-      openModal: () => ({}),
-      openPopup: () => ({}),
-    },
-    storage,
-    lifecycle: { signal: new AbortController().signal, onDispose: () => {}, addManagedListener: () => () => {}, runSafe: (fn) => fn() },
-  });
-
-  const rt = createHostRuntime({ ctx: mockRemoteCtx, doc: null });
-  assert.equal(rt.getSurface(), 'remote-web');
-  assert.equal(rt.hasConfigBridge(), false);
-  assert.equal(rt.getConfigStoreMode(), 'remote-draft');
-
-  const service = rt.createConfigService();
-  assert.ok(service instanceof McpManagerService);
-
-  // 1. Initial empty draft
-  const initSnap = await service.getSnapshot({ includeRawText: true });
-  assert.equal(initSnap.ok, true);
-  assert.equal(initSnap.globalConfig.exists, false);
-  assert.equal(initSnap.globalConfig.sha256, null);
-  assert.equal(initSnap.globalConfig.displayPath, STORAGE_DRAFT_DISPLAY_PATH);
-
-  // 2. Create server -> persists into ctx.storage under STORAGE_DRAFT_KEY
-  const addRes = await service.upsertServer({
-    name: 'remote-http',
-    spec: { url: 'https://remote.example/mcp' },
-    expectedSha256: null,
-  });
-  assert.equal(addRes.ok, true);
-  assert.ok(addRes.sha256);
-  assert.ok(kv.has(STORAGE_DRAFT_KEY));
-
-  const afterSnap = await service.getSnapshot({ includeRawText: true });
-  assert.equal(afterSnap.globalConfig.exists, true);
-  assert.equal(afterSnap.globalConfig.servers.length, 1);
-  assert.equal(afterSnap.globalConfig.servers[0].name, 'remote-http');
-
-  // 3. Stale CAS conflict rejection
-  const store = createStorageDraftConfigStore(storage);
-  const conflictRes = await store.writeGlobalConfig({
-    rawText: '{"mcpServers":{}}\n',
-    expectedSha256: 'stale-sha',
-  });
-  assert.equal(conflictRes.ok, false);
-  assert.equal(conflictRes.code, ERROR_CODES.CONFLICT);
-  assert.equal(conflictRes.actualSha256, afterSnap.globalConfig.sha256);
-
-  // 4. Oversized payload rejection
-  const bigRes = await store.writeGlobalConfig({
-    rawText: 'x'.repeat(STORAGE_DRAFT_MAX_BYTES + 10),
-    expectedSha256: afterSnap.globalConfig.sha256,
-  });
-  assert.equal(bigRes.ok, false);
-  assert.equal(bigRes.code, ERROR_CODES.VALIDATION_ERROR);
-}));
-
-test('NMCP-TC-035 (Unit): build-userscript.mjs produces deterministic AddonManifest.v4 @require Userscript with sanitized Remote Web permissions (configBridge stripped, trustLevel restricted, registerModules + rendererBundleSha256, zero unsafe sinks)', veridgerCase('ANTIGRAVITY_MCP_MANAGER-TC-E2E-0006', () => {
-  const tmpA = fs.mkdtempSync(path.join(os.tmpdir(), 'agy-mcp-us-v3-a-'));
-  const tmpB = fs.mkdtempSync(path.join(os.tmpdir(), 'agy-mcp-us-v3-b-'));
-  try {
-    const resA = buildUserscriptArtifacts({ outDir: tmpA });
-    const resB = buildUserscriptArtifacts({ outDir: tmpB });
-    assert.equal(resA.ok, true);
-    assert.equal(resA.buildManifest.buildSha256, resB.buildManifest.buildSha256);
-    assert.equal(resA.buildManifest.mode, 'modular-addon-userscript');
-    assert.equal(resA.buildManifest.profileId, REMOTE_WEB_PROFILE.id);
-
-    const userJs = fs.readFileSync(resA.userscriptPath, 'utf8');
-    const metaJs = fs.readFileSync(resA.metaPath, 'utf8');
-
-    assert.equal(verifyUserscriptSafety(userJs).ok, true);
-    assert.equal(DEFAULT_NAMESPACE, 'https://github.com/jaeseongs95/extenra');
-    assert.equal(
-      DEFAULT_HOST_LIB_URL,
-      `${DEFAULT_HOST_LIB_BASE_URL}#sha256=${DEFAULT_HOST_LIB_SHA256}`
-    );
-    assert.match(DEFAULT_HOST_LIB_URL, /\/releases\/download\/v\d+\.\d+\.\d+\/antigravity-remote-host\.lib\.js#sha256=[a-f0-9]{64}$/);
-    assert.ok(metaJs.includes(`// @namespace    ${DEFAULT_NAMESPACE}`));
-    assert.ok(metaJs.includes('// @match        https://antigravity.google.com/*'));
-    assert.ok(metaJs.includes('// @match        https://antigravity.static.usercontent.goog/*'));
-    assert.ok(metaJs.includes('// @inject-into  content'));
-    assert.ok(metaJs.includes(`// @require      ${DEFAULT_HOST_LIB_URL}`));
-    assert.ok(metaJs.includes('// @grant        GM_getValue'));
-    assert.ok(metaJs.includes('// @grant        GM_setValue'));
-    assert.ok(metaJs.includes('// @grant        GM_deleteValue'));
-    assert.ok(metaJs.includes(`// @updateURL    ${DEFAULT_UPDATE_BASE_URL}/antigravity-mcp-manager.meta.js`));
-    assert.ok(metaJs.includes(`// @downloadURL  ${DEFAULT_UPDATE_BASE_URL}/antigravity-mcp-manager.user.js`));
-
-    // Fail-closed SRI pinning (#sha256=<64hex>), floating latest rejection & mismatch guard
-    const sampleSha = 'a'.repeat(64);
-    assert.equal(
-      normalizeHostLibUrl(DEFAULT_HOST_LIB_BASE_URL, { hostLibSha256: sampleSha }),
-      `${DEFAULT_HOST_LIB_BASE_URL}#sha256=${sampleSha}`
-    );
-    assert.throws(
-      () => normalizeHostLibUrl(DEFAULT_HOST_LIB_BASE_URL),
-      /ERR_HOST_LIB_SRI_REQUIRED/
-    );
-    assert.throws(
-      () => normalizeHostLibUrl('https://github.com/jaeseongs95/extenra/releases/latest/download/antigravity-remote-host.lib.js'),
-      /ERR_HOST_LIB_FLOATING_LATEST_FORBIDDEN/
-    );
-    assert.throws(
-      () => normalizeHostLibUrl(`${DEFAULT_HOST_LIB_BASE_URL}#sha256=${'b'.repeat(64)}`, { hostLibSha256: sampleSha }),
-      /ERR_HOST_LIB_SHA256_MISMATCH/
-    );
-    assert.throws(
-      () => normalizeHostLibUrl(`${DEFAULT_HOST_LIB_BASE_URL}#not-sri`),
-      /ERR_HOST_LIB_URL_UNSAFE/
-    );
-
-    const { registered, bootCount } = runUserscriptInChildProcess(userJs);
-
-    assert.equal(registered.length, 1);
-    assert.equal(bootCount, 1);
-    assert.equal(registered[0].pluginMeta.schemaVersion, 4);
-    assert.equal(registered[0].pluginMeta.sourceSchemaVersion, 4);
-    assert.equal(registered[0].pluginMeta.apiVersion, 3);
-    assert.equal(registered[0].pluginMeta.trustLevel, 'restricted');
-    assert.equal(registered[0].pluginMeta.hasConfigBridge, false);
-    assert.equal(registered[0].pluginMeta.hasSettingsBridge, false);
-    assert.equal(registered[0].pluginMeta.permissions.configBridge, undefined, 'Desktop-only configBridge must be stripped from Remote Web Userscript');
-    assert.equal(registered[0].pluginMeta.permissions.net, undefined);
-    assert.equal(registered[0].pluginMeta.permissions.dom, undefined);
-    assert.equal(registered[0].pluginMeta.permissions.storage.maxBytes, 262144);
-    assert.match(String(registered[0].rendererBundleSha256 || ''), /^[a-f0-9]{64}$/);
-    assert.equal(registered[0].entryKey, 'index.js');
-    assert.equal(registered[0].registerModulesType, 'function');
-    assert.equal(registered[0].runType, 'undefined');
-  } finally {
-    fs.rmSync(tmpA, { recursive: true, force: true });
-    fs.rmSync(tmpB, { recursive: true, force: true });
-  }
-}));
 
 test('NMCP-TC-036 (Real Chromium + Real Extenra v6.1.0 Kernel TestHarnessV1 CDP E2E): Remote Web AddonContextV3 opens unified Settings Page in remote-draft mode, persists CRUD via ctx.storage, supports Copy/Download JSON & Stdio-gated File Import, and cleans up on dispose()', veridgerCase('ANTIGRAVITY_MCP_MANAGER-TC-E2E-0007', async (t) => {
   const kernelBundlePath = requireExtenraKernelOrSkip(t, ROOT_DIR);

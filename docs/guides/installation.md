@@ -51,6 +51,7 @@ Confirm `antigravity-mcp-manager` is active and approved, `unapprovedTrustedAddo
 ### Option B: Build the Userscript locally
 
 ```bash
+npm ci --ignore-scripts
 npm run build:renderer
 npm run build:userscript
 npm run check:userscript

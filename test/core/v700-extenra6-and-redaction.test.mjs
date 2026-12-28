@@ -23,7 +23,7 @@ import { createHostBridgeConfigStore } from '../../src/adapters/antigravity/rend
 import { createHostRuntime } from '../../src/adapters/antigravity/renderer/host-runtime.mjs';
 import { buildUserscriptArtifacts } from '../../scripts/build-userscript.mjs';
 import { checkRendererBundle } from '../../scripts/build-renderer.mjs';
-import { veridgerCase, veridgerKind } from '@jaeseongs95/veridger-test-adapter/veridger-sdk.js';
+import { veridgerCase, veridgerKind } from '../helpers/veridger-adapter.mjs';
 
 veridgerKind('SEC');
 

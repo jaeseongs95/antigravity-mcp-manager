@@ -118,6 +118,7 @@ extenra --doctor
 ```bash
 git clone https://github.com/jaeseongs95/antigravity-mcp-manager.git
 cd antigravity-mcp-manager
+npm ci --ignore-scripts
 npm run build:renderer
 npm run check:userscript
 npm test

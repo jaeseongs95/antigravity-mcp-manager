@@ -12,7 +12,7 @@ import { createFsConfigStore, normalizeOsTempAlias } from '../../src/adapters/fs
 import { ANTIGRAVITY_DIALECT } from '../../src/adapters/antigravity/dialect.mjs';
 import { resolveAntigravityPaths } from '../../src/adapters/antigravity/paths.mjs';
 import { createAntigravityLsInspector } from '../../src/adapters/antigravity/ls-inspector.mjs';
-import { veridgerCase, veridgerKind } from '@jaeseongs95/veridger-test-adapter/veridger-sdk.js';
+import { veridgerCase, veridgerKind } from '../helpers/veridger-adapter.mjs';
 
 veridgerKind('SEC');
 
