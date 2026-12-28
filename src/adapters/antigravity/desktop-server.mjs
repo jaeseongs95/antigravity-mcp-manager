@@ -47,7 +47,10 @@ function sendAsyncResponse(res, producer, fallbackError, { headOnly = false } = 
       res.writeHead(out.status || 200, { 'Content-Type': out.contentType, ...out.headers });
       res.end(headOnly ? undefined : out.body);
     })
-    .catch(() => {
+    .catch((err) => {
+      if (typeof console !== 'undefined' && typeof console.warn === 'function') {
+        console.warn('[antigravity-mcp-manager] async HTTP handler error:', err?.code || err?.name || 'ERR_INTERNAL');
+      }
       if (!res.headersSent) {
         res.writeHead(500, { 'Content-Type': 'application/json; charset=utf-8', ...SECURITY_HEADERS });
         res.end(headOnly ? undefined : JSON.stringify({ ok: false, error: fallbackError }));
@@ -172,7 +175,10 @@ export async function startDesktopMcpServer({
             res.writeHead(out.status || 200, { 'Content-Type': out.contentType, ...out.headers });
             res.end(out.body);
           }
-        } catch {
+        } catch (err) {
+          if (typeof console !== 'undefined' && typeof console.warn === 'function') {
+            console.warn('[antigravity-mcp-manager] API route handler error:', err?.code || err?.name || 'ERR_INTERNAL');
+          }
           if (!res.headersSent) {
             res.writeHead(500, { 'Content-Type': 'application/json; charset=utf-8', ...SECURITY_HEADERS });
             res.end(JSON.stringify({ ok: false, error: 'Internal server error' }));

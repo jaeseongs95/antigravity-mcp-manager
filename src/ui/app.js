@@ -78,11 +78,12 @@
           b = parseInt(hex.slice(4, 6), 16);
         } else return null;
       } else {
-        const m = /^rgba?\(\s*([0-9]{1,3})\s*[,\s]\s*([0-9]{1,3})\s*[,\s]\s*([0-9]{1,3})/.exec(s);
+        const m = /^rgba?\(\s*([0-9]+(?:\.[0-9]+)?%?)\s*[,\s]\s*([0-9]+(?:\.[0-9]+)?%?)\s*[,\s]\s*([0-9]+(?:\.[0-9]+)?%?)/.exec(s);
         if (!m) return null;
-        r = Number(m[1]);
-        g = Number(m[2]);
-        b = Number(m[3]);
+        const parseChan = (token) => (token.endsWith('%') ? (Number.parseFloat(token) / 100) * 255 : Number(token));
+        r = parseChan(m[1]);
+        g = parseChan(m[2]);
+        b = parseChan(m[3]);
       }
       if (![r, g, b].every((v) => Number.isFinite(v) && v >= 0 && v <= 255)) return null;
       const lin = (c) => {
@@ -272,21 +273,27 @@
     },
   };
 
+  function warnStandalone(context, err, fallbackCode) {
+    if (typeof console !== 'undefined' && typeof console.warn === 'function') {
+      console.warn(`[antigravity-mcp-manager] ${context}:`, err?.code || err?.name || fallbackCode);
+    }
+  }
+
   function resolveInitialLang() {
     const queryLang = urlParams.get('lang');
     if (queryLang === 'ko' || queryLang === 'en') {
       try {
         window.localStorage?.setItem(LANG_STORAGE_KEY, queryLang);
-      } catch {
-        // Ignore storage errors
+      } catch (err) {
+        warnStandalone('localStorage.setItem failed', err, 'ERR_STORAGE_WRITE_FAILED');
       }
       return queryLang;
     }
     try {
       const saved = window.localStorage?.getItem(LANG_STORAGE_KEY);
       if (saved === 'ko' || saved === 'en') return saved;
-    } catch {
-      // Ignore storage errors
+    } catch (err) {
+      warnStandalone('localStorage.getItem failed', err, 'ERR_STORAGE_READ_FAILED');
     }
     return 'en';
   }
@@ -311,6 +318,7 @@
   let smartPasteOpen = !isSettingsMode;
   let rawDraft = '';
   let rawDraftDirty = false;
+  let rawDraftBaseSha256 = null;
   let mutating = false;
   let snapshotRequestSeq = 0;
 
@@ -370,17 +378,22 @@
     currentLang = nextLang;
     try {
       window.localStorage?.setItem(LANG_STORAGE_KEY, nextLang);
-    } catch {
-      // Ignore storage errors
+    } catch (err) {
+      warnStandalone('localStorage.setItem failed', err, 'ERR_STORAGE_WRITE_FAILED');
     }
     if (window.parent && window.parent !== window) {
       try {
         const refUrl = document.referrer ? URL.parse(document.referrer) : null;
-        if (refUrl && isTrustedParentOrigin(refUrl.origin)) {
-          window.parent.postMessage({ type: 'agy-mcp-lang-change', lang: nextLang }, refUrl.origin);
+        const parentOrigin = refUrl
+          ? refUrl.origin !== 'null'
+            ? refUrl.origin
+            : `${refUrl.protocol}//${refUrl.host}`
+          : '';
+        if (parentOrigin && isTrustedParentOrigin(parentOrigin)) {
+          window.parent.postMessage({ type: 'agy-mcp-lang-change', lang: nextLang }, parentOrigin);
         }
-      } catch {
-        // Ignore cross-origin postMessage errors
+      } catch (err) {
+        warnStandalone('parent postMessage skipped', err, 'ERR_POST_MESSAGE_FAILED');
       }
     }
     applyStaticTranslations();
@@ -474,6 +487,7 @@
     if (!preserveRaw) {
       rawDraft = '';
       rawDraftDirty = false;
+      rawDraftBaseSha256 = null;
     }
     if (clearSnapshot) {
       snapshot = null;
@@ -482,20 +496,31 @@
 
   let lastEditorTriggerTestId = null;
 
+  function findStandaloneByTestId(testid) {
+    if (!testid) return null;
+    const nodes = document.querySelectorAll('[data-testid]');
+    for (let i = 0; i < nodes.length; i += 1) {
+      if (nodes[i]?.getAttribute('data-testid') === testid) return nodes[i];
+    }
+    return null;
+  }
+
   function restoreStandaloneFocus(testid, fallbackTestId = 'btn-add') {
-    const target =
-      (testid ? document.querySelector(`[data-testid="${testid}"]`) : null) ||
-      (fallbackTestId ? document.querySelector(`[data-testid="${fallbackTestId}"]`) : null);
+    const target = findStandaloneByTestId(testid) || findStandaloneByTestId(fallbackTestId);
     if (target && typeof target.focus === 'function') {
       target.focus();
     }
   }
 
-  function focusLastStandaloneKvKeyInput() {
+  function focusLastStandaloneKvKeyInput(fallbackTestId = null) {
     const inputs = document.querySelectorAll('[data-kv-key-input="true"]');
     const last = inputs && inputs.length > 0 ? inputs[inputs.length - 1] : null;
     if (last && typeof last.focus === 'function') {
       last.focus();
+      return;
+    }
+    if (fallbackTestId) {
+      restoreStandaloneFocus(fallbackTestId);
     }
   }
 
@@ -524,6 +549,7 @@
         onClick: () => {
           rawDraft = '';
           rawDraftDirty = false;
+          rawDraftBaseSha256 = null;
           clearBanner();
           void loadSnapshot(true);
         },
@@ -533,6 +559,7 @@
   }
 
   function openEditorForServer(serverEntry = null) {
+    if (snapshot?.globalConfig?.malformed) return;
     pendingStdioConfirm = null;
     lastEditorTriggerTestId = serverEntry ? `btn-edit-${serverEntry.name}` : 'btn-add';
     if (!serverEntry) {
@@ -568,6 +595,10 @@
     }
     activeTab = 'servers';
     renderAll();
+    const nameInput = document.getElementById('input-server-name');
+    if (nameInput && typeof nameInput.focus === 'function') {
+      nameInput.focus();
+    }
   }
 
   function buildSpecFromEditor() {
@@ -605,12 +636,16 @@
     });
     if (seq !== snapshotRequestSeq) return;
     if (!data || !data.ok) {
-      setBanner('error', (data?.errors || [t('loadFailed')]).join(' '));
+      if (Array.isArray(data?.errors) && data.errors.length > 0) setBanner('error', data.errors.join(' '));
+      else setBannerKey('error', 'loadFailed');
       return;
     }
     snapshot = data;
     if (typeof data.globalConfig?.rawText === 'string' && !rawDraftDirty && (includeRawText || !rawDraft)) {
       rawDraft = data.globalConfig.rawText;
+      rawDraftBaseSha256 = data.globalConfig?.sha256 ?? null;
+    } else if (!rawDraftDirty) {
+      rawDraftBaseSha256 = data.globalConfig?.sha256 ?? null;
     }
     if (data.globalConfig?.malformed) {
       activeTab = 'raw';
@@ -619,16 +654,25 @@
     renderAll();
   }
 
-  async function submitEditor(confirmStdio = false) {
-    if (!editorState || !snapshot || mutating) return;
-    const spec = buildSpecFromEditor();
-    const payload = {
-      name: editorState.name.trim(),
-      originalName: editorState.originalName,
-      spec,
-      expectedSha256: snapshot.globalConfig.sha256,
-      confirmStdio,
-    };
+  async function submitEditor(confirmStdio = false, frozenPayload = null) {
+    if ((!editorState && !frozenPayload) || !snapshot || mutating) return;
+    const payload = frozenPayload
+      ? {
+          ...frozenPayload,
+          expectedSha256: frozenPayload.expectedSha256 ?? snapshot.globalConfig.sha256,
+          confirmStdio,
+        }
+      : (() => {
+          const spec = buildSpecFromEditor();
+          return {
+            name: editorState.name.trim(),
+            originalName: editorState.originalName,
+            spec,
+            expectedSha256: snapshot.globalConfig.sha256,
+            confirmStdio,
+          };
+        })();
+    const spec = payload.spec || {};
     mutating = true;
     renderAll();
     try {
@@ -636,7 +680,17 @@
       if (status === 428 || data.code === ERROR_CODES.CONFIRMATION_REQUIRED) {
         pendingStdioConfirm = {
           kind: 'upsert',
-          payload,
+          payload: {
+            name: payload.name,
+            originalName: payload.originalName,
+            spec: {
+              ...spec,
+              ...(Array.isArray(spec.args) ? { args: [...spec.args] } : {}),
+              ...(spec.env && typeof spec.env === 'object' ? { env: { ...spec.env } } : {}),
+              ...(spec.headers && typeof spec.headers === 'object' ? { headers: { ...spec.headers } } : {}),
+            },
+            expectedSha256: payload.expectedSha256,
+          },
           preview: normalizeStdioConfirmPreview(data, { name: payload.name, command: spec.command, args: spec.args || [] }),
         };
         return;
@@ -646,7 +700,8 @@
         return;
       }
       if (!data.ok) {
-        setBanner('error', (data.errors || [t('saveFailed')]).join(' '));
+        if (Array.isArray(data.errors) && data.errors.length > 0) setBanner('error', data.errors.join(' '));
+        else setBannerKey('error', 'saveFailed');
         return;
       }
       scrubSensitiveState({ keepRawIfMalformed: true, keepRawIfDirty: true });
@@ -704,7 +759,8 @@
         return;
       }
       if (!data.ok) {
-        setBanner('error', (data.errors || [t('cloneFailed')]).join(' '));
+        if (Array.isArray(data.errors) && data.errors.length > 0) setBanner('error', data.errors.join(' '));
+        else setBannerKey('error', 'cloneFailed');
         return;
       }
       pendingStdioConfirm = null;
@@ -744,7 +800,8 @@
         return;
       }
       if (!data.ok) {
-        setBanner('error', (data.errors || [t('importFailed')]).join(' '));
+        if (Array.isArray(data.errors) && data.errors.length > 0) setBanner('error', data.errors.join(' '));
+        else setBannerKey('error', 'importFailed');
         return;
       }
       pendingStdioConfirm = null;
@@ -758,9 +815,11 @@
 
   async function submitRawJson(confirmStdio = false) {
     if (!snapshot || mutating) return;
+    const expectedSha256 =
+      rawDraftDirty && rawDraftBaseSha256 !== null ? rawDraftBaseSha256 : snapshot.globalConfig.sha256;
     const payload = {
       rawText: rawDraft,
-      expectedSha256: snapshot.globalConfig.sha256,
+      expectedSha256,
       confirmStdio,
     };
     mutating = true;
@@ -785,11 +844,13 @@
         return;
       }
       if (!data.ok) {
-        setBanner('error', (data.errors || [t('rawSaveFailed')]).join(' '));
+        if (Array.isArray(data.errors) && data.errors.length > 0) setBanner('error', data.errors.join(' '));
+        else setBannerKey('error', 'rawSaveFailed');
         return;
       }
       pendingStdioConfirm = null;
       rawDraftDirty = false;
+      rawDraftBaseSha256 = null;
       clearBanner();
       await loadSnapshot(true);
     } finally {
@@ -802,7 +863,7 @@
     if (!pendingStdioConfirm) return;
     const pending = pendingStdioConfirm;
     if (pending.kind === 'upsert') {
-      await submitEditor(true);
+      await submitEditor(true, pending.payload);
     } else if (pending.kind === 'clone') {
       await submitClonePlugin(
         {
@@ -834,7 +895,8 @@
         return;
       }
       if (!data.ok) {
-        setBanner('error', (data.errors || [t('toggleFailed')]).join(' '));
+        if (Array.isArray(data.errors) && data.errors.length > 0) setBanner('error', data.errors.join(' '));
+        else setBannerKey('error', 'toggleFailed');
         return;
       }
       clearBanner();
@@ -864,7 +926,8 @@
         return;
       }
       if (!data.ok) {
-        setBanner('error', (data.errors || [t('deleteFailed')]).join(' '));
+        if (Array.isArray(data.errors) && data.errors.length > 0) setBanner('error', data.errors.join(' '));
+        else setBannerKey('error', 'deleteFailed');
         return;
       }
       clearBanner();
@@ -902,7 +965,11 @@
           type: 'button',
           className: 'btn btn-sm',
           dataset: { testid: 'btn-cancel-stdio' },
-          onClick: () => { pendingStdioConfirm = null; renderAll(); },
+          onClick: () => {
+            pendingStdioConfirm = null;
+            renderAll();
+            restoreStandaloneFocus('btn-save-server');
+          },
         }, t('cancel'))
       )
     );
@@ -912,7 +979,11 @@
     clearNode(bannerRegion);
     if (snapshot?.globalConfig?.malformed) {
       const err = snapshot.globalConfig.parseError;
-      const loc = err?.line ? ` (line ${err.line}, col ${err.column || 1})` : '';
+      const loc = err?.line
+        ? currentLang === 'ko'
+          ? ` (${err.line}행 ${err.column || 1}열)`
+          : ` (line ${err.line}, col ${err.column || 1})`
+        : '';
       bannerRegion.appendChild(
         el(
           'div',
@@ -937,10 +1008,13 @@
                     expectedSha256: snapshot.globalConfig.sha256,
                   });
                   if (status === 409 || data.code === ERROR_CODES.CONFLICT) handleConflictBanner();
-                  else if (!data.ok) setBanner('error', (data.errors || [t('restoreFailed')]).join(' '));
-                  else {
+                  else if (!data.ok) {
+                    if (Array.isArray(data.errors) && data.errors.length > 0) setBanner('error', data.errors.join(' '));
+                    else setBannerKey('error', 'restoreFailed');
+                  } else {
                     rawDraft = '';
                     rawDraftDirty = false;
+                    rawDraftBaseSha256 = null;
                     clearBanner();
                     await loadSnapshot(true);
                   }
@@ -1127,7 +1201,12 @@
             type: 'button',
             className: 'btn btn-danger btn-sm',
             'aria-label': `${t('remove')} ${label} ${idx + 1}`,
-            onClick: () => { rows.splice(idx, 1); renderAll(); },
+            onClick: () => {
+              rows.splice(idx, 1);
+              if (pendingStdioConfirm?.kind === 'upsert') pendingStdioConfirm = null;
+              renderAll();
+              focusLastStandaloneKvKeyInput('btn-add-kv-row');
+            },
           }, t('remove'))
         )
       );
@@ -1136,10 +1215,12 @@
       el('button', {
         type: 'button',
         className: 'btn btn-secondary btn-sm',
+        dataset: { testid: 'btn-add-kv-row' },
         onClick: () => {
           rows.push({ key: '', value: '' });
+          if (pendingStdioConfirm?.kind === 'upsert') pendingStdioConfirm = null;
           renderAll();
-          focusLastStandaloneKvKeyInput();
+          focusLastStandaloneKvKeyInput('btn-add-kv-row');
         },
       }, t('addKvItem', label))
     );
@@ -1173,7 +1254,7 @@
           spellcheck: 'false',
           value: editorState.name,
           dataset: { testid: 'input-server-name' },
-          onInput: (e) => { editorState.name = e.target.value; },
+          onInput: (e) => { editorState.name = e.target.value; if (pendingStdioConfirm?.kind === 'upsert') pendingStdioConfirm = null; },
         })
       ),
       el('div', { className: 'field' },
@@ -1183,7 +1264,13 @@
           {
             id: 'select-transport',
             value: editorState.transport,
-            onChange: (e) => { editorState.transport = e.target.value; pendingStdioConfirm = null; renderAll(); },
+            onChange: (e) => {
+              editorState.transport = e.target.value;
+              pendingStdioConfirm = null;
+              renderAll();
+              const sel = document.getElementById('select-transport');
+              if (sel && typeof sel.focus === 'function') sel.focus();
+            },
           },
           el('option', { value: TRANSPORT_KINDS.STREAMABLE_HTTP, selected: !isStdio }, t('transportHttpOption')),
           el('option', { value: TRANSPORT_KINDS.STDIO, selected: isStdio }, t('transportStdioOption'))
@@ -1193,20 +1280,20 @@
         ? [
             el('div', { className: 'field' },
               el('label', { for: 'input-stdio-command' }, t('commandLabel')),
-              el('input', { id: 'input-stdio-command', type: 'text', spellcheck: 'false', value: editorState.command, placeholder: 'node / npx / uvx', onInput: (e) => { editorState.command = e.target.value; } })
+              el('input', { id: 'input-stdio-command', type: 'text', spellcheck: 'false', value: editorState.command, placeholder: 'node / npx / uvx', onInput: (e) => { editorState.command = e.target.value; if (pendingStdioConfirm?.kind === 'upsert') pendingStdioConfirm = null; } })
             ),
             el('div', { className: 'field' },
               el('label', { for: 'input-stdio-args' }, t('argsLabel')),
-              el('textarea', { id: 'input-stdio-args', rows: '3', spellcheck: 'false', value: editorState.argsText, onInput: (e) => { editorState.argsText = e.target.value; } })
+              el('textarea', { id: 'input-stdio-args', rows: '3', spellcheck: 'false', value: editorState.argsText, onInput: (e) => { editorState.argsText = e.target.value; if (pendingStdioConfirm?.kind === 'upsert') pendingStdioConfirm = null; } })
             ),
-            renderKvEditor(t('envVarLabel'), editorState.envRows, () => {}),
+            renderKvEditor(t('envVarLabel'), editorState.envRows, () => { if (pendingStdioConfirm?.kind === 'upsert') pendingStdioConfirm = null; }),
           ]
         : [
             el('div', { className: 'field' },
               el('label', { for: 'input-http-url' }, t('endpointUrlLabel')),
-              el('input', { id: 'input-http-url', type: 'text', spellcheck: 'false', value: editorState.url, placeholder: 'https://example.com/mcp', onInput: (e) => { editorState.url = e.target.value; } })
+              el('input', { id: 'input-http-url', type: 'text', spellcheck: 'false', value: editorState.url, placeholder: 'https://example.com/mcp', onInput: (e) => { editorState.url = e.target.value; if (pendingStdioConfirm?.kind === 'upsert') pendingStdioConfirm = null; } })
             ),
-            renderKvEditor(t('httpHeaderLabel'), editorState.headerRows, () => {}),
+            renderKvEditor(t('httpHeaderLabel'), editorState.headerRows, () => { if (pendingStdioConfirm?.kind === 'upsert') pendingStdioConfirm = null; }),
           ],
       pendingStdioConfirm?.kind === 'upsert' ? renderStdioConfirmPanel() : null,
       el(
@@ -1323,7 +1410,7 @@
           ),
           el('div', { className: 'row-actions server-row-actions' },
             el('button', { type: 'button', className: 'btn btn-sm', disabled: mutating, 'aria-busy': mutating ? 'true' : undefined, onClick: () => void handleToggleDisabled(s) }, s.disabled ? t('enable') : t('disable')),
-            el('button', { type: 'button', className: 'btn btn-sm', onClick: () => openEditorForServer(s) }, t('edit')),
+            el('button', { type: 'button', className: 'btn btn-sm', dataset: { testid: `btn-edit-${s.name}` }, onClick: () => openEditorForServer(s) }, t('edit')),
             el('button', { type: 'button', className: 'btn btn-danger btn-sm', disabled: mutating, 'aria-busy': mutating ? 'true' : undefined, onClick: () => void handleDelete(s) }, t('delete'))
           )
         )
@@ -1385,7 +1472,13 @@
       spellcheck: 'false',
       value: rawDraft,
       dataset: { testid: 'raw-json-textarea' },
-      onInput: (e) => { rawDraft = e.target.value; rawDraftDirty = true; },
+      onInput: (e) => {
+        if (!rawDraftDirty) {
+          rawDraftBaseSha256 = rawDraftBaseSha256 ?? (snapshot?.globalConfig?.sha256 ?? null);
+        }
+        rawDraft = e.target.value;
+        rawDraftDirty = true;
+      },
     });
     return [
       el(
@@ -1412,6 +1505,9 @@
 
   function renderAll() {
     const isRaw = activeTab === 'raw';
+    if (btnAdd) {
+      btnAdd.disabled = Boolean(mutating || snapshot?.globalConfig?.malformed);
+    }
     tabServers.classList.toggle('active', !isRaw);
     tabServers.setAttribute('aria-selected', String(!isRaw));
     tabServers.setAttribute('tabindex', isRaw ? '-1' : '0');
@@ -1476,6 +1572,7 @@
       }
       rawDraft = '';
       rawDraftDirty = false;
+      rawDraftBaseSha256 = null;
     }
     void loadSnapshot(activeTab === 'raw');
   });
@@ -1524,8 +1621,8 @@
           }),
         ]);
         if (Array.isArray(initialUris)) workspaceUris = [...initialUris];
-      } catch {
-        // Ignore if preload does not provide workspace list yet
+      } catch (err) {
+        warnStandalone('sidecar.getWorkspaceUris skipped', err, 'ERR_WORKSPACE_URIS_FAILED');
       } finally {
         if (timerId !== null) clearTimeout(timerId);
       }

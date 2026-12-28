@@ -592,7 +592,7 @@ function renderSmartPasteCardView({
             'div',
             { className: 'mcp-server-header' },
             el('span', { className: 'mcp-server-name' }, entry.name),
-            el('span', { className: 'mcp-badge mcp-badge-muted' }, entry.transport || translatePanelKey(lang, 'transportUnknown'))
+            el('span', { className: 'mcp-badge mcp-badge-muted' }, formatTransportBadge(entry.transport, lang))
           ),
           entry.warnings?.length ? el('div', { className: 'mcp-badge mcp-badge-warn' }, entry.warnings.join(' ')) : null,
           el('div', { className: 'mcp-row-actions' }, loadBtn, remoteBtn)
@@ -698,7 +698,7 @@ function renderKvEditorView({
 
   const addBtn = el(
     'button',
-    { type: 'button', className: 'mcp-btn mcp-btn-sm' },
+    { type: 'button', className: 'mcp-btn mcp-btn-sm', dataset: { testid: 'btn-add-kv-row' } },
     translatePanelKey(lang, 'addKvItem', label)
   );
   addBtn.addEventListener('click', onAddRow);
@@ -1183,7 +1183,7 @@ function renderServerListsView({
     pluginList = el('div', { className: 'mcp-server-list' });
     for (const ps of pluginServers) {
       const collision = (snapshot.collisions?.pluginCollisions || []).find(
-        (c) => c.pluginDir === ps.pluginDir && c.serverName === ps.name
+        (c) => (c.pluginId && ps.pluginId ? c.pluginId === ps.pluginId : c.pluginDir === ps.pluginDir) && c.serverName === ps.name
       );
       const safePluginKey = String(ps.pluginId || ps.pluginDir).replace(/[^a-zA-Z0-9_-]/g, '-');
       const cloneBtn = el(

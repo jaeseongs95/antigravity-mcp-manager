@@ -146,11 +146,13 @@ export function createNativeMcpPanel({
   let smartPasteOpen = false;
   let rawDraft = '';
   let rawDraftDirty = false;
+  let rawDraftBaseSha256 = null;
   let snapshotRequestSeq = 0;
   let disconnectEpoch = 0;
   let mutationToken = 0;
   let busy = false;
   let mutating = false;
+  let confirmDialogBusy = false;
   let authBusyServer = null;
   let refreshBusyServer = null;
   let oauthFlowState = null;
@@ -160,6 +162,7 @@ export function createNativeMcpPanel({
   let activeStorageQuotaNode = null;
   let backupsPanelOpen = false;
   let backupsLoading = false;
+  let backupsRequestSeq = 0;
   let backupsList = [];
   let backupsError = '';
   let backupsErrorKey = null;
@@ -171,12 +174,29 @@ export function createNativeMcpPanel({
     }
   }
 
+  function findDescendantByTestId(node, targetId) {
+    if (!node || !targetId) return null;
+    if (typeof node.querySelectorAll === 'function') {
+      const nodes = node.querySelectorAll('[data-testid]');
+      for (let i = 0; i < nodes.length; i += 1) {
+        if (nodes[i]?.getAttribute?.('data-testid') === targetId) return nodes[i];
+      }
+      return null;
+    }
+    if (typeof node.getAttribute === 'function' && node.getAttribute('data-testid') === targetId) {
+      return node;
+    }
+    const children = node.childNodes || [];
+    for (let i = 0; i < children.length; i += 1) {
+      const found = findDescendantByTestId(children[i], targetId);
+      if (found) return found;
+    }
+    return null;
+  }
+
   function restoreFocusByTestId(testid, fallbackEl = null) {
     if (disposed) return;
-    let target = null;
-    if (testid && typeof root.querySelector === 'function') {
-      target = root.querySelector(`[data-testid="${testid}"]`);
-    }
+    let target = testid ? findDescendantByTestId(root, testid) : null;
     if (!target && fallbackEl) {
       target = fallbackEl;
     }
@@ -185,12 +205,19 @@ export function createNativeMcpPanel({
     }
   }
 
-  function focusLastKvKeyInput() {
-    if (disposed || typeof root.querySelectorAll !== 'function') return;
-    const inputs = root.querySelectorAll('[data-kv-key-input="true"]');
-    const last = inputs && inputs.length > 0 ? inputs[inputs.length - 1] : null;
+  function focusLastKvKeyInput(fallbackTestId = null) {
+    if (disposed) return;
+    let last = null;
+    if (typeof root.querySelectorAll === 'function') {
+      const inputs = root.querySelectorAll('[data-kv-key-input="true"]');
+      last = inputs && inputs.length > 0 ? inputs[inputs.length - 1] : null;
+    }
     if (last && typeof last.focus === 'function') {
       last.focus();
+      return;
+    }
+    if (fallbackTestId) {
+      restoreFocusByTestId(fallbackTestId, btnAdd);
     }
   }
   let updateStatus = null;
@@ -206,7 +233,8 @@ export function createNativeMcpPanel({
     if (typeof runtime.getThemeMode === 'function') {
       try {
         return runtime.getThemeMode() === 'light' ? 'light' : 'dark';
-      } catch {
+      } catch (err) {
+        warnPanel('resolvePanelTheme failed', err, 'ERR_THEME_MODE_FAILED');
         return 'dark';
       }
     }
@@ -326,6 +354,7 @@ export function createNativeMcpPanel({
         if (!ok || disposed || epoch !== disconnectEpoch) return;
         rawDraft = '';
         rawDraftDirty = false;
+        rawDraftBaseSha256 = null;
       }
       await loadSnapshot(activeTab === 'raw', { notifyUser: true });
     } catch (err) {
@@ -534,6 +563,7 @@ export function createNativeMcpPanel({
     if (!preserveRaw) {
       rawDraft = '';
       rawDraftDirty = false;
+      rawDraftBaseSha256 = null;
     }
     if (clearSnapshot) {
       snapshot = null;
@@ -758,19 +788,28 @@ export function createNativeMcpPanel({
   }
 
   async function handleDisconnectOAuth(server) {
-    if (!server?.name || disposed || authBusyServer || typeof service.disconnectServerOAuth !== 'function') return;
+    if (!server?.name || disposed || authBusyServer || confirmDialogBusy || typeof service.disconnectServerOAuth !== 'function') return;
     const serverName = server.name;
     const epoch = disconnectEpoch;
-    const confirmed = await runtime.confirm({
-      title: t('oauthDisconnectConfirmTitle', serverName),
-      message: t('oauthDisconnectConfirmMessage', serverName),
-      details: [t('oauthDisconnectConfirmDetail')],
-      variant: 'danger',
-      destructive: true,
-      confirmLabel: t('signOut'),
-      cancelLabel: t('cancel'),
-    });
-    if (!confirmed || disposed || epoch !== disconnectEpoch || remoteBridgeDisconnected) return;
+    confirmDialogBusy = true;
+    let confirmed = false;
+    try {
+      confirmed = await runtime.confirm({
+        title: t('oauthDisconnectConfirmTitle', serverName),
+        message: t('oauthDisconnectConfirmMessage', serverName),
+        details: [t('oauthDisconnectConfirmDetail')],
+        variant: 'danger',
+        destructive: true,
+        confirmLabel: t('signOut'),
+        cancelLabel: t('cancel'),
+      });
+    } catch (err) {
+      warnPanel('OAuth disconnect confirmation failed', err, 'ERR_OAUTH_DISCONNECT_CONFIRM_FAILED');
+      return;
+    } finally {
+      confirmDialogBusy = false;
+    }
+    if (!confirmed || disposed || authBusyServer || epoch !== disconnectEpoch || remoteBridgeDisconnected) return;
     stopOAuthPoll();
     scrubOAuthFlowState();
     const res = await runOAuthRequest(serverName, 'oauthDisconnectFailed', {}, () =>
@@ -789,25 +828,29 @@ export function createNativeMcpPanel({
       typeof runtime.canOpenExternal === 'function'
         ? runtime.canOpenExternal()
         : typeof runtime.openExternal === 'function';
+    const activeOAuthServerName = String(oauthFlowState.serverName || '');
     return renderOAuthFlowCardView({
       el,
       lang: getLang(),
-      serverName: String(oauthFlowState.serverName || ''),
+      serverName: activeOAuthServerName,
       mode: oauthFlowState.mode,
       authUrl: String(oauthFlowState.authUrl || ''),
       codeDraft: String(oauthFlowState.codeDraft || ''),
       isBusy: authBusyServer === oauthFlowState.serverName,
       canOpenExternal: canExternal,
       onOpenExternal: (authUrl) => {
-        void Promise.resolve(runtime.openExternal(authUrl))
+        const epoch = disconnectEpoch;
+        void Promise.resolve()
+          .then(() => runtime.openExternal(authUrl))
           .then((res) => {
-            if (!res?.ok && !disposed) {
+            if (!res?.ok && !disposed && epoch === disconnectEpoch) {
               setBannerKey('warn', 'oauthOpenExternalFailed');
               runtime.showToast?.({ message: t('oauthOpenExternalFailed'), variant: 'warning' });
             }
           })
-          .catch(() => {
-            if (!disposed) {
+          .catch((err) => {
+            warnPanel('OAuth openExternal failed', err, 'ERR_OAUTH_OPEN_EXTERNAL_FAILED');
+            if (!disposed && epoch === disconnectEpoch) {
               setBannerKey('warn', 'oauthOpenExternalFailed');
               runtime.showToast?.({ message: t('oauthOpenExternalFailed'), variant: 'warning' });
             }
@@ -822,6 +865,7 @@ export function createNativeMcpPanel({
         stopOAuthPoll();
         scrubOAuthFlowState();
         renderAll();
+        restoreFocusByTestId(`btn-oauth-${activeOAuthServerName}`, btnAdd);
       },
     });
   }
@@ -1087,6 +1131,7 @@ export function createNativeMcpPanel({
           onClick: () => {
             rawDraft = '';
             rawDraftDirty = false;
+            rawDraftBaseSha256 = null;
             clearBanner();
             void loadSnapshot(true);
           },
@@ -1097,6 +1142,9 @@ export function createNativeMcpPanel({
   }
 
   function openEditorForServer(serverEntry = null) {
+    if (disposed || configCorruptDesktopRecovery || isRemoteBridgeDisconnectedMode() || snapshot?.globalConfig?.malformed) {
+      return;
+    }
     pendingStdioConfirm = null;
     const spec = serverEntry?.spec || {};
     const isEdit = Boolean(serverEntry);
@@ -1257,10 +1305,10 @@ export function createNativeMcpPanel({
           markRemoteBridgeDisconnected();
           return;
         }
-        configCorruptDesktopRecovery = false;
         if (joinedErr) setBanner('error', joinedErr);
         else setBannerKey('error', 'loadFailed');
         syncStaticLabels();
+        renderAll();
         return;
       }
       remoteBridgeDisconnected = false;
@@ -1268,6 +1316,9 @@ export function createNativeMcpPanel({
       snapshot = data;
       if (typeof data.globalConfig?.rawText === 'string' && !rawDraftDirty && (includeRawText || !rawDraft)) {
         rawDraft = data.globalConfig.rawText;
+        rawDraftBaseSha256 = data.globalConfig?.sha256 ?? null;
+      } else if (!rawDraftDirty) {
+        rawDraftBaseSha256 = data.globalConfig?.sha256 ?? null;
       }
       if (data.globalConfig?.malformed) {
         activeTab = 'raw';
@@ -1306,11 +1357,11 @@ export function createNativeMcpPanel({
         markRemoteBridgeDisconnected();
         return;
       }
-      configCorruptDesktopRecovery = false;
       const safeErr = redactText(err?.message || '');
       if (safeErr) setBanner('error', safeErr);
       else setBannerKey('error', 'loadFailed');
       syncStaticLabels();
+      renderAll();
     }
   }
 
@@ -1364,23 +1415,42 @@ export function createNativeMcpPanel({
     }
   }
 
-  async function submitEditor(confirmStdio = false) {
-    if (!editorState || !snapshot || disposed) return;
+  async function submitEditor(confirmStdio = false, frozenPayload = null) {
+    if ((!editorState && !frozenPayload) || !snapshot || disposed) return;
     await runMutation('saveFailed', async (isStale) => {
-      const spec = buildSpecFromEditor();
-      const payload = {
-        name: editorState.name.trim(),
-        originalName: editorState.originalName,
-        spec,
-        expectedSha256: snapshot.globalConfig.sha256,
-        confirmStdio,
-      };
+      const payload = frozenPayload
+        ? {
+            ...frozenPayload,
+            expectedSha256: frozenPayload.expectedSha256 ?? snapshot.globalConfig.sha256,
+            confirmStdio,
+          }
+        : (() => {
+            const spec = buildSpecFromEditor();
+            return {
+              name: editorState.name.trim(),
+              originalName: editorState.originalName,
+              spec,
+              expectedSha256: snapshot.globalConfig.sha256,
+              confirmStdio,
+            };
+          })();
+      const spec = payload.spec || {};
       const data = await service.upsertServer(payload);
       if (isStale()) return false;
       if (data.code === ERROR_CODES.CONFIRMATION_REQUIRED) {
         pendingStdioConfirm = {
           kind: 'upsert',
-          payload,
+          payload: {
+            name: payload.name,
+            originalName: payload.originalName,
+            spec: {
+              ...spec,
+              ...(Array.isArray(spec.args) ? { args: [...spec.args] } : {}),
+              ...(spec.env && typeof spec.env === 'object' ? { env: { ...spec.env } } : {}),
+              ...(spec.headers && typeof spec.headers === 'object' ? { headers: { ...spec.headers } } : {}),
+            },
+            expectedSha256: payload.expectedSha256,
+          },
           preview: toConfirmPreview(data, {
             name: payload.name,
             command: spec.command,
@@ -1473,10 +1543,15 @@ export function createNativeMcpPanel({
   async function submitRawJson(confirmStdio = false, rawTextOverride = null, successNoticeKey = null) {
     if (!snapshot || disposed) return;
     await runMutation('rawSaveFailed', async (isStale) => {
-      const nextRawText = typeof rawTextOverride === 'string' ? rawTextOverride : rawDraft;
+      const isOverride = typeof rawTextOverride === 'string';
+      const nextRawText = isOverride ? rawTextOverride : rawDraft;
+      const expectedSha256 =
+        !isOverride && rawDraftDirty && rawDraftBaseSha256 !== null
+          ? rawDraftBaseSha256
+          : snapshot.globalConfig.sha256;
       const payload = {
         rawText: nextRawText,
-        expectedSha256: snapshot.globalConfig.sha256,
+        expectedSha256,
         confirmStdio,
       };
       const data = await service.saveRawJson(payload);
@@ -1502,6 +1577,7 @@ export function createNativeMcpPanel({
       pendingStdioConfirm = null;
       rawDraft = '';
       rawDraftDirty = false;
+      rawDraftBaseSha256 = null;
       applyPostMutationSyncFeedback(data, { successNoticeKey });
       return activeTab === 'raw' ? 'raw' : 'list';
     });
@@ -1517,10 +1593,25 @@ export function createNativeMcpPanel({
     const epoch = disconnectEpoch;
     const fresh = await service.getSnapshot({ includeRawText: true });
     if (disposed || epoch !== disconnectEpoch) return null;
-    if (fresh?.ok && typeof fresh.globalConfig?.rawText === 'string' && fresh.globalConfig.rawText.trim()) {
+    if (!fresh?.ok) {
+      const joinedErr = (fresh?.errors || [fresh?.error]).filter(Boolean).join(' ');
+      if (isRemoteBridgeDisconnectedReason(fresh?.code || joinedErr)) {
+        markRemoteBridgeDisconnected();
+        return null;
+      }
+      const failErr = new Error('ERR_EXPORT_SNAPSHOT_FAILED');
+      failErr.code = fresh?.code || ERROR_CODES.IO_ERROR;
+      throw failErr;
+    }
+    if (typeof fresh.globalConfig?.rawText === 'string' && fresh.globalConfig.rawText.trim()) {
       return fresh.globalConfig.rawText;
     }
-    return '{\n  "mcpServers": {}\n}\n';
+    if (fresh.globalConfig?.exists === false) {
+      return '{\n  "mcpServers": {}\n}\n';
+    }
+    const emptyErr = new Error('ERR_EXPORT_SNAPSHOT_EMPTY');
+    emptyErr.code = ERROR_CODES.IO_ERROR;
+    throw emptyErr;
   }
 
   async function handleImportJsonText(rawText, capturedEpoch = disconnectEpoch) {
@@ -1778,7 +1869,7 @@ export function createNativeMcpPanel({
     const { kind, payload, successNoticeKey } = pendingStdioConfirm;
     switch (kind) {
       case 'upsert':
-        await submitEditor(true);
+        await submitEditor(true, payload);
         break;
       case 'clone':
         await submitClonePlugin(
@@ -1826,6 +1917,7 @@ export function createNativeMcpPanel({
   async function loadBackupsList() {
     if (disposed || !canListBackups()) return;
     const epoch = disconnectEpoch;
+    const reqSeq = ++backupsRequestSeq;
     backupsLoading = true;
     backupsError = '';
     backupsErrorKey = null;
@@ -1835,7 +1927,7 @@ export function createNativeMcpPanel({
         typeof service.listBackups === 'function'
           ? await service.listBackups()
           : await service.configStore.listBackups();
-      if (disposed || epoch !== disconnectEpoch) return;
+      if (disposed || epoch !== disconnectEpoch || reqSeq !== backupsRequestSeq || !backupsPanelOpen) return;
       if (!res?.ok) {
         const joinedErr = (res?.errors || [res?.error]).filter(Boolean).join(' ');
         if (isRemoteBridgeDisconnectedReason(res?.code || joinedErr)) {
@@ -1857,7 +1949,7 @@ export function createNativeMcpPanel({
         backupsErrorKey = null;
       }
     } catch (err) {
-      if (!disposed && epoch === disconnectEpoch) {
+      if (!disposed && epoch === disconnectEpoch && reqSeq === backupsRequestSeq && backupsPanelOpen) {
         if (isRemoteBridgeDisconnectedReason(err)) {
           backupsLoading = false;
           markRemoteBridgeDisconnected();
@@ -1874,28 +1966,37 @@ export function createNativeMcpPanel({
         }
       }
     } finally {
-      if (!disposed && epoch === disconnectEpoch) {
+      if (!disposed && epoch === disconnectEpoch && reqSeq === backupsRequestSeq) {
         backupsLoading = false;
-        renderAll();
+        if (backupsPanelOpen) renderAll();
       }
     }
   }
 
   async function handleDelete(server) {
-    if (!snapshot || disposed) return;
+    if (!snapshot || disposed || mutating || confirmDialogBusy) return;
     const epoch = disconnectEpoch;
     if (typeof runtime.confirm === 'function') {
-      const codeBlock = formatServerCodePreview(server);
-      const ok = await runtime.confirm({
-        title: t('deleteConfirmTitle'),
-        message: t('deleteConfirmMessage', server.name),
-        details: [t('deleteConfirmDetail')],
-        ...(codeBlock ? { codeBlock } : {}),
-        variant: 'danger',
-        destructive: true,
-        confirmLabel: t('delete'),
-        cancelLabel: t('cancel'),
-      });
+      confirmDialogBusy = true;
+      let ok = false;
+      try {
+        const codeBlock = formatServerCodePreview(server);
+        ok = await runtime.confirm({
+          title: t('deleteConfirmTitle'),
+          message: t('deleteConfirmMessage', server.name),
+          details: [t('deleteConfirmDetail')],
+          ...(codeBlock ? { codeBlock } : {}),
+          variant: 'danger',
+          destructive: true,
+          confirmLabel: t('delete'),
+          cancelLabel: t('cancel'),
+        });
+      } catch (err) {
+        warnPanel('delete confirmation dialog failed', err, 'ERR_DELETE_CONFIRM_FAILED');
+        return;
+      } finally {
+        confirmDialogBusy = false;
+      }
       if (!ok || disposed || epoch !== disconnectEpoch || !snapshot) return;
     }
     await runMutation('deleteFailed', async (isStale) => {
@@ -1913,19 +2014,28 @@ export function createNativeMcpPanel({
   }
 
   async function handleRestoreBackup(backupFileName = null) {
-    if (!snapshot || disposed) return;
+    if (!snapshot || disposed || mutating || confirmDialogBusy) return;
     const epoch = disconnectEpoch;
     if (typeof runtime.confirm === 'function') {
-      const ok = await runtime.confirm({
-        title: t('restoreConfirmTitle'),
-        message: t('restoreConfirmMessage'),
-        details: [t('restoreConfirmDetail')],
-        codeBlock: backupFileName || t('latestBackupLabel'),
-        variant: 'danger',
-        destructive: true,
-        confirmLabel: t('restoreSelectedBackup'),
-        cancelLabel: t('cancel'),
-      });
+      confirmDialogBusy = true;
+      let ok = false;
+      try {
+        ok = await runtime.confirm({
+          title: t('restoreConfirmTitle'),
+          message: t('restoreConfirmMessage'),
+          details: [t('restoreConfirmDetail')],
+          codeBlock: backupFileName || t('latestBackupLabel'),
+          variant: 'danger',
+          destructive: true,
+          confirmLabel: t('restoreSelectedBackup'),
+          cancelLabel: t('cancel'),
+        });
+      } catch (err) {
+        warnPanel('restore backup confirmation failed', err, 'ERR_RESTORE_CONFIRM_FAILED');
+        return;
+      } finally {
+        confirmDialogBusy = false;
+      }
       if (!ok || disposed || epoch !== disconnectEpoch || !snapshot) return;
     }
     await runMutation('restoreFailed', async (isStale) => {
@@ -1940,6 +2050,7 @@ export function createNativeMcpPanel({
       backupsPanelOpen = false;
       rawDraft = '';
       rawDraftDirty = false;
+      rawDraftBaseSha256 = null;
       applyPostMutationSyncFeedback(data);
       return backupFileName ? 'list' : 'raw';
     });
@@ -1972,6 +2083,7 @@ export function createNativeMcpPanel({
       onCancelStdio: () => {
         pendingStdioConfirm = null;
         renderAll();
+        restoreFocusByTestId('btn-save-server', btnAdd);
       },
     });
   }
@@ -2037,9 +2149,10 @@ export function createNativeMcpPanel({
   }
 
   async function handleApplyUpdate() {
-    if (disposed || updateApplying || !canUseUpdates() || !updateStatus?.updateAvailable) return;
+    if (disposed || updateApplying || confirmDialogBusy || !canUseUpdates() || !updateStatus?.updateAvailable) return;
     if (typeof runtime.requestSelfUpdate !== 'function') return;
     const targetVer = updateStatus.latestVersion || '';
+    confirmDialogBusy = true;
     let confirmed = false;
     try {
       confirmed = await runtime.confirm({
@@ -2058,8 +2171,10 @@ export function createNativeMcpPanel({
         runtime.showToast?.({ message: msg, variant: 'error' });
       }
       return;
+    } finally {
+      confirmDialogBusy = false;
     }
-    if (!confirmed || disposed) return;
+    if (!confirmed || disposed || updateApplying) return;
     updateApplying = true;
     renderBanners();
     try {
@@ -2139,14 +2254,17 @@ export function createNativeMcpPanel({
       runtimeVersion: runtime.version,
       canOpenExternal: typeof runtime.canOpenExternal === 'function' && runtime.canOpenExternal(),
       onOpenReleaseUrl: (safeReleaseUrl) => {
-        void Promise.resolve(runtime.openExternal(safeReleaseUrl))
+        const epoch = disconnectEpoch;
+        void Promise.resolve()
+          .then(() => runtime.openExternal(safeReleaseUrl))
           .then((res) => {
-            if (!res?.ok && !disposed) {
+            if (!res?.ok && !disposed && epoch === disconnectEpoch) {
               setBannerKey('warn', 'openExternalFailed');
             }
           })
-          .catch(() => {
-            if (!disposed) {
+          .catch((err) => {
+            warnPanel('release URL openExternal failed', err, 'ERR_OPEN_EXTERNAL_FAILED');
+            if (!disposed && epoch === disconnectEpoch) {
               setBannerKey('warn', 'openExternalFailed');
             }
           });
@@ -2188,6 +2306,7 @@ export function createNativeMcpPanel({
         pastePreview = null;
         pasteInputDraft = '';
         renderAll();
+        restoreFocusByTestId('btn-toggle-smart-paste', btnAdd);
       },
       onLoadEntry: (entry) => {
         openEditorForServer({ name: entry.name, spec: entry.spec, disabled: false });
@@ -2226,44 +2345,71 @@ export function createNativeMcpPanel({
       stdioConfirmNode: pendingStdioConfirm?.kind === 'upsert' ? renderStdioConfirmPanel() : null,
       onNameInput: (val) => {
         if (editorState) editorState.name = val;
+        if (pendingStdioConfirm?.kind === 'upsert') {
+          pendingStdioConfirm = null;
+        }
       },
       onTransportChange: (nextTransport) => {
         if (!editorState) return;
         editorState.transport = nextTransport;
         pendingStdioConfirm = null;
         renderAll();
+        const selectEl = typeof root.querySelector === 'function' ? root.querySelector('select') : null;
+        if (selectEl && typeof selectEl.focus === 'function') selectEl.focus();
       },
       onCommandInput: (val) => {
         if (editorState) editorState.command = val;
+        if (pendingStdioConfirm?.kind === 'upsert') {
+          pendingStdioConfirm = null;
+        }
       },
       onArgsInput: (val) => {
         if (editorState) editorState.argsText = val;
+        if (pendingStdioConfirm?.kind === 'upsert') {
+          pendingStdioConfirm = null;
+        }
       },
       onUrlInput: (val) => {
         if (editorState) editorState.url = val;
+        if (pendingStdioConfirm?.kind === 'upsert') {
+          pendingStdioConfirm = null;
+        }
       },
       onKvChangeKey: (rowId, val) => {
         const targetRows = editorState?.transport === TRANSPORT_KINDS.STDIO ? editorState.envRows : editorState?.headerRows;
         const row = targetRows?.get(rowId);
         if (row) row.key = val;
+        if (pendingStdioConfirm?.kind === 'upsert') {
+          pendingStdioConfirm = null;
+        }
       },
       onKvChangeValue: (rowId, val) => {
         const targetRows = editorState?.transport === TRANSPORT_KINDS.STDIO ? editorState.envRows : editorState?.headerRows;
         const row = targetRows?.get(rowId);
         if (row) row.value = val;
+        if (pendingStdioConfirm?.kind === 'upsert') {
+          pendingStdioConfirm = null;
+        }
       },
       onKvRemoveRow: (rowId) => {
         const targetRows = editorState?.transport === TRANSPORT_KINDS.STDIO ? editorState.envRows : editorState?.headerRows;
         if (!targetRows) return;
         targetRows.delete(rowId);
+        if (pendingStdioConfirm?.kind === 'upsert') {
+          pendingStdioConfirm = null;
+        }
         renderAll();
+        focusLastKvKeyInput('btn-add-kv-row');
       },
       onKvAddRow: () => {
         const targetRows = editorState?.transport === TRANSPORT_KINDS.STDIO ? editorState.envRows : editorState?.headerRows;
         if (!targetRows) return;
         targetRows.set(Symbol('kv'), { key: '', value: '' });
+        if (pendingStdioConfirm?.kind === 'upsert') {
+          pendingStdioConfirm = null;
+        }
         renderAll();
-        focusLastKvKeyInput();
+        focusLastKvKeyInput('btn-add-kv-row');
       },
       onSave: () => void submitEditor(false),
       onCancel: () => {
@@ -2349,7 +2495,7 @@ export function createNativeMcpPanel({
     }
 
     let topCardNode = null;
-    if (editorState) {
+    if (!snapshot?.globalConfig?.malformed && editorState) {
       topCardNode = renderEditorCard();
     } else if (!snapshot?.globalConfig?.malformed) {
       if (smartPasteOpen) {
@@ -2437,6 +2583,9 @@ export function createNativeMcpPanel({
     if (configCorruptDesktopRecovery) {
       return [renderConfigCorruptDesktopRecoveryNotice()];
     }
+    if (!snapshot && !isRemoteDraftMode()) {
+      return [];
+    }
     return [
       shouldShowRemoteBridgeGuide() ? renderRemoteBridgeDisconnectedNotice({ card: false }) : null,
       isRemoteDraftMode() ? renderRemoteIoBar() : null,
@@ -2448,6 +2597,9 @@ export function createNativeMcpPanel({
         mutating,
         stdioConfirmNode: pendingStdioConfirm?.kind === 'raw' ? renderStdioConfirmPanel() : null,
         onInputRaw: (val) => {
+          if (!rawDraftDirty) {
+            rawDraftBaseSha256 = rawDraftBaseSha256 ?? (snapshot?.globalConfig?.sha256 ?? null);
+          }
           rawDraft = val;
           rawDraftDirty = true;
         },
@@ -2495,6 +2647,9 @@ export function createNativeMcpPanel({
     btnRefresh.setAttribute('title', t('refreshTitle'));
     btnRefresh.setAttribute('aria-label', t('refreshTitle'));
     btnAdd.textContent = t('addServer');
+    btnAdd.disabled = Boolean(
+      mutating || configCorruptDesktopRecovery || isRemoteBridgeDisconnectedMode() || snapshot?.globalConfig?.malformed
+    );
     tabsEl.setAttribute('aria-label', t('tabsAria'));
     tabServers.textContent = t('tabServers');
     tabRaw.textContent = t('tabRaw');
@@ -2502,6 +2657,9 @@ export function createNativeMcpPanel({
 
   function renderAll() {
     if (disposed) return;
+    btnAdd.disabled = Boolean(
+      mutating || configCorruptDesktopRecovery || isRemoteBridgeDisconnectedMode() || snapshot?.globalConfig?.malformed
+    );
     const isRaw = activeTab === 'raw';
     if (tabServers.classList && typeof tabServers.classList.toggle === 'function') {
       tabServers.classList.toggle('active', !isRaw);

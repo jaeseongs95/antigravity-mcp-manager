@@ -37,6 +37,7 @@ import { createNativeMcpPanel } from '../../src/adapters/antigravity/renderer/na
 import { renderOAuthFlowCardView } from '../../src/adapters/antigravity/renderer/native-panel-views.mjs';
 import { createHostBridgeConfigStore } from '../../src/adapters/antigravity/renderer/host-config-store.mjs';
 import { buildNativePanelCss } from '../../src/adapters/antigravity/renderer/addon-styles.mjs';
+import { createDomBuilder, normalizeSafeHttpsUrl } from '../../src/adapters/antigravity/renderer/native-panel-dom.mjs';
 import { veridgerCase, veridgerKind } from '@jaeseongs95/veridger-test-adapter/veridger-sdk.js';
 
 veridgerKind('SEC');
@@ -1172,12 +1173,123 @@ test('NMCP-TC-095: Renderer state machine regressions (corrupt->disconnect, corr
     taDirty.dispatch('input', { target: taDirty });
     currentRaw = '{"mcpServers":{"externalFresh":{"url":"https://fresh.example/mcp"}}}\n';
     rawVersion += 1;
+    // Background refresh advances snapshot.sha256 to H2, but rawDraftBaseSha256 (H1) MUST still trigger 409 CONFLICT
+    await fencePanel.refresh();
+    await flushTicks();
     findByTestId(fencePanel.element, 'btn-save-raw').click();
     await flushTicks(2);
-    assert.ok(findByTestId(fencePanel.element, 'btn-reload-latest'));
+    assert.ok(findByTestId(fencePanel.element, 'btn-reload-latest'), 'Background refresh must not let stale H1 rawDraft bypass CAS');
+    assert.equal(currentRaw.includes('externalFresh'), true, 'External H2 disk state must not be overwritten by stale H1 draft');
     findByTestId(fencePanel.element, 'btn-reload-latest').click();
     await flushTicks(2);
     assert.equal(findByTestId(fencePanel.element, 'raw-json-textarea').value.includes('externalFresh'), true);
+
+    // M6 kill: submitRawJson (via import JSON file) while rawDraftDirty=true MUST clear rawDraftDirty & display imported text
+    const taBeforeImport = findByTestId(fencePanel.element, 'raw-json-textarea');
+    taBeforeImport.value = '{"mcpServers":{"dirtyBeforeImport":{}}}';
+    taBeforeImport.dispatch('input', { target: taBeforeImport });
+    findByTestId(fencePanel.element, 'btn-import-json-file').click();
+    await flushTicks();
+    resolveImport({ ok: true, text: '{"mcpServers":{"importedSrv":{"url":"https://imp.example/mcp"}}}\n' });
+    await flushTicks(4);
+    assert.equal(
+      findByTestId(fencePanel.element, 'raw-json-textarea').value.includes('importedSrv'),
+      true,
+      'Importing JSON while rawDraftDirty=true must clear rawDraftDirty and render imported content (kills M6)'
+    );
+
+    // M6b kill: handleRestoreBackup while rawDraftDirty=true MUST clear rawDraftDirty & display restored content
+    const taBeforeRestore = findByTestId(fencePanel.element, 'raw-json-textarea');
+    taBeforeRestore.value = '{"mcpServers":{"dirtyBeforeRestore":{}}}';
+    taBeforeRestore.dispatch('input', { target: taBeforeRestore });
+    const restoreService = {
+      ...fenceService,
+      configStore: { restoreLastBackup: async () => ({ ok: true }) },
+      getSnapshot: async () => ({
+        ok: true,
+        globalConfig: {
+          exists: true,
+          displayPath: 'draft',
+          sha256: `sha-${rawVersion}`,
+          malformed: currentRaw === '{broken',
+          servers: [],
+          rawText: currentRaw,
+        },
+        pluginServers: [],
+        legacyImport: { exists: false, servers: [] },
+        collisions: { globalCaseDuplicates: [], pluginCollisions: [] },
+        capabilities: { supportsNativeDisabled: true, supportsOAuth: false },
+      }),
+    };
+    currentRaw = '{broken';
+    const restorePanel = createNativeMcpPanel({ runtime: fenceRuntime, service: restoreService, doc, win: { navigator: {} } });
+    await flushTicks();
+    // Malformed JSON disables + Add Server button
+    assert.equal(findByTestId(restorePanel.element, 'btn-add-server').disabled, true, 'btn-add-server must be disabled when malformed');
+    const taMalDirty = findByTestId(restorePanel.element, 'raw-json-textarea');
+    taMalDirty.value = '{"mcpServers":{"dirtyDuringMalformed":{}}}';
+    taMalDirty.dispatch('input', { target: taMalDirty });
+    findByTestId(restorePanel.element, 'btn-restore-backup').click();
+    await flushTicks(4);
+    assert.equal(
+      findByTestId(restorePanel.element, 'raw-json-textarea').value.includes('restoredGood'),
+      true,
+      'Restoring backup while rawDraftDirty=true must clear rawDraftDirty and render restored content (kills M6b)'
+    );
+    restorePanel.dispose();
+    currentRaw = '{"mcpServers":{"externalFresh":{"url":"https://fresh.example/mcp"}}}\n';
+
+    // Export fails closed when getSnapshot({ includeRawText: true }) fails (never exports empty JSON with green banner)
+    let exportCalledOnFailure = 0;
+    const failExportPanel = createNativeMcpPanel({
+      runtime: {
+        ...fenceRuntime,
+        exportText: async () => {
+          exportCalledOnFailure += 1;
+          return { ok: true };
+        },
+      },
+      service: {
+        ...fenceService,
+        getSnapshot: async ({ includeRawText } = {}) => {
+          if (includeRawText) return { ok: false, code: ERROR_CODES.IO_ERROR, errors: ['disk read error'] };
+          return {
+            ok: true,
+            globalConfig: { exists: true, displayPath: 'draft', sha256: 'sha-x', malformed: false, servers: [], rawText: undefined },
+            pluginServers: [],
+            legacyImport: { exists: false, servers: [] },
+            collisions: { globalCaseDuplicates: [], pluginCollisions: [] },
+            capabilities: { supportsNativeDisabled: true, supportsOAuth: false },
+          };
+        },
+      },
+      doc,
+      win: { navigator: {} },
+    });
+    await flushTicks();
+    findByTestId(failExportPanel.element, 'btn-download-json').click();
+    await flushTicks(3);
+    assert.equal(exportCalledOnFailure, 0, 'Failed includeRawText snapshot must not silently export empty JSON');
+    assert.ok(findByTestId(failExportPanel.element, 'status-banner'), 'Failed export must surface error banner');
+    failExportPanel.dispose();
+
+    // Quoted server name cancel/restoreFocusByTestId never throws SyntaxError; native-panel-dom sets data-kv-key-input & blocks control chars in HTTPS URL
+    const quoteDoc = createMockDoc();
+    const domBuilder = createDomBuilder(quoteDoc);
+    const kvEl = domBuilder('input', { dataset: { kvKeyInput: 'true', kvRowIdx: '0' } });
+    assert.equal(kvEl.getAttribute('data-kv-key-input'), 'true');
+    assert.equal(kvEl.getAttribute('data-kv-row-idx'), '0');
+    assert.equal(normalizeSafeHttpsUrl('https://github.com/org\t/repo'), null);
+    assert.equal(normalizeSafeHttpsUrl('https://github.com/org/\u202erepo'), null);
+    const origProtoDisabled = Object.prototype.disabled;
+    try {
+      Object.prototype.disabled = true;
+      const cleanBtn = domBuilder('button', { type: 'button' }, 'Save');
+      assert.equal(cleanBtn.disabled, false, 'createDomBuilder must ignore inherited Object.prototype properties');
+    } finally {
+      if (origProtoDisabled === undefined) delete Object.prototype.disabled;
+      else Object.prototype.disabled = origProtoDisabled;
+    }
 
     // M3 kill: handleDownloadJson + handleImportButtonClick disconnect fencing
     findByTestId(fencePanel.element, 'btn-download-json').click();
@@ -1281,7 +1393,150 @@ test('NMCP-TC-095: Renderer state machine regressions (corrupt->disconnect, corr
     await flushTicks();
     lockShell.dispose();
 
-    // host-config-store readLegacyConfig propagates disconnect error instead of swallowing
+    // Confirm dialog double-click lock (handleApplyUpdate & handleDisconnectOAuth) + loadBackupsList stale response fencing
+    let resolveConfirm;
+    let applyUpdateCalls = 0;
+    let disconnectOAuthCalls = 0;
+    let resolveBackup1;
+    let resolveBackup2;
+    let backupCallNum = 0;
+    const racePanel = createNativeMcpPanel({
+      runtime: {
+        ...fenceRuntime,
+        getSurface: () => 'desktop',
+        getConfigStoreMode: () => 'host-bridge',
+        getUpdateStatus: async () => ({ supported: true, ok: true, updateAvailable: true, currentVersion: '7.1.0', latestVersion: '7.2.0' }),
+        confirm: () => new Promise((r) => { resolveConfirm = r; }),
+        requestSelfUpdate: async () => {
+          applyUpdateCalls += 1;
+          return { ok: true, applied: true, version: '7.2.0' };
+        },
+      },
+      service: {
+        ...fenceService,
+        supportsOAuth: () => true,
+        startServerOAuth: async () => ({ ok: true }),
+        disconnectServerOAuth: async () => {
+          disconnectOAuthCalls += 1;
+          return { ok: true };
+        },
+        listBackups: () => {
+          backupCallNum += 1;
+          if (backupCallNum === 1) return new Promise((r) => { resolveBackup1 = r; });
+          return new Promise((r) => { resolveBackup2 = r; });
+        },
+        getSnapshot: async () => ({
+          ok: true,
+          globalConfig: {
+            exists: true,
+            displayPath: 'draft',
+            sha256: 'sha-race',
+            malformed: false,
+            servers: [{
+              name: 'my"srv',
+              transport: TRANSPORT_KINDS.STREAMABLE_HTTP,
+              disabled: false,
+              spec: { url: 'https://a.example/mcp' },
+              validation: { ok: true, errors: [], warnings: [] },
+              runtime: { status: 'MCP_SERVER_STATUS_READY', hasAuthToken: true, needsAuth: false },
+            }],
+            rawText: '{"mcpServers":{}}\n',
+          },
+          pluginServers: [],
+          legacyImport: { exists: false, servers: [] },
+          collisions: { globalCaseDuplicates: [], pluginCollisions: [] },
+          capabilities: { supportsNativeDisabled: true, supportsOAuth: true },
+        }),
+      },
+      doc,
+      win: { navigator: {} },
+    });
+    await flushTicks(4);
+    // Double-click Apply Update while confirm dialog is pending -> 1 call only
+    const updateBtn = findByTestId(racePanel.element, 'btn-apply-update');
+    assert.ok(updateBtn);
+    updateBtn.click();
+    updateBtn.click();
+    await flushTicks();
+    resolveConfirm(true);
+    await flushTicks(4);
+    assert.equal(applyUpdateCalls, 1, 'Double-clicking Apply Update during confirm must invoke requestSelfUpdate once');
+
+    // Double-click Sign Out while confirm dialog is pending -> 1 call only
+    const signOutBtn = findByTestId(racePanel.element, 'btn-logout-my"srv');
+    assert.ok(signOutBtn);
+    signOutBtn.click();
+    signOutBtn.click();
+    await flushTicks();
+    resolveConfirm(true);
+    await flushTicks(4);
+    assert.equal(disconnectOAuthCalls, 1, 'Double-clicking Disconnect OAuth during confirm must invoke disconnectServerOAuth once');
+
+    // Quoted server name Edit + Cancel must not throw DOMException
+    findByTestId(racePanel.element, 'btn-edit-my"srv').click();
+    await flushTicks();
+    assert.doesNotThrow(() => findByTestId(racePanel.element, 'btn-cancel-editor').click());
+    await flushTicks();
+
+    // loadBackupsList out-of-order response must NOT let stale req1 overwrite fresh req2
+    findByTestId(racePanel.element, 'btn-toggle-backups').click();
+    await flushTicks();
+    findByTestId(racePanel.element, 'btn-close-backups').click();
+    await flushTicks();
+    findByTestId(racePanel.element, 'btn-toggle-backups').click();
+    await flushTicks();
+    resolveBackup2({ ok: true, backups: [{ fileName: 'fresh-backup.json', sizeBytes: 10, modifiedAt: '2026-12-28T10:00:00Z' }] });
+    await flushTicks();
+    resolveBackup1({ ok: true, backups: [{ fileName: 'stale-backup.json', sizeBytes: 10, modifiedAt: '2026-12-20T10:00:00Z' }] });
+    await flushTicks();
+    const backupsCardText = collectText(findByTestId(racePanel.element, 'backups-card'));
+    assert.equal(backupsCardText.includes('fresh-backup.json'), true);
+    assert.equal(backupsCardText.includes('stale-backup.json'), false, 'Stale backups response must not overwrite fresh list');
+    racePanel.dispose();
+
+    // Quick Panel handleQuickRefreshServer must NOT emit success toast when refreshSnapshot fails with empty errors[] (latestErrorKey)
+    const refreshToasts = [];
+    let failRefreshSnap = false;
+    let refreshQpActions = null;
+    const refreshShellRuntime = {
+      ...lockShellRuntime,
+      showToast: (tObj) => refreshToasts.push(tObj),
+      openPanel: (opts) => {
+        refreshQpActions = opts.onAction;
+        return { update() {}, setTitle() {}, close() {} };
+      },
+      createConfigService: () => ({
+        supportsServerRefresh: () => true,
+        refreshHostMcpServer: async () => ({ ok: true, hostRefreshed: true }),
+        getSnapshot: async () => {
+          if (failRefreshSnap) return { ok: false, errors: [] };
+          return {
+            ok: true,
+            globalConfig: { exists: true, sha256: 'sha-1', malformed: false, servers: [{ name: 'demo', transport: TRANSPORT_KINDS.STREAMABLE_HTTP, disabled: false, spec: { url: 'https://a.example/mcp' }, runtime: { toolCount: 3 } }] },
+            pluginServers: [],
+            legacyImport: { exists: false, servers: [] },
+            collisions: { globalCaseDuplicates: [], pluginCollisions: [] },
+            capabilities: { supportsNativeDisabled: true, supportsOAuth: false },
+          };
+        },
+      }),
+    };
+    const refreshShell = createMcpV3Shell({ runtime: refreshShellRuntime, doc, win: {} });
+    refreshShell.start();
+    await flushTicks();
+    refreshShell.openQuickPanel();
+    await flushTicks();
+    failRefreshSnap = true;
+    await refreshQpActions({ actionId: 'refresh-server', payload: { name: 'demo' } });
+    await flushTicks();
+    assert.equal(
+      refreshToasts.some((tObj) => tObj.variant === 'success'),
+      false,
+      'handleQuickRefreshServer must not emit green success toast when refreshSnapshot fails'
+    );
+    refreshShell.dispose();
+
+    // host-config-store readLegacyConfig propagates both uncoded (with cause) and coded disconnect errors accurately
     const discStore = createHostBridgeConfigStore({
       env: { capabilities: { hasConfigBridge: true } },
       configBridge: {
@@ -1294,6 +1549,35 @@ test('NMCP-TC-095: Renderer state machine regressions (corrupt->disconnect, corr
       },
     });
     await assert.rejects(() => discStore.readLegacyConfig(), (err) => err?.code === 'ERR_REMOTE_HOST_NOT_CONNECTED');
+    const uncodedDiscErr = new Error('ERR_REMOTE_HOST_NOT_CONNECTED');
+    const uncodedDiscStore = createHostBridgeConfigStore({
+      env: { capabilities: { hasConfigBridge: true } },
+      configBridge: {
+        scopes: [
+          { scopeId: 'antigravity:mcp-config', access: 'rw' },
+          { scopeId: 'antigravity:mcp-config-legacy', access: 'ro' },
+        ],
+        read: async () => { throw uncodedDiscErr; },
+        write: async () => ({ ok: false }),
+      },
+    });
+    await assert.rejects(
+      () => uncodedDiscStore.readLegacyConfig(),
+      (err) => err?.code === ERROR_CODES.REMOTE_HOST_NOT_CONNECTED && err?.cause === uncodedDiscErr
+    );
+    const codedDiscErr = Object.assign(new Error('bridge offline'), { code: ERROR_CODES.REMOTE_HOST_NOT_CONNECTED });
+    const codedDiscStore = createHostBridgeConfigStore({
+      env: { capabilities: { hasConfigBridge: true } },
+      configBridge: {
+        scopes: [
+          { scopeId: 'antigravity:mcp-config', access: 'rw' },
+          { scopeId: 'antigravity:mcp-config-legacy', access: 'ro' },
+        ],
+        read: async () => { throw codedDiscErr; },
+        write: async () => ({ ok: false }),
+      },
+    });
+    await assert.rejects(() => codedDiscStore.readLegacyConfig(), (err) => err === codedDiscErr);
 
     panel.dispose();
   } finally {

@@ -10,6 +10,7 @@ import { fileURLToPath, pathToFileURL } from 'node:url';
 import { McpManagerService } from '../../src/core/manager-service.mjs';
 import { createFsConfigStore } from '../../src/adapters/fs-config-store.mjs';
 import { attachSidecarSecurityMiddleware, registerSidecarRoutes, SECURITY_HEADERS } from '../../src/adapters/sidecar/http-app.mjs';
+import { buildNativePanelCss } from '../../src/adapters/antigravity/renderer/addon-styles.mjs';
 import { getFreeTcpPort, requireChromiumOrSkip, waitUntil } from '../helpers/cdp-browser.mjs';
 import { veridgerCase, veridgerKind } from '@jaeseongs95/veridger-test-adapter/veridger-sdk.js';
 
@@ -622,6 +623,18 @@ test('NMCP-TC-020C (Real Clickjacking & Same-Origin Iframe CDP E2E): Cross-origi
 
   // Strictly cross-origin parent host (`http://localhost:<parentPort>`) embedding `http://127.0.0.1:<sidecarPort>`
   const parentServer = http.createServer((req, res) => {
+    if (req.url === '/__test-native-contrast') {
+      res.writeHead(200, { 'Content-Type': 'text/html; charset=utf-8' });
+      res.end(
+        `<!doctype html><html><head><style>${buildNativePanelCss()}</style></head><body style="background:#ffffff">` +
+          `<div data-agy-mcp-native-panel="true" data-agy-mcp-theme="light">` +
+          `<div class="mcp-banner mcp-banner-error">Error</div>` +
+          `<div class="mcp-banner mcp-banner-warn">Warn</div>` +
+          `<div class="mcp-banner mcp-banner-info">Info</div>` +
+          `</div></body></html>`
+      );
+      return;
+    }
     res.writeHead(200, { 'Content-Type': 'text/html; charset=utf-8' });
     res.end(
       `<!doctype html><html><body><iframe id="aux-pane" src="http://127.0.0.1:${sidecarPort}/?token=${token}"></iframe></body></html>`
@@ -829,15 +842,37 @@ test('NMCP-TC-020C (Real Clickjacking & Same-Origin Iframe CDP E2E): Cross-origi
 
     const editorFocusCheck = await evalTop(`(() => {
       document.querySelector('[data-testid="btn-add"]').click();
+      const focusedOnOpen = document.activeElement?.id === 'input-server-name';
       const orphanLabels = Array.from(document.querySelectorAll('label')).filter((l) => !l.htmlFor && !l.querySelector('input,select,textarea')).length;
       const addKvBtn = Array.from(document.querySelectorAll('button')).find((b) => /Add HTTP Header|HTTP 헤더 추가/.test(b.textContent || ''));
       addKvBtn.click();
       const focusedAfterAdd = document.activeElement?.getAttribute('data-kv-key-input') === 'true';
       document.querySelector('[data-testid="server-editor-card"]').dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true, cancelable: true }));
       const focusedAfterEsc = document.activeElement?.getAttribute('data-testid') === 'btn-add';
-      return { orphanLabels, focusedAfterAdd, focusedAfterEsc };
+      // Server Edit button must carry data-testid and restore focus to itself on Escape
+      const editBtn = document.querySelector('[data-testid="btn-edit-iframeSrv"]');
+      editBtn.click();
+      document.querySelector('[data-testid="server-editor-card"]').dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true, cancelable: true }));
+      const focusedAfterEditEsc = document.activeElement?.getAttribute('data-testid') === 'btn-edit-iframeSrv';
+      // Explicit dark & light --focus-ring tokens must satisfy WCAG 2.2 SC 1.4.11 (>= 3:1)
+      const prevTheme = document.documentElement.getAttribute('data-theme');
+      document.documentElement.setAttribute('data-theme', 'dark');
+      const focusRingDark = getComputedStyle(document.documentElement).getPropertyValue('--focus-ring').trim();
+      document.documentElement.setAttribute('data-theme', 'light');
+      const focusRingLight = getComputedStyle(document.documentElement).getPropertyValue('--focus-ring').trim();
+      if (prevTheme === null) document.documentElement.removeAttribute('data-theme');
+      else document.documentElement.setAttribute('data-theme', prevTheme);
+      return { focusedOnOpen, orphanLabels, focusedAfterAdd, focusedAfterEsc, focusedAfterEditEsc, focusRingDark, focusRingLight };
     })()`);
-    assert.deepEqual(editorFocusCheck, { orphanLabels: 0, focusedAfterAdd: true, focusedAfterEsc: true });
+    assert.deepEqual(editorFocusCheck, {
+      focusedOnOpen: true,
+      orphanLabels: 0,
+      focusedAfterAdd: true,
+      focusedAfterEsc: true,
+      focusedAfterEditEsc: true,
+      focusRingDark: '#60a5fa',
+      focusRingLight: '#1d4ed8',
+    });
 
     await evalTop(`(() => {
       document.querySelector('#tab-raw').click();
@@ -877,6 +912,55 @@ test('NMCP-TC-020C (Real Clickjacking & Same-Origin Iframe CDP E2E): Cross-origi
       ),
       true,
       'Standalone Reload Latest must clear rawDraftDirty and replace dirty textarea with disk contents'
+    );
+
+    // Real Chromium computed contrast check on NativeMcpPanel light-theme banners (kills M5 mutation)
+    await cdp('Page.navigate', { url: `http://127.0.0.1:${parentPort}/__test-native-contrast` });
+    assert.equal(
+      await waitUntil(async () => evalTop(`document.querySelectorAll('.mcp-banner').length === 3`), 5000, 30),
+      true
+    );
+    const lightBannerContrasts = await evalTop(`(() => {
+      const parseRgb = (s) => {
+        const m = /rgba?\\(\\s*(\\d+)\\s*,\\s*(\\d+)\\s*,\\s*(\\d+)(?:\\s*,\\s*([\\d.]+))?\\s*\\)/.exec(s || '');
+        if (!m) return null;
+        return { r: Number(m[1]), g: Number(m[2]), b: Number(m[3]), a: m[4] === undefined ? 1 : Number(m[4]) };
+      };
+      const blend = (fg, bg) => ({
+        r: Math.round(fg.r * fg.a + bg.r * (1 - fg.a)),
+        g: Math.round(fg.g * fg.a + bg.g * (1 - fg.a)),
+        b: Math.round(fg.b * fg.a + bg.b * (1 - fg.a)),
+      });
+      const lum = (c) => {
+        const lin = (v) => { const n = v / 255; return n <= 0.03928 ? n / 12.92 : ((n + 0.055) / 1.055) ** 2.4; };
+        return 0.2126 * lin(c.r) + 0.7152 * lin(c.g) + 0.0722 * lin(c.b);
+      };
+      const ratio = (c1, c2) => { const l1 = lum(c1), l2 = lum(c2); return (Math.max(l1, l2) + 0.05) / (Math.min(l1, l2) + 0.05); };
+      const white = { r: 255, g: 255, b: 255, a: 1 };
+      return Array.from(document.querySelectorAll('.mcp-banner')).map((b) => {
+        const cs = getComputedStyle(b);
+        const bg = blend(parseRgb(cs.backgroundColor) || white, white);
+        const fg = blend(parseRgb(cs.color) || { r: 0, g: 0, b: 0, a: 1 }, bg);
+        return { color: cs.color, ratio: ratio(fg, bg) };
+      });
+    })()`);
+    assert.equal(Array.isArray(lightBannerContrasts) && lightBannerContrasts.length === 3, true);
+    for (let i = 0; i < lightBannerContrasts.length; i += 1) {
+      assert.notEqual(lightBannerContrasts[i].color, 'rgb(0, 0, 0)', 'Light banner CSS must actually apply');
+      assert.ok(
+        lightBannerContrasts[i].ratio >= 4.5,
+        `Native light banner #${i} contrast ratio ${lightBannerContrasts[i].ratio.toFixed(2)}:1 is below WCAG 2.2 AA 4.5:1`
+      );
+    }
+
+    // Also verify Standalone percentage RGB hostBg=rgb(100%,100%,100%) auto-selects light theme (no 1.24:1 collapse)
+    await cdp('Page.navigate', {
+      url: `http://127.0.0.1:${sidecarPort}/?hostBg=${encodeURIComponent('rgb(100%, 100%, 100%)')}#token=${encodeURIComponent(token)}`,
+    });
+    assert.equal(
+      await waitUntil(async () => evalTop(`document.documentElement.getAttribute('data-theme') === 'light'`), 5000, 30),
+      true,
+      'Standalone hostBg=rgb(100%, 100%, 100%) must set data-theme="light"'
     );
 
     assert.equal(exceptions.length, 0, `Unexpected browser exceptions in 020C: ${exceptions.join('; ')}`);

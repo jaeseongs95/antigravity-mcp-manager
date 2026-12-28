@@ -515,8 +515,8 @@ export function createMcpV3Shell({
         tooltip: d.statusTooltip(mode, count),
         badge: mode === CONFIG_STORE_MODES.REMOTE_BRIDGE_DISCONNECTED ? '!' : null,
       });
-    } catch {
-      // Ignore updates during disposal
+    } catch (err) {
+      if (!disposed) warnShell('section action update failed', err, 'ERR_SECTION_ACTION_UPDATE_FAILED');
     }
   }
 
@@ -532,8 +532,8 @@ export function createMcpV3Shell({
         tooltip: d.statusTooltip(mode, count),
         badge: mode === CONFIG_STORE_MODES.REMOTE_BRIDGE_DISCONNECTED ? '!' : latestSnapshot ? String(count) : null,
       });
-    } catch {
-      // Ignore updates during disposal
+    } catch (err) {
+      if (!disposed) warnShell('status item update failed', err, 'ERR_STATUS_ITEM_UPDATE_FAILED');
     }
   }
 
@@ -567,7 +567,7 @@ export function createMcpV3Shell({
       const epoch = disconnectEpoch;
       await refreshSnapshot();
       if (!isCurrent() || epoch !== disconnectEpoch || remoteBridgeDisconnected) return true;
-      if (!latestError && latestSnapshot?.ok && !isQuickServerLoading(latestSnapshot, serverName)) {
+      if (!latestError && !latestErrorKey && !configCorruptDesktopRecovery && latestSnapshot?.ok && !isQuickServerLoading(latestSnapshot, serverName)) {
         quickRefreshPoller.stop();
         emitQuickServerRefreshToast(serverName, latestSnapshot);
         return true;
@@ -894,7 +894,17 @@ export function createMcpV3Shell({
         return;
       }
       await refreshSnapshot();
-      if (disposed || epoch !== disconnectEpoch || latestError || remoteBridgeDisconnected || !latestSnapshot?.ok) return;
+      if (
+        disposed ||
+        epoch !== disconnectEpoch ||
+        latestError ||
+        latestErrorKey ||
+        configCorruptDesktopRecovery ||
+        remoteBridgeDisconnected ||
+        !latestSnapshot?.ok
+      ) {
+        return;
+      }
       if (fullModalPanel) void fullModalPanel.refresh();
       if (settingsCanvasPanel) void settingsCanvasPanel.refresh();
       if (isQuickServerLoading(latestSnapshot, name) && refreshPollMaxAttempts > 0) {
@@ -918,10 +928,13 @@ export function createMcpV3Shell({
     }
   }
 
+  let oauthBusyServer = null;
+
   async function handleQuickStartOAuth(payload) {
-    if (!payload || !payload.name || disposed || !supportsOAuth()) return;
+    if (!payload || !payload.name || disposed || oauthBusyServer || !supportsOAuth()) return;
     const name = String(payload.name);
     const epoch = disconnectEpoch;
+    oauthBusyServer = name;
     try {
       const res = await service.startServerOAuth({
         serverName: name,
@@ -955,6 +968,10 @@ export function createMcpV3Shell({
         markQuickRemoteDisconnected();
       } else {
         runtime.showToast({ message: dict().oauthStartFailedToast(name), variant: 'error' });
+      }
+    } finally {
+      if (oauthBusyServer === name) {
+        oauthBusyServer = null;
       }
     }
   }
@@ -1378,6 +1395,8 @@ export function createMcpV3Shell({
           }
           remoteBridgeDisconnected = false;
           latestError = '';
+          latestErrorKey = null;
+          configCorruptDesktopRecovery = false;
           void refreshSnapshot();
           if (fullModalPanel) void fullModalPanel.refresh();
           if (settingsCanvasPanel) void settingsCanvasPanel.refresh();

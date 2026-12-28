@@ -334,8 +334,8 @@ export function createHostRuntime({ ctx, doc = typeof document !== 'undefined' ?
             baseUrl: typeof st.baseUrl === 'string' && st.baseUrl.trim() ? st.baseUrl.trim() : null,
           };
         }
-      } catch {
-        // Fall back to capability flags
+      } catch (err) {
+        warnRuntime('getRemoteBridgeState failed', err, 'ERR_REMOTE_BRIDGE_STATE_FAILED');
       }
     }
     const connected = Boolean(v3.env?.capabilities?.hasRemoteHostBridge === true);
@@ -381,8 +381,8 @@ export function createHostRuntime({ ctx, doc = typeof document !== 'undefined' ?
       try {
         const hostRedacted = v3.security.redactText(coreRedacted);
         if (typeof hostRedacted === 'string') return hostRedacted;
-      } catch {
-        // Keep core redaction result on host helper failure
+      } catch (err) {
+        warnRuntime('host security.redactText failed', err, 'ERR_HOST_REDACT_FAILED');
       }
     }
     return coreRedacted;
@@ -463,7 +463,8 @@ export function createHostRuntime({ ctx, doc = typeof document !== 'undefined' ?
     if (typeof v3.ui.hasSectionTarget !== 'function') return true;
     try {
       return Boolean(v3.ui.hasSectionTarget(targetId));
-    } catch {
+    } catch (err) {
+      warnRuntime('hasSectionTarget check failed', err, 'ERR_SECTION_TARGET_FAILED');
       return false;
     }
   }
@@ -637,7 +638,8 @@ export function createHostRuntime({ ctx, doc = typeof document !== 'undefined' ?
   function showToast(opts) {
     try {
       return v3.ui.showToast(opts);
-    } catch {
+    } catch (err) {
+      warnRuntime('showToast failed', err, 'ERR_SHOW_TOAST_FAILED');
       return { id: '', dismiss() {} };
     }
   }
@@ -645,7 +647,8 @@ export function createHostRuntime({ ctx, doc = typeof document !== 'undefined' ?
   async function confirm(opts) {
     try {
       return Boolean(await v3.ui.confirm(opts));
-    } catch {
+    } catch (err) {
+      warnRuntime('confirm dialog failed', err, 'ERR_CONFIRM_DIALOG_FAILED');
       return false;
     }
   }

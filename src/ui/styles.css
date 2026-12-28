@@ -14,6 +14,7 @@
   --accent: #1d4ed8;
   --accent-hover: #1e40af;
   --accent-fg: #ffffff;
+  --focus-ring: #60a5fa;
   --danger: #f87171;
   --danger-border: #f87171;
   --danger-hover-bg: rgba(239, 68, 68, 0.14);
@@ -40,6 +41,7 @@
     --accent: #1d4ed8;
     --accent-hover: #1e40af;
     --accent-fg: #ffffff;
+    --focus-ring: #1d4ed8;
     --danger: #b91c1c;
     --danger-border: #b91c1c;
     --danger-hover-bg: rgba(185, 28, 28, 0.1);
@@ -64,6 +66,7 @@ html[data-theme="light"] {
   --accent: #1d4ed8;
   --accent-hover: #1e40af;
   --accent-fg: #ffffff;
+  --focus-ring: #1d4ed8;
   --danger: #b91c1c;
   --danger-border: #b91c1c;
   --danger-hover-bg: rgba(185, 28, 28, 0.1);
@@ -346,8 +349,8 @@ body.host-settings-mode .btn-sm {
 }
 
 .lang-btn:focus-visible {
-  outline: 2px solid var(--accent);
-  outline-offset: 1px;
+  outline: 2px solid var(--focus-ring);
+  outline-offset: 2px;
 }
 
 body.host-settings-mode .lang-switch {
@@ -406,8 +409,8 @@ body.host-settings-mode .lang-btn.active {
 }
 
 .btn:focus-visible, .tab:focus-visible, input:focus-visible, select:focus-visible, textarea:focus-visible {
-  outline: 2px solid var(--accent);
-  outline-offset: 1px;
+  outline: 2px solid var(--focus-ring);
+  outline-offset: 2px;
 }
 
 .btn:disabled {

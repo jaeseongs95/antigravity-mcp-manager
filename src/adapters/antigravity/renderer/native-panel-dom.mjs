@@ -6,26 +6,31 @@
  *   and zero-HTML-sink DOM assembly compliant with Extenra v6.1.0 `AnalyzerPolicyV1`.
  */
 
+import { RAW_URL_FORBIDDEN_CHAR_RE } from '../../../core/validator.mjs';
 import { normalizeSafeOAuthUrl } from './host-config-store.mjs';
+
+const _ObjectHasOwn = Object.hasOwn;
+const _MapProtoGet = Map.prototype.get;
+const _ReflectApply = Reflect.apply;
 
 export const NATIVE_PANEL_ATTR = 'data-agy-mcp-native-panel';
 
 function isSafeHttpsUrlCandidate(trimmed) {
+  if (RAW_URL_FORBIDDEN_CHAR_RE.test(trimmed)) return false;
   const parsed = URL.parse(trimmed);
   return Boolean(parsed && parsed.protocol === 'https:' && !parsed.username && !parsed.password);
 }
 
 /**
- * Normalizes an HTTPS-only URL without embedded credentials, returning `null` otherwise.
+ * Normalizes an HTTPS-only URL without embedded credentials or forbidden control/whitespace chars, returning `null` otherwise.
  *
  * @param {unknown} rawUrl
  * @returns {string | null}
  */
 export function normalizeSafeHttpsUrl(rawUrl) {
-  if (typeof rawUrl !== 'string') return null;
-  const trimmed = rawUrl.trim();
-  if (!trimmed || !isSafeHttpsUrlCandidate(trimmed)) return null;
-  const parsed = URL.parse(trimmed);
+  if (typeof rawUrl !== 'string' || !rawUrl || RAW_URL_FORBIDDEN_CHAR_RE.test(rawUrl)) return null;
+  if (!isSafeHttpsUrlCandidate(rawUrl)) return null;
+  const parsed = URL.parse(rawUrl);
   if (parsed && parsed.protocol === 'https:') {
     return parsed.href;
   }
@@ -46,6 +51,8 @@ function setLiteralDataOrAriaAttr(node, key, attrVal) {
   switch (key) {
     case 'data-testid': node.setAttribute('data-testid', attrVal); return true;
     case 'data-secret-input': node.setAttribute('data-secret-input', attrVal); return true;
+    case 'data-kv-key-input': node.setAttribute('data-kv-key-input', attrVal); return true;
+    case 'data-kv-row-idx': node.setAttribute('data-kv-row-idx', attrVal); return true;
     case 'data-agy-mcp-native-panel': node.setAttribute('data-agy-mcp-native-panel', attrVal); return true;
     case 'data-agy-mcp-surface': node.setAttribute('data-agy-mcp-surface', attrVal); return true;
     case 'data-agy-mcp-inline': node.setAttribute('data-agy-mcp-inline', attrVal); return true;
@@ -152,52 +159,67 @@ export function createDomBuilder(doc) {
     }
 
     let deferredValue;
-    if (props) {
-      if (isAttrPresent(props.className)) node.className = String(props.className);
-      if (isAttrPresent(props.value)) deferredValue = String(props.value);
-      if (isAttrPresent(props.checked)) node.checked = Boolean(props.checked);
-      if (isAttrPresent(props.disabled)) node.disabled = Boolean(props.disabled);
-      if (props.dataset && typeof props.dataset === 'object') {
-        if (props.dataset.testid !== undefined && props.dataset.testid !== null) {
-          node.setAttribute('data-testid', String(props.dataset.testid));
+    if (props && typeof props === 'object') {
+      const ownMap = new Map(Object.entries(props));
+      const own = (k) => _ReflectApply(_MapProtoGet, ownMap, [k]);
+      const className = own('className');
+      const value = own('value');
+      const checked = own('checked');
+      const disabled = own('disabled');
+      const dataset = own('dataset');
+      if (isAttrPresent(className)) node.className = String(className);
+      if (isAttrPresent(value)) deferredValue = String(value);
+      if (isAttrPresent(checked)) node.checked = Boolean(checked);
+      if (isAttrPresent(disabled)) node.disabled = Boolean(disabled);
+      if (dataset && typeof dataset === 'object') {
+        if (_ObjectHasOwn(dataset, 'testid') && dataset.testid !== undefined && dataset.testid !== null) {
+          node.setAttribute('data-testid', String(dataset.testid));
         }
-        if (props.dataset.secretInput !== undefined && props.dataset.secretInput !== null) {
-          node.setAttribute('data-secret-input', String(props.dataset.secretInput));
+        if (_ObjectHasOwn(dataset, 'secretInput') && dataset.secretInput !== undefined && dataset.secretInput !== null) {
+          node.setAttribute('data-secret-input', String(dataset.secretInput));
+        }
+        if (_ObjectHasOwn(dataset, 'kvKeyInput') && dataset.kvKeyInput !== undefined && dataset.kvKeyInput !== null) {
+          node.setAttribute('data-kv-key-input', String(dataset.kvKeyInput));
+        }
+        if (_ObjectHasOwn(dataset, 'kvRowIdx') && dataset.kvRowIdx !== undefined && dataset.kvRowIdx !== null) {
+          node.setAttribute('data-kv-row-idx', String(dataset.kvRowIdx));
         }
       }
-      if (isAttrPresent(props.accept)) node.setAttribute('accept', formatAttrValue(props.accept));
-      if (isAttrPresent(props.autocomplete)) node.setAttribute('autocomplete', formatAttrValue(props.autocomplete));
-      if (isAttrPresent(props.for)) node.setAttribute('for', formatAttrValue(props.for));
-      if (isAttrPresent(props.id)) node.setAttribute('id', formatAttrValue(props.id));
-      if (isAttrPresent(props.placeholder)) node.setAttribute('placeholder', formatAttrValue(props.placeholder));
-      if (isAttrPresent(props.rel)) node.setAttribute('rel', formatAttrValue(props.rel));
-      if (isAttrPresent(props.role)) node.setAttribute('role', formatAttrValue(props.role));
-      if (isAttrPresent(props.rows)) node.setAttribute('rows', formatAttrValue(props.rows));
-      if (isAttrPresent(props.selected)) node.setAttribute('selected', formatAttrValue(props.selected));
-      if (isAttrPresent(props.spellcheck)) node.setAttribute('spellcheck', formatAttrValue(props.spellcheck));
-      if (isAttrPresent(props.tabindex)) node.setAttribute('tabindex', formatAttrValue(props.tabindex));
-      if (isAttrPresent(props.target)) node.setAttribute('target', formatAttrValue(props.target));
-      if (isAttrPresent(props.title)) node.setAttribute('title', formatAttrValue(props.title));
-      if (isAttrPresent(props.type)) node.setAttribute('type', formatAttrValue(props.type));
-      if (isAttrPresent(props['data-testid'])) node.setAttribute('data-testid', formatAttrValue(props['data-testid']));
-      if (isAttrPresent(props['data-secret-input'])) node.setAttribute('data-secret-input', formatAttrValue(props['data-secret-input']));
-      if (isAttrPresent(props['data-agy-mcp-native-panel'])) node.setAttribute('data-agy-mcp-native-panel', formatAttrValue(props['data-agy-mcp-native-panel']));
-      if (isAttrPresent(props['data-agy-mcp-surface'])) node.setAttribute('data-agy-mcp-surface', formatAttrValue(props['data-agy-mcp-surface']));
-      if (isAttrPresent(props['data-agy-mcp-inline'])) node.setAttribute('data-agy-mcp-inline', formatAttrValue(props['data-agy-mcp-inline']));
-      if (isAttrPresent(props['data-agy-mcp-lang'])) node.setAttribute('data-agy-mcp-lang', formatAttrValue(props['data-agy-mcp-lang']));
-      if (isAttrPresent(props['data-agy-mcp-lang-btn'])) node.setAttribute('data-agy-mcp-lang-btn', formatAttrValue(props['data-agy-mcp-lang-btn']));
-      if (isAttrPresent(props['data-agy-mcp-mode'])) node.setAttribute('data-agy-mcp-mode', formatAttrValue(props['data-agy-mcp-mode']));
-      if (isAttrPresent(props['data-agy-mcp-theme'])) node.setAttribute('data-agy-mcp-theme', formatAttrValue(props['data-agy-mcp-theme']));
-      if (isAttrPresent(props['aria-busy'])) node.setAttribute('aria-busy', formatAttrValue(props['aria-busy']));
-      if (isAttrPresent(props['aria-controls'])) node.setAttribute('aria-controls', formatAttrValue(props['aria-controls']));
-      if (isAttrPresent(props['aria-describedby'])) node.setAttribute('aria-describedby', formatAttrValue(props['aria-describedby']));
-      if (isAttrPresent(props['aria-invalid'])) node.setAttribute('aria-invalid', formatAttrValue(props['aria-invalid']));
-      if (isAttrPresent(props['aria-label'])) node.setAttribute('aria-label', formatAttrValue(props['aria-label']));
-      if (isAttrPresent(props['aria-labelledby'])) node.setAttribute('aria-labelledby', formatAttrValue(props['aria-labelledby']));
-      if (isAttrPresent(props['aria-live'])) node.setAttribute('aria-live', formatAttrValue(props['aria-live']));
-      if (isAttrPresent(props['aria-modal'])) node.setAttribute('aria-modal', formatAttrValue(props['aria-modal']));
-      if (isAttrPresent(props['aria-pressed'])) node.setAttribute('aria-pressed', formatAttrValue(props['aria-pressed']));
-      if (isAttrPresent(props['aria-selected'])) node.setAttribute('aria-selected', formatAttrValue(props['aria-selected']));
+      if (isAttrPresent(own('accept'))) node.setAttribute('accept', formatAttrValue(own('accept')));
+      if (isAttrPresent(own('autocomplete'))) node.setAttribute('autocomplete', formatAttrValue(own('autocomplete')));
+      if (isAttrPresent(own('for'))) node.setAttribute('for', formatAttrValue(own('for')));
+      if (isAttrPresent(own('id'))) node.setAttribute('id', formatAttrValue(own('id')));
+      if (isAttrPresent(own('placeholder'))) node.setAttribute('placeholder', formatAttrValue(own('placeholder')));
+      if (isAttrPresent(own('rel'))) node.setAttribute('rel', formatAttrValue(own('rel')));
+      if (isAttrPresent(own('role'))) node.setAttribute('role', formatAttrValue(own('role')));
+      if (isAttrPresent(own('rows'))) node.setAttribute('rows', formatAttrValue(own('rows')));
+      if (isAttrPresent(own('selected'))) node.setAttribute('selected', formatAttrValue(own('selected')));
+      if (isAttrPresent(own('spellcheck'))) node.setAttribute('spellcheck', formatAttrValue(own('spellcheck')));
+      if (isAttrPresent(own('tabindex'))) node.setAttribute('tabindex', formatAttrValue(own('tabindex')));
+      if (isAttrPresent(own('target'))) node.setAttribute('target', formatAttrValue(own('target')));
+      if (isAttrPresent(own('title'))) node.setAttribute('title', formatAttrValue(own('title')));
+      if (isAttrPresent(own('type'))) node.setAttribute('type', formatAttrValue(own('type')));
+      if (isAttrPresent(own('data-testid'))) node.setAttribute('data-testid', formatAttrValue(own('data-testid')));
+      if (isAttrPresent(own('data-secret-input'))) node.setAttribute('data-secret-input', formatAttrValue(own('data-secret-input')));
+      if (isAttrPresent(own('data-kv-key-input'))) node.setAttribute('data-kv-key-input', formatAttrValue(own('data-kv-key-input')));
+      if (isAttrPresent(own('data-kv-row-idx'))) node.setAttribute('data-kv-row-idx', formatAttrValue(own('data-kv-row-idx')));
+      if (isAttrPresent(own('data-agy-mcp-native-panel'))) node.setAttribute('data-agy-mcp-native-panel', formatAttrValue(own('data-agy-mcp-native-panel')));
+      if (isAttrPresent(own('data-agy-mcp-surface'))) node.setAttribute('data-agy-mcp-surface', formatAttrValue(own('data-agy-mcp-surface')));
+      if (isAttrPresent(own('data-agy-mcp-inline'))) node.setAttribute('data-agy-mcp-inline', formatAttrValue(own('data-agy-mcp-inline')));
+      if (isAttrPresent(own('data-agy-mcp-lang'))) node.setAttribute('data-agy-mcp-lang', formatAttrValue(own('data-agy-mcp-lang')));
+      if (isAttrPresent(own('data-agy-mcp-lang-btn'))) node.setAttribute('data-agy-mcp-lang-btn', formatAttrValue(own('data-agy-mcp-lang-btn')));
+      if (isAttrPresent(own('data-agy-mcp-mode'))) node.setAttribute('data-agy-mcp-mode', formatAttrValue(own('data-agy-mcp-mode')));
+      if (isAttrPresent(own('data-agy-mcp-theme'))) node.setAttribute('data-agy-mcp-theme', formatAttrValue(own('data-agy-mcp-theme')));
+      if (isAttrPresent(own('aria-busy'))) node.setAttribute('aria-busy', formatAttrValue(own('aria-busy')));
+      if (isAttrPresent(own('aria-controls'))) node.setAttribute('aria-controls', formatAttrValue(own('aria-controls')));
+      if (isAttrPresent(own('aria-describedby'))) node.setAttribute('aria-describedby', formatAttrValue(own('aria-describedby')));
+      if (isAttrPresent(own('aria-invalid'))) node.setAttribute('aria-invalid', formatAttrValue(own('aria-invalid')));
+      if (isAttrPresent(own('aria-label'))) node.setAttribute('aria-label', formatAttrValue(own('aria-label')));
+      if (isAttrPresent(own('aria-labelledby'))) node.setAttribute('aria-labelledby', formatAttrValue(own('aria-labelledby')));
+      if (isAttrPresent(own('aria-live'))) node.setAttribute('aria-live', formatAttrValue(own('aria-live')));
+      if (isAttrPresent(own('aria-modal'))) node.setAttribute('aria-modal', formatAttrValue(own('aria-modal')));
+      if (isAttrPresent(own('aria-pressed'))) node.setAttribute('aria-pressed', formatAttrValue(own('aria-pressed')));
+      if (isAttrPresent(own('aria-selected'))) node.setAttribute('aria-selected', formatAttrValue(own('aria-selected')));
     }
 
     const hasOnlyFirstString =

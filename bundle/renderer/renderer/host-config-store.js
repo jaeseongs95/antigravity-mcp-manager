@@ -59,7 +59,11 @@ function isRemoteBridgeDisconnectedReason(reasonOrError) {
 }
 
 function createRemoteDisconnectedError(rawReason) {
-  const err = new Error(String(rawReason || REMOTE_HOST_NOT_CONNECTED_CODE));
+  const isErrObj = rawReason instanceof Error;
+  const msg = isErrObj
+    ? String(rawReason.message || REMOTE_HOST_NOT_CONNECTED_CODE)
+    : String(rawReason || REMOTE_HOST_NOT_CONNECTED_CODE);
+  const err = isErrObj ? new Error(msg, { cause: rawReason }) : new Error(msg);
   err.code = REMOTE_HOST_NOT_CONNECTED_CODE;
   return err;
 }
@@ -351,7 +355,7 @@ function createHostBridgeConfigStore(ctx) {
       };
     } catch (err) {
       if (isRemoteBridgeDisconnectedReason(err)) {
-        throw err?.code === ERROR_CODES.REMOTE_BRIDGE_DISCONNECTED ? err : createRemoteDisconnectedError(err);
+        throw err?.code === ERROR_CODES.REMOTE_HOST_NOT_CONNECTED ? err : createRemoteDisconnectedError(err);
       }
       if (typeof console !== 'undefined' && typeof console.warn === 'function') {
         console.warn('[antigravity-mcp-manager] legacy config read fallback:', err?.code || 'ERR_LEGACY_READ_FAILED');
@@ -694,7 +698,13 @@ function createHostBridgeRuntimeInspector(ctx) {
         servers: Object.fromEntries(serverEntries),
         plugins: [],
       };
-    } catch {
+    } catch (err) {
+      if (typeof console !== 'undefined' && typeof console.warn === 'function') {
+        console.warn(
+          '[antigravity-mcp-manager] runtime state inspection failed:',
+          err?.code || err?.name || 'ERR_RUNTIME_INSPECT_FAILED'
+        );
+      }
       return { available: false, isLoading: false, servers: {}, plugins: [] };
     }
   }
