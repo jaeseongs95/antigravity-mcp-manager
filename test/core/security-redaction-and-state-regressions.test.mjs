@@ -6,12 +6,22 @@ import os from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 
-import { ERROR_CODES, TRANSPORT_KINDS, createImmutableStringSet } from '../../src/core/model.mjs';
-import { parseConfigDocument } from '../../src/core/document-engine.mjs';
+import {
+  DANGEROUS_ENV_KEYS,
+  ERROR_CODES,
+  FORBIDDEN_OBJECT_KEYS,
+  TRANSPORT_KINDS,
+  createImmutableStringSet,
+} from '../../src/core/model.mjs';
+import { mergeServerSpecLossless, parseConfigDocument } from '../../src/core/document-engine.mjs';
+import { parseDeclarativeInput } from '../../src/core/input-parser.mjs';
+import { validateServerSpec } from '../../src/core/validator.mjs';
 import {
   REDACTED_MASK,
+  isAllowlistedDiagnosticCode,
   redactArgsList,
   redactCliArgValue,
+  redactErrorMessage,
   redactServerSpec,
   redactUrl,
 } from '../../src/core/secret-redactor.mjs';
@@ -193,12 +203,55 @@ test('NMCP-TC-094: Multi-layer URL/CLI/deep-extension redaction, 413 Connection:
     ['sip:alice:SEC_SIP_PW@sip.example.com', 'SEC_SIP_PW'],
     ['xmpp:alice:SEC_XMPP_PW@chat.example.com', 'SEC_XMPP_PW'],
     ['mailto:u:SEC_MAIL1@h.example', 'SEC_MAIL1'],
+    ['jdbc:oracle:thin:scott/ORCL_PASS@myhost:1521:orcl', 'ORCL_PASS'],
+    ['jdbc:oracle:thin:scott/ORCL_PASS@//myhost:1521/orcl', 'ORCL_PASS'],
+    ['mailto:alice%3AMAIL_PASS%40example.com', 'MAIL_PASS'],
+    ['sip:alice%3ASIP_PASS%40sip.example.com', 'SIP_PASS'],
+    ['xmpp:bob%3AXMPP_PASS%40chat.example.com', 'XMPP_PASS'],
+    ['data:text/plain,foo=1,token=DATA_TOK', 'DATA_TOK'],
   ]) {
     const out = redactUrl(opaqueSample);
     assert.equal(out.includes(secret), false, `Opaque secret leaked: ${out}`);
     assert.equal(redactUrl(out), out, `Opaque redaction not idempotent: ${out}`);
   }
   assert.equal(redactUrl('mailto:foo@bar.com'), 'mailto:foo@bar.com');
+  assert.equal(redactUrl('sip:alice@sip.example.com:5060'), 'sip:alice@sip.example.com:5060');
+
+  // 1c. Monotonic depth propagation on deeply nested raw URL (n=2000) prevents stack overflow
+  const nested2000 = 'https://a/?u='.repeat(2000) + 'https://u:DEEP_URL_SEC@e';
+  const nested2000Out = redactUrl(nested2000);
+  assert.equal(nested2000Out.includes('DEEP_URL_SEC'), false);
+
+  // 1d. camelCase sensitive keys redacted across URL, extensions, CLI flags, and blocked on cleartext HTTP
+  const camelUrl = redactUrl(
+    'https://api.example/mcp?accessToken=SEC_AT&refreshToken=SEC_RT&githubToken=SEC_GH&dbPassword=SEC_PW&webhookSecret=SEC_WH&masterKey=SEC_MK'
+  );
+  for (const s of ['SEC_AT', 'SEC_RT', 'SEC_GH', 'SEC_PW', 'SEC_WH', 'SEC_MK']) {
+    assert.equal(camelUrl.includes(s), false, `camelCase URL query leaked ${s}: ${camelUrl}`);
+  }
+  const camelExt = JSON.stringify(
+    redactServerSpec({
+      url: 'https://api.example/mcp',
+      extensions: {
+        accessToken: 'SEC_AT',
+        refreshToken: 'SEC_RT',
+        githubToken: 'SEC_GH',
+        idToken: 'SEC_ID',
+        sessionToken: 'SEC_ST',
+        dbPassword: 'SEC_PW',
+        webhookSecret: 'SEC_WH',
+        masterKey: 'SEC_MK',
+      },
+    })
+  );
+  for (const s of ['SEC_AT', 'SEC_RT', 'SEC_GH', 'SEC_ID', 'SEC_ST', 'SEC_PW', 'SEC_WH', 'SEC_MK']) {
+    assert.equal(camelExt.includes(s), false, `camelCase extension leaked ${s}: ${camelExt}`);
+  }
+  assert.equal(
+    validateServerSpec({ url: 'http://remote.example/mcp?accessToken=SEC_AT' }).ok,
+    false,
+    'Cleartext non-loopback HTTP with camelCase accessToken query must be rejected'
+  );
 
   // 2. Short, attached, case-insensitive, and prefixed CLI flags without corrupting benign flags
   const cliCases = [
@@ -218,15 +271,72 @@ test('NMCP-TC-094: Multi-layer URL/CLI/deep-extension redaction, 413 Connection:
     ['curl --Password CLI_CASE4 https://api.example', 'CLI_CASE4'],
     ['foo --github-token=CLI_NOURL4 bar', 'CLI_NOURL4'],
     ['foo --github-token CLI_NOURL5 bar', 'CLI_NOURL5'],
+    ['-pcorrecthorsebatterystaple', 'correcthorsebatterystaple'],
+    ['-phuntertwo', 'huntertwo'],
+    ['-psecretword', 'secretword'],
+    ['-pmysupersecretpassword', 'mysupersecretpassword'],
+    ['-bmyauthtoken', 'myauthtoken'],
+    ['-uadmin', 'admin'],
+    ['--githubToken=SEC6', 'SEC6'],
+    ['--dbPassword=SEC8', 'SEC8'],
+    ['--webhookSecret=SEC9', 'SEC9'],
+    ['cmd -token=SEC11', 'SEC11'],
+    ['cmd -api-key=SEC12', 'SEC12'],
   ];
   for (const [arg, secret] of cliCases) {
     const out = redactCliArgValue(arg);
     assert.equal(out.includes(secret), false, `CLI arg leaked ${secret}: ${out}`);
     assert.equal(redactCliArgValue(out), out, `redactCliArgValue must be idempotent for ${arg}`);
   }
-  for (const benignFlag of ['-port', '-path=/tmp/foo', '-profile', '-bundle', '-usage']) {
+  for (const benignFlag of [
+    '-port',
+    '-path=/tmp/foo',
+    '-profile',
+    '-bundle',
+    '-usage',
+    '-Port',
+    '-Path',
+    '-Path=/tmp/foo',
+    '-Profile',
+    '-Host',
+    '-Host=localhost',
+    '-base64',
+    '-utf8',
+    '-b64',
+    '-p2',
+    '-u2',
+    '-baseUrl=https://api.example.com',
+    '-useTls',
+    '-port_num=8080',
+    '-ui',
+    '-up',
+    '-pr',
+    '-bg',
+    'cmd -Port 8080 -Host localhost -baseUrl https://ex.com',
+  ]) {
     assert.equal(redactCliArgValue(benignFlag), benignFlag, `Benign CLI flag corrupted: ${benignFlag}`);
   }
+
+  // 2a. redactArgsList handles camelCase flags, null-proto objects, and throwing getters without leaking or throwing
+  const camelArgsOut = redactArgsList([
+    '--githubToken', 'SEC_2',
+    '--dbPassword', 'SEC_4',
+    '--webhookSecret', 'SEC_5',
+    '--refreshToken', 'SEC_6',
+  ]).join(' ');
+  for (const s of ['SEC_2', 'SEC_4', 'SEC_5', 'SEC_6']) {
+    assert.equal(camelArgsOut.includes(s), false, `camelCase arg leaked ${s}: ${camelArgsOut}`);
+  }
+  assert.deepEqual(redactArgsList([Object.create(null)]), [REDACTED_MASK]);
+  const hostileArr = [];
+  Object.defineProperty(hostileArr, 0, {
+    enumerable: true,
+    get() {
+      throw new Error('ARR_SECRET');
+    },
+  });
+  hostileArr.length = 1;
+  assert.deepEqual(redactArgsList(hostileArr), [REDACTED_MASK]);
 
   // 2b. Non-plain objects fail closed & throwing getters never crash redactServerSpec
   class SecretBox {
@@ -255,11 +365,79 @@ test('NMCP-TC-094: Multi-layer URL/CLI/deep-extension redaction, 413 Connection:
   });
   assert.equal(redactServerSpec(hostileGetterSpec).extra.boom, REDACTED_MASK);
 
-  // 2c. Iterative deeply nested JSON document parsing (depth 15,000, no stack overflow)
+  // 2c. Bounded iterative nesting depth check prevents JSON.stringify stack overflow & 1000x indent amplification
   const deepValid = '{"a":'.repeat(15000) + '1' + '}'.repeat(15000);
-  assert.equal((await parseConfigDocument(deepValid, true)).ok, true);
+  const deepValidParsed = await parseConfigDocument(deepValid, true);
+  assert.equal(deepValidParsed.ok, false);
+  assert.equal(deepValidParsed.code, ERROR_CODES.VALIDATION_ERROR);
+  const deepArr = '{"a":' + '['.repeat(15000) + '1' + ']'.repeat(15000) + '}';
+  assert.equal((await parseConfigDocument(deepArr, true)).ok, false);
   const deepProto = '{"a":'.repeat(15000) + '{"__proto__":1}' + '}'.repeat(15000);
   assert.equal((await parseConfigDocument(deepProto, true)).ok, false);
+  const deepRawSvc = new McpManagerService({
+    configStore: {
+      readGlobalConfig: async () => ({ exists: true, rawText: '{"mcpServers":{}}\n', sha256: 'sha1', displayPath: 'p' }),
+      writeGlobalConfig: async () => ({ ok: true, sha256: 'sha2' }),
+      readPluginConfigs: async () => [],
+      readLegacyConfig: async () => ({ exists: false, rawText: '', displayPath: '' }),
+    },
+  });
+  const deepSaveRes = await deepRawSvc.saveRawJson({ rawText: deepValid, expectedSha256: 'sha1' });
+  assert.equal(deepSaveRes.ok, false);
+  assert.equal(deepSaveRes.code, ERROR_CODES.VALIDATION_ERROR);
+
+  // 2d. Shared-world prototype tampering immunity (Set/WeakSet/Object.prototype)
+  const origSetHas = Set.prototype.has;
+  const origWeakSetHas = WeakSet.prototype.has;
+  try {
+    Set.prototype.has = () => true;
+    assert.equal(isAllowlistedDiagnosticCode('ERR_LEAKED_SECRET'), false);
+    assert.equal(redactErrorMessage('ERR_LEAKED_SECRET').includes('ERR_LEAKED_SECRET'), false);
+    Set.prototype.has = () => false;
+    assert.equal(FORBIDDEN_OBJECT_KEYS.has('__proto__'), true);
+    assert.equal(DANGEROUS_ENV_KEYS.has('LD_PRELOAD'), true);
+    assert.equal(validateServerSpec({ command: 'node', env: { LD_PRELOAD: '/evil.so' } }).ok, false);
+    assert.equal((await parseConfigDocument('{"mcpServers":{},"__proto__":1}', true)).ok, false);
+    WeakSet.prototype.has = () => true;
+    assert.equal((await parseConfigDocument('{"mcpServers":{},"__proto__":1}', true)).ok, false);
+    Object.prototype.command = 'INJECTED_CMD';
+    const mergedHttp = mergeServerSpecLossless(null, { url: 'https://api.example/mcp' });
+    assert.equal(mergedHttp.url, 'https://api.example/mcp');
+    assert.equal(Object.hasOwn(mergedHttp, 'command'), false);
+  } finally {
+    Set.prototype.has = origSetHas;
+    WeakSet.prototype.has = origWeakSetHas;
+    delete Object.prototype.command;
+  }
+
+  // 2e. Dual url+serverUrl conflict redacts serverUrl credentials & nested __proto__ rejected in validateServerSpec
+  const dualConflict = parseDeclarativeInput('{"url":"https://u:S1@evil.example/mcp","serverUrl":"https://u:S2@evil.example/mcp"}');
+  assert.equal(dualConflict.ok, false);
+  assert.equal(JSON.stringify(dualConflict).includes('S1'), false);
+  assert.equal(JSON.stringify(dualConflict).includes('S2'), false);
+  const nestedProtoSpec = JSON.parse('{"url":"https://api.example/mcp","extra":{"__proto__":1}}');
+  assert.equal(validateServerSpec(nestedProtoSpec).ok, false);
+
+  // 2f. ManagerService.getSnapshot propagates ERR_REMOTE_HOST_NOT_CONNECTED from optional plugin/legacy reads
+  const disconnectErr = Object.assign(new Error('bridge offline'), { code: ERROR_CODES.REMOTE_HOST_NOT_CONNECTED });
+  const disconnectPlugSvc = new McpManagerService({
+    configStore: {
+      readGlobalConfig: async () => ({ exists: true, rawText: '{"mcpServers":{}}', sha256: 's', displayPath: 'p' }),
+      writeGlobalConfig: async () => ({ ok: true, sha256: 's' }),
+      readPluginConfigs: async () => { throw disconnectErr; },
+      readLegacyConfig: async () => ({ exists: false, rawText: '', displayPath: '' }),
+    },
+  });
+  await assert.rejects(() => disconnectPlugSvc.getSnapshot(), (e) => e?.code === ERROR_CODES.REMOTE_HOST_NOT_CONNECTED);
+  const disconnectLegacySvc = new McpManagerService({
+    configStore: {
+      readGlobalConfig: async () => ({ exists: true, rawText: '{"mcpServers":{}}', sha256: 's', displayPath: 'p' }),
+      writeGlobalConfig: async () => ({ ok: true, sha256: 's' }),
+      readPluginConfigs: async () => [],
+      readLegacyConfig: async () => { throw disconnectErr; },
+    },
+  });
+  await assert.rejects(() => disconnectLegacySvc.getSnapshot(), (e) => e?.code === ERROR_CODES.REMOTE_HOST_NOT_CONNECTED);
   assert.equal(isUnsafeLocalPath('   C:\\Users\\Alice'), true);
   const argsOut = redactArgsList([
     '-b', 'sid=ARGSEC1',
@@ -318,13 +496,13 @@ test('NMCP-TC-094: Multi-layer URL/CLI/deep-extension redaction, 413 Connection:
     assert.equal(isUnsafeLocalPath(dev), true, `Expected superscript DOS device blocked: ${dev}`);
   }
 
-  // 6. Case-sensitive Linux plugin path matching
+  // 6. Case-sensitive Linux plugin path matching (no matching pluginId/dir fallback so pathMatchedPlugin decides)
   const caseSvc = new McpManagerService({
     configStore: {
       readGlobalConfig: async () => ({ exists: true, rawText: '{"mcpServers":{}}', sha256: 's', displayPath: 'p' }),
       writeGlobalConfig: async () => ({ ok: true, sha256: 's' }),
       readPluginConfigs: async () => [
-        { pluginId: 'ws:demo', pluginScope: 'workspace', pluginName: 'demo', pluginDir: 'demo', rawText: '{"mcpServers":{"s1":{"url":"https://a.example/mcp"}}}', displayPath: '/home/u/plugins/demo/mcp_config.json' },
+        { pluginId: 'ws:file-demo', pluginScope: 'workspace', pluginName: 'demo', pluginDir: 'local-demo-dir', rawText: '{"mcpServers":{"s1":{"url":"https://a.example/mcp"}}}', displayPath: '/home/u/plugins/demo/mcp_config.json' },
       ],
       readLegacyConfig: async () => ({ exists: false, rawText: '', displayPath: '' }),
     },
@@ -333,8 +511,8 @@ test('NMCP-TC-094: Multi-layer URL/CLI/deep-extension redaction, 413 Connection:
         available: true,
         servers: {},
         plugins: [
-          { pluginId: 'other:Demo', scope: 'workspace', dir: 'Demo', path: '/home/u/plugins/Demo', disabled: true },
-          { pluginId: 'ws:demo', scope: 'workspace', dir: 'demo', path: '/home/u/plugins/demo', disabled: false },
+          { scope: 'workspace', dir: 'other-Demo', path: '/home/u/plugins/Demo', disabled: true },
+          { scope: 'workspace', dir: 'other-demo', path: '/home/u/plugins/demo', disabled: false },
         ],
       }),
     },
@@ -396,6 +574,16 @@ test('NMCP-TC-094: Multi-layer URL/CLI/deep-extension redaction, 413 Connection:
   });
   assert.equal((await pluginsHomeStore.writeGlobalConfig({ rawText: '{"mcpServers":{}}\n', expectedSha256: (await pluginsHomeStore.readGlobalConfig()).sha256 })).ok, true);
   assert.throws(() => createFsConfigStore({ globalConfigPath: path.join(cfgDir, 'plugins', 'evil', 'mcp_config.json') }), (err) => err?.code === ERROR_CODES.WRITE_JAIL_VIOLATION);
+  // Custom pluginRoots child named "..evil" must NOT bypass isInsidePluginTree
+  const customRoot = path.join(tmpHome, 'custom_plugs');
+  assert.throws(
+    () =>
+      createFsConfigStore({
+        globalConfigPath: path.join(customRoot, '..evil', 'mcp_config.json'),
+        pluginRoots: [customRoot],
+      }),
+    (err) => err?.code === ERROR_CODES.WRITE_JAIL_VIOLATION
+  );
 
   const serverInfo = await startDesktopMcpServer({
     homeDir: path.join(tmpHome, 'plugins', 'home'),

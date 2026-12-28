@@ -17,6 +17,11 @@
 
 import { ERROR_CODES, createImmutableStringSet, isPlainObject } from './model.mjs';
 
+const _WeakSetProtoHas = WeakSet.prototype.has;
+const _WeakSetProtoAdd = WeakSet.prototype.add;
+const _MapProtoGet = Map.prototype.get;
+const _ReflectApply = Reflect.apply;
+
 /**
  * UI display placeholder for redacted secret map values.
  *
@@ -40,10 +45,18 @@ const SENSITIVE_SHORT_FLAG_VALUE_RE = /^(-(?:b|u|H|P|p))([ \t]*)(\S[^\r\n]*)$/;
 const SENSITIVE_SHORT_FLAG_WS_ONLY_RE = /^(-(?:b|u|H|P|p))([ \t]*)[ \t]$/;
 const INLINE_SHORT_CLI_FLAG_EQ_RE = /(^|[\s"'])(-(?:b|u|H|P|p))([ \t]*=[ \t]*)("(?:\\.|[^"\\])*"|'(?:\\.|[^'\\])*'|\S+)/g;
 const INLINE_SHORT_CLI_FLAG_WS_RE = /(^|[\s"'])(-(?:b|u|H|P|p))([ \t]+)("(?:\\.|[^"\\])*"|'(?:\\.|[^'\\])*'|[^=\s"']\S*)/g;
-const INLINE_LONG_CLI_FLAG_EQ_RE = /(^|[\s"'])(--[a-z0-9][a-z0-9._-]*)([ \t]*=[ \t]*)("(?:\\.|[^"\\])*"|'(?:\\.|[^'\\])*'|\S+)/gi;
-const INLINE_LONG_CLI_FLAG_WS_RE = /(^|[\s"'])(--[a-z0-9][a-z0-9._-]*)([ \t]+)("(?:\\.|[^"\\])*"|'(?:\\.|[^'\\])*'|[^=\s"']\S*)/gi;
+const INLINE_LONG_CLI_FLAG_EQ_RE = /(^|[\s"'])(--?[a-z0-9][a-z0-9._-]+)([ \t]*=[ \t]*)("(?:\\.|[^"\\])*"|'(?:\\.|[^'\\])*'|\S+)/gi;
+const INLINE_LONG_CLI_FLAG_WS_RE = /(^|[\s"'])(--?[a-z0-9][a-z0-9._-]+)([ \t]+)("(?:\\.|[^"\\])*"|'(?:\\.|[^'\\])*'|[^=\s"']\S*)/gi;
 const INLINE_SENSITIVE_CLI_SHORT_ATTACHED_RE = /(^|[\s"'])(-(?:b|u|H|P|p))("(?:\\.|[^"\\])*"|'(?:\\.|[^'\\])*'|[^=\s"']\S*)/g;
 const INLINE_KV_USERINFO_RE = /(^|[\s/?#"'=,;&<>`{}[\]])([^\s/:@?#"'=,;&<>`{}[\]]+:[^\s/?@#"'=,;&<>`{}[\]]+@[^\s/?#"'=,;&<>`{}[\]]+)/g;
+const OPAQUE_CHAIN_SLASH_USERINFO_RE = /(^|[\s"'=,;&<>`{}[\]])((?:[a-z][a-z0-9+.-]*:)+)([^\s/:@?#"'=,;&<>`{}[\]]+)\/([^\s/?@#"'=,;&<>`{}[\]]+)@([^\s?#"'=,;&<>`{}[\]]+)/gi;
+const BENIGN_SINGLE_DASH_LONG_FLAGS = createImmutableStringSet([
+  'port', 'path', 'profile', 'proxy', 'prefix', 'pretty', 'print', 'plugin', 'project', 'package',
+  'parallel', 'pid', 'ping', 'pool', 'poll', 'proto', 'protocol', 'provider', 'public', 'publish',
+  'bundle', 'bind', 'branch', 'build', 'buffer', 'bucket', 'base', 'baseurl', 'base64', 'b64', 'bin', 'binary',
+  'usage', 'url', 'uri', 'utf8', 'utf16', 'utf32', 'usetls', 'user', 'username', 'update', 'upgrade', 'upload', 'unix', 'uuid',
+  'host', 'hostname', 'hosts', 'help', 'http', 'https', 'html', 'home', 'health', 'height',
+]);
 const MAX_INSPECT_LEN = 4096;
 
 const ALLOWED_DIAGNOSTIC_CODES_RAW = `
@@ -550,6 +563,19 @@ export function decodeKeyForSensitivity(rawKey) {
   return extractLastBracketSegment(s).trim();
 }
 
+function normalizeIdentifierForSensitivity(text) {
+  return String(text || '')
+    .replace(/([a-z0-9])([A-Z])/g, '$1_$2')
+    .replace(/([A-Z]+)([A-Z][a-z])/g, '$1_$2');
+}
+
+function matchesSensitiveKeyPattern(candidate) {
+  if (!candidate) return false;
+  if (SENSITIVE_KEY_RE.test(candidate)) return true;
+  const splitCamel = normalizeIdentifierForSensitivity(candidate);
+  return splitCamel !== candidate && SENSITIVE_KEY_RE.test(splitCamel);
+}
+
 /**
  * Returns `true` when `rawKey` represents a credential, token, secret, or auth parameter name.
  *
@@ -559,9 +585,9 @@ export function decodeKeyForSensitivity(rawKey) {
 export function isSensitiveKeyName(rawKey) {
   const decoded = decodeKeyForSensitivity(rawKey);
   if (!decoded) return false;
-  if (SENSITIVE_KEY_RE.test(decoded)) return true;
+  if (matchesSensitiveKeyPattern(decoded)) return true;
   const rawTrimmed = String(rawKey || '').trim();
-  return rawTrimmed !== decoded && SENSITIVE_KEY_RE.test(rawTrimmed);
+  return rawTrimmed !== decoded && matchesSensitiveKeyPattern(rawTrimmed);
 }
 
 function scrubAuthorityUserinfo(authority) {
@@ -616,19 +642,28 @@ function decodeForAuthorityScan(text) {
 const OPAQUE_ADDRESS_SCHEME_RE = /^(?:mailto|sip|sips|xmpp):/i;
 
 function redactBareUserinfo(text) {
-  if (!text || !text.includes('@') || !text.includes(':')) return text;
-  return text.replace(INLINE_KV_USERINFO_RE, (full, lead, token) => {
+  if (!text || !text.includes('@')) return text;
+  let working = text;
+  if (working.includes('/') && working.includes(':')) {
+    working = working.replace(OPAQUE_CHAIN_SLASH_USERINFO_RE, (full, lead, schemes, user, pass, host) => {
+      if (user === 'REDACTED' && pass === 'REDACTED') return full;
+      return `${lead}${schemes}REDACTED/REDACTED@${host}`;
+    });
+  }
+  if (!working.includes(':')) return working;
+  return working.replace(INLINE_KV_USERINFO_RE, (full, lead, token) => {
     const schemeMatch = OPAQUE_ADDRESS_SCHEME_RE.exec(token);
     const schemePrefix = schemeMatch ? schemeMatch[0] : '';
     const rest = schemePrefix ? token.slice(schemePrefix.length) : token;
-    if (schemePrefix && !rest.includes(':')) {
-      return full;
-    }
-    if (rest.startsWith('REDACTED:') || rest.startsWith('REDACTED@')) {
-      return full;
-    }
     const atIdx = rest.lastIndexOf('@');
     if (atIdx <= 0) return full;
+    const userPart = rest.slice(0, atIdx);
+    if (schemePrefix && !userPart.includes(':')) {
+      return full;
+    }
+    if (userPart === 'REDACTED' || userPart === 'REDACTED:REDACTED' || userPart === 'REDACTED/REDACTED') {
+      return full;
+    }
     return `${lead}${schemePrefix}REDACTED:REDACTED@${rest.slice(atIdx + 1)}`;
   });
 }
@@ -665,7 +700,8 @@ function looksLikeEncodedUrlToken(token) {
   );
 }
 
-function redactRawUrlToken(token) {
+function redactRawUrlToken(token, depth = 0) {
+  if (depth > 3) return 'REDACTED';
   const eqIdx = token.indexOf('=');
   if (eqIdx > 0) {
     const rawKey = token.slice(0, eqIdx);
@@ -680,21 +716,22 @@ function redactRawUrlToken(token) {
         rawVal.includes('%') ||
         SCHEME_RELATIVE_PREFIX_RE.test(rawVal))
     ) {
-      const nextVal = redactUrlParamValue(rawVal, 1);
+      const nextVal = redactUrlParamValue(rawVal, depth + 1);
       return nextVal === rawVal ? token : `${rawKey}=${nextVal}`;
     }
     return token;
   }
   if (looksLikeEncodedUrlToken(token)) {
-    return redactPercentEncodedParams(token);
+    return redactPercentEncodedParams(token, depth);
   }
   return token;
 }
 
-function redactRawQueryString(rawQuery) {
+function redactRawQueryString(rawQuery, depth = 0) {
   if (!rawQuery || (!rawQuery.includes('=') && !rawQuery.includes('%') && !rawQuery.includes('@'))) {
     return rawQuery;
   }
+  if (depth > 3) return 'REDACTED';
   const parts = rawQuery.split(/([&;])/);
   let changed = false;
   const mapped = parts.map((token, idx) => {
@@ -709,30 +746,32 @@ function redactRawQueryString(rawQuery) {
         return token;
       }
     }
-    const nextToken = redactRawUrlToken(token);
+    const nextToken = redactRawUrlToken(token, depth);
     if (nextToken !== token) changed = true;
     return nextToken;
   });
   return changed ? mapped.join('') : rawQuery;
 }
 
-function redactRawUrlParams(segment) {
+function redactRawUrlParams(segment, depth = 0) {
   if (!segment || (!segment.includes('=') && !segment.includes('%'))) return segment;
-  const parts = segment.split(/([&;?/#])/);
+  if (depth > 3) return 'REDACTED';
+  const parts = segment.split(/([&;?/#,])/);
   let changed = false;
   const mapped = parts.map((token, idx) => {
     if (idx % 2 === 1 || !token) return token;
-    const nextToken = redactRawUrlToken(token);
+    const nextToken = redactRawUrlToken(token, depth);
     if (nextToken !== token) changed = true;
     return nextToken;
   });
   return changed ? mapped.join('') : segment;
 }
 
-function redactPercentEncodedParams(token) {
+function redactPercentEncodedParams(token, depth = 0) {
+  if (depth > 3) return 'REDACTED';
   const decoded = decodeAsciiPercentBounded(token, 3);
   if (decoded === token) return token;
-  const redacted = redactUrlSegment(decoded, 1);
+  const redacted = redactUrlSegment(decoded, depth + 1);
   if (redacted === decoded) return token;
   return encodeURIComponent(redacted);
 }
@@ -741,7 +780,7 @@ function redactUrlSegment(segment, depth = 0) {
   if (!segment) return '';
   if (depth > 3) return 'REDACTED';
   const afterUserinfo = redactEmbeddedUserinfo(segment);
-  return redactRawUrlParams(afterUserinfo);
+  return redactRawUrlParams(afterUserinfo, depth);
 }
 
 function looksLikeUrlOrSchemeRelative(candidate) {
@@ -849,7 +888,7 @@ function redactUrlInternal(rawUrl, depth = 0) {
   }
 
   const rawQuery = qIdx !== -1 ? cleaned.slice(qIdx + 1, hIdx === -1 ? cleaned.length : hIdx) : '';
-  const scrubbedRawQuery = rawQuery ? redactRawQueryString(rawQuery) : '';
+  const scrubbedRawQuery = rawQuery ? redactRawQueryString(rawQuery, depth) : '';
   const workingUrl =
     scrubbedRawQuery !== rawQuery
       ? `${cleaned.slice(0, qIdx + 1)}${scrubbedRawQuery}${hIdx === -1 ? '' : cleaned.slice(hIdx)}`
@@ -866,10 +905,12 @@ function redactUrlInternal(rawUrl, depth = 0) {
     const segScrubbed = redactUrlSegment(workingUrl, depth);
     const bareScrubbed = redactBareUserinfo(segScrubbed);
     if (bareScrubbed !== segScrubbed) return bareScrubbed;
-    if (segScrubbed.includes('%') && segScrubbed.includes('@')) {
+    if (segScrubbed.includes('%')) {
       const decOpaque = decodeAsciiPercentBounded(segScrubbed, 3);
-      const decBare = redactBareUserinfo(decOpaque);
-      if (decBare !== decOpaque) return decBare;
+      if (decOpaque !== segScrubbed) {
+        const decBare = redactBareUserinfo(redactUrlSegment(decOpaque, depth + 1));
+        if (decBare !== decOpaque) return decBare;
+      }
     }
     return segScrubbed;
   }
@@ -956,13 +997,36 @@ function isUrlOrEncodedUrlArg(value) {
 
 function isNonSensitiveSingleDashLongFlag(flag, attachedVal) {
   if (!flag || !attachedVal) return false;
+  const firstChar = attachedVal.charAt(0);
+  if (firstChar === '"' || firstChar === "'" || firstChar === '=' || firstChar === ':') return false;
+  if (flag === '-H') {
+    // `-H` attached is only a curl header when it contains `:` or quotes (never `-Host`, `-Help`).
+    return !attachedVal.includes(':');
+  }
   const combined = `${flag.slice(1)}${attachedVal}`;
   const eqIdx = combined.indexOf('=');
   const word = eqIdx === -1 ? combined : combined.slice(0, eqIdx);
-  if (!/^[a-z][a-z-]{2,}$/.test(word)) return false;
+  if (word.includes(':')) return false;
   if (isSensitiveKeyName(word)) return false;
-  if (word.length > 1 && isSensitiveKeyName(word.slice(1))) return false;
-  return true;
+  if (eqIdx !== -1) {
+    // For `-b<cookie>=<val>`, only preserve if `word` is a known benign flag or camelCase/snake_case option name.
+    if (flag === '-b') {
+      const lowerWord = word.toLowerCase();
+      return (
+        BENIGN_SINGLE_DASH_LONG_FLAGS.has(lowerWord) ||
+        /^[a-z]{2,}[A-Z][A-Za-z0-9]*$/.test(word) ||
+        /^[a-zA-Z][a-zA-Z0-9]*_[a-zA-Z0-9_]+$/.test(word)
+      );
+    }
+    return /^[a-zA-Z][a-zA-Z0-9._-]+$/.test(word);
+  }
+  // 2-character single-dash flags (`-ui`, `-up`, `-pr`, `-bg`, `-p2`, `-u2`)
+  if (attachedVal.length === 1 && /^[a-zA-Z0-9]$/.test(attachedVal)) return true;
+  if (BENIGN_SINGLE_DASH_LONG_FLAGS.has(word.toLowerCase())) return true;
+  // Benign camelCase (`-useTls`, `-baseUrl`) or snake_case (`-port_num`) non-sensitive option flags
+  if (/^[a-z]{2,}[A-Z][A-Za-z0-9]*$/.test(word)) return true;
+  if (/^[a-zA-Z][a-zA-Z0-9]*_[a-zA-Z0-9_]+$/.test(word)) return true;
+  return false;
 }
 
 function replaceInlineCliFlagMatch(full, lead, flag, sep, val) {
@@ -971,7 +1035,8 @@ function replaceInlineCliFlagMatch(full, lead, flag, sep, val) {
 }
 
 function replaceInlineLongCliFlagMatch(full, lead, flag, sep, val) {
-  const flagName = flag.slice(2);
+  const flagName = flag.replace(/^-+/, '');
+  if (flagName.length < 2) return full;
   if (!SENSITIVE_ARG_FLAG_RE.test(flag) && !isSensitiveKeyName(flagName)) {
     return full;
   }
@@ -1012,12 +1077,18 @@ export function redactCliArgValue(arg) {
   const kvMatch = SENSITIVE_ARG_KV_RE.exec(arg);
   if (kvMatch) {
     const [, rawKey, sep, rawVal] = kvMatch;
-    if (SENSITIVE_ARG_FLAG_RE.test(rawKey) || isSensitiveKeyName(rawKey)) {
+    const strippedKey = rawKey.replace(/^-+/, '');
+    if (SENSITIVE_ARG_FLAG_RE.test(rawKey) || isSensitiveKeyName(strippedKey)) {
       return `${rawKey}${sep}REDACTED`;
     }
     const unwrappedVal = stripOuterQuotesAndTrim(rawVal);
     if (isUrlOrEncodedUrlArg(unwrappedVal)) {
-      return `${rawKey}${sep}${redactUrl(unwrappedVal)}`;
+      const redactedUrlVal = redactUrl(unwrappedVal);
+      const parsedOrig = URL.parse(unwrappedVal);
+      if (parsedOrig && redactedUrlVal === parsedOrig.href && !parsedOrig.username && !parsedOrig.password) {
+        return arg;
+      }
+      return `${rawKey}${sep}${redactedUrlVal}`;
     }
     if (AUTH_SCHEME_VALUE_RE.test(unwrappedVal)) {
       return `${rawKey}${sep}REDACTED`;
@@ -1052,6 +1123,15 @@ function isSensitiveArgFlag(arg) {
   return false;
 }
 
+function safeCoerceArgItem(item) {
+  if (item === null || item === undefined) return '';
+  if (typeof item === 'string') return item;
+  if (typeof item === 'number' || typeof item === 'boolean' || typeof item === 'bigint') {
+    return String(item);
+  }
+  return REDACTED_MASK;
+}
+
 /**
  * Redacts credentials across an array of Stdio CLI arguments (including flag + next-argument pairs).
  *
@@ -1060,19 +1140,36 @@ function isSensitiveArgFlag(arg) {
  */
 export function redactArgsList(args) {
   if (!Array.isArray(args)) return [];
+  const out = [];
   let redactNext = false;
-  return args.map((item) => {
-    const str = typeof item === 'string' ? item : String(item ?? '');
+  for (let i = 0; i < args.length; i += 1) {
+    let rawItem;
+    try {
+      rawItem = args[i];
+    } catch {
+      redactNext = false;
+      out.push(REDACTED_MASK);
+      continue;
+    }
+    const str = safeCoerceArgItem(rawItem);
+    if (str === REDACTED_MASK) {
+      redactNext = false;
+      out.push(REDACTED_MASK);
+      continue;
+    }
     if (redactNext) {
       redactNext = false;
-      return str ? 'REDACTED' : '';
+      out.push(str ? 'REDACTED' : '');
+      continue;
     }
     if (isSensitiveArgFlag(str)) {
       redactNext = true;
-      return str;
+      out.push(str);
+      continue;
     }
-    return redactCliArgValue(str);
-  });
+    out.push(redactCliArgValue(str));
+  }
+  return out;
 }
 
 function redactExtensionValue(value, depth = 0, seen = new WeakSet()) {
@@ -1093,10 +1190,10 @@ function redactExtensionValue(value, depth = 0, seen = new WeakSet()) {
     return REDACTED_MASK;
   }
   // Fail closed past max nesting depth or on cyclic references.
-  if (depth > 6 || seen.has(value)) {
+  if (depth > 6 || _ReflectApply(_WeakSetProtoHas, seen, [value])) {
     return REDACTED_MASK;
   }
-  seen.add(value);
+  _ReflectApply(_WeakSetProtoAdd, seen, [value]);
   if (Array.isArray(value)) {
     try {
       return value.map((item) => redactExtensionValue(item, depth + 1, seen));
@@ -1136,7 +1233,8 @@ export function redactServerSpec(spec) {
     const masked = failClosedObjectMask(spec);
     return typeof masked === 'object' && masked !== null ? masked : {};
   }
-  const seen = new WeakSet([spec]);
+  const seen = new WeakSet();
+  _ReflectApply(_WeakSetProtoAdd, seen, [spec]);
   return Object.fromEntries(
     entries.map(([k, v]) => {
       if (k === 'env' && isPlainObject(v)) {
@@ -1167,7 +1265,7 @@ function tryClassifyStructuredHostDiagnostic(input) {
     const code = diagCode.trim();
     const rawCat = typeof diagCategory === 'string' ? diagCategory.trim() : '';
     const category = ALLOWED_DIAGNOSTIC_CATEGORIES.has(rawCat) ? rawCat : inferCategoryFromCode(code);
-    const safeSummary = DIAGNOSTIC_SAFE_SUMMARIES_MAP.get(code) || code;
+    const safeSummary = _ReflectApply(_MapProtoGet, DIAGNOSTIC_SAFE_SUMMARIES_MAP, [code]) || code;
     return Object.freeze({
       code,
       category,

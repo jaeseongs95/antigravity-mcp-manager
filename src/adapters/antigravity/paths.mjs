@@ -28,7 +28,7 @@ export function normalizeOsTempAlias(absPath) {
   const tmpPrefix = path.resolve(os.tmpdir());
   const realTmp = fs.realpathSync(tmpPrefix);
   const rel = path.relative(tmpPrefix, absPath);
-  if (!rel.startsWith('..') && !path.isAbsolute(rel)) {
+  if (rel === '' || (rel !== '..' && !rel.startsWith(`..${path.sep}`) && !path.isAbsolute(rel))) {
     return rel ? path.join(realTmp, rel) : realTmp;
   }
   return absPath;

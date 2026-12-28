@@ -94,9 +94,17 @@ export const QUICK_PANEL_ACTIONS = Object.freeze({
   CONNECT_HOST_BRIDGE: 'connect-host-bridge',
 });
 
+const _SetProtoHas = Set.prototype.has;
+const _SetProtoAdd = Set.prototype.add;
+const _ArrayProtoValues = Array.prototype.values;
+const _ReflectApply = Reflect.apply;
+const _ObjectGetPrototypeOf = Object.getPrototypeOf;
+const _ObjectProto = Object.prototype;
+const _ArrayIsArray = Array.isArray;
+
 /**
  * Creates a truly immutable read-only string set backed by a private closure-scoped Set and frozen array.
- * Unlike `Object.freeze(new Set(...))`, mutations cannot alter internal slots.
+ * Captures intrinsic prototype methods at load time so shared-world prototype tampering cannot bypass `.has()`.
  *
  * @param {Iterable<string>} values
  * @returns {Readonly<{ readonly size: number, has: (value: unknown) => boolean, values: () => IterableIterator<string>, forEach: (callback: (value: string, value2: string, set: unknown) => void, thisArg?: unknown) => void, [Symbol.iterator]: () => IterableIterator<string> }>}
@@ -105,8 +113,8 @@ export function createImmutableStringSet(values) {
   const inner = new Set();
   const ordered = [];
   for (const val of values) {
-    if (typeof val === 'string' && !inner.has(val)) {
-      inner.add(val);
+    if (typeof val === 'string' && !_ReflectApply(_SetProtoHas, inner, [val])) {
+      _ReflectApply(_SetProtoAdd, inner, [val]);
       ordered.push(val);
     }
   }
@@ -115,18 +123,19 @@ export function createImmutableStringSet(values) {
   const facade = Object.create(null);
   facade.size = size;
   facade.has = function has(value) {
-    return typeof value === 'string' && inner.has(value);
+    return typeof value === 'string' && _ReflectApply(_SetProtoHas, inner, [value]);
   };
   facade.values = function values() {
-    return ordered.values();
+    return _ReflectApply(_ArrayProtoValues, ordered, []);
   };
   facade.forEach = function forEach(callback, thisArg) {
-    for (const item of ordered) {
-      Reflect.apply(callback, thisArg, [item, item, facade]);
+    for (let i = 0; i < ordered.length; i += 1) {
+      const item = ordered[i];
+      _ReflectApply(callback, thisArg, [item, item, facade]);
     }
   };
   facade[Symbol.iterator] = function iterator() {
-    return ordered.values();
+    return _ReflectApply(_ArrayProtoValues, ordered, []);
   };
   return Object.freeze(facade);
 }
@@ -215,9 +224,9 @@ export const CAUTION_ENV_KEYS = createImmutableStringSet(['PATH']);
  * @returns {value is Record<string, unknown>}
  */
 export function isPlainObject(value) {
-  if (!value || typeof value !== 'object' || Array.isArray(value)) return false;
-  const proto = Object.getPrototypeOf(value);
-  return proto === Object.prototype || proto === null;
+  if (!value || typeof value !== 'object' || _ArrayIsArray(value)) return false;
+  const proto = _ObjectGetPrototypeOf(value);
+  return proto === _ObjectProto || proto === null;
 }
 
 /**

@@ -210,8 +210,24 @@ export class McpManagerService {
         }))
       : { available: false, servers: {}, plugins: [] };
 
+    const isFatalOptionalReadError = (err) => {
+      if (!err) return false;
+      if (err instanceof TypeError || err instanceof RangeError || err instanceof ReferenceError) {
+        return true;
+      }
+      const code = typeof err.code === 'string' ? err.code : '';
+      return (
+        code === ERROR_CODES.REMOTE_HOST_NOT_CONNECTED ||
+        code === ERROR_CODES.WRITE_JAIL_VIOLATION ||
+        code === ERROR_CODES.CONFIG_CORRUPT_DESKTOP_RECOVERY_REQUIRED
+      );
+    };
+
     const pluginReads = this.configStore.readPluginConfigs
-      ? await this.configStore.readPluginConfigs({ workspaceUris }).catch(() => [])
+      ? await this.configStore.readPluginConfigs({ workspaceUris }).catch((err) => {
+          if (isFatalOptionalReadError(err)) throw err;
+          return [];
+        })
       : [];
 
     const normalizePathForMatch = (p) => {
@@ -289,7 +305,10 @@ export class McpManagerService {
     const pluginServers = pluginServerGroups.flat();
 
     const legacyRead = this.configStore.readLegacyConfig
-      ? await this.configStore.readLegacyConfig().catch(() => ({ exists: false, rawText: '', displayPath: '' }))
+      ? await this.configStore.readLegacyConfig().catch((err) => {
+          if (isFatalOptionalReadError(err)) throw err;
+          return { exists: false, rawText: '', displayPath: '' };
+        })
       : { exists: false, rawText: '', displayPath: '' };
 
     let legacyServers = [];

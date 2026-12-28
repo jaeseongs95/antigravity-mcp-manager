@@ -20,6 +20,10 @@ const IGNORABLE_CHMOD_CODES = new Set(['ENOTSUP', 'ENOSYS', 'EINVAL']);
 const IGNORABLE_PLUGIN_FS_CODES = new Set(['ENOENT', 'ENOTDIR', 'EACCES', 'EPERM', 'ELOOP']);
 const OPEN_NOFOLLOW_RDONLY = fs.constants.O_RDONLY | (fs.constants.O_NOFOLLOW || 0);
 
+function isRelativeWithinDir(rel) {
+  return rel === '' || (rel !== '..' && !rel.startsWith(`..${path.sep}`) && !path.isAbsolute(rel));
+}
+
 function isInsidePluginTree(targetPath, pluginRoots = []) {
   const normalizedTarget = targetPath.replace(/\\/g, '/').toLowerCase();
   if (
@@ -34,7 +38,7 @@ function isInsidePluginTree(targetPath, pluginRoots = []) {
   for (const root of Array.isArray(pluginRoots) ? pluginRoots : []) {
     if (!root || typeof root !== 'string') continue;
     const rel = path.relative(path.resolve(root), resolvedTarget);
-    if (rel === '' || (!rel.startsWith('..') && !path.isAbsolute(rel))) {
+    if (isRelativeWithinDir(rel)) {
       return true;
     }
   }
@@ -340,7 +344,7 @@ async function writePrivateBackup(backupDir, rawText, pluginRoots = []) {
 
 function isPathInsideDir(childReal, parentReal) {
   const rel = path.relative(parentReal, childReal);
-  return rel !== '' && !rel.startsWith('..') && !path.isAbsolute(rel);
+  return rel !== '' && isRelativeWithinDir(rel);
 }
 
 function lstatSafe(targetPath) {

@@ -29,7 +29,7 @@
     }
   },
   "integrity": {
-    "rendererBundleSha256": "04bdd65cb0ce668fda1dc12c248ce30336988c660a33fc1a322a024051c41d8f"
+    "rendererBundleSha256": "2d856d091edcec3d53edf8d5e09cbdec45bb4c20179fb3f581c253378f041e2a"
   },
   "permissions": {
     "ui": {
