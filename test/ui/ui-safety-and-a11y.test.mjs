@@ -679,7 +679,6 @@ test('NMCP-TC-020C (Real Clickjacking & Same-Origin Iframe CDP E2E): Cross-origi
     const exceptions = [];
     const iframeOrigin = `http://127.0.0.1:${sidecarPort}`;
     let iframeContextId = null;
-    const attachedIframeSessions = new Set();
 
     const cdp = (method, params = {}, sessionId = undefined) =>
       new Promise((resolve, reject) => {
@@ -700,7 +699,6 @@ test('NMCP-TC-020C (Real Clickjacking & Same-Origin Iframe CDP E2E): Cross-origi
         const info = msg.params?.targetInfo;
         const sid = msg.params?.sessionId;
         if (sid && info && (info.type === 'iframe' || String(info.url || '').startsWith(iframeOrigin))) {
-          attachedIframeSessions.add(sid);
           void cdp('Runtime.enable', {}, sid).catch(() => {});
         }
       } else if (msg.method === 'Runtime.executionContextCreated') {
@@ -749,33 +747,17 @@ test('NMCP-TC-020C (Real Clickjacking & Same-Origin Iframe CDP E2E): Cross-origi
       `Cross-origin parent must be blocked from framing sidecar UI by CSP frame-ancestors 'none'; logs=${logEntries.join(' | ')}`
     );
     assert.equal(iframeContextId, null, 'Cross-origin iframe must not expose a sidecar execution context');
-    // Under Chromium Site Isolation (OOPIF), a blocked iframe may attach a chrome-error://chromewebdata/
-    // target; verify no attached iframe target actually committed the sidecar origin or rendered sidecar DOM.
-    for (const sid of attachedIframeSessions) {
-      let frameCheck = { blocked: true };
-      try {
-        const res = await cdp(
-          'Runtime.evaluate',
-          {
-            expression: `({ origin: location.origin, hasRoot: Boolean(document.querySelector('[data-testid="mcp-manager-root"]')) })`,
-            returnByValue: true,
-          },
-          sid
-        );
-        const val = res.result?.value;
-        frameCheck = {
-          blocked: !val || (val.origin !== iframeOrigin && !val.hasRoot),
-          val,
-        };
-      } catch {
-        frameCheck = { blocked: true };
-      }
-      assert.equal(
-        frameCheck.blocked,
-        true,
-        `Cross-origin OOPIF target must stay blocked by CSP frame-ancestors none: ${JSON.stringify(frameCheck)}`
-      );
-    }
+    // Under Chromium Site Isolation (OOPIF), a blocked iframe may briefly exist as chrome-error://chromewebdata/.
+    // Query main-session Target.getTargets (never hangs on detached child sessions) and verify zero targets committed iframeOrigin.
+    const { targetInfos = [] } = await cdp('Target.getTargets');
+    const activeSidecarIframes = targetInfos.filter(
+      (t) => t.type === 'iframe' && String(t.url || '').startsWith(iframeOrigin)
+    );
+    assert.deepEqual(
+      activeSidecarIframes,
+      [],
+      `Cross-origin iframe must not commit sidecar origin under CSP frame-ancestors none: ${JSON.stringify(activeSidecarIframes)}`
+    );
 
     // 2. Same-origin parent (`http://127.0.0.1:<sidecarPort>`) framing MUST also be blocked by frame-ancestors 'none' + X-Frame-Options: DENY
     logEntries.length = 0;
