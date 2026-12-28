@@ -918,17 +918,17 @@ function redactUrl(rawUrl) {
 function readSafePlainEntries(obj) {
   try {
     return Object.entries(obj);
-  } catch (accessErr) {
+  } catch {
     // Fail closed when a hostile getter throws during property enumeration (never echo getter error text).
-    return accessErr ? null : null;
+    return null;
   }
 }
 
 function failClosedObjectMask(obj) {
   try {
     return Object.fromEntries(Object.keys(obj).map((k) => [k, REDACTED_MASK]));
-  } catch (keysErr) {
-    return keysErr ? REDACTED_MASK : REDACTED_MASK;
+  } catch {
+    return REDACTED_MASK;
   }
 }
 
@@ -1105,8 +1105,8 @@ function redactExtensionValue(value, depth = 0, seen = new WeakSet()) {
   if (Array.isArray(value)) {
     try {
       return value.map((item) => redactExtensionValue(item, depth + 1, seen));
-    } catch (accessErr) {
-      return accessErr ? REDACTED_MASK : REDACTED_MASK;
+    } catch {
+      return REDACTED_MASK;
     }
   }
   if (isPlainObject(value)) {

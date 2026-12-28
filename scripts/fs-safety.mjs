@@ -287,7 +287,6 @@ export function writeFileAtomicSafe(targetPath, content, encoding) {
   const base = path.basename(targetPath);
   const tmpName = `.${base}.tmp-${process.pid}-${crypto.randomBytes(6).toString('hex')}`;
   const tmpPath = path.join(dir, tmpName);
-  let moved = false;
   try {
     if (typeof content === 'string') {
       fs.writeFileSync(tmpPath, content, encoding || 'utf8');
@@ -295,16 +294,14 @@ export function writeFileAtomicSafe(targetPath, content, encoding) {
       fs.writeFileSync(tmpPath, content);
     }
     fs.renameSync(tmpPath, targetPath);
-    moved = true;
-  } finally {
-    if (!moved) {
-      try {
-        fs.unlinkSync(tmpPath);
-      } catch (cleanupErr) {
-        if (cleanupErr?.code !== 'ENOENT') {
-          throw cleanupErr;
-        }
+  } catch (writeErr) {
+    try {
+      fs.unlinkSync(tmpPath);
+    } catch (cleanupErr) {
+      if (cleanupErr?.code !== 'ENOENT' && writeErr && typeof writeErr === 'object' && !('cause' in writeErr)) {
+        writeErr.cause = cleanupErr;
       }
     }
+    throw writeErr;
   }
 }

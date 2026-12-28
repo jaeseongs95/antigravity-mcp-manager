@@ -505,8 +505,11 @@ test('NMCP-TC-091: Adapter error boundaries propagate non-network failures, map 
       fs.lstatSync = origLstat;
       const pluginsRoot = path.join(tmpDir, 'plugins-eio');
       fs.mkdirSync(pluginsRoot, { recursive: true });
+      const resolvedPluginsRoot = path.resolve(pluginsRoot);
+      const realPluginsRoot = fs.realpathSync(pluginsRoot);
       fs.readdirSync = (p, ...rest) => {
-        if (path.resolve(String(p)) === path.resolve(pluginsRoot)) {
+        const candidate = path.resolve(String(p));
+        if (candidate === resolvedPluginsRoot || candidate === realPluginsRoot) {
           throw Object.assign(new Error('readdir-eio'), { code: 'EIO' });
         }
         return origReaddir.call(fs, p, ...rest);
