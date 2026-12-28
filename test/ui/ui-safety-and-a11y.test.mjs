@@ -11,11 +11,14 @@ import { McpManagerService } from '../../src/core/manager-service.mjs';
 import { createFsConfigStore } from '../../src/adapters/fs-config-store.mjs';
 import { attachSidecarSecurityMiddleware, registerSidecarRoutes, SECURITY_HEADERS } from '../../src/adapters/sidecar/http-app.mjs';
 import { getFreeTcpPort, requireChromiumOrSkip, waitUntil } from '../helpers/cdp-browser.mjs';
+import { veridgerCase, veridgerKind } from '@jaeseongs95/veridger-test-adapter/veridger-sdk.js';
+
+veridgerKind('UI');
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const UI_DIR = path.resolve(__dirname, '../../src/ui');
 
-test('NMCP-TC-017: UI has ZERO unsafe DOM sinks and ZERO external CDN/font links', () => {
+test('NMCP-TC-017: UI has ZERO unsafe DOM sinks and ZERO external CDN/font links', veridgerCase('ANTIGRAVITY_MCP_MANAGER-TC-UI-0012', () => {
   const appJs = fs.readFileSync(path.join(UI_DIR, 'app.js'), 'utf8');
   const forbiddenSinks = [/\.innerHTML\s*=/, /\.outerHTML\s*=/, /insertAdjacentHTML\s*\(/, /document\.write\s*\(/, /\beval\s*\(/, /new\s+Function\s*\(/];
   for (const rx of forbiddenSinks) {
@@ -26,9 +29,9 @@ test('NMCP-TC-017: UI has ZERO unsafe DOM sinks and ZERO external CDN/font links
   assert.equal(html.includes('src="/preload.js"'), true);
   assert.equal(html.includes('href="/styles.css"'), true);
   assert.equal(html.includes('src="/app.js"'), true);
-});
+}));
 
-test('NMCP-TC-018: styles.css binds Antigravity theme tokens in declarations, defines narrow 420px layout rules, and disables animations under prefers-reduced-motion', () => {
+test('NMCP-TC-018: styles.css binds Antigravity theme tokens in declarations, defines narrow 420px layout rules, and disables animations under prefers-reduced-motion', veridgerCase('ANTIGRAVITY_MCP_MANAGER-TC-UI-0013', () => {
   const css = fs.readFileSync(path.join(UI_DIR, 'styles.css'), 'utf8');
   assert.equal(/@import\b|url\s*\(\s*['"]?https?:/i.test(css), false, 'styles.css must not load external stylesheets/URLs');
   assert.equal((css.match(/\{/g) || []).length, (css.match(/\}/g) || []).length, 'styles.css braces must be balanced');
@@ -48,9 +51,9 @@ test('NMCP-TC-018: styles.css binds Antigravity theme tokens in declarations, de
   const motionMatch = css.match(/@media\s*\(\s*prefers-reduced-motion:\s*reduce\s*\)\s*\{([\s\S]*?)\n\}/);
   assert.ok(motionMatch, '@media (prefers-reduced-motion: reduce) block must exist');
   assert.match(motionMatch[1], /(?:animation|transition)[^;]*(?:none|0\.01ms|0ms|0s)/i);
-});
+}));
 
-test('NMCP-TC-019 & NMCP-TC-020 / NMCP-TC-020B (Real Headless Chromium/Edge CDP E2E): CSP, postMessage guard, password/scrub, Smart Paste & Editor Korean IME, serverUrl meta, Clone secret preservation, Raw Stdio 428, 409 Conflict & Malformed Recovery', async (t) => {
+test('NMCP-TC-019 & NMCP-TC-020 / NMCP-TC-020B (Real Headless Chromium/Edge CDP E2E): CSP, postMessage guard, password/scrub, Smart Paste & Editor Korean IME, serverUrl meta, Clone secret preservation, Raw Stdio 428, 409 Conflict & Malformed Recovery', veridgerCase('ANTIGRAVITY_MCP_MANAGER-TC-UI-0014', async (t) => {
   const browserBin = requireChromiumOrSkip(t);
   if (!browserBin) return;
 
@@ -519,9 +522,9 @@ test('NMCP-TC-019 & NMCP-TC-020 / NMCP-TC-020B (Real Headless Chromium/Edge CDP 
       // Ignore residual OS lock on temp browser profile during CI teardown
     }
   }
-});
+}));
 
-test('NMCP-TC-020C (Real Clickjacking & Same-Origin Iframe CDP E2E): Cross-origin framing is blocked by CSP frame-ancestors while same-origin iframe loads without getWorkspaceUris hang and rejects untrusted postMessage', async (t) => {
+test('NMCP-TC-020C (Real Clickjacking & Same-Origin Iframe CDP E2E): Cross-origin framing is blocked by CSP frame-ancestors while same-origin iframe loads without getWorkspaceUris hang and rejects untrusted postMessage', veridgerCase('ANTIGRAVITY_MCP_MANAGER-TC-UI-0015', async (t) => {
   const browserBin = requireChromiumOrSkip(t);
   if (!browserBin) return;
 
@@ -775,7 +778,7 @@ test('NMCP-TC-020C (Real Clickjacking & Same-Origin Iframe CDP E2E): Cross-origi
         returnByValue: true,
       });
       if (res.exceptionDetails) {
-        throw new Error(`Top-level eval exception: ${res.exceptionDetails.text}`);
+        throw new Error(`Top-level eval exception: ${res.exceptionDetails.exception?.description || res.exceptionDetails.text}`);
       }
       return res.result?.value;
     };
@@ -803,6 +806,71 @@ test('NMCP-TC-020C (Real Clickjacking & Same-Origin Iframe CDP E2E): Cross-origi
       `window.performance.getEntriesByType('resource').filter((e) => e.name.includes('/api/snapshot')).length`
     );
     assert.equal(countAfter, countBefore, 'Spoofed postMessage must NOT trigger loadSnapshot');
+
+    // 4. Standalone UI real-browser regressions: external CSS token immunity, zero orphan <label>, KV add & Escape focus restoration, and 409 banner en->ko live translation + dirty Reload Latest
+    const tokenImmunity = await evalTop(`(() => {
+      const before = getComputedStyle(document.body).backgroundColor;
+      document.documentElement.style.setProperty('--card', '#ff00ff');
+      document.documentElement.style.setProperty('--vscode-editor-background', '#ff00ff');
+      const after = getComputedStyle(document.body).backgroundColor;
+      document.documentElement.style.removeProperty('--card');
+      document.documentElement.style.removeProperty('--vscode-editor-background');
+      return before === after;
+    })()`);
+    assert.equal(tokenImmunity, true, 'Standalone theme must stay immune to external host CSS token injection');
+
+    const editorFocusCheck = await evalTop(`(() => {
+      document.querySelector('[data-testid="btn-add"]').click();
+      const orphanLabels = Array.from(document.querySelectorAll('label')).filter((l) => !l.htmlFor && !l.querySelector('input,select,textarea')).length;
+      const addKvBtn = Array.from(document.querySelectorAll('button')).find((b) => /Add HTTP Header|HTTP 헤더 추가/.test(b.textContent || ''));
+      addKvBtn.click();
+      const focusedAfterAdd = document.activeElement?.getAttribute('data-kv-key-input') === 'true';
+      document.querySelector('[data-testid="server-editor-card"]').dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true, cancelable: true }));
+      const focusedAfterEsc = document.activeElement?.getAttribute('data-testid') === 'btn-add';
+      return { orphanLabels, focusedAfterAdd, focusedAfterEsc };
+    })()`);
+    assert.deepEqual(editorFocusCheck, { orphanLabels: 0, focusedAfterAdd: true, focusedAfterEsc: true });
+
+    await evalTop(`(() => {
+      document.querySelector('#tab-raw').click();
+    })()`);
+    assert.equal(
+      await waitUntil(async () => evalTop(`Boolean(document.querySelector('[data-testid="raw-json-textarea"]'))`), 5000, 30),
+      true
+    );
+    await evalTop(`(() => {
+      const ta = document.querySelector('[data-testid="raw-json-textarea"]');
+      ta.value = JSON.stringify({ mcpServers: { dirtyStandalone: { url: 'https://dirty.example/mcp' } } }, null, 2) + '\\n';
+      ta.dispatchEvent(new Event('input', { bubbles: true }));
+    })()`);
+    fs.writeFileSync(
+      configPath,
+      JSON.stringify({ mcpServers: { externalStandalone: { url: 'https://ext.example/mcp' } } }, null, 2) + '\n',
+      'utf8'
+    );
+    await evalTop(`document.querySelector('[data-testid="btn-save-raw"]').click()`);
+    assert.equal(
+      await waitUntil(async () => evalTop(`Boolean(document.querySelector('[data-testid="btn-reload-latest"]'))`), 5000, 30),
+      true
+    );
+    await evalTop(`document.querySelector('[data-testid="btn-lang-ko"]').click()`);
+    const koConflictText = await evalTop(`document.querySelector('[data-testid="status-banner"]')?.textContent || ''`);
+    assert.match(koConflictText, /충돌|다시 불러오|최신/);
+    await evalTop(`document.querySelector('[data-testid="btn-reload-latest"]').click()`);
+    assert.equal(
+      await waitUntil(
+        async () =>
+          evalTop(`(() => {
+            const v = document.querySelector('[data-testid="raw-json-textarea"]')?.value || '';
+            return v.includes('externalStandalone') && !v.includes('dirtyStandalone');
+          })()`),
+        5000,
+        30
+      ),
+      true,
+      'Standalone Reload Latest must clear rawDraftDirty and replace dirty textarea with disk contents'
+    );
+
     assert.equal(exceptions.length, 0, `Unexpected browser exceptions in 020C: ${exceptions.join('; ')}`);
   } finally {
     if (ws) {
@@ -830,4 +898,4 @@ test('NMCP-TC-020C (Real Clickjacking & Same-Origin Iframe CDP E2E): Cross-origi
       // Ignore residual OS lock on temp browser profile during CI teardown
     }
   }
-});
+}));

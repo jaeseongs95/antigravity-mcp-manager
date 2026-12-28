@@ -22,12 +22,15 @@ import {
   requireChromiumOrSkip,
   waitUntil,
 } from '../helpers/cdp-browser.mjs';
+import { veridgerCase, veridgerKind } from '@jaeseongs95/veridger-test-adapter/veridger-sdk.js';
+
+veridgerKind('E2E');
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const ROOT_DIR = path.resolve(__dirname, '../..');
 const MANIFEST_PATH = path.join(ROOT_DIR, 'addon-manifest.json');
 
-test('NMCP-TC-031 (Unit): HostBridgeConfigStore + McpManagerService adapt AddonContextV3 ctx.configBridge (status:ok rawText:null + data + on-disk CRLF sha256 CAS, plugin-files global/workspace, legacy, corrupt recovery, lock/jail error mapping)', async () => {
+test('NMCP-TC-031 (Unit): HostBridgeConfigStore + McpManagerService adapt AddonContextV3 ctx.configBridge (status:ok rawText:null + data + on-disk CRLF sha256 CAS, plugin-files global/workspace, legacy, corrupt recovery, lock/jail error mapping)', veridgerCase('ANTIGRAVITY_MCP_MANAGER-TC-E2E-0001', async () => {
   // 1. Scope ID constants match locked v3 contract
   assert.equal(HOST_CONFIG_SCOPES.GLOBAL_MCP, 'antigravity:mcp-config');
   assert.equal(HOST_CONFIG_SCOPES.PLUGIN_MCP, 'antigravity:plugin-mcp-configs');
@@ -204,9 +207,9 @@ test('NMCP-TC-031 (Unit): HostBridgeConfigStore + McpManagerService adapt AddonC
   assert.equal((await service.getSnapshot()).globalConfig.servers[0].name, 'recovered');
   assert.equal(bridgeCalls.some((c) => c[0] === 'read' && c[1] === HOST_CONFIG_SCOPES.LEGACY_MCP), true);
   assert.equal(bridgeCalls.some((c) => c[0] === 'write' && c[1] === HOST_CONFIG_SCOPES.GLOBAL_MCP), true);
-});
+}));
 
-test('NMCP-TC-032 (Real Chromium CDP E2E): Desktop AddonContextV3 Settings Page & Full Modal run full CRUD (CRLF CAS, masked secret preservation, Stdio confirm gate, toggle, delete, plugin clone, Raw JSON CAS conflict recovery, Smart Paste, Esc editor close) via ctx.configBridge', async (t) => {
+test('NMCP-TC-032 (Real Chromium CDP E2E): Desktop AddonContextV3 Settings Page & Full Modal run full CRUD (CRLF CAS, masked secret preservation, Stdio confirm gate, toggle, delete, plugin clone, Raw JSON CAS conflict recovery, Smart Paste, Esc editor close) via ctx.configBridge', veridgerCase('ANTIGRAVITY_MCP_MANAGER-TC-E2E-0002', async (t) => {
   const browserBin = requireChromiumOrSkip(t);
   if (!browserBin) return;
 
@@ -383,15 +386,25 @@ test('NMCP-TC-032 (Real Chromium CDP E2E): Desktop AddonContextV3 Settings Page 
     await evalMain(`document.querySelector('dialog[data-addon-host-v3-overlay="modal"]').firstElementChild.shadowRoot.querySelector('[data-testid="tab-raw"]').click()`);
     assert.equal(await waitUntil(() => evalMain(`Boolean(document.querySelector('dialog[data-addon-host-v3-overlay="modal"]').firstElementChild.shadowRoot.querySelector('[data-testid="raw-json-textarea"]'))`)), true);
     await evalMain(`(() => {
+      const sr = document.querySelector('dialog[data-addon-host-v3-overlay="modal"]').firstElementChild.shadowRoot;
+      const ta = sr.querySelector('[data-testid="raw-json-textarea"]');
+      // Mark rawDraftDirty=true via real user input before external disk change to verify Reload Latest actually replaces dirty drafts
+      ta.value = JSON.stringify({ mcpServers: { staleLocalEdit: { url: 'https://stale.example/mcp' } } }, null, 2) + '\\n';
+      ta.dispatchEvent(new Event('input', { bubbles: true }));
       const external = JSON.parse(window.__TEST_BRIDGE_CTRL__.getRaw());
       external.mcpServers.externalSrv = { url: 'https://external.example/mcp' };
       window.__TEST_BRIDGE_CTRL__.setRawExternally(JSON.stringify(external, null, 2) + '\\n');
-      document.querySelector('dialog[data-addon-host-v3-overlay="modal"]').firstElementChild.shadowRoot.querySelector('[data-testid="btn-save-raw"]').click();
+      sr.querySelector('[data-testid="btn-save-raw"]').click();
     })()`);
     assert.equal(await waitUntil(() => evalMain(`Boolean(document.querySelector('dialog[data-addon-host-v3-overlay="modal"]').firstElementChild.shadowRoot.querySelector('[data-testid="btn-reload-latest"]'))`)), true);
     await evalMain(`document.querySelector('dialog[data-addon-host-v3-overlay="modal"]').firstElementChild.shadowRoot.querySelector('[data-testid="btn-reload-latest"]').click()`);
     assert.equal(
-      await waitUntil(() => evalMain(`document.querySelector('dialog[data-addon-host-v3-overlay="modal"]').firstElementChild.shadowRoot.querySelector('[data-testid="raw-json-textarea"]')?.value?.includes('externalSrv')`)),
+      await waitUntil(() =>
+        evalMain(`(() => {
+          const val = document.querySelector('dialog[data-addon-host-v3-overlay="modal"]').firstElementChild.shadowRoot.querySelector('[data-testid="raw-json-textarea"]')?.value || '';
+          return val.includes('externalSrv') && !val.includes('staleLocalEdit');
+        })()`)
+      ),
       true
     );
 
@@ -453,4 +466,4 @@ test('NMCP-TC-032 (Real Chromium CDP E2E): Desktop AddonContextV3 Settings Page 
       fs.rmSync(tmpDir, { recursive: true, force: true, maxRetries: 10, retryDelay: 100 });
     } catch {}
   }
-});
+}));

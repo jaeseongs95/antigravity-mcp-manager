@@ -26,6 +26,9 @@ import {
   snapshotRendererBundle,
 } from '../../scripts/build-userscript.mjs';
 import { buildReleaseArtifacts } from '../../scripts/build-release-archive.mjs';
+import { veridgerCase, veridgerKind } from '@jaeseongs95/veridger-test-adapter/veridger-sdk.js';
+
+veridgerKind('UNIT');
 
 function flushAsync(ticks = 8) {
   let p = Promise.resolve();
@@ -224,7 +227,7 @@ function writeMinimalReleaseTree(rootDir, { schemaVersion = 4, bundleShaOverride
   return snap;
 }
 
-test('NMCP-TC-089: ManagerService restores nested masked extensions and CLI args while preferring structured diagnostics', async () => {
+test('NMCP-TC-089: ManagerService restores nested masked extensions and CLI args while preferring structured diagnostics', veridgerCase('ANTIGRAVITY_MCP_MANAGER-TC-UNIT-0001', async () => {
   const secretQueryVal = 'tok_super_secret_987';
   const maskedQueryVal = redactUrlParamValue(secretQueryVal);
   const existingDoc = {
@@ -346,9 +349,9 @@ test('NMCP-TC-089: ManagerService restores nested masked extensions and CLI args
   assert.equal(rt.toolCount, 0);
   assert.equal(rt.diagnostic?.code, 'ERR_NETWORK');
   assert.equal(rt.error.includes('RAW_RUNTIME_SECRET_SHOULD_NOT_ECHO'), false);
-});
+}));
 
-test('NMCP-TC-090: Build scripts reject unsafe JSON modules, invalid bundle specs, schema drift, and stale manifest hashes', () => {
+test('NMCP-TC-090: Build scripts reject unsafe JSON modules, invalid bundle specs, schema drift, and stale manifest hashes', veridgerCase('ANTIGRAVITY_MCP_MANAGER-TC-UNIT-0002', () => {
   // emitRemoteRegisterModulesSource JSON safety checks
   assert.throws(
     () => emitRemoteRegisterModulesSource(new Map([['bad.json', Buffer.from('{"__proto__":{"polluted":true}}', 'utf8')]])),
@@ -429,9 +432,9 @@ test('NMCP-TC-090: Build scripts reject unsafe JSON modules, invalid bundle spec
   } finally {
     fs.rmSync(tmpDir, { recursive: true, force: true });
   }
-});
+}));
 
-test('NMCP-TC-091: Adapter error boundaries propagate non-network failures, map 503, and rethrow unexpected FS errors', async () => {
+test('NMCP-TC-091: Adapter error boundaries propagate non-network failures, map 503, and rethrow unexpected FS errors', veridgerCase('ANTIGRAVITY_MCP_MANAGER-TC-UNIT-0003', async () => {
   // http-app status codes
   assert.equal(statusForErrorCode(ERROR_CODES.REMOTE_HOST_NOT_CONNECTED), 503);
   assert.equal(statusForErrorCode(ERROR_CODES.CONFIG_CORRUPT_DESKTOP_RECOVERY_REQUIRED), 409);
@@ -540,9 +543,9 @@ test('NMCP-TC-091: Adapter error boundaries propagate non-network failures, map 
   } finally {
     fs.rmSync(tmpDir, { recursive: true, force: true });
   }
-});
+}));
 
-test('NMCP-TC-092: NativeMcpPanel handles dirty raw confirm, APG Tabs keyboard/IME, openExternal rejection, Smart Paste errors, and corrupt retry', async () => {
+test('NMCP-TC-092: NativeMcpPanel handles dirty raw confirm, APG Tabs keyboard/IME, openExternal rejection, Smart Paste errors, and corrupt retry', veridgerCase('ANTIGRAVITY_MCP_MANAGER-TC-UNIT-0004', async () => {
   const prevDoc = globalThis.document;
   globalThis.document = createFakeDocument();
   try {
@@ -705,9 +708,9 @@ test('NMCP-TC-092: NativeMcpPanel handles dirty raw confirm, APG Tabs keyboard/I
   } finally {
     globalThis.document = prevDoc;
   }
-});
+}));
 
-test('NMCP-TC-093: Safe property reads, nested URL parameter redaction, JSON syntax allowlist, and panel quota insertBefore', async () => {
+test('NMCP-TC-093: Safe property reads, nested URL parameter redaction, JSON syntax allowlist, and panel quota insertBefore', veridgerCase('ANTIGRAVITY_MCP_MANAGER-TC-UNIT-0005', async () => {
   // Closed-key safe property read immune to throwing Proxy traps and hostile DOMException prototype getters
   const throwingProxy = new Proxy({}, {
     getOwnPropertyDescriptor() {
@@ -790,4 +793,4 @@ test('NMCP-TC-093: Safe property reads, nested URL parameter redaction, JSON syn
   } finally {
     globalThis.document = prevDoc;
   }
-});
+}));

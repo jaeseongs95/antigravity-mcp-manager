@@ -40,6 +40,9 @@ import {
   setSafeElementAttr,
 } from '../../src/adapters/antigravity/renderer/native-mcp-panel.mjs';
 import { createMcpV3Shell } from '../../src/adapters/antigravity/renderer/mcp-v3-shell.mjs';
+import { veridgerCase, veridgerKind } from '@jaeseongs95/veridger-test-adapter/veridger-sdk.js';
+
+veridgerKind('SEC');
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const ROOT_DIR = path.resolve(__dirname, '../..');
@@ -58,7 +61,7 @@ function collectSourceFiles(dir, exts) {
   return out;
 }
 
-test('NMCP-TC-085: Encoded delimiter URL/spec/CLI redaction, Zero-Raw-Echo structured diagnostics, and truly immutable string sets', () => {
+test('NMCP-TC-085: Encoded delimiter URL/spec/CLI redaction, Zero-Raw-Echo structured diagnostics, and truly immutable string sets', veridgerCase('ANTIGRAVITY_MCP_MANAGER-TC-SEC-0008', () => {
   // 1. Percent-encoded delimiters inside userinfo, leading delimiters, and CLI Header: Scheme Secret values
   const encodedSamples = [
     '//u:secretPASS%2Ffoo@host.example/x',
@@ -131,9 +134,9 @@ test('NMCP-TC-085: Encoded delimiter URL/spec/CLI redaction, Zero-Raw-Echo struc
     assert.throws(() => Set.prototype.delete.call(guarded, 'LD_PRELOAD'), TypeError);
   }
   assert.equal(validateServerSpec({ command: 'node', env: { LD_PRELOAD: '/tmp/evil.so' } }).ok, false);
-});
+}));
 
-test('NMCP-TC-086: Zero dynamic vm execution, hardened userscript sink checks, CSP frame-ancestors, CI hygiene, and filesystem/boundary guards', async () => {
+test('NMCP-TC-086: Zero dynamic vm execution, hardened userscript sink checks, CSP frame-ancestors, CI hygiene, and filesystem/boundary guards', veridgerCase('ANTIGRAVITY_MCP_MANAGER-TC-SEC-0009', async () => {
   // 1. Repository-wide zero vm.* dynamic execution scan
   const scanFiles = [
     ...collectSourceFiles(path.join(ROOT_DIR, 'src'), ['.mjs', '.js']),
@@ -227,7 +230,44 @@ test('NMCP-TC-086: Zero dynamic vm execution, hardened userscript sink checks, C
   });
   await assert.rejects(() => badInspector.inspectRuntime(), RangeError);
 
-test('NMCP-TC-086B: Hardlink, file symlink, and directory junction defenses without silent pass', async (t) => {
+  // 8. manager-service masks confirmationPreview.command in upsertServer
+  const svc = new McpManagerService({
+    configStore: {
+      readGlobalConfig: async () => ({ exists: true, rawText: '{"mcpServers":{}}\n', sha256: 'abc', displayPath: 'p' }),
+      writeGlobalConfig: async () => ({ ok: true, sha256: 'def' }),
+      readPluginConfigs: async () => [],
+      readLegacyConfig: async () => ({ exists: false, rawText: '', displayPath: '' }),
+    },
+  });
+  const previewRes = await svc.upsertServer({
+    name: 'secret-cmd',
+    spec: { command: 'https://user:PassWord99@example.com/tool' },
+    expectedSha256: 'abc',
+    confirmStdio: false,
+  });
+  assert.equal(previewRes.code, ERROR_CODES.CONFIRMATION_REQUIRED);
+  assert.equal(String(previewRes.confirmationPreview?.command || '').includes('PassWord99'), false);
+
+  // 9. host-config-store rejects unallowlisted diagnostic codes
+  const hb = createHostBridgeConfigStore({
+    env: { capabilities: { hasConfigBridge: true } },
+    configBridge: {
+      scopes: [{ scopeId: 'antigravity:mcp-config', access: 'rw', maxBytes: 262144 }],
+      read: async () => ({ ok: true, status: 'missing', data: null, rawText: null, sha256: null }),
+      write: async () => ({
+        ok: false,
+        reason: 'ERR_UNKNOWN_FAKE',
+        diagnostic: { code: 'ERR_UNKNOWN_FAKE', category: 'bad', safeSummary: 'secret=xyz' },
+      }),
+    },
+  });
+  const hbRes = await hb.writeGlobalConfig({ rawText: '{}', expectedSha256: null });
+  assert.equal(hbRes.ok, false);
+  assert.equal(hbRes.code, ERROR_CODES.IO_ERROR);
+  assert.equal(String(hbRes.error || '').includes('secret=xyz'), false);
+}));
+
+test('NMCP-TC-086B: Hardlink, file symlink, and directory junction defenses without silent pass', veridgerCase('ANTIGRAVITY_MCP_MANAGER-TC-SEC-0010', async (t) => {
   const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'agy-sec-links-'));
   try {
     await t.test('hardlink defense on read and fs-config-store', async (st) => {
@@ -289,46 +329,9 @@ test('NMCP-TC-086B: Hardlink, file symlink, and directory junction defenses with
   } finally {
     fs.rmSync(tmpDir, { recursive: true, force: true });
   }
-});
+}));
 
-  // 8. manager-service masks confirmationPreview.command in upsertServer
-  const svc = new McpManagerService({
-    configStore: {
-      readGlobalConfig: async () => ({ exists: true, rawText: '{"mcpServers":{}}\n', sha256: 'abc', displayPath: 'p' }),
-      writeGlobalConfig: async () => ({ ok: true, sha256: 'def' }),
-      readPluginConfigs: async () => [],
-      readLegacyConfig: async () => ({ exists: false, rawText: '', displayPath: '' }),
-    },
-  });
-  const previewRes = await svc.upsertServer({
-    name: 'secret-cmd',
-    spec: { command: 'https://user:PassWord99@example.com/tool' },
-    expectedSha256: 'abc',
-    confirmStdio: false,
-  });
-  assert.equal(previewRes.code, ERROR_CODES.CONFIRMATION_REQUIRED);
-  assert.equal(String(previewRes.confirmationPreview?.command || '').includes('PassWord99'), false);
-
-  // 9. host-config-store rejects unallowlisted diagnostic codes
-  const hb = createHostBridgeConfigStore({
-    env: { capabilities: { hasConfigBridge: true } },
-    configBridge: {
-      scopes: [{ scopeId: 'antigravity:mcp-config', access: 'rw', maxBytes: 262144 }],
-      read: async () => ({ ok: true, status: 'missing', data: null, rawText: null, sha256: null }),
-      write: async () => ({
-        ok: false,
-        reason: 'ERR_UNKNOWN_FAKE',
-        diagnostic: { code: 'ERR_UNKNOWN_FAKE', category: 'bad', safeSummary: 'secret=xyz' },
-      }),
-    },
-  });
-  const hbRes = await hb.writeGlobalConfig({ rawText: '{}', expectedSha256: null });
-  assert.equal(hbRes.ok, false);
-  assert.equal(hbRes.code, ERROR_CODES.IO_ERROR);
-  assert.equal(String(hbRes.error || '').includes('secret=xyz'), false);
-});
-
-test('NMCP-TC-087: Panel status enum localization, APG/WCAG attribute allowlist, Label in Name, and initial Quick Panel corrupt recovery', async () => {
+test('NMCP-TC-087: Panel status enum localization, APG/WCAG attribute allowlist, Label in Name, and initial Quick Panel corrupt recovery', veridgerCase('ANTIGRAVITY_MCP_MANAGER-TC-SEC-0011', async () => {
   const tEn = (k, ...args) => (typeof NATIVE_PANEL_I18N.en[k] === 'function' ? NATIVE_PANEL_I18N.en[k](...args) : NATIVE_PANEL_I18N.en[k]);
   const tKo = (k, ...args) => (typeof NATIVE_PANEL_I18N.ko[k] === 'function' ? NATIVE_PANEL_I18N.ko[k](...args) : NATIVE_PANEL_I18N.ko[k]);
 
@@ -401,9 +404,9 @@ test('NMCP-TC-087: Panel status enum localization, APG/WCAG attribute allowlist,
   assert.ok(openedPanelSpec, 'openQuickPanel must open panel');
   assert.match(JSON.stringify(openedPanelSpec), /Desktop|corrupt/i);
   shell.dispose();
-});
+}));
 
-test('NMCP-TC-088: Renderer transpiler error boundaries, batch syntax check fallback, and deterministic test discovery sorting', () => {
+test('NMCP-TC-088: Renderer transpiler error boundaries, batch syntax check fallback, and deterministic test discovery sorting', veridgerCase('ANTIGRAVITY_MCP_MANAGER-TC-SEC-0012', () => {
   // 1. checkWrappedFunctionsSyntaxWithNode: empty, single-entry, and batch failure fallback identifying exact label
   checkWrappedFunctionsSyntaxWithNode([]);
   checkWrappedFunctionsSyntaxWithNode([{ source: 'return 1;', params: [], label: 'single.js' }]);
@@ -445,4 +448,4 @@ test('NMCP-TC-088: Renderer transpiler error boundaries, batch syntax check fall
   } finally {
     fs.rmSync(tmpDir, { recursive: true, force: true });
   }
-});
+}));

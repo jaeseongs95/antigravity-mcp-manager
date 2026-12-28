@@ -88,7 +88,7 @@ export function buildExtenraKernelBootScript(
   {
     surface = 'desktop',
     locale = 'en-US',
-    hostToken = 'extenra-cdp-host-token-v335',
+    hostToken = 'extenra-cdp-host-token-v610',
     hasConfigBridge = surface === 'desktop',
     hasRemoteHostBridge = false,
     uiSectionTargets = {
@@ -98,8 +98,7 @@ export function buildExtenraKernelBootScript(
     },
   } = {}
 ) {
-  const isRemote = surface === 'remote-web';
-  const trustLevel = isRemote && !hasConfigBridge ? 'restricted' : String(manifest.trustLevel || 'trusted');
+  const trustLevel = String(manifest.trustLevel || 'trusted');
   const cbScopes =
     hasConfigBridge && Array.isArray(manifest.permissions?.configBridge?.scopes)
       ? manifest.permissions.configBridge.scopes
@@ -199,6 +198,8 @@ export function buildModularRendererBrowserScript(rootDir, { mode = 'kernel' } =
         if (window.__EXTENRA_TEST__) {
           window.__EXTENRA_TEST__.ctx = ctx;
           window.__EXTENRA_TEST__.lastCanvasEl = null;
+          window.__EXTENRA_TEST__.exportedFiles = [];
+          window.__EXTENRA_TEST__.copiedTexts = [];
         }
         const wrappedUi = Object.freeze(Object.assign({}, ctx.ui, {
           openModal: function(opts) {
@@ -218,7 +219,42 @@ export function buildModularRendererBrowserScript(rootDir, { mode = 'kernel' } =
             }));
           },
         }));
-        const wrappedCtx = Object.freeze(Object.assign({}, ctx, { ui: wrappedUi }));
+        const wrappedFiles = ctx.files
+          ? Object.freeze(Object.assign({}, ctx.files, {
+              exportText: typeof ctx.files.exportText === 'function'
+                ? async function(opts) {
+                    const res = await ctx.files.exportText(opts);
+                    if (window.__EXTENRA_TEST__ && opts) {
+                      window.__EXTENRA_TEST__.exportedFiles.push({
+                        filename: String(opts.filename || ''),
+                        content: String(opts.content ?? ''),
+                        mimeType: String(opts.mimeType || ''),
+                        ok: Boolean(res?.ok),
+                      });
+                    }
+                    return res;
+                  }
+                : undefined,
+            }))
+          : ctx.files;
+        const wrappedClipboard = ctx.clipboard
+          ? Object.freeze(Object.assign({}, ctx.clipboard, {
+              writeText: typeof ctx.clipboard.writeText === 'function'
+                ? async function(text) {
+                    const res = await ctx.clipboard.writeText(text);
+                    if (window.__EXTENRA_TEST__) {
+                      window.__EXTENRA_TEST__.copiedTexts.push(String(text ?? ''));
+                    }
+                    return res;
+                  }
+                : undefined,
+            }))
+          : ctx.clipboard;
+        const wrappedCtx = Object.freeze(Object.assign({}, ctx, {
+          ui: wrappedUi,
+          files: wrappedFiles,
+          clipboard: wrappedClipboard,
+        }));
         return activate(wrappedCtx);
       };
     });
@@ -877,7 +913,7 @@ export function buildAddonContextV3HarnessScript(manifest, opts = {}) {
         exportedFiles.push({ filename, content, mimeType });
         return Object.freeze({ ok: true, filename, bytes: content.length, reason: null });
       },
-      importText: async () => Object.freeze({ ok: false, canceled: true, content: null, filename: null, reason: 'ERR_FILE_IMPORT_CANCELED' }),
+      importText: async () => Object.freeze({ ok: false, cancelled: true, content: null, filename: null, reason: 'ERR_FILE_IMPORT_CANCELLED' }),
     });
 
     const ctx = Object.freeze({
@@ -1059,14 +1095,18 @@ export async function launchCdpSession({
 
     const evalMain = async (expression) => {
       const res = await cdp('Runtime.evaluate', { expression, awaitPromise: true, returnByValue: true });
-      if (res.exceptionDetails) throw new Error(res.exceptionDetails.text);
+      if (res.exceptionDetails) {
+        throw new Error(res.exceptionDetails.exception?.description || res.exceptionDetails.text);
+      }
       return res.result?.value;
     };
 
     const evalIframe = async (expression) => {
       if (iframeSessionId) {
         const res = await cdp('Runtime.evaluate', { expression, awaitPromise: true, returnByValue: true }, iframeSessionId);
-        if (res.exceptionDetails) throw new Error(res.exceptionDetails.text);
+        if (res.exceptionDetails) {
+          throw new Error(res.exceptionDetails.exception?.description || res.exceptionDetails.text);
+        }
         return res.result?.value;
       }
       const res = await cdp('Runtime.evaluate', {
@@ -1075,7 +1115,9 @@ export async function launchCdpSession({
         awaitPromise: true,
         returnByValue: true,
       });
-      if (res.exceptionDetails) throw new Error(res.exceptionDetails.text);
+      if (res.exceptionDetails) {
+        throw new Error(res.exceptionDetails.exception?.description || res.exceptionDetails.text);
+      }
       return res.result?.value;
     };
 

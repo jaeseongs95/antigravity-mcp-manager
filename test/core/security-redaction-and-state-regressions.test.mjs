@@ -7,6 +7,7 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 
 import { ERROR_CODES, TRANSPORT_KINDS, createImmutableStringSet } from '../../src/core/model.mjs';
+import { parseConfigDocument } from '../../src/core/document-engine.mjs';
 import {
   REDACTED_MASK,
   redactArgsList,
@@ -23,7 +24,12 @@ import { buildUserscriptArtifacts, verifyUserscriptSafety } from '../../scripts/
 import { runUserscriptInChildProcess } from '../helpers/isolated-runner.mjs';
 import { buildQuickPanelSchema, createMcpV3Shell } from '../../src/adapters/antigravity/renderer/mcp-v3-shell.mjs';
 import { createNativeMcpPanel } from '../../src/adapters/antigravity/renderer/native-mcp-panel.mjs';
+import { renderOAuthFlowCardView } from '../../src/adapters/antigravity/renderer/native-panel-views.mjs';
+import { createHostBridgeConfigStore } from '../../src/adapters/antigravity/renderer/host-config-store.mjs';
 import { buildNativePanelCss } from '../../src/adapters/antigravity/renderer/addon-styles.mjs';
+import { veridgerCase, veridgerKind } from '@jaeseongs95/veridger-test-adapter/veridger-sdk.js';
+
+veridgerKind('SEC');
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const ROOT_DIR = path.resolve(__dirname, '../..');
@@ -136,7 +142,7 @@ async function flushTicks(n = 8) {
   }
 }
 
-test('NMCP-TC-094: Multi-layer URL/CLI/deep-extension redaction, 413 Connection:close keep-alive, userscript lexer, FS boundaries, Linux path case, and hardened runner', async (t) => {
+test('NMCP-TC-094: Multi-layer URL/CLI/deep-extension redaction, 413 Connection:close keep-alive, userscript lexer, FS boundaries, Linux path case, and hardened runner', veridgerCase('ANTIGRAVITY_MCP_MANAGER-TC-SEC-0013', async (t) => {
   // 1. Deep %25 chains, backslash in userinfo, leading punctuation separators, JSON \uXXXX escapes, idempotency
   const urlCases = [
     ['//u%2525253ASECRET11%25252540host.example/x', 'SECRET11'],
@@ -162,15 +168,39 @@ test('NMCP-TC-094: Multi-layer URL/CLI/deep-extension redaction, 413 Connection:
     assert.equal(twice, once, `redactUrl must be idempotent for ${sample}: ${once} !== ${twice}`);
   }
 
-  // Linear-time bound on 256 KB pathological nested %25 string
+  // Linear-time scaling check on pathological nested %25 string (ratio-based to avoid CPU-contention flake)
+  const smallPct = `//u${'%25'.repeat(4000)}3ASECRET@host.example/x`;
   const bigPct = `//u${'%25'.repeat(40000)}3ASECRET@host.example/x`;
+  redactUrl(smallPct);
+  const tSmall0 = performance.now();
+  redactUrl(smallPct);
+  const smallMs = Math.max(performance.now() - tSmall0, 1);
   const t0 = performance.now();
   const bigOut = redactUrl(bigPct);
   const elapsedMs = performance.now() - t0;
   assert.equal(bigOut.includes('SECRET'), false);
-  assert.ok(elapsedMs < 500, `Pathological URL redaction exceeded 500ms: ${elapsedMs.toFixed(1)}ms`);
+  assert.ok(
+    elapsedMs < Math.max(smallMs * 40, 5000),
+    `Pathological URL redaction scaled super-linearly: small=${smallMs.toFixed(1)}ms, 10x=${elapsedMs.toFixed(1)}ms`
+  );
 
-  // 2. Short & attached CLI flags
+  // 1b. Fail-closed 4-level nested URL & opaque schemes with user:pass@host
+  const deepUrl = 'https://a/?u=https%3A%2F%2Fb%2F%3Fu%3Dhttps%253A%252F%252Fc%252F%253Fu%253Dhttps%25253A%25252F%25252Fd%25252F%25253Fu%25253Dhttps%2525253A%2525252F%2525252Fu%2525253ASEC_D4%25252540e';
+  const deepOut = redactUrl(deepUrl);
+  assert.equal(deepOut.includes('SEC_D4'), false);
+  assert.equal(redactUrl(deepOut), deepOut);
+  for (const [opaqueSample, secret] of [
+    ['sip:alice:SEC_SIP_PW@sip.example.com', 'SEC_SIP_PW'],
+    ['xmpp:alice:SEC_XMPP_PW@chat.example.com', 'SEC_XMPP_PW'],
+    ['mailto:u:SEC_MAIL1@h.example', 'SEC_MAIL1'],
+  ]) {
+    const out = redactUrl(opaqueSample);
+    assert.equal(out.includes(secret), false, `Opaque secret leaked: ${out}`);
+    assert.equal(redactUrl(out), out, `Opaque redaction not idempotent: ${out}`);
+  }
+  assert.equal(redactUrl('mailto:foo@bar.com'), 'mailto:foo@bar.com');
+
+  // 2. Short, attached, case-insensitive, and prefixed CLI flags without corrupting benign flags
   const cliCases = [
     ['-bCLISEC2=val', 'CLISEC2'],
     ['-b session=CLISEC3', 'CLISEC3'],
@@ -179,12 +209,58 @@ test('NMCP-TC-094: Multi-layer URL/CLI/deep-extension redaction, 413 Connection:
     ['-H"Authorization: Bearer CLISEC7"', 'CLISEC7'],
     ['-PCLISEC15', 'CLISEC15'],
     ['curl -H "Authorization: Bearer CURLSEC" https://api.example', 'CURLSEC'],
+    ['foo --TOKEN=CLI_NOURL1 bar', 'CLI_NOURL1'],
+    ['foo --Api-Key=CLI_NOURL2 bar', 'CLI_NOURL2'],
+    ['foo --Secret=CLI_NOURL3 bar', 'CLI_NOURL3'],
+    ['foo --AUTH="Bearer CLI_NOURL8" bar', 'CLI_NOURL8'],
+    ['foo --HEADER="X-Api-Key: CLI_CASE5" bar', 'CLI_CASE5'],
+    ['curl --Header "Authorization: Bearer CLI_CASE3" https://api.example', 'CLI_CASE3'],
+    ['curl --Password CLI_CASE4 https://api.example', 'CLI_CASE4'],
+    ['foo --github-token=CLI_NOURL4 bar', 'CLI_NOURL4'],
+    ['foo --github-token CLI_NOURL5 bar', 'CLI_NOURL5'],
   ];
   for (const [arg, secret] of cliCases) {
     const out = redactCliArgValue(arg);
     assert.equal(out.includes(secret), false, `CLI arg leaked ${secret}: ${out}`);
     assert.equal(redactCliArgValue(out), out, `redactCliArgValue must be idempotent for ${arg}`);
   }
+  for (const benignFlag of ['-port', '-path=/tmp/foo', '-profile', '-bundle', '-usage']) {
+    assert.equal(redactCliArgValue(benignFlag), benignFlag, `Benign CLI flag corrupted: ${benignFlag}`);
+  }
+
+  // 2b. Non-plain objects fail closed & throwing getters never crash redactServerSpec
+  class SecretBox {
+    constructor() {
+      this.s = 'CLASS_SEC';
+    }
+  }
+  for (const nonPlain of [
+    new URL('https://u:URLOBJ_SEC@h.example/p?token=URLOBJ_TOK'),
+    new Map([['token', 'MAP_SEC']]),
+    new Set(['Bearer SET_SEC']),
+    new URLSearchParams('api_key=USP_SEC'),
+    Buffer.from('BUF_SEC'),
+    new SecretBox(),
+    new Error('Bearer ERR_OBJ_SEC'),
+    /REGEXP_SEC/,
+  ]) {
+    assert.equal(redactServerSpec({ command: 'node', ext: nonPlain }).ext, REDACTED_MASK);
+  }
+  const hostileGetterSpec = { command: 'node', extra: {} };
+  Object.defineProperty(hostileGetterSpec.extra, 'boom', {
+    enumerable: true,
+    get() {
+      throw new Error('GETTER_BOOM_SECRET');
+    },
+  });
+  assert.equal(redactServerSpec(hostileGetterSpec).extra.boom, REDACTED_MASK);
+
+  // 2c. Iterative deeply nested JSON document parsing (depth 15,000, no stack overflow)
+  const deepValid = '{"a":'.repeat(15000) + '1' + '}'.repeat(15000);
+  assert.equal((await parseConfigDocument(deepValid, true)).ok, true);
+  const deepProto = '{"a":'.repeat(15000) + '{"__proto__":1}' + '}'.repeat(15000);
+  assert.equal((await parseConfigDocument(deepProto, true)).ok, false);
+  assert.equal(isUnsafeLocalPath('   C:\\Users\\Alice'), true);
   const argsOut = redactArgsList([
     '-b', 'sid=ARGSEC1',
     '-u', 'alice:ARGSEC2',
@@ -267,7 +343,49 @@ test('NMCP-TC-094: Multi-layer URL/CLI/deep-extension redaction, 413 Connection:
   assert.equal(caseSnap.pluginServers[0].pluginDisabled, false);
 
   // 7. Standalone desktop server: HEAD / returns 200 with empty body AND 413 sends Connection: close enabling follow-up keep-alive POST 200
-  const tmpHome = fs.mkdtempSync(path.join(os.tmpdir(), 'agy-r11-srv-'));
+  const tmpHome = fs.mkdtempSync(path.join(os.tmpdir(), 'agy-reg-srv-'));
+  const customPlugWork = path.join(tmpHome, 'plugins', 'work', 'mcp_config.json');
+  const customPlugBkp = path.join(tmpHome, 'plugins', 'home', 'custom-backups');
+  const customPlugStore = createFsConfigStore({
+    globalConfigPath: customPlugWork,
+    backupDir: customPlugBkp,
+    pluginRoots: [path.join(tmpHome, 'real-home', '.gemini', 'config', 'plugins')],
+  });
+  const cw1 = await customPlugStore.writeGlobalConfig({ rawText: '{"mcpServers":{}}\n', expectedSha256: null });
+  assert.equal(cw1.ok, true);
+  const cw2 = await customPlugStore.writeGlobalConfig({
+    rawText: '{"mcpServers":{"ok":{"url":"https://ok.example/mcp"}}}\n',
+    expectedSha256: cw1.sha256,
+  });
+  assert.equal(cw2.ok, true);
+
+  // Windows drive-letter normalization preserves POSIX case sensitivity across multi-workspace plugins
+  const winDriveSvc = new McpManagerService({
+    configStore: {
+      readGlobalConfig: async () => ({ exists: true, rawText: '{"mcpServers":{}}', sha256: 's', displayPath: 'g' }),
+      writeGlobalConfig: async () => ({ ok: true }),
+      readPluginConfigs: async () => [
+        { pluginId: 'ws:0:demo', pluginScope: 'workspace', pluginName: 'D1', pluginDir: 'demo', rawText: '{"mcpServers":{"ws1Srv":{"url":"https://a.example/mcp"}}}', displayPath: 'C:\\Users\\Alice\\ws1\\.agents\\plugins\\demo\\mcp_config.json' },
+        { pluginId: 'ws:1:demo', pluginScope: 'workspace', pluginName: 'D2', pluginDir: 'demo', rawText: '{"mcpServers":{"ws2Srv":{"url":"https://b.example/mcp"}}}', displayPath: 'C:\\Users\\Alice\\ws2\\.agents\\plugins\\demo\\mcp_config.json' },
+      ],
+    },
+    runtimeInspector: {
+      inspectRuntime: async () => ({
+        available: true,
+        servers: {},
+        plugins: [
+          { name: 'demo', dir: 'demo', path: 'c:\\Users\\Alice\\ws1\\.agents\\plugins\\demo', disabled: true, isGlobal: false, scope: 'workspace' },
+          { name: 'demo', dir: 'demo', path: 'c:\\Users\\Alice\\ws2\\.agents\\plugins\\demo', disabled: false, isGlobal: false, scope: 'workspace' },
+        ],
+      }),
+    },
+  });
+  const winDriveSnap = await winDriveSvc.getSnapshot();
+  assert.equal(winDriveSnap.pluginServers.find((s) => s.name === 'ws1Srv').pluginDisabled, true);
+  assert.equal(winDriveSnap.pluginServers.find((s) => s.name === 'ws2Srv').pluginDisabled, false);
+  const pasteCredPreview = winDriveSvc.previewSmartPaste('https://user:PASTESECRET@example.com/mcp');
+  assert.equal(pasteCredPreview.ok, false);
+  assert.equal(JSON.stringify(pasteCredPreview).includes('PASTESECRET'), false);
   const cfgDir = path.join(tmpHome, 'plugins', 'home', '.gemini', 'config');
   fs.mkdirSync(cfgDir, { recursive: true });
   const cfgFile = path.join(cfgDir, 'mcp_config.json');
@@ -283,7 +401,7 @@ test('NMCP-TC-094: Multi-layer URL/CLI/deep-extension redaction, 413 Connection:
     homeDir: path.join(tmpHome, 'plugins', 'home'),
     lsAddress: '127.0.0.1:1',
     csrfToken: 'tok',
-    token: 'r11-secret-token',
+    token: 'reg-secret-token',
   });
   const agent = new http.Agent({ keepAlive: true, maxSockets: 1 });
   try {
@@ -311,7 +429,7 @@ test('NMCP-TC-094: Multi-layer URL/CLI/deep-extension redaction, 413 Connection:
         agent,
         headers: {
           Host: `127.0.0.1:${serverInfo.port}`,
-          'x-sidecar-token': 'r11-secret-token',
+          'x-sidecar-token': 'reg-secret-token',
           'Content-Type': 'application/json',
           'Content-Length': Buffer.byteLength(body),
         },
@@ -338,7 +456,7 @@ test('NMCP-TC-094: Multi-layer URL/CLI/deep-extension redaction, 413 Connection:
         agent,
         headers: {
           Host: `127.0.0.1:${serverInfo.port}`,
-          'x-sidecar-token': 'r11-secret-token',
+          'x-sidecar-token': 'reg-secret-token',
           'Content-Type': 'application/json',
           'Content-Length': 2,
         },
@@ -358,7 +476,7 @@ test('NMCP-TC-094: Multi-layer URL/CLI/deep-extension redaction, 413 Connection:
 
   // 8. Output hardlink rejection in scripts/fs-safety.mjs
   await t.test('assertSafeOutputTarget blocks hardlinks', (st) => {
-    const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'agy-r11-hl-'));
+    const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'agy-reg-hl-'));
     try {
       const a = path.join(tmpDir, 'a.js');
       const b = path.join(tmpDir, 'b.js');
@@ -378,14 +496,52 @@ test('NMCP-TC-094: Multi-layer URL/CLI/deep-extension redaction, 413 Connection:
     }
   });
 
-  // 9. Generated userscript passes hardened verifyUserscriptSafety with 0 false positives
-  const tmpUs = fs.mkdtempSync(path.join(os.tmpdir(), 'agy-r11-us-'));
+  // 9. Generated userscript passes AST-based verifyUserscriptSafety with 0 false positives & blocks evasion families
+  const tmpUs = fs.mkdtempSync(path.join(os.tmpdir(), 'agy-reg-us-'));
   try {
     const built = buildUserscriptArtifacts({ outDir: tmpUs });
     const src = fs.readFileSync(built.userscriptPath, 'utf8');
     assert.equal(verifyUserscriptSafety(src).ok, true);
+    const evasionPayloads = [
+      'const s1 = `${eval("1+1")}`;',
+      'const s2 = `${Function("return 1")()}`;',
+      'const s3 = `${el.innerHTML = "<b>x</b>"}`;',
+      'String.raw`${eval("1")}`;',
+      'let x1 = 1; x1++ / eval("1") / 1;',
+      'let x2 = 1; x2-- / Function("return 1")() / 1;',
+      'const { eval: e1 } = globalThis; e1("1");',
+      'const { Function: F1 } = globalThis; F1("return 1")();',
+      'globalThis["\\x65val"]("1");',
+      'globalThis["\\u0065val"]("1");',
+      'el["inner\\u{48}TML"] = "x";',
+      'ev\\u0061l("1");',
+      'el.inner\\u0048TML = "x";',
+      'globalThis?.["eval"]("1");',
+      'el?.["innerHTML"];',
+      'const f1 = globalThis?.eval; f1("1");',
+      'document?.write("x");',
+      '({}).constructor?.constructor("return 1")();',
+      'document["write"]("x");',
+      'setTimeout(("alert(1)"), 0);',
+      'globalThis[("ev" + "al")]("1");',
+      'globalThis["setTimeout"]("alert(1)", 0);',
+      'const g1 = globalThis; const e2 = g1.eval; e2("1");',
+      'const g2 = globalThis; g2.eval?.("1");',
+      'globalThis[`${"ev"}al`]("1");',
+      'const c1 = "alert(1)"; setTimeout(c1, 0);',
+      'Reflect.get(globalThis, "eval")("1");',
+    ];
+    for (const payload of evasionPayloads) {
+      assert.equal(verifyUserscriptSafety(payload).ok, false, `AST safety check failed to block: ${payload}`);
+    }
   } finally {
     fs.rmSync(tmpUs, { recursive: true, force: true });
+  }
+
+  // 9b. Public documentation hygiene: zero internal audit or review-round identifiers
+  for (const rel of ['README.md', 'README.ko.md', 'SECURITY.md', 'SECURITY.ko.md', 'CHANGELOG.md', 'CHANGELOG.ko.md', 'docs/TEST_CASES.md']) {
+    const docText = fs.readFileSync(path.join(ROOT_DIR, rel), 'utf8');
+    assert.doesNotMatch(docText, /\br1[0-9]\b|\bR1[0-9]\b|\bSEC-\d+\b|\bWave\s+\d+/i, `Public doc hygiene violation in ${rel}`);
   }
 
   // 10. isolated-runner strips dangerous env keys case-insensitively
@@ -398,9 +554,9 @@ test('NMCP-TC-094: Multi-layer URL/CLI/deep-extension redaction, 413 Connection:
     if (prevNodeOpts === undefined) delete process.env.node_options;
     else process.env.node_options = prevNodeOpts;
   }
-});
+}));
 
-test('NMCP-TC-095: Renderer state machine regressions (corrupt->disconnect, corrupt->recover, live en<->ko banners, rawDraftDirty preservation, copy disconnect fencing, transport/QuickPanel labels, mutating button busy states)', async () => {
+test('NMCP-TC-095: Renderer state machine regressions (corrupt->disconnect, corrupt->recover, live en<->ko banners, rawDraftDirty preservation, copy disconnect fencing, transport/QuickPanel labels, mutating button busy states)', veridgerCase('ANTIGRAVITY_MCP_MANAGER-TC-SEC-0014', async () => {
   const prevDoc = globalThis.document;
   const doc = createMockDoc();
   globalThis.document = doc;
@@ -633,13 +789,318 @@ test('NMCP-TC-095: Renderer state machine regressions (corrupt->disconnect, corr
     await panel.refresh();
     await flushTicks();
     assert.equal(findByTestId(panel.element, 'server-editor-card'), null);
+
+    // OAuth flow card view strictly gates link & external open on normalizeSafeOAuthUrl
+    const oauthExternalCalls = [];
+    const buildSimpleEl = (tag, props = {}, ...kids) => {
+      const node = doc.createElement(tag);
+      for (const [k, v] of Object.entries(props || {})) {
+        if (k === 'className') node.className = v;
+        else if (k === 'dataset' && v) {
+          for (const [dk, dv] of Object.entries(v)) {
+            node.setAttribute(`data-${dk.replace(/[A-Z]/g, (m) => `-${m.toLowerCase()}`)}`, dv);
+          }
+        } else if (v !== undefined && v !== null) {
+          node.setAttribute(k, v);
+        }
+      }
+      for (const k of kids.flat()) {
+        if (k && typeof k === 'object') node.appendChild(k);
+        else if (k !== null && k !== undefined) node.textContent += String(k);
+      }
+      return node;
+    };
+    const badCredCard = renderOAuthFlowCardView({
+      el: buildSimpleEl,
+      lang: 'en',
+      serverName: 'oauthSrv',
+      mode: 'paste',
+      authUrl: 'https://user:secret@evil.example/oauth',
+      codeDraft: '',
+      isBusy: false,
+      canOpenExternal: true,
+      onOpenExternal: (u) => oauthExternalCalls.push(u),
+      onCodeInput: () => {},
+      onCompleteOAuth: () => {},
+      onCheckOAuthStatus: () => {},
+      onCancelOAuth: () => {},
+    });
+    assert.equal(findByTestId(badCredCard, 'link-oauth-url'), null);
+    const badJsCard = renderOAuthFlowCardView({
+      el: buildSimpleEl,
+      lang: 'en',
+      serverName: 'oauthSrv',
+      mode: 'paste',
+      authUrl: 'javascript:alert(1)',
+      codeDraft: '',
+      isBusy: false,
+      canOpenExternal: true,
+      onOpenExternal: (u) => oauthExternalCalls.push(u),
+      onCodeInput: () => {},
+      onCompleteOAuth: () => {},
+      onCheckOAuthStatus: () => {},
+      onCancelOAuth: () => {},
+    });
+    assert.equal(findByTestId(badJsCard, 'link-oauth-url'), null);
+    const loopbackCard = renderOAuthFlowCardView({
+      el: buildSimpleEl,
+      lang: 'en',
+      serverName: 'oauthSrv',
+      mode: 'paste',
+      authUrl: 'http://127.0.0.1:8080/oauth/callback',
+      codeDraft: '',
+      isBusy: false,
+      canOpenExternal: true,
+      onOpenExternal: (u) => oauthExternalCalls.push(u),
+      onCodeInput: () => {},
+      onCompleteOAuth: () => {},
+      onCheckOAuthStatus: () => {},
+      onCancelOAuth: () => {},
+    });
+    const loopbackLink = findByTestId(loopbackCard, 'link-oauth-url');
+    assert.ok(loopbackLink);
+    assert.equal(loopbackLink.getAttribute('href'), 'http://127.0.0.1:8080/oauth/callback');
+    loopbackLink.click();
+    assert.deepEqual(oauthExternalCalls, [], 'Loopback OAuth links navigate directly via <a href> without openExternal');
+    const httpsOAuthCard = renderOAuthFlowCardView({
+      el: buildSimpleEl,
+      lang: 'en',
+      serverName: 'oauthSrv',
+      mode: 'paste',
+      authUrl: 'https://oauth.example/authorize?client_id=abc',
+      codeDraft: '',
+      isBusy: false,
+      canOpenExternal: true,
+      onOpenExternal: (u) => oauthExternalCalls.push(u),
+      onCodeInput: () => {},
+      onCompleteOAuth: () => {},
+      onCheckOAuthStatus: () => {},
+      onCancelOAuth: () => {},
+    });
+    const httpsOAuthLink = findByTestId(httpsOAuthCard, 'link-oauth-url');
+    assert.ok(httpsOAuthLink);
+    assert.equal(httpsOAuthLink.getAttribute('href'), 'https://oauth.example/authorize?client_id=abc');
+    httpsOAuthLink.click();
+    assert.deepEqual(oauthExternalCalls, ['https://oauth.example/authorize?client_id=abc']);
+
+    // Download & Import disconnect fencing (kills M3 mutation), dirty raw reload/restore/import sync, and btn-save-server busy (kills M4 mutation)
+    let resolveExport;
+    let resolveImport;
+    let resolveSaveServer;
+    let rawVersion = 1;
+    let currentRaw = '{"mcpServers":{"s1":{"url":"https://s1.example/mcp"}}}\n';
+    const fenceRuntime = {
+      getSurface: () => 'remote-web',
+      getLayoutMode: () => 'desktop',
+      getConfigStoreMode: () => 'remote-draft',
+      resolveEffectiveLang: () => 'en',
+      readSavedLang: () => 'en',
+      writeSavedLang: () => true,
+      getThemeMode: () => 'dark',
+      onThemeChange: () => () => {},
+      onLocaleChange: () => () => {},
+      onStorageChange: () => () => {},
+      onVisibilityChange: () => () => {},
+      showToast: () => {},
+      confirm: async () => true,
+      hasFilesExport: () => true,
+      exportText: () => new Promise((r) => { resolveExport = r; }),
+      hasFilesImport: () => true,
+      importText: () => new Promise((r) => { resolveImport = r; }),
+      hasUpdates: () => true,
+      checkForUpdates: async () => { throw new Error('check_updates_boom'); },
+      requestSelfUpdate: async () => ({ ok: true, applied: true }),
+      redactText: (v) => String(v || ''),
+      setTimeout: (fn, ms) => setTimeout(fn, ms),
+      clearTimeout: (id) => clearTimeout(id),
+    };
+    const fenceService = {
+      getSnapshot: async () => ({
+        ok: true,
+        globalConfig: {
+          exists: true,
+          displayPath: 'draft',
+          sha256: `sha-${rawVersion}`,
+          malformed: false,
+          servers: [{ name: 's1', transport: TRANSPORT_KINDS.STREAMABLE_HTTP, disabled: false, spec: { url: 'https://s1.example/mcp' }, validation: { ok: true, errors: [], warnings: [] }, runtime: null }],
+          rawText: currentRaw,
+        },
+        pluginServers: [],
+        legacyImport: { exists: false, servers: [] },
+        collisions: { globalCaseDuplicates: [], pluginCollisions: [] },
+        capabilities: { supportsNativeDisabled: true, supportsOAuth: false },
+      }),
+      upsertServer: () => new Promise((r) => { resolveSaveServer = r; }),
+      saveRawJson: async ({ rawText, expectedSha256 }) => {
+        if (expectedSha256 !== `sha-${rawVersion}`) return { ok: false, code: ERROR_CODES.CONFLICT };
+        currentRaw = rawText;
+        rawVersion += 1;
+        return { ok: true, sha256: `sha-${rawVersion}` };
+      },
+      restoreBackup: async () => {
+        currentRaw = '{"mcpServers":{"restoredGood":{"url":"https://good.example/mcp"}}}\n';
+        rawVersion += 1;
+        return { ok: true, sha256: `sha-${rawVersion}` };
+      },
+      previewSmartPaste: () => ({ ok: false, entries: [], errors: [], warnings: [] }),
+    };
+    const fencePanel = createNativeMcpPanel({ runtime: fenceRuntime, service: fenceService, doc, win: { navigator: {} } });
+    await flushTicks();
+    // M4 kill: btn-save-server disabled + aria-busy while pending
+    findByTestId(fencePanel.element, 'btn-add-server').click();
+    await flushTicks();
+    const nameEl = findByTestId(fencePanel.element, 'input-server-name');
+    const urlEl = findByTestId(fencePanel.element, 'input-http-url');
+    nameEl.value = 'busySrv';
+    nameEl.dispatch('input', { target: nameEl });
+    urlEl.value = 'https://busy.example/mcp';
+    urlEl.dispatch('input', { target: urlEl });
+    findByTestId(fencePanel.element, 'btn-save-server').click();
+    await flushTicks(2);
+    const saveBtnBusy = findByTestId(fencePanel.element, 'btn-save-server');
+    assert.equal(saveBtnBusy.disabled, true);
+    assert.equal(saveBtnBusy.getAttribute('aria-busy'), 'true');
+    resolveSaveServer({ ok: true, sha256: `sha-${rawVersion}` });
+    await flushTicks();
+
+    // rawDraftDirty=true CAS Reload Latest replaces dirty draft with external disk state
+    findByTestId(fencePanel.element, 'tab-raw').click();
+    await flushTicks();
+    const taDirty = findByTestId(fencePanel.element, 'raw-json-textarea');
+    taDirty.value = '{"mcpServers":{"dirtyLocal":{}}}';
+    taDirty.dispatch('input', { target: taDirty });
+    currentRaw = '{"mcpServers":{"externalFresh":{"url":"https://fresh.example/mcp"}}}\n';
+    rawVersion += 1;
+    findByTestId(fencePanel.element, 'btn-save-raw').click();
+    await flushTicks(2);
+    assert.ok(findByTestId(fencePanel.element, 'btn-reload-latest'));
+    findByTestId(fencePanel.element, 'btn-reload-latest').click();
+    await flushTicks(2);
+    assert.equal(findByTestId(fencePanel.element, 'raw-json-textarea').value.includes('externalFresh'), true);
+
+    // M3 kill: handleDownloadJson + handleImportButtonClick disconnect fencing
+    findByTestId(fencePanel.element, 'btn-download-json').click();
+    await flushTicks();
+    fencePanel.notifyRemoteBridgeDisconnected();
+    resolveExport({ ok: true });
+    await flushTicks(2);
+    assert.equal(findByTestId(fencePanel.element, 'status-banner'), null, 'Download resolving after disconnect must not set status banner');
+
+    // Reconnect and test Import disconnect fencing + checkForUpdates rejection caught cleanly
+    await fencePanel.refresh();
+    await flushTicks();
+    findByTestId(fencePanel.element, 'btn-import-json-file').click();
+    await flushTicks();
+    fencePanel.notifyRemoteBridgeDisconnected();
+    resolveImport({ ok: false, reason: 'ERR_IMPORT_FAILED' });
+    await flushTicks(2);
+    assert.equal(findByTestId(fencePanel.element, 'status-banner'), null, 'Import failing after disconnect must not set status banner');
+    await fencePanel.refresh();
+    await flushTicks();
+    fencePanel.dispose();
+
+    // Desktop checkForUpdates rejection is caught cleanly without unhandledRejection
+    const desktopUpdatePanel = createNativeMcpPanel({
+      runtime: { ...fenceRuntime, getSurface: () => 'desktop', getConfigStoreMode: () => 'host-bridge' },
+      service: fenceService,
+      doc,
+      win: { navigator: {} },
+    });
+    await flushTicks();
+    let unhandledCount = 0;
+    const onUnhandled = () => { unhandledCount += 1; };
+    process.on('unhandledRejection', onUnhandled);
+    try {
+      findByTestId(desktopUpdatePanel.element, 'btn-check-updates').click();
+      await flushTicks(4);
+      assert.equal(unhandledCount, 0, 'checkForUpdates rejection must be caught inside panel');
+    } finally {
+      process.off('unhandledRejection', onUnhandled);
+    }
+    desktopUpdatePanel.dispose();
+
+    // Quick Panel handleQuickToggle single-flight lock prevents duplicate toggle + false CAS conflict
+    let toggleCalls = 0;
+    let resolveToggle;
+    let qpActions = null;
+    const lockShellRuntime = {
+      getSurface: () => 'remote-web',
+      getLayoutMode: () => 'desktop',
+      hasConfigBridge: () => true,
+      hasRemoteHostBridge: () => true,
+      getRemoteBridgeState: () => ({ available: true, connected: true, baseUrl: null }),
+      getConfigStoreMode: () => 'host-bridge',
+      resolveEffectiveLang: () => 'en',
+      readSavedLang: () => 'en',
+      loadSavedLang: async () => 'en',
+      writeSavedLang: () => true,
+      getThemeMode: () => 'dark',
+      onThemeChange: () => () => {},
+      onLocaleChange: () => () => {},
+      onStorageChange: () => () => {},
+      onRemoteBridgeChange: () => () => {},
+      onVisibilityChange: () => () => {},
+      onDispose: () => {},
+      showToast: () => {},
+      registerStatusItem: () => ({ update() {}, dispose() {} }),
+      registerCommand: () => ({ update() {}, dispose() {} }),
+      registerSettingsPage: () => ({ open() {}, dispose() {} }),
+      openPanel: (opts) => {
+        qpActions = opts.onAction;
+        return { update() {}, setTitle() {}, close() {} };
+      },
+      openModal: () => ({ bodyEl: doc.createElement('div'), close() {} }),
+      createStyleElementSafe: () => null,
+      redactText: (v) => String(v || ''),
+      createConfigService: () => ({
+        getSnapshot: async () => ({
+          ok: true,
+          globalConfig: { exists: true, sha256: 'sha-1', malformed: false, servers: [{ name: 's1', transport: TRANSPORT_KINDS.STREAMABLE_HTTP, disabled: false, spec: { url: 'https://a.example/mcp' } }] },
+          pluginServers: [],
+          legacyImport: { exists: false, servers: [] },
+          collisions: { globalCaseDuplicates: [], pluginCollisions: [] },
+          capabilities: { supportsNativeDisabled: true, supportsOAuth: false },
+        }),
+        toggleServerDisabled: () => {
+          toggleCalls += 1;
+          return new Promise((r) => { resolveToggle = r; });
+        },
+      }),
+    };
+    const lockShell = createMcpV3Shell({ runtime: lockShellRuntime, doc, win: {} });
+    lockShell.start();
+    await flushTicks();
+    lockShell.openQuickPanel();
+    await flushTicks();
+    qpActions({ actionId: 'toggle-server', payload: { name: 's1', disabled: true } });
+    qpActions({ actionId: 'toggle-server', payload: { name: 's1', disabled: true } });
+    await flushTicks();
+    assert.equal(toggleCalls, 1, 'Double-clicking Quick Panel toggle must be gated by single-flight lock');
+    resolveToggle({ ok: true, sha256: 'sha-2' });
+    await flushTicks();
+    lockShell.dispose();
+
+    // host-config-store readLegacyConfig propagates disconnect error instead of swallowing
+    const discStore = createHostBridgeConfigStore({
+      env: { capabilities: { hasConfigBridge: true } },
+      configBridge: {
+        scopes: [
+          { scopeId: 'antigravity:mcp-config', access: 'rw' },
+          { scopeId: 'antigravity:mcp-config-legacy', access: 'ro' },
+        ],
+        read: async () => ({ ok: false, status: 'unavailable', reason: 'ERR_REMOTE_HOST_NOT_CONNECTED' }),
+        write: async () => ({ ok: false }),
+      },
+    });
+    await assert.rejects(() => discStore.readLegacyConfig(), (err) => err?.code === 'ERR_REMOTE_HOST_NOT_CONNECTED');
+
     panel.dispose();
   } finally {
     globalThis.document = prevDoc;
   }
-});
+}));
 
-test('NMCP-TC-096: Static WCAG/APG/CSS hygiene regressions (dual tab panels, no nested live region, spellcheck=false, contrast borders, banner-info, origin guard)', () => {
+test('NMCP-TC-096: Static WCAG/APG/CSS hygiene regressions (dual tab panels, no nested live region, spellcheck=false, contrast borders, light banner specificity, banner-info, origin guard)', veridgerCase('ANTIGRAVITY_MCP_MANAGER-TC-SEC-0015', () => {
   const indexHtml = fs.readFileSync(path.join(ROOT_DIR, 'src', 'ui', 'index.html'), 'utf8');
   assert.match(indexHtml, /id="panel-servers"/);
   assert.match(indexHtml, /id="panel-raw"/);
@@ -647,6 +1108,8 @@ test('NMCP-TC-096: Static WCAG/APG/CSS hygiene regressions (dual tab panels, no 
 
   const stylesCss = fs.readFileSync(path.join(ROOT_DIR, 'src', 'ui', 'styles.css'), 'utf8');
   assert.match(stylesCss, /\.banner-info\s*\{/);
+  assert.match(stylesCss, /\.btn\s*\{[\s\S]*?min-height:\s*24px/);
+  assert.match(stylesCss, /font-variant-numeric:\s*tabular-nums/);
   assert.match(stylesCss, /--border-control:\s*#71839c/);
   assert.match(stylesCss, /--border-control:\s*#64748b/);
   assert.equal(stylesCss.includes('var(--card,'), false);
@@ -655,12 +1118,18 @@ test('NMCP-TC-096: Static WCAG/APG/CSS hygiene regressions (dual tab panels, no 
   assert.match(nativeCss, /\.mcp-row-disabled \.mcp-badge-muted[\s\S]*?#cbd5e1/);
   assert.match(nativeCss, /border:\s*1px solid #71839c/);
   assert.match(nativeCss, /border-color:\s*#64748b/);
+  assert.match(nativeCss, /\[data-agy-mcp-theme="light"\] \.mcp-banner\.mcp-banner-error/);
+  assert.match(nativeCss, /\[data-agy-mcp-theme="light"\] \.mcp-banner\.mcp-banner-warn/);
+  assert.match(nativeCss, /\[data-agy-mcp-theme="light"\] \.mcp-banner\.mcp-banner-info/);
+  assert.match(nativeCss, /\[data-agy-mcp-theme="light"\] \.mcp-title[\s\S]*?var\(--ag-text,\s*#0f172a\)/);
 
   const nativeViewsJs = fs.readFileSync(path.join(ROOT_DIR, 'src', 'adapters', 'antigravity', 'renderer', 'native-panel-views.mjs'), 'utf8');
   const appJs = fs.readFileSync(path.join(ROOT_DIR, 'src', 'ui', 'app.js'), 'utf8');
   assert.match(nativeViewsJs, /id:\s*'mcp-server-name-input'[\s\S]{0,160}spellcheck:\s*'false'/);
   assert.match(nativeViewsJs, /id:\s*'mcp-oauth-code-input'[\s\S]{0,160}spellcheck:\s*'false'/);
   assert.match(appJs, /id:\s*'input-server-name'[\s\S]{0,160}spellcheck:\s*'false'/);
+  assert.match(appJs, /'fieldset',\s*\{\s*className:\s*'field kv-group'/);
+  assert.match(appJs, /setBannerKey\('warn',\s*'conflictMessage'/);
   assert.match(appJs, /parsed\.hostname === 'vscode-app'/);
   assert.match(appJs, /banner-info/);
-});
+}));

@@ -31,11 +31,14 @@ import {
   normalizeOsTempAlias,
   readRegularFileNoFollow,
 } from '../../scripts/fs-safety.mjs';
+import { veridgerCase, veridgerKind } from '@jaeseongs95/veridger-test-adapter/veridger-sdk.js';
+
+veridgerKind('CLI');
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const ROOT_DIR = path.resolve(__dirname, '../..');
 
-test('NMCP-TC-051 (Scripts Unit): covers build-userscript.mjs validation, SRI file hashing, syntax & sink guards, CLI modes, build-renderer.mjs, and run-tests.mjs', () => {
+test('NMCP-TC-051 (Scripts Unit): covers build-userscript.mjs validation, SRI file hashing, syntax & sink guards, CLI modes, build-renderer.mjs, and run-tests.mjs', veridgerCase('ANTIGRAVITY_MCP_MANAGER-TC-CLI-0005', () => {
   const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'agy-mcp-scripts-cov-'));
   try {
     // 1. normalizeHostLibUrl error branches & hostLibFile hashing
@@ -168,7 +171,7 @@ test('NMCP-TC-051 (Scripts Unit): covers build-userscript.mjs validation, SRI fi
     );
 
     // Reject outDir NTFS junction/symlink escape, UNC/mixed-slash/ADS paths, symlink inputs & hostile outputs
-    const linkType = process.platform === 'win32' ? 'junction' : 'dir';
+    const linkType = 'junction';
     const outsideTarget = path.join(tmpDir, 'us-outside');
     fs.mkdirSync(outsideTarget, { recursive: true });
     const junctionOut = path.join(tmpDir, 'us-out-junction');
@@ -509,7 +512,7 @@ test('NMCP-TC-051 (Scripts Unit): covers build-userscript.mjs validation, SRI fi
     // 5b. build-renderer.mjs fs-safety: block NTFS junctions/symlinks on output & rootDir, unsafe paths, and trailing-space reserved names
     const rendererOutside = fs.mkdtempSync(path.join(os.tmpdir(), 'agy-mcp-renderer-out-'));
     try {
-      const linkType = process.platform === 'win32' ? 'junction' : 'dir';
+      const linkType = 'junction';
       const juncOut = path.join(tmpDir, 'renderer-junc-out');
       fs.symlinkSync(rendererOutside, juncOut, linkType);
       assert.throws(
@@ -606,4 +609,4 @@ test('NMCP-TC-051 (Scripts Unit): covers build-userscript.mjs validation, SRI fi
   } finally {
     fs.rmSync(tmpDir, { recursive: true, force: true });
   }
-});
+}));

@@ -446,6 +446,7 @@
 ### 제거
 - 구 v1.x 바이너리 패치 및 DOM 스크래핑 코드를 제거했습니다.
 
+[Unreleased]: https://github.com/jaeseongs95/antigravity-mcp-manager/compare/v7.0.0...HEAD
 [7.0.0]: https://github.com/jaeseongs95/antigravity-mcp-manager/compare/v6.0.0...v7.0.0
 [6.0.0]: https://github.com/jaeseongs95/antigravity-mcp-manager/compare/v5.0.1...v6.0.0
 [5.0.1]: https://github.com/jaeseongs95/antigravity-mcp-manager/compare/v5.0.0...v5.0.1

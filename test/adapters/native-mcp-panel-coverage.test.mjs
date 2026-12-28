@@ -14,6 +14,9 @@ import {
   createNativeMcpPanel,
   resolveRuntimeStatusPresentation,
 } from '../../src/adapters/antigravity/renderer/native-mcp-panel.mjs';
+import { veridgerCase, veridgerKind } from '@jaeseongs95/veridger-test-adapter/veridger-sdk.js';
+
+veridgerKind('UI');
 
 function flushAsync(ticks = 6) {
   let p = Promise.resolve();
@@ -219,7 +222,7 @@ function makeSnapshot(overrides = {}) {
   };
 }
 
-test('NMCP-TC-043 (Native Panel Unit): covers full CRUD, Stdio confirm gates, CAS conflicts, Smart Paste, Raw JSON, Backup Restore, Plugin Clone, Legacy Import, Lang Switch, IME/Esc, and fallback DOM paths', async () => {
+test('NMCP-TC-043 (Native Panel Unit): covers full CRUD, Stdio confirm gates, CAS conflicts, Smart Paste, Raw JSON, Backup Restore, Plugin Clone, Legacy Import, Lang Switch, IME/Esc, and fallback DOM paths', veridgerCase('ANTIGRAVITY_MCP_MANAGER-TC-UI-0001', async () => {
   assert.throws(() => createNativeMcpPanel({ runtime: {}, service: null, doc: null }), /ERR_MISSING_MCP_MANAGER_SERVICE/);
 
   let savedLang = 'en';
@@ -711,9 +714,9 @@ test('NMCP-TC-043 (Native Panel Unit): covers full CRUD, Stdio confirm gates, CA
   await panel.refresh();
   assert.equal(panel.element.children.length, 0, 'post-dispose syncLang() must not re-render DOM');
   assert.equal(calls.getSnapshot.length, snapsAfterDispose, 'post-dispose refresh() must not invoke getSnapshot()');
-});
+}));
 
-test('NMCP-TC-044 (Native Panel Remote Draft I/O Unit): covers Remote Copy JSON, Download JSON, File Import (file.text, FileReader fallback, errors, Stdio gate), and standard classList/createTextNode DOM paths', async () => {
+test('NMCP-TC-044 (Native Panel Remote Draft I/O Unit): covers Remote Copy JSON, Download JSON, File Import (file.text, FileReader fallback, errors, Stdio gate), and standard classList/createTextNode DOM paths', veridgerCase('ANTIGRAVITY_MCP_MANAGER-TC-UI-0002', async () => {
   const copied = [];
   const exportedFiles = [];
   let failCopy = false;
@@ -940,9 +943,9 @@ test('NMCP-TC-044 (Native Panel Remote Draft I/O Unit): covers Remote Copy JSON,
 
   panel.dispose();
   assert.equal(panel.element.children.length, 0);
-});
+}));
 
-test('NMCP-TC-052 (Native Panel Host Refresh Sync & Retry Unit): surfaces hostRefreshed=true/false/undefined banners, toasts, btn-retry-host-refresh, and btn-refresh host sync', async () => {
+test('NMCP-TC-052 (Native Panel Host Refresh Sync & Retry Unit): surfaces hostRefreshed=true/false/undefined banners, toasts, btn-retry-host-refresh, and btn-refresh host sync', veridgerCase('ANTIGRAVITY_MCP_MANAGER-TC-UI-0003', async () => {
   const doc = createFakeDoc();
   const toasts = [];
   const runtime = {
@@ -1076,9 +1079,9 @@ test('NMCP-TC-052 (Native Panel Host Refresh Sync & Retry Unit): surfaces hostRe
 
   panel.dispose();
   assert.equal(panel.element.children.length, 0);
-});
+}));
 
-test('NMCP-TC-057 (Native Panel Auth Status & OAuth Flows Unit): renders live auth badges, Authenticate/Sign Out buttons, REDIRECT auto-polling, PASTE code completion, Remote open link, and clean disposal', async () => {
+test('NMCP-TC-057 (Native Panel Auth Status & OAuth Flows Unit): renders live auth badges, Authenticate/Sign Out buttons, REDIRECT auto-polling, PASTE code completion, Remote open link, and clean disposal', veridgerCase('ANTIGRAVITY_MCP_MANAGER-TC-UI-0004', async () => {
   const enT = (key, ...args) => {
     const entry = NATIVE_PANEL_I18N.en[key];
     return typeof entry === 'function' ? entry(...args) : entry;
@@ -1362,9 +1365,9 @@ test('NMCP-TC-057 (Native Panel Auth Status & OAuth Flows Unit): renders live au
 
   panel.dispose();
   assert.equal(panel.element.children.length, 0);
-});
+}));
 
-test('NMCP-TC-061 (Native Panel Security UI Regression): redacts OAuth 2.0 secrets in banners/toasts/DOM and displays PATH warnings in Stdio confirm panel across upsert, clone, and legacy import flows', async () => {
+test('NMCP-TC-061 (Native Panel Security UI Regression): redacts OAuth 2.0 secrets in banners/toasts/DOM and displays PATH warnings in Stdio confirm panel across upsert, clone, and legacy import flows', veridgerCase('ANTIGRAVITY_MCP_MANAGER-TC-UI-0005', async () => {
   const doc = createFakeDoc();
   const toasts = [];
   const warningText = 'Overriding "PATH" alters executable resolution; verify before saving.';
@@ -1495,9 +1498,9 @@ test('NMCP-TC-061 (Native Panel Security UI Regression): redacts OAuth 2.0 secre
 
   panel.dispose();
   assert.equal(panel.element.children.length, 0);
-});
+}));
 
-test('NMCP-TC-065 (Native Panel Extenra v3.5.0 Integration Unit): covers openHostBridgeDialog button, https openExternal vs loopback link, danger OAuth disconnect confirm, lifecycle timers, and host clipboard/files I/O', async () => {
+test('NMCP-TC-065 (Native Panel Extenra v3.5.0 Integration Unit): covers openHostBridgeDialog button, https openExternal vs loopback link, danger OAuth disconnect confirm, lifecycle timers, and host clipboard/files I/O', veridgerCase('ANTIGRAVITY_MCP_MANAGER-TC-UI-0006', async () => {
   const doc = createFakeDoc();
   let bridgeDialogCalls = 0;
   const openExternalCalls = [];
@@ -1698,9 +1701,9 @@ test('NMCP-TC-065 (Native Panel Extenra v3.5.0 Integration Unit): covers openHos
   // Dispose clears managed lifecycle timer
   bridgePanel.dispose();
   assert.ok(timerClears.length >= 1);
-});
+}));
 
-test('NMCP-TC-067B (Native Panel Extenra v3.7.0 ctx.updates UI Unit): check updates, update banner, https release link, confirm cancel/apply, trust approval notice, error handling, Remote Web hiding, and dispose unsubscribe', async () => {
+test('NMCP-TC-067B (Native Panel Extenra v3.7.0 ctx.updates UI Unit): check updates, update banner, https release link, confirm cancel/apply, trust approval notice, error handling, Remote Web hiding, and dispose unsubscribe', veridgerCase('ANTIGRAVITY_MCP_MANAGER-TC-UI-0007', async () => {
   const doc = createFakeDoc();
   const toasts = [];
   const openExternalCalls = [];
@@ -1922,9 +1925,9 @@ test('NMCP-TC-067B (Native Panel Extenra v3.7.0 ctx.updates UI Unit): check upda
   await flushAsync();
   assert.equal(byTestId(remotePanel.element, 'btn-check-updates'), null, 'Remote Web must hide desktop-only update button');
   remotePanel.dispose();
-});
+}));
 
-test('NMCP-TC-070B (Native Panel Extenra SDK v4.9.0 UX Unit): renders Remote Draft storage quota badge (normal & >=85% warning), attaches Retry action to host-refresh failure toast, renders host update & restartRequired banners, and pauses/immediately resumes OAuth polling on visibilitychange', async () => {
+test('NMCP-TC-070B (Native Panel Extenra SDK v4.9.0 UX Unit): renders Remote Draft storage quota badge (normal & >=85% warning), attaches Retry action to host-refresh failure toast, renders host update & restartRequired banners, and pauses/immediately resumes OAuth polling on visibilitychange', veridgerCase('ANTIGRAVITY_MCP_MANAGER-TC-UI-0008', async () => {
   const doc = createFakeDoc();
 
   // 1. Remote Draft storage quota badge (normal -> warning >=85%)
@@ -2154,9 +2157,9 @@ test('NMCP-TC-070B (Native Panel Extenra SDK v4.9.0 UX Unit): renders Remote Dra
 
   panel.dispose();
   assert.equal(visUnsubscribed, true, 'Dispose must unsubscribe from onVisibilityChange');
-});
+}));
 
-test('NMCP-TC-071B (Native Panel Extenra SDK v4.10.0 UX Unit): renders storage persistence badge (memory warn vs durable), pendingTrustApproval banner, backup history list & selective restore with danger+codeBlock confirm, delete danger+codeBlock confirm cancel/accept, and layered handleEscape()', async () => {
+test('NMCP-TC-071B (Native Panel Extenra SDK v4.10.0 UX Unit): renders storage persistence badge (memory warn vs durable), pendingTrustApproval banner, backup history list & selective restore with danger+codeBlock confirm, delete danger+codeBlock confirm cancel/accept, and layered handleEscape()', veridgerCase('ANTIGRAVITY_MCP_MANAGER-TC-UI-0009', async () => {
   const doc = createFakeDoc();
 
   // 1. Remote Draft storage persistence badge (memory warning -> gm-storage durable)
@@ -2417,9 +2420,9 @@ test('NMCP-TC-071B (Native Panel Extenra SDK v4.10.0 UX Unit): renders storage p
 
   panel.dispose();
   assert.equal(panel.handleEscape(), false, 'Disposed panel handleEscape returns false');
-});
+}));
 
-test('NMCP-TC-072B (Native Panel Remote Bridge Disconnect & Sensitive Draft Scrubbing Unit): all 7 mutation handlers, backup listing, loadSnapshot, and retryHostRefresh unify on markRemoteBridgeDisconnected(), cancel active OAuth polling, and scrub transient sensitive drafts', async () => {
+test('NMCP-TC-072B (Native Panel Remote Bridge Disconnect & Sensitive Draft Scrubbing Unit): all 7 mutation handlers, backup listing, loadSnapshot, and retryHostRefresh unify on markRemoteBridgeDisconnected(), cancel active OAuth polling, and scrub transient sensitive drafts', veridgerCase('ANTIGRAVITY_MCP_MANAGER-TC-UI-0010', async () => {
   const disconnectedResult = {
     ok: false,
     code: 'ERR_REMOTE_HOST_NOT_CONNECTED',
@@ -2891,9 +2894,9 @@ test('NMCP-TC-072B (Native Panel Remote Bridge Disconnect & Sensitive Draft Scru
 
   panel2.dispose();
   assert.equal(panel2.element.children.length, 0, 'dispose must clear DOM tree');
-});
+}));
 
-test('NMCP-TC-074C (Native Panel Per-Server Refresh Button, Busy State, Visibility-Aware isLoading Poll, Redacted Errors & Disconnect Unit): renders btn-refresh-<name> on enabled global servers only, refreshes metadata with bounded poll, handles auth/error/failure/retry/disconnect/dispose cleanly', async () => {
+test('NMCP-TC-074C (Native Panel Per-Server Refresh Button, Busy State, Visibility-Aware isLoading Poll, Redacted Errors & Disconnect Unit): renders btn-refresh-<name> on enabled global servers only, refreshes metadata with bounded poll, handles auth/error/failure/retry/disconnect/dispose cleanly', veridgerCase('ANTIGRAVITY_MCP_MANAGER-TC-UI-0011', async () => {
   const toasts = [];
   const timers = new Map();
   let nextTid = 1;
@@ -3237,4 +3240,4 @@ test('NMCP-TC-074C (Native Panel Per-Server Refresh Button, Busy State, Visibili
   await flushAsync();
   assert.equal(byTestId(draftPanel.element, 'btn-refresh-veridger'), null, 'Remote draft mode must not render refresh button');
   draftPanel.dispose();
-});
+}));

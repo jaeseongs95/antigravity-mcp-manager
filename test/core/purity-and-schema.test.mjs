@@ -10,11 +10,14 @@ import { validateServerName, validateServerSpec } from '../../src/core/validator
 import { REDACTED_MASK, redactErrorMessage, redactServerSpec, redactUrl } from '../../src/core/secret-redactor.mjs';
 import { parseDeclarativeInput } from '../../src/core/input-parser.mjs';
 import { detectCollisions } from '../../src/core/collision-detector.mjs';
+import { veridgerCase, veridgerKind } from '@jaeseongs95/veridger-test-adapter/veridger-sdk.js';
+
+veridgerKind('UNIT');
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const CORE_DIR = path.resolve(__dirname, '../../src/core');
 
-test('NMCP-TC-001: src/core/** is 100% vendor-independent and free of Node/DOM/Sidecar/host/framework imports', () => {
+test('NMCP-TC-001: src/core/** is 100% vendor-independent and free of Node/DOM/Sidecar/host/framework imports', veridgerCase('ANTIGRAVITY_MCP_MANAGER-TC-UNIT-0020', () => {
   const files = fs.readdirSync(CORE_DIR).filter((f) => f.endsWith('.mjs')).sort();
   assert.equal(files.length, 9);
 
@@ -44,17 +47,17 @@ test('NMCP-TC-001: src/core/** is 100% vendor-independent and free of Node/DOM/S
     assert.equal(bannedVendorRe.test(codeOnly), false, `Banned vendor/host/framework identifier in src/core/${file}`);
     assert.equal(bannedDomGlobalRe.test(codeOnly), false, `Banned DOM/storage global in src/core/${file}`);
   }
-});
+}));
 
-test('NMCP-TC-002: sha256Hex (Web Crypto standard API) matches Node crypto FIPS 180-4 across ASCII, Korean UTF-8, and emoji surrogate pairs', async () => {
+test('NMCP-TC-002: sha256Hex (Web Crypto standard API) matches Node crypto FIPS 180-4 across ASCII, Korean UTF-8, and emoji surrogate pairs', veridgerCase('ANTIGRAVITY_MCP_MANAGER-TC-UNIT-0021', async () => {
   const samples = ['', 'abc', '한글 MCP 설정 🚀\n{"mcpServers":{}}'];
   for (const s of samples) {
     const expected = crypto.hash('sha256', s, 'hex');
     assert.equal(await sha256Hex(s), expected);
   }
-});
+}));
 
-test('NMCP-TC-003: validator enforces Stdio & Streamable HTTP invariants, blocks dangerous env, prototype keys, and cleartext HTTP auth', () => {
+test('NMCP-TC-003: validator enforces Stdio & Streamable HTTP invariants, blocks dangerous env, prototype keys, and cleartext HTTP auth', veridgerCase('ANTIGRAVITY_MCP_MANAGER-TC-UNIT-0022', () => {
   assert.equal(validateServerName('my-mcp_1.0').ok, true);
   assert.equal(validateServerName('__proto__').ok, false);
   assert.equal(validateServerName('constructor').ok, false);
@@ -175,9 +178,9 @@ test('NMCP-TC-003: validator enforces Stdio & Streamable HTTP invariants, blocks
   const plainHttpNoAuth = validateServerSpec({ url: 'http://plain.example.com/mcp' });
   assert.equal(plainHttpNoAuth.ok, true);
   assert.ok(plainHttpNoAuth.warnings.some((w) => w.includes('unencrypted http://')));
-});
+}));
 
-test('NMCP-TC-004: secret-redactor masks env, headers, URL credentials, and error tokens', () => {
+test('NMCP-TC-004: secret-redactor masks env, headers, URL credentials, and error tokens', veridgerCase('ANTIGRAVITY_MCP_MANAGER-TC-UNIT-0023', () => {
   const redacted = redactServerSpec({
     url: 'https://user:secret@mcp.example.com/mcp?api_key=abc123&mode=read',
     headers: { Authorization: 'Bearer top-secret' },
@@ -190,9 +193,9 @@ test('NMCP-TC-004: secret-redactor masks env, headers, URL credentials, and erro
   assert.equal(redacted.url.includes('abc123'), false);
   assert.equal(redactUrl('https://mcp.example.com/mcp?token=xyz').includes('xyz'), false);
   assert.equal(redactErrorMessage('Failed with Bearer sk-live-9999').includes('sk-live-9999'), false);
-});
+}));
 
-test('NMCP-TC-005: declarative Smart Paste parses JSON/URL, normalizes serverUrl, warns on legacy /sse, and rejects raw shell strings', () => {
+test('NMCP-TC-005: declarative Smart Paste parses JSON/URL, normalizes serverUrl, warns on legacy /sse, and rejects raw shell strings', veridgerCase('ANTIGRAVITY_MCP_MANAGER-TC-UNIT-0024', () => {
   // Raw shell string rejected
   const shellRes = parseDeclarativeInput('npx -y @modelcontextprotocol/server-memory');
   assert.equal(shellRes.ok, false);
@@ -224,9 +227,9 @@ test('NMCP-TC-005: declarative Smart Paste parses JSON/URL, normalizes serverUrl
   assert.equal(jsonRes.entries[0].name, 'docs');
   assert.equal(jsonRes.entries[0].spec.url, 'https://docs.example.com/mcp');
   assert.equal(jsonRes.entries[0].spec.serverUrl, undefined);
-});
+}));
 
-test('NMCP-TC-006: collision-detector flags case-insensitive global duplicates and global-vs-plugin collisions', () => {
+test('NMCP-TC-006: collision-detector flags case-insensitive global duplicates and global-vs-plugin collisions', veridgerCase('ANTIGRAVITY_MCP_MANAGER-TC-UNIT-0025', () => {
   const res = detectCollisions(
     ['GitHub', 'github', 'linear'],
     [{ name: 'Linear', pluginName: 'Linear Official', pluginDir: 'linear' }]
@@ -235,4 +238,4 @@ test('NMCP-TC-006: collision-detector flags case-insensitive global duplicates a
   assert.equal(res.pluginCollisions.length, 1);
   assert.equal(res.pluginCollisions[0].globalName, 'linear');
   assert.equal(res.pluginCollisions[0].pluginDir, 'linear');
-});
+}));

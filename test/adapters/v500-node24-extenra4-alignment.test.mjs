@@ -45,6 +45,9 @@ import {
   runReleaseArchiveCli,
 } from '../../scripts/build-release-archive.mjs';
 import { runAllTests } from '../../scripts/run-tests.mjs';
+import { veridgerCase, veridgerKind } from '@jaeseongs95/veridger-test-adapter/veridger-sdk.js';
+
+veridgerKind('CLI');
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const ROOT_DIR = path.resolve(__dirname, '../..');
@@ -64,7 +67,7 @@ function collectSourceFiles(dirAbs, out = []) {
 // ============================================================================
 // NMCP-TC-076A: Node.js >= 24.0.0 minimum-version policy & fail-fast guards
 // ============================================================================
-test('NMCP-TC-076A: node-version-guard and all Node CLI/server entry points enforce Node.js >= 24.0.0 fail-fast', async () => {
+test('NMCP-TC-076A: node-version-guard and all Node CLI/server entry points enforce Node.js >= 24.0.0 fail-fast', veridgerCase('ANTIGRAVITY_MCP_MANAGER-TC-CLI-0002', async () => {
   assert.equal(MIN_NODE_MAJOR, 24);
   assert.equal(MIN_NODE_RANGE, '>=24.0.0');
 
@@ -143,13 +146,13 @@ test('NMCP-TC-076A: node-version-guard and all Node CLI/server entry points enfo
       await unexpectedServer.close();
     }
   }
-});
+}));
 
 // ============================================================================
 // NMCP-TC-076B: Node 24 native standard APIs (URL.parse, AbortSignal.timeout/any,
 //               crypto.hash, Object.hasOwn, Array.prototype.toSorted) equivalence
 // ============================================================================
-test('NMCP-TC-076B: Node 24 modernized APIs preserve exact fail-closed validation, abort composition, hashing, and null-proto safety', async () => {
+test('NMCP-TC-076B: Node 24 modernized APIs preserve exact fail-closed validation, abort composition, hashing, and null-proto safety', veridgerCase('ANTIGRAVITY_MCP_MANAGER-TC-CLI-0003', async () => {
   // 1) URL.parse fail-closed paths across core, adapters, and build scripts
   assert.equal(normalizeSafeOAuthUrl('http://[invalid-url'), null);
   assert.equal(isLegacySseUrl(':::bad-url'), false);
@@ -260,12 +263,12 @@ test('NMCP-TC-076B: Node 24 modernized APIs preserve exact fail-closed validatio
   assert.ok(applyToggleDisabledToDocument(parsedDoc, 'srv', true).includes('"disabled": true'));
   assert.equal(applyToggleDisabledToDocument(parsedDoc, 'toString', true), null);
   assert.equal(applyDeleteFromDocument(parsedDoc, 'toString'), null);
-});
+}));
 
 // ============================================================================
 // NMCP-TC-076C: Node >=24.0.0, Extenra v6.1.0 pinning, docs & JSDoc alignment
 // ============================================================================
-test('NMCP-TC-076C: Node >=24.0.0 metadata, Extenra v6.1.0 pins, CI workflow, bilingual docs, SECURITY, and 100% JSDoc coverage stay aligned', () => {
+test('NMCP-TC-076C: Node >=24.0.0 metadata, Extenra v6.1.0 pins, CI workflow, bilingual docs, SECURITY, and 100% JSDoc coverage stay aligned', veridgerCase('ANTIGRAVITY_MCP_MANAGER-TC-CLI-0004', () => {
   const rootPkg = JSON.parse(fs.readFileSync(path.join(ROOT_DIR, 'package.json'), 'utf8'));
   const lockPkg = JSON.parse(fs.readFileSync(path.join(ROOT_DIR, 'package-lock.json'), 'utf8'));
   const pluginJson = JSON.parse(fs.readFileSync(path.join(ROOT_DIR, 'plugin.json'), 'utf8'));
@@ -375,4 +378,4 @@ test('NMCP-TC-076C: Node >=24.0.0 metadata, Extenra v6.1.0 pins, CI workflow, bi
       }
     }
   }
-});
+}));

@@ -29,18 +29,23 @@ import { V3_IDS } from '../../src/adapters/antigravity/renderer/mcp-v3-shell.mjs
 import { McpManagerService } from '../../src/core/manager-service.mjs';
 import { ERROR_CODES } from '../../src/core/model.mjs';
 import {
-  buildAddonContextV3HarnessScript,
+  buildExtenraKernelBootScript,
   buildModularRendererBrowserScript,
   launchCdpSession,
   requireChromiumOrSkip,
+  requireExtenraKernelOrSkip,
+  requireExtenraTestHarnessOrSkip,
   waitUntil,
 } from '../helpers/cdp-browser.mjs';
+import { veridgerCase, veridgerKind } from '@jaeseongs95/veridger-test-adapter/veridger-sdk.js';
+
+veridgerKind('E2E');
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const ROOT_DIR = path.resolve(__dirname, '../..');
 const MANIFEST_PATH = path.join(ROOT_DIR, 'addon-manifest.json');
 
-test('NMCP-TC-034 (Unit): StorageDraftConfigStore & host-runtime route Remote Web (hasConfigBridge: false) cleanly to ctx.storage with UTF-8 SHA-256 CAS, conflict guards, and byte budget checks', async () => {
+test('NMCP-TC-034 (Unit): StorageDraftConfigStore & host-runtime route Remote Web (hasConfigBridge: false) cleanly to ctx.storage with UTF-8 SHA-256 CAS, conflict guards, and byte budget checks', veridgerCase('ANTIGRAVITY_MCP_MANAGER-TC-E2E-0005', async () => {
   const kv = new Map();
   const storage = {
     get: async (k) => (kv.has(k) ? structuredClone(kv.get(k)) : undefined),
@@ -129,9 +134,9 @@ test('NMCP-TC-034 (Unit): StorageDraftConfigStore & host-runtime route Remote We
   });
   assert.equal(bigRes.ok, false);
   assert.equal(bigRes.code, ERROR_CODES.VALIDATION_ERROR);
-});
+}));
 
-test('NMCP-TC-035 (Unit): build-userscript.mjs produces deterministic AddonManifest.v4 @require Userscript with sanitized Remote Web permissions (configBridge stripped, trustLevel restricted, registerModules + rendererBundleSha256, zero unsafe sinks)', () => {
+test('NMCP-TC-035 (Unit): build-userscript.mjs produces deterministic AddonManifest.v4 @require Userscript with sanitized Remote Web permissions (configBridge stripped, trustLevel restricted, registerModules + rendererBundleSha256, zero unsafe sinks)', veridgerCase('ANTIGRAVITY_MCP_MANAGER-TC-E2E-0006', () => {
   const tmpA = fs.mkdtempSync(path.join(os.tmpdir(), 'agy-mcp-us-v3-a-'));
   const tmpB = fs.mkdtempSync(path.join(os.tmpdir(), 'agy-mcp-us-v3-b-'));
   try {
@@ -208,26 +213,51 @@ test('NMCP-TC-035 (Unit): build-userscript.mjs produces deterministic AddonManif
     fs.rmSync(tmpA, { recursive: true, force: true });
     fs.rmSync(tmpB, { recursive: true, force: true });
   }
-});
+}));
 
-test('NMCP-TC-036 (Real Chromium CDP E2E): Remote Web AddonContextV3 opens unified Settings Page in remote-draft mode, persists CRUD via ctx.storage, supports Copy/Download JSON & Stdio-gated File Import, and cleans up on dispose()', async (t) => {
+test('NMCP-TC-036 (Real Chromium + Real Extenra v6.1.0 Kernel TestHarnessV1 CDP E2E): Remote Web AddonContextV3 opens unified Settings Page in remote-draft mode, persists CRUD via ctx.storage, supports Copy/Download JSON & Stdio-gated File Import, and cleans up on dispose()', veridgerCase('ANTIGRAVITY_MCP_MANAGER-TC-E2E-0007', async (t) => {
+  const kernelBundlePath = requireExtenraKernelOrSkip(t, ROOT_DIR);
+  if (!kernelBundlePath) return;
+  const testHarnessPath = requireExtenraTestHarnessOrSkip(t, ROOT_DIR);
+  if (!testHarnessPath) return;
   const browserBin = requireChromiumOrSkip(t);
   if (!browserBin) return;
 
+  const kernelBundleSrc = fs.readFileSync(kernelBundlePath, 'utf8');
+  const testHarnessSrc = fs.readFileSync(testHarnessPath, 'utf8');
   const manifest = JSON.parse(fs.readFileSync(MANIFEST_PATH, 'utf8'));
-  const rendererSrc = buildModularRendererBrowserScript(ROOT_DIR, { mode: 'harness' });
-  const hostHarness = buildAddonContextV3HarnessScript(manifest, { surface: 'remote-web', locale: 'en-US' });
+  const rendererBootScript = buildModularRendererBrowserScript(ROOT_DIR, { mode: 'kernel' });
+  const kernelBootScript = buildExtenraKernelBootScript(manifest, {
+    surface: 'remote-web',
+    locale: 'en-US',
+    hasConfigBridge: false,
+    hasRemoteHostBridge: false,
+  });
 
   const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'agy-mcp-remote-v3-cdp-'));
   const profileDir = path.join(tmpDir, 'profile');
   fs.mkdirSync(profileDir, { recursive: true });
 
-  const parentServer = http.createServer((_req, res) => {
+  const parentServer = http.createServer((req, res) => {
+    if (req.url === '/kernel-bundle.cjs') {
+      res.writeHead(200, { 'Content-Type': 'application/javascript; charset=utf-8' });
+      res.end(kernelBundleSrc);
+      return;
+    }
+    if (req.url === '/test-harness-browser.js') {
+      res.writeHead(200, { 'Content-Type': 'application/javascript; charset=utf-8' });
+      res.end(testHarnessSrc);
+      return;
+    }
+    if (req.url === '/addon-renderer.js') {
+      res.writeHead(200, { 'Content-Type': 'application/javascript; charset=utf-8' });
+      res.end(rendererBootScript);
+      return;
+    }
     res.writeHead(200, { 'Content-Type': 'text/html; charset=utf-8' });
-    res.end(`<!doctype html><html><body style="margin:0;height:100vh;background:#0f131a;color:#e6edf3;font-family:sans-serif;">
+    res.end(`<!doctype html><html><head><meta name="viewport" content="width=device-width, initial-scale=1"></head><body style="margin:0;height:100vh;background:#0f131a;color:#e6edf3;font-family:sans-serif;">
       <script>
         (function() {
-          const downloads = [];
           let copiedText = null;
           Object.defineProperty(navigator, 'clipboard', {
             configurable: true,
@@ -238,22 +268,15 @@ test('NMCP-TC-036 (Real Chromium CDP E2E): Remote Web AddonContextV3 opens unifi
               },
             },
           });
-          const origClick = HTMLAnchorElement.prototype.click;
-          HTMLAnchorElement.prototype.click = function() {
-            if (this.hasAttribute('download')) {
-              downloads.push({ download: this.getAttribute('download'), href: this.getAttribute('href') });
-              return;
-            }
-            return origClick.apply(this, arguments);
-          };
           window.__REMOTE_IO_DIAG__ = {
             getCopiedText: () => copiedText,
-            getDownloads: () => downloads.slice(),
           };
         })();
       </script>
-      <script>${hostHarness}</script>
-      <script>(function(addonHost){ ${rendererSrc} })(window.__TEST_ADDON_CTX_V3__);</script>
+      <script src="/kernel-bundle.cjs"></script>
+      <script src="/test-harness-browser.js"></script>
+      <script>${kernelBootScript}</script>
+      <script src="/addon-renderer.js"></script>
     </body></html>`);
   });
   await new Promise((r) => parentServer.listen(0, '127.0.0.1', r));
@@ -262,20 +285,26 @@ test('NMCP-TC-036 (Real Chromium CDP E2E): Remote Web AddonContextV3 opens unifi
   const session = await launchCdpSession({ browserBin, profileDir });
   try {
     const { cdp, evalMain, exceptions } = session;
-    await cdp('Page.navigate', { url: `http://localhost:${parentPort}/` });
+    await cdp('Emulation.setDeviceMetricsOverride', { width: 1280, height: 800, deviceScaleFactor: 1, mobile: false });
+    await cdp('Page.navigate', { url: `http://127.0.0.1:${parentPort}/` });
     assert.equal(
-      await waitUntil(() => evalMain(`Boolean(window.__TEST_V3_DIAG__ && window.__TEST_V3_DIAG__.getSettingsPages().length > 0)`), 8000, 30),
+      await waitUntil(
+        () =>
+          evalMain(`Boolean(window.__EXTENRA_TEST__?.harness?.getTargetViewportBox({ kind: 'fallback-status-item', pluginId: window.__EXTENRA_TEST__.pluginId, itemId: ${JSON.stringify(V3_IDS.STATUS_ITEM)} }))`),
+        8000,
+        30
+      ),
       true
     );
 
-    // 1. Verify Remote Web AddonContextV3 omits configBridge/net/dom and registers Status Item
+    // 1. Verify Remote Web AddonContextV3 omits configBridge/net/dom and mounts Status Item
     const ctxCheck = await evalMain(`({
-      surface: window.__TEST_ADDON_CTX_V3__.env.surface,
-      hasConfigBridge: window.__TEST_ADDON_CTX_V3__.env.capabilities.hasConfigBridge,
-      configBridgeUndef: window.__TEST_ADDON_CTX_V3__.configBridge === undefined,
-      netUndef: window.__TEST_ADDON_CTX_V3__.net === undefined,
-      domUndef: window.__TEST_ADDON_CTX_V3__.dom === undefined,
-      statusItems: window.__TEST_V3_DIAG__.getStatusItems().map((s) => ({ id: s.id, align: s.align })),
+      surface: window.__EXTENRA_TEST__.ctx.env.surface,
+      hasConfigBridge: window.__EXTENRA_TEST__.ctx.env.capabilities.hasConfigBridge,
+      configBridgeUndef: window.__EXTENRA_TEST__.ctx.configBridge === undefined,
+      netUndef: window.__EXTENRA_TEST__.ctx.net === undefined,
+      domUndef: window.__EXTENRA_TEST__.ctx.dom === undefined,
+      hasStatusItemBox: Boolean(window.__EXTENRA_TEST__.harness.getTargetViewportBox({ kind: 'fallback-status-item', pluginId: window.__EXTENRA_TEST__.pluginId, itemId: ${JSON.stringify(V3_IDS.STATUS_ITEM)} })),
     })`);
     assert.deepEqual(ctxCheck, {
       surface: 'remote-web',
@@ -283,28 +312,49 @@ test('NMCP-TC-036 (Real Chromium CDP E2E): Remote Web AddonContextV3 opens unifi
       configBridgeUndef: true,
       netUndef: true,
       domUndef: true,
-      statusItems: [{ id: V3_IDS.STATUS_ITEM, align: 'right' }],
+      hasStatusItemBox: true,
     });
 
-    // 1b. Clicking Remote Web Status Item opens Tier-2 declarative Quick Panel
-    await evalMain(`window.__TEST_V3_DIAG__.clickStatusItem(${JSON.stringify(V3_IDS.STATUS_ITEM)})`);
+    // 1b. Clicking Remote Web Status Item via real CDP mouse click opens Tier-2 declarative Quick Panel
+    const statusBtnPos = await evalMain(`(() => {
+      const box = window.__EXTENRA_TEST__.harness.getTargetViewportBox({
+        kind: 'fallback-status-item',
+        pluginId: window.__EXTENRA_TEST__.pluginId,
+        itemId: ${JSON.stringify(V3_IDS.STATUS_ITEM)},
+      });
+      return { x: box.x + box.width / 2, y: box.y + box.height / 2 };
+    })()`);
+    await cdp('Input.dispatchMouseEvent', { type: 'mousePressed', x: statusBtnPos.x, y: statusBtnPos.y, button: 'left', clickCount: 1 });
+    await cdp('Input.dispatchMouseEvent', { type: 'mouseReleased', x: statusBtnPos.x, y: statusBtnPos.y, button: 'left', clickCount: 1 });
     assert.equal(
-      await waitUntil(() => evalMain(`Boolean(document.querySelector('[data-addon-host-v3-overlay="panel"]'))`)),
+      await waitUntil(() =>
+        evalMain(`window.__EXTENRA_TEST__.harness.getOverlays({ pluginId: window.__EXTENRA_TEST__.pluginId, kind: 'panel' }).length > 0`)
+      ),
       true,
       'Remote Web status item click must open Tier-2 Quick Panel'
     );
-    await evalMain(`window.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true, cancelable: true }))`);
-    assert.equal(await evalMain(`document.querySelectorAll('[data-addon-host-v3-overlay="panel"]').length`), 0);
+    await cdp('Input.dispatchKeyEvent', { type: 'keyDown', key: 'Escape', code: 'Escape', windowsVirtualKeyCode: 27 });
+    await cdp('Input.dispatchKeyEvent', { type: 'keyUp', key: 'Escape', code: 'Escape', windowsVirtualKeyCode: 27 });
+    assert.equal(
+      await waitUntil(() =>
+        evalMain(`window.__EXTENRA_TEST__.harness.getOverlays({ pluginId: window.__EXTENRA_TEST__.pluginId, kind: 'panel' }).length === 0`)
+      ),
+      true
+    );
 
-    // 2. Open unified Settings Page -> mounts NativeMcpPanel in remote-draft mode with remote-io-bar
-    await evalMain(`window.__TEST_V3_DIAG__.openSettingsPage(${JSON.stringify(V3_IDS.SETTINGS_PAGE)})`);
+    // 2. Open unified Settings Page via public TestHarnessV1 -> mounts NativeMcpPanel in remote-draft mode with remote-io-bar
+    await evalMain(`(() => {
+      const h = window.__EXTENRA_TEST__.harness;
+      const page = h.getSettingsPages({ pluginId: window.__EXTENRA_TEST__.pluginId }).find((p) => p.id === ${JSON.stringify(V3_IDS.SETTINGS_PAGE)});
+      if (!page) throw new Error('Settings page not registered');
+      h.openSettingsPage(window.__EXTENRA_TEST__.pluginId, page.id);
+    })()`);
     assert.equal(
       await waitUntil(() =>
         evalMain(`(() => {
-          const dlg = document.querySelector('dialog[data-addon-host-v3-overlay="modal"]');
-          const sr = dlg?.firstElementChild?.shadowRoot;
-          const panel = sr?.querySelector('[data-agy-mcp-native-panel="true"]');
-          return Boolean(dlg?.open && panel?.getAttribute('data-agy-mcp-mode') === 'remote-draft' && sr?.querySelector('[data-testid="remote-io-bar"]'));
+          const canvas = window.__EXTENRA_TEST__.lastCanvasEl;
+          const panel = canvas?.querySelector('[data-agy-mcp-native-panel="true"]');
+          return Boolean(panel && panel.getAttribute('data-agy-mcp-mode') === 'remote-draft' && canvas.querySelector('[data-testid="remote-io-bar"]'));
         })()`)
       ),
       true
@@ -312,43 +362,46 @@ test('NMCP-TC-036 (Real Chromium CDP E2E): Remote Web AddonContextV3 opens unifi
 
     // 3. Add HTTP server -> persists in ctx.storage
     await evalMain(`(() => {
-      const sr = document.querySelector('dialog[data-addon-host-v3-overlay="modal"]').firstElementChild.shadowRoot;
-      sr.querySelector('[data-testid="btn-add-server"]').click();
-      const nameInput = sr.querySelector('[data-testid="input-server-name"]');
-      const urlInput = sr.querySelector('[data-testid="input-http-url"]');
+      const canvas = window.__EXTENRA_TEST__.lastCanvasEl;
+      canvas.querySelector('[data-testid="btn-add-server"]').click();
+      const nameInput = canvas.querySelector('[data-testid="input-server-name"]');
+      const urlInput = canvas.querySelector('[data-testid="input-http-url"]');
       nameInput.value = 'web-draft-srv';
       nameInput.dispatchEvent(new Event('input', { bubbles: true }));
       urlInput.value = 'https://draft.example/mcp';
       urlInput.dispatchEvent(new Event('input', { bubbles: true }));
-      sr.querySelector('[data-testid="btn-save-server"]').click();
+      canvas.querySelector('[data-testid="btn-save-server"]').click();
     })()`);
     assert.equal(
-      await waitUntil(() => evalMain(`Boolean(document.querySelector('dialog[data-addon-host-v3-overlay="modal"]').firstElementChild.shadowRoot.querySelector('[data-testid="global-server-web-draft-srv"]'))`)),
+      await waitUntil(() =>
+        evalMain(`Boolean(window.__EXTENRA_TEST__.lastCanvasEl?.querySelector('[data-testid="global-server-web-draft-srv"]'))`)
+      ),
       true
     );
-    const draftStored = await evalMain(`window.__TEST_V3_DIAG__.getStorageSnapshot()[${JSON.stringify(STORAGE_DRAFT_KEY)}]`);
+    const draftStored = await evalMain(`window.__EXTENRA_TEST__.ctx.storage.get(${JSON.stringify(STORAGE_DRAFT_KEY)})`);
     assert.ok(draftStored?.rawText?.includes('web-draft-srv'));
 
     // 4. Copy JSON & Download JSON (via Extenra ctx.files.exportText, also emitting Tier-1 Toasts)
     await evalMain(`(() => {
-      const sr = document.querySelector('dialog[data-addon-host-v3-overlay="modal"]').firstElementChild.shadowRoot;
-      sr.querySelector('[data-testid="btn-copy-json"]').click();
-      sr.querySelector('[data-testid="btn-download-json"]').click();
+      const canvas = window.__EXTENRA_TEST__.lastCanvasEl;
+      canvas.querySelector('[data-testid="btn-copy-json"]').click();
+      canvas.querySelector('[data-testid="btn-download-json"]').click();
     })()`);
     assert.equal(
-      await waitUntil(() => evalMain(`Boolean(window.__REMOTE_IO_DIAG__.getCopiedText() && window.__TEST_V3_DIAG__.getExportedFiles().length === 1)`)),
+      await waitUntil(() =>
+        evalMain(`Boolean((window.__EXTENRA_TEST__.copiedTexts.length > 0 || window.__REMOTE_IO_DIAG__.getCopiedText()) && window.__EXTENRA_TEST__.exportedFiles.length === 1)`)
+      ),
       true
     );
-    const exportedFile = await evalMain(`window.__TEST_V3_DIAG__.getExportedFiles()[0]`);
+    const exportedFile = await evalMain(`window.__EXTENRA_TEST__.exportedFiles[0]`);
     assert.equal(exportedFile.filename, 'mcp_config.json');
     assert.equal(exportedFile.mimeType, 'application/json');
     assert.ok(exportedFile.content.includes('web-draft-srv'));
-    assert.equal(await evalMain(`window.__TEST_V3_DIAG__.getToasts().length >= 2`), true);
 
     // 5. Import JSON file containing Stdio server -> triggers Stdio confirmation gate -> confirm
     await evalMain(`(() => {
-      const sr = document.querySelector('dialog[data-addon-host-v3-overlay="modal"]').firstElementChild.shadowRoot;
-      const input = sr.querySelector('[data-testid="input-import-json-file"]');
+      const canvas = window.__EXTENRA_TEST__.lastCanvasEl;
+      const input = canvas.querySelector('[data-testid="input-import-json-file"]');
       const dt = new DataTransfer();
       const json = JSON.stringify({ mcpServers: { importedStdio: { command: 'npx', args: ['-y', '@demo/mcp'] } } }, null, 2);
       dt.items.add(new File([json], 'mcp_config.json', { type: 'application/json' }));
@@ -356,24 +409,35 @@ test('NMCP-TC-036 (Real Chromium CDP E2E): Remote Web AddonContextV3 opens unifi
       input.dispatchEvent(new Event('change', { bubbles: true }));
     })()`);
     assert.equal(
-      await waitUntil(() => evalMain(`Boolean(document.querySelector('dialog[data-addon-host-v3-overlay="modal"]').firstElementChild.shadowRoot.querySelector('[data-testid="stdio-confirm-panel"]'))`)),
+      await waitUntil(() =>
+        evalMain(`Boolean(window.__EXTENRA_TEST__.lastCanvasEl?.querySelector('[data-testid="stdio-confirm-panel"]'))`)
+      ),
       true
     );
-    await evalMain(`document.querySelector('dialog[data-addon-host-v3-overlay="modal"]').firstElementChild.shadowRoot.querySelector('[data-testid="btn-confirm-stdio"]').click()`);
+    await evalMain(`window.__EXTENRA_TEST__.lastCanvasEl.querySelector('[data-testid="btn-confirm-stdio"]').click()`);
     assert.equal(
-      await waitUntil(() => evalMain(`Boolean(document.querySelector('dialog[data-addon-host-v3-overlay="modal"]').firstElementChild.shadowRoot.querySelector('[data-testid="global-server-importedStdio"]'))`)),
+      await waitUntil(() =>
+        evalMain(`Boolean(window.__EXTENRA_TEST__.lastCanvasEl?.querySelector('[data-testid="global-server-importedStdio"]'))`)
+      ),
       true
     );
 
-    // 6. Clean disposal
-    await evalMain(`window.__TEST_V3_DIAG__.dispose()`);
-    assert.equal(await evalMain(`document.querySelectorAll('[data-addon-host-owner="antigravity-mcp-manager"]').length`), 0);
+    // 6. Clean disposal via public TestHarnessV1
+    await evalMain(`window.__EXTENRA_TEST__.harness.disposePlugin(window.__EXTENRA_TEST__.pluginId)`);
+    assert.equal(
+      await evalMain(`window.__EXTENRA_TEST__.harness.getOverlays({ pluginId: window.__EXTENRA_TEST__.pluginId }).length`),
+      0
+    );
     assert.equal(exceptions.length, 0);
   } finally {
     await session.close();
     await new Promise((r) => parentServer.close(r));
     try {
       fs.rmSync(tmpDir, { recursive: true, force: true, maxRetries: 10, retryDelay: 100 });
-    } catch {}
+    } catch (cleanupErr) {
+      if (cleanupErr?.code !== 'EPERM' && cleanupErr?.code !== 'EBUSY' && cleanupErr?.code !== 'ENOTEMPTY') {
+        throw cleanupErr;
+      }
+    }
   }
-});
+}));

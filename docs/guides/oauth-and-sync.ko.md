@@ -57,7 +57,7 @@ Extenra `v6.1.0+` 환경에서 서버를 추가·편집·토글·삭제·가져�
 | --- | --- | --- |
 | `ERR_OAUTH_UNSUPPORTED` | Extenra 버전이 `v3.3.12` 미만이거나 오프라인 초안 모드임 | `extenra --upgrade`로 호스트를 업그레이드하고 Remote Web에서는 Host Bridge를 페어링합니다. |
 | `ERR_OAUTH_INVALID_URL` | 호스트가 비-HTTPS 또는 유효하지 않은 인증 URL을 반환함 | 해당 MCP 서버의 OAuth 메타데이터 설정을 점검한 뒤 다시 시도합니다. |
-| `ERR_HOST_REFRESH_UNSUPPORTED` | Extenra 버전이 `v3.3.11` 미만임 | Extenra를 `v3.3.11+`로 업그레이드하거나 Antigravity를 수동 재시작해 변경을 반영합니다. |
+| `ERR_HOST_REFRESH_UNSUPPORTED` | Extenra 호스트가 즉시 호스트 갱신을 지원하지 않음 | Extenra를 `v6.1.0+`로 업그레이드하거나 Antigravity를 수동 재시작해 변경을 반영합니다. |
 | 리다이렉트 폴링 시간 초과 | 브라우저 로그인이 취소되었거나 제한 시간 내에 완료되지 않음 | 브라우저 로그인을 완료한 뒤 **설정 다시 읽기**를 클릭하거나 **인증하기**를 다시 실행합니다. |
 
 전체 오류 코드와 스코프 액션 명세는 [오류 코드 및 API 레퍼런스](../reference/errors-and-api.ko.md)를 참조하세요.

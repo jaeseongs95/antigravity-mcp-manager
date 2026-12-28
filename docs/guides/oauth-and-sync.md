@@ -57,7 +57,7 @@ Whenever you add, edit, toggle, delete, import, or restore servers on Extenra `v
 | --- | --- | --- |
 | `ERR_OAUTH_UNSUPPORTED` | Extenra host is older than `v3.3.12` or in offline draft mode | Upgrade Extenra (`extenra --upgrade`) and pair Host Bridge on Remote Web. |
 | `ERR_OAUTH_INVALID_URL` | Host returned a non-HTTPS or malformed authorization URL | Verify the MCP server's OAuth metadata configuration and retry. |
-| `ERR_HOST_REFRESH_UNSUPPORTED` | Extenra host is older than `v3.3.11` | Upgrade Extenra to `v3.3.11+` or restart Antigravity manually to reload `mcp_config.json`. |
+| `ERR_HOST_REFRESH_UNSUPPORTED` | Extenra host does not support immediate host refresh | Upgrade Extenra to `v6.1.0+` or restart Antigravity manually to reload `mcp_config.json`. |
 | Redirect polling times out | Browser login was cancelled or did not finish within the polling window | Finish sign-in in the browser and click **Reload Config**, or click **Authenticate** again. |
 
 For the full list of error codes and scope action names, see the [Errors & API Reference](../reference/errors-and-api.md).

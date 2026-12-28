@@ -55,7 +55,7 @@ Available on Extenra `v6.1.0+` through `ctx.configBridge.invokeAction('antigravi
 Separate from the primary Extenra `AddonManifest.v4` plugin, the repository retains a zero-dependency Node loopback reference server (`127.0.0.1:0`) for local verification.
 
 - **Method & Auth Policy**: Every `/api/*` endpoint accepts `POST` only (`GET` returns `405`), requires a per-session random bearer token (`401` on missing/mismatched token via constant-time comparison), enforces loopback `Host`/`Origin`/`Sec-Fetch-Site` checks (`403`), and caps request payloads at 1 MiB (`413`).
-- **Response Headers**: Sets `Content-Security-Policy`, `X-Content-Type-Options: nosniff`, `Cache-Control: no-store`, and `Referrer-Policy: no-referrer`.
+- **Response Headers**: Sets `Content-Security-Policy` (including `frame-ancestors 'none'`), `X-Frame-Options: DENY`, `X-Content-Type-Options: nosniff`, `Cache-Control: no-store`, and `Referrer-Policy: no-referrer`.
 
 | Route | Method | Request Body Fields | Purpose |
 | --- | :---: | --- | --- |

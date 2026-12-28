@@ -16,13 +16,16 @@ import {
   requireExtenraTestHarnessOrSkip,
   waitUntil,
 } from '../helpers/cdp-browser.mjs';
+import { veridgerCase, veridgerKind } from '@jaeseongs95/veridger-test-adapter/veridger-sdk.js';
+
+veridgerKind('E2E');
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const ROOT_DIR = path.resolve(__dirname, '../..');
 const MANIFEST_PATH = path.join(ROOT_DIR, 'addon-manifest.json');
 const DESKTOP_SERVER_PATH = path.join(ROOT_DIR, 'src', 'adapters', 'antigravity', 'desktop-server.mjs');
 
-test('NMCP-TC-021 (Real Chromium + Real Extenra Kernel CDP E2E): Desktop AddonManifest.v4 registers Tier-1 Settings Page, Section Action, and Commands (omits Desktop Status Item) with zero host DOM scraping, persists EN/KO via ctx.storage, rejects untrusted clicks in real Extenra kernel, and cleans up on dispose()', async (t) => {
+test('NMCP-TC-021 (Real Chromium + Real Extenra Kernel CDP E2E): Desktop AddonManifest.v4 registers Tier-1 Settings Page, Section Action, and Commands (omits Desktop Status Item) with zero host DOM scraping, persists EN/KO via ctx.storage, rejects untrusted clicks in real Extenra kernel, and cleans up on dispose()', veridgerCase('ANTIGRAVITY_MCP_MANAGER-TC-E2E-0003', async (t) => {
   const rendererBootScript = buildModularRendererBrowserScript(ROOT_DIR, { mode: 'kernel' });
   const manifest = JSON.parse(fs.readFileSync(MANIFEST_PATH, 'utf8'));
   const serverSrc = fs
@@ -239,6 +242,10 @@ test('NMCP-TC-021 (Real Chromium + Real Extenra Kernel CDP E2E): Desktop AddonMa
     await new Promise((r) => parentServer.close(r));
     try {
       fs.rmSync(tmpDir, { recursive: true, force: true, maxRetries: 10, retryDelay: 100 });
-    } catch {}
+    } catch (cleanupErr) {
+      if (cleanupErr?.code !== 'EPERM' && cleanupErr?.code !== 'EBUSY' && cleanupErr?.code !== 'ENOTEMPTY') {
+        throw cleanupErr;
+      }
+    }
   }
-});
+}));

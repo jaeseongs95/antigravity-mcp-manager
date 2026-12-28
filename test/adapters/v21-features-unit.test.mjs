@@ -20,6 +20,9 @@ import {
   requireExtenraTestHarnessOrSkip,
   waitUntil,
 } from '../helpers/cdp-browser.mjs';
+import { veridgerCase, veridgerKind } from '@jaeseongs95/veridger-test-adapter/veridger-sdk.js';
+
+veridgerKind('INT');
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const ROOT_DIR = path.resolve(__dirname, '../..');
@@ -54,7 +57,7 @@ function httpRequest({ port, method = 'GET', reqPath = '/', headers = {}, body =
   });
 }
 
-test('NMCP-TC-023 (Unit): desktop-server.mjs enforces security guards, error codes, and full CRUD lifecycle', async () => {
+test('NMCP-TC-023 (Unit): desktop-server.mjs enforces security guards, error codes, and full CRUD lifecycle', veridgerCase('ANTIGRAVITY_MCP_MANAGER-TC-INT-0014', async () => {
   const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'agy-desktop-srv-unit-'));
   const cfgDir = path.join(tmpDir, '.gemini', 'config');
   fs.mkdirSync(cfgDir, { recursive: true });
@@ -195,7 +198,7 @@ test('NMCP-TC-023 (Unit): desktop-server.mjs enforces security guards, error cod
     await srv.close();
     fs.rmSync(tmpDir, { recursive: true, force: true, maxRetries: 5, retryDelay: 50 });
   }
-});
+}));
 
 function assertI18nDictionaryParity(dict, label, { minKeys, formatterArgMap = {} }) {
   const enKeys = Object.keys(dict.en).sort();
@@ -228,7 +231,7 @@ function assertI18nDictionaryParity(dict, label, { minKeys, formatterArgMap = {}
   }
 }
 
-test('NMCP-TC-025 (Unit): Shipped v3 I18N dictionaries (NATIVE_PANEL_I18N + SHELL_I18N) and standalone app.js I18N have 100% EN/KO key parity, matching value types, and valid formatter outputs', () => {
+test('NMCP-TC-025 (Unit): Shipped v3 I18N dictionaries (NATIVE_PANEL_I18N + SHELL_I18N) and standalone app.js I18N have 100% EN/KO key parity, matching value types, and valid formatter outputs', veridgerCase('ANTIGRAVITY_MCP_MANAGER-TC-INT-0015', () => {
   // 1. Shipped v3 NativeMcpPanel dictionary (80+ keys)
   assertI18nDictionaryParity(NATIVE_PANEL_I18N, 'NATIVE_PANEL_I18N', {
     minKeys: 80,
@@ -323,9 +326,9 @@ test('NMCP-TC-025 (Unit): Shipped v3 I18N dictionaries (NATIVE_PANEL_I18N + SHEL
   const dictCode = `${src.slice(startIdx, endIdx)}\nmodule.exports = I18N;`;
   const I18N = loadPureCjsModule(dictCode);
   assertI18nDictionaryParity(I18N, 'src/ui/app.js I18N', { minKeys: 60 });
-});
+}));
 
-test('NMCP-TC-026 (Real Chromium + Real Extenra Kernel CDP): AddonContextV3 switches EN/KO live via real Extenra host header, persists to ctx.storage without page reload, and renders Korean interactive UI panels cleanly', async (t) => {
+test('NMCP-TC-026 (Real Chromium + Real Extenra Kernel CDP): AddonContextV3 switches EN/KO live via real Extenra host header, persists to ctx.storage without page reload, and renders Korean interactive UI panels cleanly', veridgerCase('ANTIGRAVITY_MCP_MANAGER-TC-INT-0016', async (t) => {
   const kernelBundlePath = requireExtenraKernelOrSkip(t, ROOT_DIR);
   if (!kernelBundlePath) return;
   const testHarnessPath = requireExtenraTestHarnessOrSkip(t, ROOT_DIR);
@@ -488,4 +491,4 @@ test('NMCP-TC-026 (Real Chromium + Real Extenra Kernel CDP): AddonContextV3 swit
       fs.rmSync(tmpDir, { recursive: true, force: true, maxRetries: 10, retryDelay: 100 });
     } catch {}
   }
-});
+}));

@@ -17,6 +17,9 @@ import {
   requireExtenraTestHarnessOrSkip,
   waitUntil,
 } from '../helpers/cdp-browser.mjs';
+import { veridgerCase, veridgerKind } from '@jaeseongs95/veridger-test-adapter/veridger-sdk.js';
+
+veridgerKind('INT');
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const ROOT_DIR = path.resolve(__dirname, '../..');
@@ -176,7 +179,7 @@ function runAssembledRendererInSdkHost(host, ctx) {
   }
 }
 
-test('NMCP-TC-037 (@extenra/sdk Desktop Parity): real createTestHost({ surface: "desktop" }) verifies minimal ISP permissions, real Antigravity nested MCP header DOM section action mount (no false positives), host header [한국어|EN] switch & dynamic getTitle/setTitle (zero duplicate inner switches), mobile <=640px sheet, Tier-3 openModal CRUD, and clean disposePlugin()', async (t) => {
+test('NMCP-TC-037 (@extenra/sdk Desktop Parity): real createTestHost({ surface: "desktop" }) verifies minimal ISP permissions, real Antigravity nested MCP header DOM section action mount (no false positives), host header [한국어|EN] switch & dynamic getTitle/setTitle (zero duplicate inner switches), mobile <=640px sheet, Tier-3 openModal CRUD, and clean disposePlugin()', veridgerCase('ANTIGRAVITY_MCP_MANAGER-TC-INT-0017', async (t) => {
   const sdk = loadAddonHostSdk();
   if (!sdk || typeof sdk.createTestHost !== 'function') {
     if (IS_CI) {
@@ -461,9 +464,9 @@ test('NMCP-TC-037 (@extenra/sdk Desktop Parity): real createTestHost({ surface: 
   assert.equal(rightActions.childNodes.length, 2, 'disposePlugin() must remove mounted section action group from header');
   assert.equal(rightActions.childNodes[0], cfgBtn);
   assert.equal(host.getSettingsPages().length, 0);
-});
+}));
 
-test('NMCP-TC-038 (@extenra/sdk Remote Web Parity — Disconnected): real createTestHost({ surface: "remote-web", remoteBridgeConnected: false }) omits configBridge/net/dom, mounts section action on real Antigravity DOM, uses Extenra host header locale switch without duplicates, shows Host Bridge pairing notice without plugin URL/token inputs, persists CRUD drafts via ctx.storage, renders remote-io-bar, and supports mobile sheet + disposePlugin()', async (t) => {
+test('NMCP-TC-038 (@extenra/sdk Remote Web Parity — Disconnected): real createTestHost({ surface: "remote-web", remoteBridgeConnected: false }) omits configBridge/net/dom, mounts section action on real Antigravity DOM, uses Extenra host header locale switch without duplicates, shows Host Bridge pairing notice without plugin URL/token inputs, persists CRUD drafts via ctx.storage, renders remote-io-bar, and supports mobile sheet + disposePlugin()', veridgerCase('ANTIGRAVITY_MCP_MANAGER-TC-INT-0018', async (t) => {
   const sdk = loadAddonHostSdk();
   if (!sdk || typeof sdk.createTestHost !== 'function') {
     if (IS_CI) {
@@ -647,9 +650,9 @@ test('NMCP-TC-038 (@extenra/sdk Remote Web Parity — Disconnected): real create
   assert.equal(rightActions.childNodes.length, 2);
   assert.equal(rightActions.childNodes[0], cfgBtn);
   assert.equal(host.getSettingsPages().length, 0);
-});
+}));
 
-test('NMCP-TC-040 (@extenra/sdk Remote Web Connected): real createTestHost({ surface: "remote-web", remoteBridgeConnected: true }) mounts section action on real Antigravity DOM and routes ctx.configBridge live to Desktop mcp_config.json without disconnected notice or plugin URL/token inputs', async (t) => {
+test('NMCP-TC-040 (@extenra/sdk Remote Web Connected): real createTestHost({ surface: "remote-web", remoteBridgeConnected: true }) mounts section action on real Antigravity DOM and routes ctx.configBridge live to Desktop mcp_config.json without disconnected notice or plugin URL/token inputs', veridgerCase('ANTIGRAVITY_MCP_MANAGER-TC-INT-0019', async (t) => {
   const sdk = loadAddonHostSdk();
   if (!sdk || typeof sdk.createTestHost !== 'function') {
     if (IS_CI) {
@@ -762,7 +765,7 @@ test('NMCP-TC-040 (@extenra/sdk Remote Web Connected): real createTestHost({ sur
   assert.equal(rightActions.childNodes.length, 2);
   assert.equal(rightActions.childNodes[0], cfgBtn);
   assert.equal(host.getSettingsPages().length, 0);
-});
+}));
 
 function createMinimalMockDoc() {
   const makeNode = (tag) => {
@@ -974,7 +977,7 @@ function createStandaloneMockContext({ surface = 'desktop', locale = 'ko-KR', in
   return { ctx, statusItemCalls, sectionActionCalls, settingsPageCalls, openPanelCalls, openModalCalls, commandCalls, toastCalls, kv, disposers };
 }
 
-test('NMCP-TC-039 (Unit): Desktop/Remote Web surface contract — Desktop omits registerStatusItem, both surfaces register Customizations MCP header section action + inline Settings Page with showLocaleSwitch/getTitle & onClose cleanup, Remote Web registers registerStatusItem, and initial language follows ctx.i18n.getLocale() with saved preference override', async () => {
+test('NMCP-TC-039 (Unit): Desktop/Remote Web surface contract — Desktop omits registerStatusItem, both surfaces register Customizations MCP header section action + inline Settings Page with showLocaleSwitch/getTitle & onClose cleanup, Remote Web registers registerStatusItem, and initial language follows ctx.i18n.getLocale() with saved preference override', veridgerCase('ANTIGRAVITY_MCP_MANAGER-TC-INT-0020', async () => {
   // 1. Desktop (ko-KR, no saved preference): NO registerStatusItem, Customizations section action + inline registerSettingsPage + onClose cleanup, Korean default
   const docDesktop = createMinimalMockDoc();
   const desktop = createStandaloneMockContext({ surface: 'desktop', locale: 'ko-KR' });
@@ -1069,9 +1072,9 @@ test('NMCP-TC-039 (Unit): Desktop/Remote Web surface contract — Desktop omits 
   assert.equal(remote.toastCalls[0].variant, 'success');
   assert.equal(remote.toastCalls[0].message, 'Reloaded MCP config (0 global servers).');
   remoteShell.dispose();
-});
+}));
 
-test('NMCP-TC-041 (Unit): Remote Web unified Host Bridge handles ERR_REMOTE_HOST_NOT_CONNECTED cleanly without crash and auto-reloads on host:remote-bridge-changed connect/disconnect', async () => {
+test('NMCP-TC-041 (Unit): Remote Web unified Host Bridge handles ERR_REMOTE_HOST_NOT_CONNECTED cleanly without crash and auto-reloads on host:remote-bridge-changed connect/disconnect', veridgerCase('ANTIGRAVITY_MCP_MANAGER-TC-INT-0021', async () => {
   const doc = createMinimalMockDoc();
   let bridgeConnected = false;
   let lastStatusUpdate = null;
@@ -1260,9 +1263,9 @@ test('NMCP-TC-041 (Unit): Remote Web unified Host Bridge handles ERR_REMOTE_HOST
   assert.ok(panelRoot.querySelector('[data-testid="remote-bridge-disconnected-notice"]'));
 
   shell.dispose();
-});
+}));
 
-test('NMCP-TC-042 (Real Chromium CDP E2E + Real Extenra kernel-bundle.cjs + Real Blink MutationObserver): mounted Customizations MCP header button survives 250ms idle MutationObserver window and 120ms real mouse hold with mid-click DOM mutation without node recreation, and real CDP mousePressed->mouseReleased click opens Full Editor modal cleanly', async (t) => {
+test('NMCP-TC-042 (Real Chromium CDP E2E + Real Extenra kernel-bundle.cjs + Real Blink MutationObserver): mounted Customizations MCP header button survives 250ms idle MutationObserver window and 120ms real mouse hold with mid-click DOM mutation without node recreation, and real CDP mousePressed->mouseReleased click opens Full Editor modal cleanly', veridgerCase('ANTIGRAVITY_MCP_MANAGER-TC-INT-0022', async (t) => {
   const kernelBundlePath = resolveExtenraKernelBundlePath();
   if (!kernelBundlePath) {
     if (IS_CI) {
@@ -1552,9 +1555,9 @@ test('NMCP-TC-042 (Real Chromium CDP E2E + Real Extenra kernel-bundle.cjs + Real
       fs.rmSync(tmpDir, { recursive: true, force: true, maxRetries: 10, retryDelay: 100 });
     } catch {}
   }
-});
+}));
 
-test('NMCP-TC-058 (@extenra/sdk Scope Actions OAuth Parity): modular bundle/renderer/** renders live auth badges and completes REDIRECT/PASTE/disconnect flows via real createTestHost({ onConfigScopeAction }) (with legacy graceful fallback)', async (t) => {
+test('NMCP-TC-058 (@extenra/sdk Scope Actions OAuth Parity): modular bundle/renderer/** renders live auth badges and completes REDIRECT/PASTE/disconnect flows via real createTestHost({ onConfigScopeAction }) (with legacy graceful fallback)', veridgerCase('ANTIGRAVITY_MCP_MANAGER-TC-INT-0023', async (t) => {
   const sdk = loadAddonHostSdk();
   if (!sdk || typeof sdk.createTestHost !== 'function') {
     if (IS_CI) {
@@ -1758,9 +1761,9 @@ test('NMCP-TC-058 (@extenra/sdk Scope Actions OAuth Parity): modular bundle/rend
 
   assert.equal(host.getErrors().length, 0, 'Real Extenra SDK host must record 0 plugin errors');
   assert.equal(host.disposePlugin(manifest.pluginId), true);
-});
+}));
 
-test('NMCP-TC-063 (@extenra/sdk v3.5.0 Full-Stack Parity): modular bundle/renderer/** uses configBridge backups, item.meta, hasSectionTarget, openHostBridgeDialog, openExternal, clipboard, security.redactText, rich Quick Panel list items, and whenDomReady deferred boot', async (t) => {
+test('NMCP-TC-063 (@extenra/sdk v3.5.0 Full-Stack Parity): modular bundle/renderer/** uses configBridge backups, item.meta, hasSectionTarget, openHostBridgeDialog, openExternal, clipboard, security.redactText, rich Quick Panel list items, and whenDomReady deferred boot', veridgerCase('ANTIGRAVITY_MCP_MANAGER-TC-INT-0024', async (t) => {
   const sdk = loadAddonHostSdk();
   if (!sdk || typeof sdk.createTestHost !== 'function') {
     if (IS_CI) {
@@ -1917,9 +1920,9 @@ test('NMCP-TC-063 (@extenra/sdk v3.5.0 Full-Stack Parity): modular bundle/render
   assert.equal(loadingHost.getSettingsPages().length, 1, 'Must start shell once DOMContentLoaded resolves whenDomReady()');
   assert.equal(loadingHost.getErrors().length, 0);
   assert.equal(loadingHost.disposePlugin(manifest.pluginId), true);
-});
+}));
 
-test('NMCP-TC-066 (@extenra/sdk v4.0.0 Updates, Static Check, Least-Privilege Isolation & Manifest Validation Parity): addon-manifest.json passes real Extenra v4.0.0 manifest-validator and ag-addon check, rejects older hosts below 4.0.0, preserves ctx.net === undefined, syncs central ctx.i18n.setLocale, works with ctx.env.onRemoteBridgeChange without permissions.events, Desktop ctx.updates check/requestUpdate/requiresHostApproval/emitUpdateStatus work end-to-end, and Remote Web guards ERR_UPDATE_DESKTOP_ONLY', async (t) => {
+test('NMCP-TC-066 (@extenra/sdk v4.0.0 Updates, Static Check, Least-Privilege Isolation & Manifest Validation Parity): addon-manifest.json passes real Extenra v4.0.0 manifest-validator and ag-addon check, rejects older hosts below 4.0.0, preserves ctx.net === undefined, syncs central ctx.i18n.setLocale, works with ctx.env.onRemoteBridgeChange without permissions.events, Desktop ctx.updates check/requestUpdate/requiresHostApproval/emitUpdateStatus work end-to-end, and Remote Web guards ERR_UPDATE_DESKTOP_ONLY', veridgerCase('ANTIGRAVITY_MCP_MANAGER-TC-INT-0025', async (t) => {
   const sdk = loadAddonHostSdk();
   if (!sdk) {
     if (process.env.CI === 'true') {
@@ -2131,9 +2134,9 @@ test('NMCP-TC-066 (@extenra/sdk v4.0.0 Updates, Static Check, Least-Privilege Is
   assert.equal(remoteStatus.reason, 'ERR_UPDATE_DESKTOP_ONLY');
   assert.equal(remoteHost.getErrors().length, 0);
   assert.equal(remoteHost.disposePlugin(manifest.pluginId), true);
-});
+}));
 
-test('NMCP-TC-075 (@extenra/sdk v6.1.0 Per-Server Refresh End-to-End Parity): real Extenra v6.1.0 createTestHost routes refresh-server through built-in scopeAction to onConfigScopeRefresh(kind: "refresh-server"), updates live tool count via get-states, and gracefully falls back to configBridge.refresh when refresh-server is omitted or unsupported', async (t) => {
+test('NMCP-TC-075 (@extenra/sdk v6.1.0 Per-Server Refresh End-to-End Parity): real Extenra v6.1.0 createTestHost routes refresh-server through built-in scopeAction to onConfigScopeRefresh(kind: "refresh-server"), updates live tool count via get-states, and gracefully falls back to configBridge.refresh when refresh-server is omitted or unsupported', veridgerCase('ANTIGRAVITY_MCP_MANAGER-TC-INT-0026', async (t) => {
   const sdk = loadAddonHostSdk();
   if (!sdk) {
     if (process.env.CI === 'true') {
@@ -2353,4 +2356,4 @@ test('NMCP-TC-075 (@extenra/sdk v6.1.0 Per-Server Refresh End-to-End Parity): re
   remoteModal?.close?.();
   assert.equal(remoteHost.getErrors().length, 0);
   assert.equal(remoteHost.disposePlugin(manifest.pluginId), true);
-});
+}));
