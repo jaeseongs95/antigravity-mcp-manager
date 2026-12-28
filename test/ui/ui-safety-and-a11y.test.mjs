@@ -760,16 +760,17 @@ test('NMCP-TC-020C (Real Clickjacking & Same-Origin Iframe CDP E2E): Cross-origi
       `Cross-origin parent must be blocked from framing sidecar UI by CSP frame-ancestors 'none'; logs=${logEntries.join(' | ')}`
     );
     assert.equal(iframeContextId, null, 'Cross-origin iframe must not expose a sidecar execution context');
-    // Under Chromium Site Isolation (OOPIF), a blocked iframe may briefly exist as chrome-error://chromewebdata/.
-    // Query main-session Target.getTargets (never hangs on detached child sessions) and verify zero targets committed iframeOrigin.
-    const { targetInfos = [] } = await cdp('Target.getTargets');
-    const activeSidecarIframes = targetInfos.filter(
-      (t) => t.type === 'iframe' && String(t.url || '').startsWith(iframeOrigin)
-    );
+    // Under Chromium Site Isolation (OOPIF), Target.getTargets may retain the requested URL on a blocked
+    // error-page target; query main-session Page.getFrameTree and verify zero child frames committed iframeOrigin.
+    const { frameTree } = await cdp('Page.getFrameTree');
+    const childFrames = Array.isArray(frameTree?.childFrames) ? frameTree.childFrames : [];
+    const committedSidecarFrames = childFrames
+      .map((cf) => cf?.frame)
+      .filter((f) => f && f.securityOrigin === iframeOrigin && !f.unreachableUrl);
     assert.deepEqual(
-      activeSidecarIframes,
+      committedSidecarFrames,
       [],
-      `Cross-origin iframe must not commit sidecar origin under CSP frame-ancestors none: ${JSON.stringify(activeSidecarIframes)}`
+      `Cross-origin iframe must not commit sidecar origin under CSP frame-ancestors none: ${JSON.stringify(committedSidecarFrames)}`
     );
 
     // 2. Same-origin parent (`http://127.0.0.1:<sidecarPort>`) framing MUST also be blocked by frame-ancestors 'none' + X-Frame-Options: DENY

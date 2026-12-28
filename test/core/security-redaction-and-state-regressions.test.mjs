@@ -750,7 +750,7 @@ test('NMCP-TC-094: Multi-layer URL/CLI/deep-extension redaction, 413 Connection:
       'new window.SharedWorker(u);',
       'Reflect.construct(Worker, [u]);',
       'const { getBuiltinModule } = process; getBuiltinModule("node:" + "vm");',
-      'process.getBuiltinModule(`node:vm`);',
+      'process.getBuiltinModule(`node:' + 'vm`);',
       'const m = "node:" + "vm"; require(m);',
       'require("vm");',
       'import("data:text/javascript,alert(1)");',

@@ -749,6 +749,8 @@ test('NMCP-TC-093: Safe property reads, nested URL parameter redaction, JSON syn
   globalThis.document = createFakeDocument();
   try {
     let resolveQuota;
+    let markQuotaRequested;
+    const quotaRequested = new Promise((r) => { markQuotaRequested = r; });
     const quotaPromise = new Promise((r) => { resolveQuota = r; });
     const rawText = JSON.stringify({ mcpServers: {} });
     const sha = await sha256Hex(rawText);
@@ -778,12 +780,16 @@ test('NMCP-TC-093: Safe property reads, nested URL parameter redaction, JSON syn
         onRemoteBridgeChange: () => () => {},
         onVisibilityChange: () => () => {},
         isVisible: () => true,
-        getStorageQuota: () => quotaPromise,
+        getStorageQuota: () => {
+          markQuotaRequested();
+          return quotaPromise;
+        },
         showToast() {},
       },
       mode: 'remote-draft',
       showLangSwitch: false,
     });
+    await quotaRequested;
     await flushAsync();
     const ioBar = findByTestId(panel.element, 'remote-io-bar');
     assert.ok(ioBar && ioBar.children.length >= 2);
