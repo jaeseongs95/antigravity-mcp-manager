@@ -38,15 +38,6 @@ function isInsidePluginTree(targetPath, pluginRoots = []) {
       return true;
     }
   }
-  const lastPluginsIdx = normalizedTarget.lastIndexOf('/plugins/');
-  if (lastPluginsIdx !== -1) {
-    const afterPlugins = normalizedTarget.slice(lastPluginsIdx + '/plugins/'.length);
-    if (!/(?:^|\/)\.gemini\/config\//.test(afterPlugins)) {
-      return true;
-    }
-  } else if (normalizedTarget.endsWith('/plugins')) {
-    return true;
-  }
   return false;
 }
 
@@ -591,8 +582,13 @@ export function createFsConfigStore({
                 if (typeof m?.displayName === 'string' && m.displayName.trim()) pluginName = m.displayName.trim();
                 else if (typeof m?.name === 'string' && m.name.trim()) pluginName = m.name.trim();
               }
-            } catch {
-              // Fall back to directory name
+            } catch (manifestErr) {
+              if (
+                !(manifestErr instanceof SyntaxError) &&
+                !(manifestErr && IGNORABLE_PLUGIN_FS_CODES.has(manifestErr.code))
+              ) {
+                throw manifestErr;
+              }
             }
           }
           const { exists: mcpExists, rawText } = readRegularFileNoFollow(realMcp);

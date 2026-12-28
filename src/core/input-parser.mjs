@@ -8,7 +8,7 @@
  */
 
 import { FORBIDDEN_OBJECT_KEYS, TRANSPORT_KINDS, isPlainObject } from './model.mjs';
-import { sanitizeJsonParseErrorMessage } from './secret-redactor.mjs';
+import { redactUrl, sanitizeJsonParseErrorMessage } from './secret-redactor.mjs';
 import { isLegacySseUrl, validateServerName, validateServerSpec } from './validator.mjs';
 
 function deriveNameFromUrl(rawUrl) {
@@ -39,6 +39,12 @@ function buildEntryPreview(name, rawSpec) {
   const normalized = normalizeParsedSpec(rawSpec);
   const nameCheck = validateServerName(name);
   const specCheck = validateServerSpec(normalized);
+  if (!specCheck.ok && typeof normalized.url === 'string') {
+    const parsedUrl = URL.parse(normalized.url);
+    if (parsedUrl && (parsedUrl.username || parsedUrl.password)) {
+      normalized.url = redactUrl(normalized.url);
+    }
+  }
   const legacySseDetected = specCheck.transport === TRANSPORT_KINDS.LEGACY_SSE;
   const canonicalSseHref = legacySseDetected && specCheck.ok ? resolveCanonicalHttpHref(normalized.url) : null;
   const mcpRemotePreview = canonicalSseHref

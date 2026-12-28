@@ -150,10 +150,19 @@ export async function startDesktopMcpServer({
         try {
           const rawBody = Buffer.concat(chunks).toString('utf8');
           data = rawBody ? JSON.parse(rawBody) : {};
-        } catch {
+        } catch (parseErr) {
           if (!res.headersSent) {
-            res.writeHead(400, { 'Content-Type': 'application/json; charset=utf-8', ...SECURITY_HEADERS });
-            res.end(JSON.stringify({ ok: false, error: 'Invalid JSON request body' }));
+            const isSyntaxErr = parseErr instanceof SyntaxError;
+            res.writeHead(isSyntaxErr ? 400 : 500, {
+              'Content-Type': 'application/json; charset=utf-8',
+              ...SECURITY_HEADERS,
+            });
+            res.end(
+              JSON.stringify({
+                ok: false,
+                error: isSyntaxErr ? 'Invalid JSON request body' : 'Internal server error',
+              })
+            );
           }
           return;
         }

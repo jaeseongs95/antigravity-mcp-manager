@@ -65,7 +65,7 @@ export function isUnsafeWindowsSegment(seg) {
 export function isUnsafeLocalPath(rawPath) {
   if (typeof rawPath !== 'string') return true;
   const trimmed = rawPath.trim();
-  if (!trimmed || rawPath.endsWith(' ') || CONTROL_CHAR_RE.test(rawPath)) return true;
+  if (!trimmed || rawPath !== trimmed || CONTROL_CHAR_RE.test(rawPath)) return true;
   if (MIXED_UNC_OR_DEVICE_PREFIX_RE.test(trimmed)) return true;
   if (DRIVE_RELATIVE_RE.test(trimmed)) return true;
   const withoutDrive = /^[A-Za-z]:[\\/]/.test(trimmed) ? trimmed.slice(2) : trimmed;
@@ -109,8 +109,16 @@ export function workspaceUriToLocalPath(rawUri) {
     const localPath = fileURLToPath(parsed);
     if (isUnsafeLocalPath(localPath)) return null;
     return localPath;
-  } catch {
-    return null;
+  } catch (err) {
+    if (
+      err instanceof TypeError ||
+      err?.code === 'ERR_INVALID_FILE_URL_PATH' ||
+      err?.code === 'ERR_INVALID_FILE_URL_HOST' ||
+      err?.code === 'ERR_INVALID_URL_SCHEME'
+    ) {
+      return null;
+    }
+    throw err;
   }
 }
 

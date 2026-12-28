@@ -219,6 +219,9 @@ export class McpManagerService {
       while (out.endsWith('/')) {
         out = out.slice(0, -1);
       }
+      if (/^[A-Za-z]:(?:\/|$)/.test(out)) {
+        out = `${out[0].toLowerCase()}${out.slice(1)}`;
+      }
       return out;
     };
     const runtimePluginsList = Array.isArray(runtime.plugins) ? runtime.plugins : [];
@@ -362,6 +365,8 @@ export class McpManagerService {
 
   /**
    * Parses Smart Paste input into a declarative preview without persisting changes.
+   * Invalid URLs containing embedded credentials are redacted in the preview DTO;
+   * valid declarative fields remain editable for form pre-fill.
    *
    * @param {unknown} rawInput
    * @returns {ReturnType<typeof parseDeclarativeInput>}

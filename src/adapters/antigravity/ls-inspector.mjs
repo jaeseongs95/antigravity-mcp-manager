@@ -87,8 +87,13 @@ export function createAntigravityLsInspector({
       if (onDuckAbort && externalSignal && typeof externalSignal.removeEventListener === 'function') {
         try {
           externalSignal.removeEventListener('abort', onDuckAbort);
-        } catch {
-          // Ignore teardown errors from mock signal implementations
+        } catch (teardownErr) {
+          if (!(teardownErr instanceof TypeError)) {
+            console.warn(
+              '[antigravity-mcp-manager] ls-inspector abort listener cleanup failed:',
+              redactErrorMessage(teardownErr)
+            );
+          }
         }
       }
     }
