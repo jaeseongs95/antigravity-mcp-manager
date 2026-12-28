@@ -189,9 +189,39 @@ const SENSITIVE_DYNAMIC_RECEIVERS = createImmutableStringSet([
   'process',
 ]);
 const ALLOWED_USERSCRIPT_GRANTS = createImmutableStringSet(USERSCRIPT_GRANTS);
-const METADATA_DIRECTIVE_RE = /^\s*\/\/\s*@([A-Za-z0-9_-]+)(?:\s+(.*))?$/;
-const METADATA_SENSITIVE_DIRECTIVE_RE =
-  /^\s*\/\/\s*@(?:grant|require|match|include|exclude|connect|inject-into|run-at|updateURL|downloadURL)\b/i;
+const METADATA_DIRECTIVE_KEY_RE = /^[A-Za-z0-9_-]+$/;
+const METADATA_SENSITIVE_DIRECTIVES = createImmutableStringSet([
+  'grant',
+  'require',
+  'match',
+  'include',
+  'exclude',
+  'connect',
+  'inject-into',
+  'run-at',
+  'updateurl',
+  'downloadurl',
+]);
+
+function parseMetadataDirectiveLine(line) {
+  const trimmed = String(line || '').trim();
+  if (!trimmed.startsWith('//')) return null;
+  const afterSlash = trimmed.slice(2).trimStart();
+  if (!afterSlash.startsWith('@')) return null;
+  const rest = afterSlash.slice(1);
+  let sepIdx = -1;
+  for (let i = 0; i < rest.length; i += 1) {
+    const ch = rest.charCodeAt(i);
+    if (ch === 32 || ch === 9) {
+      sepIdx = i;
+      break;
+    }
+  }
+  const key = sepIdx === -1 ? rest : rest.slice(0, sepIdx);
+  if (!METADATA_DIRECTIVE_KEY_RE.test(key)) return null;
+  const val = sepIdx === -1 ? '' : rest.slice(sepIdx + 1).trim();
+  return { key, val };
+}
 
 function isForbiddenDynamicKey(propName) {
   if (!propName) return false;
@@ -434,16 +464,15 @@ function verifyUserscriptMetadataHeader(source, violations) {
 
     const inHeader = openLine !== -1 && closeLine === -1;
     if (inHeader) {
-      const m = line.match(METADATA_DIRECTIVE_RE);
-      if (!m) {
+      const parsed = parseMetadataDirectiveLine(line);
+      if (!parsed) {
         if (trimmed && !trimmed.startsWith('//')) {
           pushOnce('FORBIDDEN_METADATA:unclosed-header');
           closeLine = i;
         }
         continue;
       }
-      const key = m[1];
-      const val = String(m[2] || '').trim();
+      const { key, val } = parsed;
       if (key === 'grant') {
         if (!ALLOWED_USERSCRIPT_GRANTS.has(val)) {
           pushOnce(`FORBIDDEN_METADATA:@grant:${val || 'EMPTY'}`);
@@ -464,7 +493,8 @@ function verifyUserscriptMetadataHeader(source, violations) {
       continue;
     }
 
-    if (METADATA_SENSITIVE_DIRECTIVE_RE.test(line)) {
+    const outerDirective = parseMetadataDirectiveLine(line);
+    if (outerDirective && METADATA_SENSITIVE_DIRECTIVES.has(outerDirective.key.toLowerCase())) {
       pushOnce('FORBIDDEN_METADATA:spoofed-directive');
     }
     if (openLine === -1 && trimmed && !trimmed.startsWith('//') && !trimmed.startsWith('#!')) {

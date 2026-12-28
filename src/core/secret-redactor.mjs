@@ -563,10 +563,34 @@ export function decodeKeyForSensitivity(rawKey) {
   return extractLastBracketSegment(s).trim();
 }
 
+function isAsciiLowerOrDigit(code) {
+  return (code >= 97 && code <= 122) || (code >= 48 && code <= 57);
+}
+
+function isAsciiUpper(code) {
+  return code >= 65 && code <= 90;
+}
+
+function isAsciiLower(code) {
+  return code >= 97 && code <= 122;
+}
+
 function normalizeIdentifierForSensitivity(text) {
-  return String(text || '')
-    .replace(/([a-z0-9])([A-Z])/g, '$1_$2')
-    .replace(/([A-Z]+)([A-Z][a-z])/g, '$1_$2');
+  const s = String(text || '');
+  if (s.length < 2) return s;
+  let out = '';
+  for (let i = 0; i < s.length; i += 1) {
+    const cur = s.charCodeAt(i);
+    if (i > 0 && isAsciiUpper(cur)) {
+      const prev = s.charCodeAt(i - 1);
+      const next = i + 1 < s.length ? s.charCodeAt(i + 1) : 0;
+      if (isAsciiLowerOrDigit(prev) || (isAsciiUpper(prev) && isAsciiLower(next))) {
+        out += '_';
+      }
+    }
+    out += s[i];
+  }
+  return out;
 }
 
 function matchesSensitiveKeyPattern(candidate) {
