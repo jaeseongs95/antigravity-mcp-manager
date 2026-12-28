@@ -5,7 +5,7 @@
   "pluginId": "antigravity-mcp-manager",
   "displayName": "Antigravity MCP Manager",
   "description": "Safe visual manager for global MCP servers in mcp_config.json with read-only plugin inventory, Extenra Desktop & Unified Remote Host Bridge Config Bridge, and Remote Web storage draft sync.",
-  "version": "7.0.0",
+  "version": "7.1.0",
   "trustLevel": "trusted",
   "compatibility": {
     "surfaces": [
@@ -16,7 +16,7 @@
       "antigravity-desktop",
       "antigravity-remote-web"
     ],
-    "minHostVersion": "6.0.1"
+    "minHostVersion": "6.1.0"
   },
   "capabilities": [
     "renderer"
@@ -29,7 +29,7 @@
     }
   },
   "integrity": {
-    "rendererBundleSha256": "890f70f8fe30552b7ce7d137b6b918bfbe492ebe3a76b8677c280ae915ffe808"
+    "rendererBundleSha256": "00de9bf7a52181306e93e2915fe55d012ee5b1248f64654a05f91b70b9aa34f2"
   },
   "permissions": {
     "ui": {

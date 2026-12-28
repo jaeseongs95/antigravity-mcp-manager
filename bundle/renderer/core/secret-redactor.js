@@ -41,9 +41,12 @@ const SCHEME_RELATIVE_AUTHORITY_RE = /(^|[^A-Za-z0-9:/\\])(\/\/|\\\\|\/\\|\\\/)(
 const EMBEDDED_SCHEME_AUTHORITY_RE = /(:(?:\/\/|\\\\|\/\\|\\\/))([^/?#\s"<>`{}[\]]+)/g;
 const JSON_UNICODE_ESCAPE_RE = /\\u([0-9A-Fa-f]{4})/g;
 const SENSITIVE_SHORT_FLAG_EXACT_RE = /^-(?:b|u|H|P|p)$/;
-const SENSITIVE_SHORT_FLAG_VALUE_RE = /^(-(?:b|u|H|P|p))([ \t]*)(.+)$/;
-const INLINE_SENSITIVE_CLI_FLAG_RE = /(^|[\s"'])(-(?:b|u|H|P|p)|--(?:token|api[-_]?key|apikey|secret|password|passwd|pwd|auth(?:orization)?|header|hdr|headers|add[-_]?header|set[-_]?header|extra[-_]?header|cookie|bearer|access[-_]?token|client[-_]?secret|session[-_]?token|private[-_]?key))([ \t]*=?[ \t]*)("(?:\\.|[^"\\])*"|'(?:\\.|[^'\\])*'|\S+)/g;
-const INLINE_KV_USERINFO_RE = /(^|[^A-Za-z0-9._-])([^\s/:?#"'=,;&<>`{}[\]]+:[^\s/?#"'=,;&<>`{}[\]]+@[^\s/?#"'=,;&<>`{}[\]]+)/g;
+const SENSITIVE_SHORT_FLAG_VALUE_RE = /^(-(?:b|u|H|P|p))([ \t]*)(\S[^\r\n]*)$/;
+const SENSITIVE_SHORT_FLAG_WS_ONLY_RE = /^(-(?:b|u|H|P|p))([ \t]*)[ \t]$/;
+const INLINE_SENSITIVE_CLI_FLAG_EQ_RE = /(^|[\s"'])(-(?:b|u|H|P|p)|--(?:token|api[-_]?key|apikey|secret|password|passwd|pwd|auth(?:orization)?|header|hdr|headers|add[-_]?header|set[-_]?header|extra[-_]?header|cookie|bearer|access[-_]?token|client[-_]?secret|session[-_]?token|private[-_]?key))([ \t]*=[ \t]*)("(?:\\.|[^"\\])*"|'(?:\\.|[^'\\])*'|\S+)/g;
+const INLINE_SENSITIVE_CLI_FLAG_WS_RE = /(^|[\s"'])(-(?:b|u|H|P|p)|--(?:token|api[-_]?key|apikey|secret|password|passwd|pwd|auth(?:orization)?|header|hdr|headers|add[-_]?header|set[-_]?header|extra[-_]?header|cookie|bearer|access[-_]?token|client[-_]?secret|session[-_]?token|private[-_]?key))([ \t]+)("(?:\\.|[^"\\])*"|'(?:\\.|[^'\\])*'|[^=\s"']\S*)/g;
+const INLINE_SENSITIVE_CLI_SHORT_ATTACHED_RE = /(^|[\s"'])(-(?:b|u|H|P|p))("(?:\\.|[^"\\])*"|'(?:\\.|[^'\\])*'|[^=\s"']\S*)/g;
+const INLINE_KV_USERINFO_RE = /(^|[\s/?#"'=,;&<>`{}[\]])([^\s/:@?#"'=,;&<>`{}[\]]+:[^\s/?@#"'=,;&<>`{}[\]]+@[^\s/?#"'=,;&<>`{}[\]]+)/g;
 const MAX_INSPECT_LEN = 4096;
 
 const ALLOWED_DIAGNOSTIC_CODES_RAW = `
@@ -317,6 +320,7 @@ const DIAGNOSTIC_SAFE_SUMMARIES = Object.freeze(
     ERR_HOST_REFRESH_LS_UNAVAILABLE: 'Host language server endpoint is unavailable.',
   })
 );
+const DIAGNOSTIC_SAFE_SUMMARIES_MAP = new Map(Object.entries(DIAGNOSTIC_SAFE_SUMMARIES));
 
 const _DOMExceptionProto = typeof DOMException === 'function' ? DOMException.prototype : null;
 const _domExNameGetter =
@@ -454,26 +458,27 @@ function isAuthorityScanSafeHex(hex) {
  * Single-pass O(N) linear scanner that peels arbitrary-depth `%25` chains (e.g. `%2525253A` -> `:`)
  * without regex backtracking.
  */
-function peelPercent25ChainOnce(text, allowHexFn = null) {
-  if (!text.includes('%')) return text;
+function peelPercent25ChainOnce(text, authorityScanOnly = false) {
+  const input = String(text ?? '');
+  if (!input.includes('%')) return input;
   let out = '';
   let i = 0;
   let changed = false;
-  while (i < text.length) {
-    if (text.charCodeAt(i) !== 37 /* % */) {
-      out += text[i];
+  while (i < input.length) {
+    if (input.charCodeAt(i) !== 37 /* % */) {
+      out += input[i];
       i += 1;
       continue;
     }
     let j = i + 1;
     let saw25 = false;
-    while (j + 1 < text.length && text.charCodeAt(j) === 50 /* 2 */ && text.charCodeAt(j + 1) === 53 /* 5 */) {
+    while (j + 1 < input.length && input.charCodeAt(j) === 50 /* 2 */ && input.charCodeAt(j + 1) === 53 /* 5 */) {
       saw25 = true;
       j += 2;
     }
-    if (isAsciiByteHexPair(text, j)) {
-      const hex = text.slice(j, j + 2);
-      if (!allowHexFn || allowHexFn(hex)) {
+    if (isAsciiByteHexPair(input, j)) {
+      const hex = input.slice(j, j + 2);
+      if (!authorityScanOnly || isAuthorityScanSafeHex(hex)) {
         out += String.fromCharCode(Number.parseInt(hex, 16));
         i = j + 2;
         changed = true;
@@ -491,16 +496,16 @@ function peelPercent25ChainOnce(text, allowHexFn = null) {
       changed = true;
       continue;
     }
-    out += text[i];
+    out += input[i];
     i += 1;
   }
-  return changed ? out : text;
+  return changed ? out : input;
 }
 
 function decodeAsciiPercentBounded(text, maxPasses = 3) {
   let cur = String(text || '');
   for (let pass = 0; pass < maxPasses; pass += 1) {
-    const next = peelPercent25ChainOnce(cur, null);
+    const next = peelPercent25ChainOnce(cur, false);
     if (next === cur) break;
     cur = next;
   }
@@ -595,12 +600,13 @@ function hasAnyAuthoritySeparator(text) {
 }
 
 function decodeForAuthorityScan(text) {
-  if (!text.includes('%')) return text;
+  const input = String(text ?? '');
+  if (!input.includes('%')) return input;
   // Peel arbitrary nested %25 chains and percent-encoded ASCII bytes except single %2F/%3F/%23/%5C/%20
   // so encoded delimiters inside userinfo do not truncate the authority token before '@'.
-  let cur = text;
+  let cur = input;
   for (let pass = 0; pass < 3; pass += 1) {
-    const next = peelPercent25ChainOnce(cur, isAuthorityScanSafeHex);
+    const next = peelPercent25ChainOnce(cur, true);
     if (next === cur) break;
     cur = next;
   }
@@ -769,9 +775,9 @@ function redactUrlParamValue(val, depth = 0) {
   return val;
 }
 
-function redactParsedSearchParams(parsed, depth) {
+function buildRedactedSearchString(searchParamsEntries, depth) {
   let queryChanged = false;
-  const nextEntries = Array.from(parsed.searchParams.entries(), ([key, val]) => {
+  const nextEntries = searchParamsEntries.map(([key, val]) => {
     const decKey = key.includes('%') ? decodeKeyForSensitivity(key) : key;
     if (decKey.includes('=')) {
       const eqIdx = decKey.indexOf('=');
@@ -800,9 +806,7 @@ function redactParsedSearchParams(parsed, depth) {
     }
     return [key, val];
   });
-  if (queryChanged) {
-    parsed.search = new URLSearchParams(nextEntries).toString();
-  }
+  return queryChanged ? new URLSearchParams(nextEntries).toString() : null;
 }
 
 function hasInspectableUrlChars(part) {
@@ -812,10 +816,12 @@ function hasInspectableUrlChars(part) {
 }
 
 function redactUrlInternal(rawUrl, depth = 0) {
-  if (typeof rawUrl !== 'string' || !rawUrl.trim()) return '';
-  if (depth > 3) return redactUrlSegment(rawUrl, depth);
+  if (typeof rawUrl !== 'string') return '';
+  const input = String(rawUrl);
+  if (!input.trim()) return '';
+  if (depth > 3) return redactUrlSegment(input, depth);
   // Decode JSON \uXXXX escapes before WHATWG ASCII tab/CR/LF stripping and authority scanning.
-  const unicodeDecoded = rawUrl.includes('\\u') ? decodeJsonUnicodeEscapesLinear(rawUrl) : rawUrl;
+  const unicodeDecoded = input.includes('\\u') ? decodeJsonUnicodeEscapesLinear(input) : input;
   const cleaned = unicodeDecoded.replace(/[\t\r\n]+/g, '').trim();
   if (!cleaned) return '';
 
@@ -866,7 +872,10 @@ function redactUrlInternal(rawUrl, depth = 0) {
     }
   }
   if (parsed.search) {
-    redactParsedSearchParams(parsed, depth);
+    const nextSearch = buildRedactedSearchString(Array.from(parsed.searchParams.entries()), depth);
+    if (nextSearch !== null) {
+      parsed.search = nextSearch;
+    }
   }
   if (hasInspectableUrlChars(parsed.hash)) {
     const nextHash = redactUrlSegment(parsed.hash, depth + 1);
@@ -896,11 +905,9 @@ function redactUrl(rawUrl) {
  */
 function maskSecretMap(mapObj) {
   if (!isPlainObject(mapObj)) return {};
-  const masked = {};
-  for (const [k, v] of Object.entries(mapObj)) {
-    masked[k] = typeof v === 'string' && v.length > 0 ? REDACTED_MASK : '';
-  }
-  return masked;
+  return Object.fromEntries(
+    Object.entries(mapObj).map(([k, v]) => [k, typeof v === 'string' && v.length > 0 ? REDACTED_MASK : ''])
+  );
 }
 
 function isUrlOrEncodedUrlArg(value) {
@@ -910,6 +917,19 @@ function isUrlOrEncodedUrlArg(value) {
   if (!trimmed.includes('%')) return false;
   const decoded = decodeAsciiPercentBounded(trimmed, 3);
   return looksLikeUrlOrSchemeRelative(decoded);
+}
+
+function replaceInlineCliFlagMatch(full, lead, flag, sep, val) {
+  if (stripOuterQuotesAndTrim(val) === 'REDACTED') return full;
+  return `${lead}${flag}${sep}REDACTED`;
+}
+
+function redactInlineSensitiveCliFlags(text) {
+  const afterEq = text.replace(INLINE_SENSITIVE_CLI_FLAG_EQ_RE, replaceInlineCliFlagMatch);
+  const afterWs = afterEq.replace(INLINE_SENSITIVE_CLI_FLAG_WS_RE, replaceInlineCliFlagMatch);
+  return afterWs.replace(INLINE_SENSITIVE_CLI_SHORT_ATTACHED_RE, (full, lead, flag, val) =>
+    stripOuterQuotesAndTrim(val) === 'REDACTED' ? full : `${lead}${flag}REDACTED`
+  );
 }
 
 /**
@@ -923,11 +943,9 @@ function redactCliArgValue(arg) {
   if (isUrlOrEncodedUrlArg(arg)) {
     return redactUrl(arg);
   }
-  const shortMatch = SENSITIVE_SHORT_FLAG_VALUE_RE.exec(arg);
+  const shortMatch = SENSITIVE_SHORT_FLAG_VALUE_RE.exec(arg) || SENSITIVE_SHORT_FLAG_WS_ONLY_RE.exec(arg);
   if (shortMatch) {
-    const [, flag, ws, rawRest] = shortMatch;
-    const unwrapped = stripOuterQuotesAndTrim(rawRest);
-    if (unwrapped === 'REDACTED') return `${flag}${ws}REDACTED`;
+    const [, flag, ws] = shortMatch;
     return `${flag}${ws}REDACTED`;
   }
   const kvMatch = SENSITIVE_ARG_KV_RE.exec(arg);
@@ -953,10 +971,7 @@ function redactCliArgValue(arg) {
   }
   let nextArg = arg;
   if (nextArg.includes('-')) {
-    nextArg = nextArg.replace(INLINE_SENSITIVE_CLI_FLAG_RE, (full, lead, flag, sep, val) => {
-      if (stripOuterQuotesAndTrim(val) === 'REDACTED') return full;
-      return `${lead}${flag}${sep}REDACTED`;
-    });
+    nextArg = redactInlineSensitiveCliFlags(nextArg);
   }
   if (hasAnyAuthoritySeparator(nextArg) || nextArg.includes('?') || nextArg.includes('&') || nextArg.includes('%')) {
     return redactUrlSegment(nextArg, 0);
@@ -1013,15 +1028,14 @@ function redactExtensionValue(value, depth = 0) {
     return value.map((item) => redactExtensionValue(item, depth + 1));
   }
   if (isPlainObject(value)) {
-    const out = {};
-    for (const [k, v] of Object.entries(value)) {
-      if (isSensitiveKeyName(k)) {
-        out[k] = typeof v === 'string' ? (v.length > 0 ? REDACTED_MASK : '') : REDACTED_MASK;
-      } else {
-        out[k] = redactExtensionValue(v, depth + 1);
-      }
-    }
-    return out;
+    return Object.fromEntries(
+      Object.entries(value).map(([k, v]) => {
+        if (isSensitiveKeyName(k)) {
+          return [k, typeof v === 'string' ? (v.length > 0 ? REDACTED_MASK : '') : REDACTED_MASK];
+        }
+        return [k, redactExtensionValue(v, depth + 1)];
+      })
+    );
   }
   return value;
 }
@@ -1035,23 +1049,26 @@ function redactExtensionValue(value, depth = 0) {
  */
 function redactServerSpec(spec) {
   if (!isPlainObject(spec)) return {};
-  const out = {};
-  for (const [k, v] of Object.entries(spec)) {
-    if (k === 'env' && isPlainObject(v)) {
-      out.env = maskSecretMap(v);
-    } else if (k === 'headers' && isPlainObject(v)) {
-      out.headers = maskSecretMap(v);
-    } else if ((k === 'url' || k === 'serverUrl') && typeof v === 'string') {
-      out[k] = redactUrl(v);
-    } else if (k === 'args' && Array.isArray(v)) {
-      out.args = redactArgsList(v);
-    } else if (isSensitiveKeyName(k)) {
-      out[k] = typeof v === 'string' ? (v.length > 0 ? REDACTED_MASK : '') : REDACTED_MASK;
-    } else {
-      out[k] = redactExtensionValue(v, 0);
-    }
-  }
-  return out;
+  return Object.fromEntries(
+    Object.entries(spec).map(([k, v]) => {
+      if (k === 'env' && isPlainObject(v)) {
+        return ['env', maskSecretMap(v)];
+      }
+      if (k === 'headers' && isPlainObject(v)) {
+        return ['headers', maskSecretMap(v)];
+      }
+      if ((k === 'url' || k === 'serverUrl') && typeof v === 'string') {
+        return [k, redactUrl(v)];
+      }
+      if (k === 'args' && Array.isArray(v)) {
+        return ['args', redactArgsList(v)];
+      }
+      if (isSensitiveKeyName(k)) {
+        return [k, typeof v === 'string' ? (v.length > 0 ? REDACTED_MASK : '') : REDACTED_MASK];
+      }
+      return [k, redactExtensionValue(v, 0)];
+    })
+  );
 }
 
 function tryClassifyStructuredHostDiagnostic(input) {
@@ -1062,7 +1079,7 @@ function tryClassifyStructuredHostDiagnostic(input) {
     const code = diagCode.trim();
     const rawCat = typeof diagCategory === 'string' ? diagCategory.trim() : '';
     const category = ALLOWED_DIAGNOSTIC_CATEGORIES.has(rawCat) ? rawCat : inferCategoryFromCode(code);
-    const safeSummary = Object.hasOwn(DIAGNOSTIC_SAFE_SUMMARIES, code) ? DIAGNOSTIC_SAFE_SUMMARIES[code] : code;
+    const safeSummary = DIAGNOSTIC_SAFE_SUMMARIES_MAP.get(code) || code;
     return Object.freeze({
       code,
       category,

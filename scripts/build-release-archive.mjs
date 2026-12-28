@@ -2,7 +2,7 @@
 /**
  * Zero-Dependency Deterministic Release Archive & SHA256SUMS Builder (`scripts/build-release-archive.mjs`).
  *
- * Emits Extenra v6.0.1+ trusted-asset-verifier / github-addon-installer compatible `AddonManifest.v4` release assets:
+ * Emits Extenra v6.1.0+ trusted-asset-verifier / github-addon-installer compatible `AddonManifest.v4` release assets:
  * - `antigravity-mcp-manager-v<version>.tar.gz` (deterministic POSIX USTAR tar + gzip including `bundle/renderer/**`)
  * - `antigravity-mcp-manager.user.js` & `antigravity-mcp-manager.meta.js` (modular `@require` Userscript)
  * - `SHA256SUMS.txt` (SHA-256 manifest for archive and userscript assets)
@@ -44,6 +44,7 @@ export const RELEASE_ROOT_FILES = Object.freeze([
   'addon-manifest.json',
   'plugin.json',
   'package.json',
+  'bundle/package.json',
   'LICENSE',
   'README.md',
   'README.ko.md',

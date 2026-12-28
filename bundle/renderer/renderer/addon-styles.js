@@ -6,10 +6,10 @@
  * Tier-3 Canvas CSS Definitions (`src/adapters/antigravity/renderer/addon-styles.mjs`).
  *
  * SOLID Responsibility (SRP):
- * - Declares Extenra (`extenra` v6.0.1+) `--ag-*` semantic theme-tokenized CSS for the Tier-3
+ * - Declares Extenra (`extenra` v6.1.0+) `--ag-*` semantic theme-tokenized CSS for the Tier-3
  *   `NativeMcpPanel` mounted inside host-managed Shadow DOM overlays (`ui.openModal` /
  *   `ui.registerSettingsPage`) via `ctx.ui.createStyleElementSafe(buildNativePanelCss())`.
- * - Aligns with Extenra v6.0.1 semantic tokens (`--ag-primary`, `--ag-primary-hover`, `--ag-primary-fg`,
+ * - Aligns with Extenra v6.1.0 semantic tokens (`--ag-primary`, `--ag-primary-hover`, `--ag-primary-fg`,
  *   `--ag-input-bg`, `--ag-surface-hover`, `--ag-border-strong`, `--ag-focus-ring`,
  *   `--ag-scrollbar-thumb`, `--ag-scrollbar-thumb-hover`, `--ag-radius`) with WCAG 2.2 AA contrast.
  * - 100% compliant with Extenra `validateSafeCssText` (zero `@import`, zero CSS nesting,

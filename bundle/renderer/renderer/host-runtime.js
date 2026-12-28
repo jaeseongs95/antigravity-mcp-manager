@@ -59,7 +59,12 @@ function createVisibilityAwarePoller({
   let generation = 0;
 
   function scheduleTimeout(fn, delayMs) {
-    return typeof runtime?.setTimeout === 'function' ? runtime.setTimeout(fn, delayMs) : setTimeout(fn, delayMs);
+    if (typeof fn !== 'function') {
+      throw new TypeError('ERR_INVALID_TIMER_CALLBACK');
+    }
+    return typeof runtime?.setTimeout === 'function'
+      ? runtime.setTimeout(() => fn(), delayMs)
+      : setTimeout(() => fn(), delayMs);
   }
 
   function cancelTimeout(id) {
@@ -191,21 +196,23 @@ function assertAddonContextV3(ctx) {
   if (ctx.apiVersion !== 3) {
     throw new Error(`ERR_UNSUPPORTED_ADDON_API_VERSION:${String(ctx.apiVersion)}`);
   }
-  for (const ns of ['meta', 'env', 'ui', 'storage', 'i18n', 'theme', 'lifecycle']) {
-    if (!ctx[ns] || typeof ctx[ns] !== 'object') {
-      throw new Error(`ERR_INVALID_ADDON_CONTEXT_V3:${ns}`);
-    }
-  }
-  for (const fn of ['openPanel', 'openModal', 'registerSettingsPage', 'registerStatusItem', 'registerCommand', 'showToast', 'confirm']) {
-    if (typeof ctx.ui[fn] !== 'function') {
-      throw new Error(`ERR_INVALID_ADDON_CONTEXT_V3:ui.${fn}`);
-    }
-  }
-  for (const fn of ['get', 'set', 'onDidChange']) {
-    if (typeof ctx.storage[fn] !== 'function') {
-      throw new Error(`ERR_INVALID_ADDON_CONTEXT_V3:storage.${fn}`);
-    }
-  }
+  if (!ctx.meta || typeof ctx.meta !== 'object') throw new Error('ERR_INVALID_ADDON_CONTEXT_V3:meta');
+  if (!ctx.env || typeof ctx.env !== 'object') throw new Error('ERR_INVALID_ADDON_CONTEXT_V3:env');
+  if (!ctx.ui || typeof ctx.ui !== 'object') throw new Error('ERR_INVALID_ADDON_CONTEXT_V3:ui');
+  if (!ctx.storage || typeof ctx.storage !== 'object') throw new Error('ERR_INVALID_ADDON_CONTEXT_V3:storage');
+  if (!ctx.i18n || typeof ctx.i18n !== 'object') throw new Error('ERR_INVALID_ADDON_CONTEXT_V3:i18n');
+  if (!ctx.theme || typeof ctx.theme !== 'object') throw new Error('ERR_INVALID_ADDON_CONTEXT_V3:theme');
+  if (!ctx.lifecycle || typeof ctx.lifecycle !== 'object') throw new Error('ERR_INVALID_ADDON_CONTEXT_V3:lifecycle');
+  if (typeof ctx.ui.openPanel !== 'function') throw new Error('ERR_INVALID_ADDON_CONTEXT_V3:ui.openPanel');
+  if (typeof ctx.ui.openModal !== 'function') throw new Error('ERR_INVALID_ADDON_CONTEXT_V3:ui.openModal');
+  if (typeof ctx.ui.registerSettingsPage !== 'function') throw new Error('ERR_INVALID_ADDON_CONTEXT_V3:ui.registerSettingsPage');
+  if (typeof ctx.ui.registerStatusItem !== 'function') throw new Error('ERR_INVALID_ADDON_CONTEXT_V3:ui.registerStatusItem');
+  if (typeof ctx.ui.registerCommand !== 'function') throw new Error('ERR_INVALID_ADDON_CONTEXT_V3:ui.registerCommand');
+  if (typeof ctx.ui.showToast !== 'function') throw new Error('ERR_INVALID_ADDON_CONTEXT_V3:ui.showToast');
+  if (typeof ctx.ui.confirm !== 'function') throw new Error('ERR_INVALID_ADDON_CONTEXT_V3:ui.confirm');
+  if (typeof ctx.storage.get !== 'function') throw new Error('ERR_INVALID_ADDON_CONTEXT_V3:storage.get');
+  if (typeof ctx.storage.set !== 'function') throw new Error('ERR_INVALID_ADDON_CONTEXT_V3:storage.set');
+  if (typeof ctx.storage.onDidChange !== 'function') throw new Error('ERR_INVALID_ADDON_CONTEXT_V3:storage.onDidChange');
   if (typeof ctx.lifecycle.onDispose !== 'function') {
     throw new Error('ERR_INVALID_ADDON_CONTEXT_V3:lifecycle.onDispose');
   }
@@ -219,10 +226,11 @@ function assertAddonContextV3(ctx) {
  * @returns {Readonly<Record<string, unknown>>}
  */
 function createHostRuntime({ ctx, doc = typeof document !== 'undefined' ? document : null }) {
-  const v3 = assertAddonContextV3(ctx);
+  assertAddonContextV3(ctx);
+  const v3 = ctx;
   const pluginId = String(v3.meta.pluginId || 'antigravity-mcp-manager');
   const displayName = String(v3.meta.displayName || 'Antigravity MCP Manager');
-  const version = String(v3.meta.version || '7.0.0');
+  const version = String(v3.meta.version || '7.1.0');
   const trustLevel = String(v3.meta.trustLevel || 'restricted');
   const surface = v3.env.surface === ADDON_SURFACES.REMOTE_WEB ? ADDON_SURFACES.REMOTE_WEB : ADDON_SURFACES.DESKTOP;
   const hostVersion =
@@ -500,11 +508,15 @@ function createHostRuntime({ ctx, doc = typeof document !== 'undefined' ? docume
   }
 
   async function callUpdateStatusMethod(methodName, failReason) {
-    if (!v3.updates || typeof v3.updates[methodName] !== 'function') {
+    const isCheck = methodName === 'check';
+    const hasMethod = isCheck
+      ? Boolean(v3.updates && typeof v3.updates.check === 'function')
+      : Boolean(v3.updates && typeof v3.updates.getStatus === 'function');
+    if (!hasMethod) {
       return normalizeUpdateStatus({ ok: false, supported: false }, 'ERR_UPDATES_UNSUPPORTED');
     }
     try {
-      const res = await v3.updates[methodName]();
+      const res = isCheck ? await v3.updates.check() : await v3.updates.getStatus();
       return normalizeUpdateStatus(res);
     } catch (err) {
       return normalizeUpdateStatus(
@@ -805,18 +817,26 @@ function createHostRuntime({ ctx, doc = typeof document !== 'undefined' ? docume
       typeof v3.lifecycle.whenDomReady === 'function'
         ? Promise.resolve(v3.lifecycle.whenDomReady())
         : Promise.resolve(true),
-    setTimeout: (fn, delayMs) =>
-      typeof v3.lifecycle.setTimeout === 'function'
-        ? v3.lifecycle.setTimeout(fn, delayMs)
-        : globalThis.setTimeout(fn, delayMs),
+    setTimeout: (fn, delayMs) => {
+      if (typeof fn !== 'function') {
+        throw new TypeError('ERR_INVALID_TIMER_CALLBACK');
+      }
+      return typeof v3.lifecycle.setTimeout === 'function'
+        ? v3.lifecycle.setTimeout(() => fn(), delayMs)
+        : globalThis.setTimeout(() => fn(), delayMs);
+    },
     clearTimeout: (id) =>
       typeof v3.lifecycle.clearTimeout === 'function'
         ? v3.lifecycle.clearTimeout(id)
         : globalThis.clearTimeout(id),
-    setInterval: (fn, intervalMs) =>
-      typeof v3.lifecycle.setInterval === 'function'
-        ? v3.lifecycle.setInterval(fn, intervalMs)
-        : globalThis.setInterval(fn, intervalMs),
+    setInterval: (fn, intervalMs) => {
+      if (typeof fn !== 'function') {
+        throw new TypeError('ERR_INVALID_TIMER_CALLBACK');
+      }
+      return typeof v3.lifecycle.setInterval === 'function'
+        ? v3.lifecycle.setInterval(() => fn(), intervalMs)
+        : globalThis.setInterval(() => fn(), intervalMs);
+    },
     clearInterval: (id) =>
       typeof v3.lifecycle.clearInterval === 'function'
         ? v3.lifecycle.clearInterval(id)

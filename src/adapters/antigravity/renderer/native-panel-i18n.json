@@ -21,8 +21,8 @@
     "mcp_config.json을 저장하고 Antigravity MCP 서버 목록을 갱신했습니다."
   ],
   "savedPendingHostRefreshNotice": [
-    "Saved mcp_config.json. Automatic host refresh requires Extenra v6.0.1+ (start a new turn or restart Antigravity if the native MCP Servers list does not update immediately).",
-    "mcp_config.json에 저장했습니다. 즉시 자동 갱신은 Extenra v6.0.1+가 필요하며, 기본 MCP 서버 목록에 바로 보이지 않으면 새 대화를 시작하거나 Antigravity를 재시작하세요."
+    "Saved mcp_config.json. Automatic host refresh requires Extenra v6.1.0+ (start a new turn or restart Antigravity if the native MCP Servers list does not update immediately).",
+    "mcp_config.json에 저장했습니다. 즉시 자동 갱신은 Extenra v6.1.0+가 필요하며, 기본 MCP 서버 목록에 바로 보이지 않으면 새 대화를 시작하거나 Antigravity를 재시작하세요."
   ],
   "retryHostRefresh": ["Retry Host Refresh", "호스트 갱신 재시도"],
   "refreshServer": ["Refresh", "갱신"],

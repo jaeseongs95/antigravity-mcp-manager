@@ -64,6 +64,28 @@ function hasForbiddenKeyRecursive(node) {
  * @property {{ message: string, line: number | null, column: number | null } | null} parseError
  */
 
+function readOwnPlainEntry(obj, key) {
+  if (!isPlainObject(obj)) return undefined;
+  return new Map(Object.entries(obj)).get(key);
+}
+
+function replacePlainKey(obj, key, value) {
+  const entries = [];
+  let replaced = false;
+  for (const [k, v] of Object.entries(obj)) {
+    if (k === key) {
+      entries.push([k, value]);
+      replaced = true;
+    } else {
+      entries.push([k, v]);
+    }
+  }
+  if (!replaced) {
+    entries.push([key, value]);
+  }
+  return Object.fromEntries(entries);
+}
+
 /**
  * Parses `rawText` fail-closed.
  * - `exists === false` -> empty valid document `{ mcpServers: {} }` with `sha256: null`.
@@ -81,7 +103,7 @@ async function parseConfigDocument(rawText, exists = true, serversRootKey = 'mcp
       exists: false,
       sha256: null,
       eol: '\n',
-      doc: { [serversRootKey]: {} },
+      doc: Object.fromEntries([[serversRootKey, {}]]),
       servers: {},
       rawText: '',
       parseError: null,
@@ -169,7 +191,7 @@ async function parseConfigDocument(rawText, exists = true, serversRootKey = 'mcp
     };
   }
 
-  const serversObj = parsed[serversRootKey];
+  const serversObj = readOwnPlainEntry(parsed, serversRootKey);
   if (serversObj !== undefined && !isPlainObject(serversObj)) {
     return {
       ok: false,
@@ -268,32 +290,32 @@ function mergeServerSpecLossless(existingSpec, nextSpec) {
  * @returns {string}
  */
 function applyUpsertToDocument(parsedDoc, { name, originalName = null, spec }, serversRootKey = 'mcpServers') {
-  const nextDoc = { ...parsedDoc.doc };
-  const prevServers = isPlainObject(parsedDoc.doc[serversRootKey]) ? parsedDoc.doc[serversRootKey] : {};
-  const nextServers = {};
+  const rawPrev = readOwnPlainEntry(parsedDoc.doc, serversRootKey);
+  const prevServers = isPlainObject(rawPrev) ? rawPrev : {};
   const targetLookup = originalName || name;
   const existingSpec = Object.hasOwn(prevServers, targetLookup)
-    ? prevServers[targetLookup]
+    ? readOwnPlainEntry(prevServers, targetLookup)
     : null;
   const merged = mergeServerSpecLossless(existingSpec, spec);
 
+  const nextEntries = [];
   let inserted = false;
   for (const [k, v] of Object.entries(prevServers)) {
     if (originalName && k === originalName) {
-      nextServers[name] = merged;
+      nextEntries.push([name, merged]);
       inserted = true;
     } else if (!originalName && k === name) {
-      nextServers[name] = merged;
+      nextEntries.push([name, merged]);
       inserted = true;
     } else {
-      nextServers[k] = v;
+      nextEntries.push([k, v]);
     }
   }
   if (!inserted) {
-    nextServers[name] = merged;
+    nextEntries.push([name, merged]);
   }
 
-  nextDoc[serversRootKey] = nextServers;
+  const nextDoc = replacePlainKey(parsedDoc.doc, serversRootKey, Object.fromEntries(nextEntries));
   return serializeConfigDocument(nextDoc, parsedDoc.eol);
 }
 
@@ -307,17 +329,17 @@ function applyUpsertToDocument(parsedDoc, { name, originalName = null, spec }, s
  * @returns {string | null}
  */
 function applyToggleDisabledToDocument(parsedDoc, name, disabled, serversRootKey = 'mcpServers') {
-  const prevServers = isPlainObject(parsedDoc.doc[serversRootKey]) ? parsedDoc.doc[serversRootKey] : {};
+  const rawPrev = readOwnPlainEntry(parsedDoc.doc, serversRootKey);
+  const prevServers = isPlainObject(rawPrev) ? rawPrev : {};
   if (!Object.hasOwn(prevServers, name)) {
     return null;
   }
-  const nextDoc = { ...parsedDoc.doc };
-  const nextServers = { ...prevServers };
-  const updated = { ...prevServers[name] };
+  const existing = readOwnPlainEntry(prevServers, name);
+  const updated = { ...(isPlainObject(existing) ? existing : {}) };
   if (disabled) updated.disabled = true;
   else delete updated.disabled;
-  nextServers[name] = updated;
-  nextDoc[serversRootKey] = nextServers;
+  const nextServers = replacePlainKey(prevServers, name, updated);
+  const nextDoc = replacePlainKey(parsedDoc.doc, serversRootKey, nextServers);
   return serializeConfigDocument(nextDoc, parsedDoc.eol);
 }
 
@@ -330,16 +352,16 @@ function applyToggleDisabledToDocument(parsedDoc, name, disabled, serversRootKey
  * @returns {string | null}
  */
 function applyDeleteFromDocument(parsedDoc, name, serversRootKey = 'mcpServers') {
-  const prevServers = isPlainObject(parsedDoc.doc[serversRootKey]) ? parsedDoc.doc[serversRootKey] : {};
+  const rawPrev = readOwnPlainEntry(parsedDoc.doc, serversRootKey);
+  const prevServers = isPlainObject(rawPrev) ? rawPrev : {};
   if (!Object.hasOwn(prevServers, name)) {
     return null;
   }
-  const nextDoc = { ...parsedDoc.doc };
-  const nextServers = {};
+  const nextEntries = [];
   for (const [k, v] of Object.entries(prevServers)) {
-    if (k !== name) nextServers[k] = v;
+    if (k !== name) nextEntries.push([k, v]);
   }
-  nextDoc[serversRootKey] = nextServers;
+  const nextDoc = replacePlainKey(parsedDoc.doc, serversRootKey, Object.fromEntries(nextEntries));
   return serializeConfigDocument(nextDoc, parsedDoc.eol);
 }
 

@@ -100,8 +100,8 @@ const SHELL_I18N = Object.freeze({
       disabled ? `Disabled "${name}".` : `Enabled "${name}".`,
     toggledPendingHostRefreshToast: (name, disabled) =>
       disabled
-        ? `Disabled "${name}" in mcp_config.json (native list syncs on next turn/restart without Extenra v6.0.1+).`
-        : `Enabled "${name}" in mcp_config.json (native list syncs on next turn/restart without Extenra v6.0.1+).`,
+        ? `Disabled "${name}" in mcp_config.json (native list syncs on next turn/restart without Extenra v6.1.0+).`
+        : `Enabled "${name}" in mcp_config.json (native list syncs on next turn/restart without Extenra v6.1.0+).`,
     toggledHostRefreshFailedToast: (name, disabled) =>
       disabled
         ? `Disabled "${name}" in mcp_config.json, but host MCP refresh did not complete.`
@@ -176,8 +176,8 @@ const SHELL_I18N = Object.freeze({
       disabled ? `"${name}" 서버를 비활성화했습니다.` : `"${name}" 서버를 활성화했습니다.`,
     toggledPendingHostRefreshToast: (name, disabled) =>
       disabled
-        ? `"${name}" 서버를 비활성화했습니다 (Extenra v6.0.1+ 미적용 시 다음 대화/재시작 후 기본 목록 반영).`
-        : `"${name}" 서버를 활성화했습니다 (Extenra v6.0.1+ 미적용 시 다음 대화/재시작 후 기본 목록 반영).`,
+        ? `"${name}" 서버를 비활성화했습니다 (Extenra v6.1.0+ 미적용 시 다음 대화/재시작 후 기본 목록 반영).`
+        : `"${name}" 서버를 활성화했습니다 (Extenra v6.1.0+ 미적용 시 다음 대화/재시작 후 기본 목록 반영).`,
     toggledHostRefreshFailedToast: (name, disabled) =>
       disabled
         ? `"${name}" 서버를 비활성화했으나 호스트 MCP 자동 갱신이 완료되지 않았습니다.`
@@ -486,7 +486,7 @@ function createMcpV3Shell({
   }
 
   function dict() {
-    return SHELL_I18N[getLang()];
+    return getLang() === 'ko' ? SHELL_I18N.ko : SHELL_I18N.en;
   }
 
   function syncSectionAction() {
@@ -1181,7 +1181,7 @@ function createMcpV3Shell({
       );
     }
 
-    // Extenra v6.0.1+ Tier-1 Declarative Section Action:
+    // Extenra v6.1.0+ Tier-1 Declarative Section Action:
     // Mounts a host-styled action button on the Customizations -> MCP Servers section header
     // (Desktop & Remote Web) with zero plugin-side DOM scraping.
     const canMountSectionAction =

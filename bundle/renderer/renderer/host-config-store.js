@@ -654,27 +654,30 @@ function createHostBridgeRuntimeInspector(ctx) {
         return { available: false, isLoading: false, servers: {}, plugins: [] };
       }
       const rawServers = res.servers && typeof res.servers === 'object' ? res.servers : {};
-      const servers = Object.create(null);
+      const serverEntries = [];
       for (const [name, entry] of Object.entries(rawServers)) {
         if (!name || !entry || typeof entry !== 'object') continue;
         const diagnostic = normalizeDiagnosticObject(entry.diagnostic);
         const safeErr =
           diagnostic?.safeSummary ||
           (typeof entry.error === 'string' && entry.error.trim() ? redactErrorMessage(entry.error.trim()) : null);
-        servers[name] = {
-          status: String(entry.status || MCP_SERVER_STATUS.UNKNOWN),
-          toolCount: Number.isFinite(Number(entry.toolCount)) ? Math.max(0, Number(entry.toolCount)) : 0,
-          toolNames: [],
-          hasAuthToken: Boolean(entry.hasAuthToken),
-          needsAuth: Boolean(entry.needsAuth),
-          ...(diagnostic ? { diagnostic } : {}),
-          error: safeErr,
-        };
+        serverEntries.push([
+          name,
+          {
+            status: String(entry.status || MCP_SERVER_STATUS.UNKNOWN),
+            toolCount: Number.isFinite(Number(entry.toolCount)) ? Math.max(0, Number(entry.toolCount)) : 0,
+            toolNames: [],
+            hasAuthToken: Boolean(entry.hasAuthToken),
+            needsAuth: Boolean(entry.needsAuth),
+            ...(diagnostic ? { diagnostic } : {}),
+            error: safeErr,
+          },
+        ]);
       }
       return {
         available: true,
         isLoading: Boolean(res.isLoading),
-        servers,
+        servers: Object.fromEntries(serverEntries),
         plugins: [],
       };
     } catch {

@@ -2,7 +2,7 @@
 /**
  * Zero-Dependency Modular Public HTTPS Userscript Builder (`scripts/build-userscript.mjs`).
  *
- * Emits Extenra (`extenra` v6.0.1+)-compatible modular `AddonManifest.v4` `@require` Userscript artifacts:
+ * Emits Extenra (`extenra` v6.1.0+)-compatible modular `AddonManifest.v4` `@require` Userscript artifacts:
  * - `antigravity-mcp-manager.user.js`
  * - `antigravity-mcp-manager.meta.js`
  * - `build-manifest.json`
@@ -14,7 +14,7 @@
  *   stripping desktop-only `configBridge`/`localLoopback`, fail-closed `trustLevel: "restricted"`,
  *   `rendererBundleSha256`, `entryKey`, `registerModules(__defineJs, __defineJson)` with full GM_*
  *   lexical shadowing, `@namespace https://github.com/jaeseongs95/extenra`,
- *   pinned `@require https://github.com/jaeseongs95/extenra/releases/download/v6.0.1/antigravity-remote-host.lib.js#sha256=<64hex>`,
+ *   pinned `@require https://github.com/jaeseongs95/extenra/releases/download/v6.1.0/antigravity-remote-host.lib.js#sha256=<64hex>`,
  *   `@inject-into content`, and `GM_*` grants.
  * - Windows FS safety: validates all input and output paths with ancestor/leaf `lstatSync`
  *   (no `existsSync` precheck), blocking symlinks/NTFS junctions, UNC shares, NTFS ADS (`:`),
@@ -57,9 +57,9 @@ export const ROOT_DIR = path.resolve(__dirname, '..');
 export const DEFAULT_OUT_DIR = path.join(ROOT_DIR, 'dist', 'userscript');
 export const DEFAULT_NAMESPACE = 'https://github.com/jaeseongs95/extenra';
 export const DEFAULT_HOST_LIB_SHA256 =
-  '2e8297ef8281167b5b547691e64012f21283233fc827d9207ebf64db4aa32359';
+  '5ae561fcc73a8e09ac5b8e0307d59f648c54e0865bd7c4740b04bd549d3d7a44';
 export const DEFAULT_HOST_LIB_BASE_URL =
-  'https://github.com/jaeseongs95/extenra/releases/download/v6.0.1/antigravity-remote-host.lib.js';
+  'https://github.com/jaeseongs95/extenra/releases/download/v6.1.0/antigravity-remote-host.lib.js';
 export const DEFAULT_HOST_LIB_URL = `${DEFAULT_HOST_LIB_BASE_URL}#sha256=${DEFAULT_HOST_LIB_SHA256}`;
 export const DEFAULT_UPDATE_BASE_URL =
   'https://github.com/jaeseongs95/antigravity-mcp-manager/releases/latest/download';
@@ -343,7 +343,9 @@ function scanSafetyTokens(tokens, violations) {
     if (!violations.includes(code)) violations.push(code);
   };
   let prevPropWasConstructor = false;
+  let skipUntilIdx = -1;
   for (let i = 0; i < tokens.length; i += 1) {
+    if (i <= skipUntilIdx) continue;
     const tok = tokens[i];
     const prev = i > 0 ? tokens[i - 1] : null;
     const next = i + 1 < tokens.length ? tokens[i + 1] : null;
@@ -396,7 +398,7 @@ function scanSafetyTokens(tokens, violations) {
             pushOnce('FORBIDDEN_SINK:constructor.constructor');
           }
           prevPropWasConstructor = true;
-          i = endIdx;
+          skipUntilIdx = endIdx;
           continue;
         }
         prevPropWasConstructor = false;
