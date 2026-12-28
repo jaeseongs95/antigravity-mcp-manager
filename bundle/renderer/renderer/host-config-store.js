@@ -329,6 +329,14 @@ function createHostBridgeConfigStore(ctx) {
     }
     try {
       const res = await bridge.read(HOST_CONFIG_SCOPES.LEGACY_MCP);
+      if (
+        res &&
+        typeof res === 'object' &&
+        (res.status === 'unavailable' ||
+          isRemoteBridgeDisconnectedReason(res.reason || res.error || res.diagnostic?.code || ''))
+      ) {
+        throw createRemoteDisconnectedError(res.reason || res.diagnostic?.code || 'ERR_REMOTE_HOST_NOT_CONNECTED');
+      }
       if (!res || typeof res !== 'object' || res.ok === false || res.status === 'missing' || res.status === 'error') {
         return { exists: false, rawText: '', displayPath: '' };
       }
@@ -341,7 +349,13 @@ function createHostBridgeConfigStore(ctx) {
         rawText,
         displayPath: resolveScopeDisplayPath(bridge, HOST_CONFIG_SCOPES.LEGACY_MCP, res),
       };
-    } catch {
+    } catch (err) {
+      if (isRemoteBridgeDisconnectedReason(err)) {
+        throw err?.code === ERROR_CODES.REMOTE_BRIDGE_DISCONNECTED ? err : createRemoteDisconnectedError(err);
+      }
+      if (typeof console !== 'undefined' && typeof console.warn === 'function') {
+        console.warn('[antigravity-mcp-manager] legacy config read fallback:', err?.code || 'ERR_LEGACY_READ_FAILED');
+      }
       return { exists: false, rawText: '', displayPath: '' };
     }
   }

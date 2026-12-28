@@ -131,7 +131,13 @@ function createVisibilityAwarePoller({
             isCurrent: () => isActive() && generation === expectedGen && target === expectedTarget,
           })
         );
-      } catch {
+      } catch (tickErr) {
+        if (typeof console !== 'undefined' && typeof console.warn === 'function') {
+          console.warn(
+            '[antigravity-mcp-manager] visibility poller stopped on tick error:',
+            tickErr?.code || tickErr?.name || 'ERR_POLLER_TICK_FAILED'
+          );
+        }
         if (generation === expectedGen && target === expectedTarget) {
           stop();
         }
@@ -238,6 +244,12 @@ function createHostRuntime({ ctx, doc = typeof document !== 'undefined' ? docume
 
   let savedLang = '';
 
+  function warnRuntime(context, err, fallbackCode) {
+    if (typeof console !== 'undefined' && typeof console.warn === 'function') {
+      console.warn(`[antigravity-mcp-manager] ${context}:`, err?.code || err?.name || fallbackCode);
+    }
+  }
+
   function detectDefaultLang() {
     try {
       const locale =
@@ -247,7 +259,8 @@ function createHostRuntime({ ctx, doc = typeof document !== 'undefined' ? docume
             ? v3.i18n.getLocale()
             : 'en';
       return normalizeLangCode(locale) || 'en';
-    } catch {
+    } catch (err) {
+      warnRuntime('failed to detect host locale', err, 'ERR_LOCALE_DETECT_FAILED');
       return 'en';
     }
   }
@@ -289,12 +302,11 @@ function createHostRuntime({ ctx, doc = typeof document !== 'undefined' ? docume
     }
     try {
       Promise.resolve(v3.storage.set(LANG_STORAGE_KEY, norm)).catch((err) => {
-        if (typeof console !== 'undefined' && typeof console.warn === 'function') {
-          console.warn('[antigravity-mcp-manager] failed to persist locale:', err?.code || 'ERR_STORAGE_WRITE_FAILED');
-        }
+        warnRuntime('failed to persist locale', err, 'ERR_STORAGE_WRITE_FAILED');
       });
       return true;
-    } catch {
+    } catch (err) {
+      warnRuntime('failed to schedule locale persistence', err, 'ERR_STORAGE_WRITE_FAILED');
       return false;
     }
   }
@@ -660,9 +672,11 @@ function createHostRuntime({ ctx, doc = typeof document !== 'undefined' ? docume
       if (norm && savedLang !== norm) {
         savedLang = norm;
         try {
-          Promise.resolve(v3.storage.set(LANG_STORAGE_KEY, norm)).catch(() => {});
-        } catch {
-          // Ignore storage sync errors on central locale change
+          Promise.resolve(v3.storage.set(LANG_STORAGE_KEY, norm)).catch((err) => {
+            warnRuntime('failed to sync locale change to storage', err, 'ERR_STORAGE_WRITE_FAILED');
+          });
+        } catch (err) {
+          warnRuntime('failed to schedule locale change sync', err, 'ERR_STORAGE_WRITE_FAILED');
         }
       }
       cb(norm || nextLocale);
@@ -682,7 +696,8 @@ function createHostRuntime({ ctx, doc = typeof document !== 'undefined' ? docume
         : Math.max(0, maxBytes - usedBytes);
       const keyCount = Number.isFinite(Number(q.keyCount)) ? Math.max(0, Number(q.keyCount)) : 0;
       return { usedBytes: Math.max(0, usedBytes), maxBytes, remainingBytes, keyCount };
-    } catch {
+    } catch (err) {
+      warnRuntime('failed to read storage quota', err, 'ERR_STORAGE_QUOTA_FAILED');
       return null;
     }
   }
@@ -692,7 +707,8 @@ function createHostRuntime({ ctx, doc = typeof document !== 'undefined' ? docume
     try {
       const mode = v3.storage.getPersistenceMode();
       return typeof mode === 'string' && mode.trim() ? mode.trim() : null;
-    } catch {
+    } catch (err) {
+      warnRuntime('failed to read storage persistence mode', err, 'ERR_STORAGE_MODE_FAILED');
       return null;
     }
   }
@@ -722,8 +738,8 @@ function createHostRuntime({ ctx, doc = typeof document !== 'undefined' ? docume
         if (typeof d === 'function') d();
         else if (typeof d?.dispose === 'function') d.dispose();
         else if (typeof d?.unregister === 'function') d.unregister();
-      } catch {
-        // Ignore teardown errors
+      } catch (err) {
+        warnRuntime('disposable teardown failed', err, 'ERR_DISPOSE_FAILED');
       }
     };
     return Object.freeze({
@@ -850,7 +866,9 @@ function createHostRuntime({ ctx, doc = typeof document !== 'undefined' ? docume
         return () => {
           try {
             target.removeEventListener(type, listener, opts);
-          } catch {}
+          } catch (err) {
+            warnRuntime('listener removal failed', err, 'ERR_LISTENER_REMOVE_FAILED');
+          }
         };
       }
       return () => {};

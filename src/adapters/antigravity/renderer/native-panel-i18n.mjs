@@ -340,76 +340,7 @@ export function translatePanelKeyArgs(lang, key, args) {
  */
 export function resolveRuntimeStatusPresentationForLang(server, lang) {
   const safeLang = lang === 'ko' ? 'ko' : 'en';
-  if (server?.disabled) {
-    return {
-      statusText: translatePanelKey(safeLang, 'statusDisabled'),
-      statusClass: 'mcp-badge-muted',
-      authBadgeText: null,
-      authBadgeClass: '',
-      needsAuth: false,
-      isAuthenticated: false,
-      errorText: null,
-    };
-  }
-  const rt = server?.runtime;
-  if (!rt || typeof rt !== 'object') {
-    return {
-      statusText: translatePanelKey(safeLang, 'statusConfigured'),
-      statusClass: 'mcp-badge-muted',
-      authBadgeText: null,
-      authBadgeClass: '',
-      needsAuth: false,
-      isAuthenticated: false,
-      errorText: null,
-    };
-  }
-  const isAuthenticated = Boolean(rt.hasAuthToken);
-  const needsAuth = !isAuthenticated && Boolean(rt.needsAuth);
-  const diagSummary =
-    typeof rt.diagnostic?.safeSummary === 'string' && rt.diagnostic.safeSummary.trim()
-      ? rt.diagnostic.safeSummary.trim()
-      : null;
-  const errorText = diagSummary || (typeof rt.error === 'string' && rt.error.trim() ? rt.error.trim() : null);
-
-  let statusText = null;
-  let statusClass = 'mcp-badge-muted';
-  if (rt.status === MCP_SERVER_STATUS.READY) {
-    statusText = `${translatePanelKey(safeLang, 'statusReady')}${rt.toolCount ? translatePanelKey(safeLang, 'toolsSuffix', rt.toolCount) : ''}`;
-    statusClass = 'mcp-badge-ok';
-  } else if (rt.status === MCP_SERVER_STATUS.PENDING) {
-    statusText = translatePanelKey(safeLang, 'statusPending');
-  } else if (rt.status === MCP_SERVER_STATUS.DISABLED_BY_ADMIN) {
-    statusText = translatePanelKey(safeLang, 'statusDisabledByAdmin');
-    statusClass = 'mcp-badge-warn';
-  } else if (rt.status === MCP_SERVER_STATUS.ERROR) {
-    if (!needsAuth) {
-      statusText = translatePanelKey(safeLang, 'statusError');
-      statusClass = 'mcp-badge-err';
-    }
-  } else {
-    statusText = `${translatePanelKey(safeLang, 'statusConfigured')}${rt.toolCount ? translatePanelKey(safeLang, 'toolsSuffix', rt.toolCount) : ''}`;
-    statusClass = errorText ? 'mcp-badge-err' : 'mcp-badge-muted';
-  }
-
-  let authBadgeText = null;
-  let authBadgeClass = '';
-  if (needsAuth) {
-    authBadgeText = translatePanelKey(safeLang, 'authRequired');
-    authBadgeClass = 'mcp-badge-warn';
-  } else if (isAuthenticated) {
-    authBadgeText = translatePanelKey(safeLang, 'authAuthenticated');
-    authBadgeClass = 'mcp-badge-ok';
-  }
-
-  return {
-    statusText,
-    statusClass,
-    authBadgeText,
-    authBadgeClass,
-    needsAuth,
-    isAuthenticated,
-    errorText,
-  };
+  return resolveRuntimeStatusPresentation(server, (key, a, b, c) => translatePanelKey(safeLang, key, a, b, c));
 }
 
 /**

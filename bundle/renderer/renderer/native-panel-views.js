@@ -103,7 +103,9 @@ function renderOAuthFlowCardView({
   const safeAuthUrl = rawAuthUrl ? normalizeSafeOAuthUrl(`${rawAuthUrl}`) : null;
 
   let authLinkRow = null;
-  if (rawAuthUrl) {
+  if (safeAuthUrl) {
+    const safeHref = toSafeOAuthHref(safeAuthUrl);
+    const safeHttpsHref = normalizeSafeHttpsUrl(safeHref);
     const linkEl = el(
       'a',
       {
@@ -114,14 +116,11 @@ function renderOAuthFlowCardView({
       },
       translatePanelKey(lang, 'oauthOpenPage')
     );
-    if (safeAuthUrl) {
-      linkEl.setAttribute('href', toSafeOAuthHref(safeAuthUrl));
-    }
+    linkEl.setAttribute('href', safeHref);
     linkEl.addEventListener('click', (ev) => {
-      const targetUrl = String(rawAuthUrl);
-      if (!canOpenExternal || !targetUrl.startsWith('https://')) return;
+      if (!canOpenExternal || !safeHttpsHref) return;
       ev.preventDefault();
-      onOpenExternal(targetUrl);
+      onOpenExternal(safeHttpsHref);
     });
     authLinkRow = el('div', { className: 'mcp-row-actions' }, linkEl);
   }
@@ -472,11 +471,14 @@ function renderBannersView({
   if (bannerState) {
     const actionBtns = bannerState.actions?.length
       ? bannerState.actions.map((a) => {
+          const isBusyAction = Boolean(a.disableWhenMutating && mutating);
           const btn = el(
             'button',
             {
               type: 'button',
               className: 'mcp-btn mcp-btn-sm',
+              disabled: isBusyAction,
+              'aria-busy': isBusyAction ? 'true' : undefined,
               dataset: a.testid ? { testid: a.testid } : undefined,
             },
             a.labelKey ? translatePanelKeyArgs(lang, a.labelKey, a.labelArgs) : a.label
@@ -665,6 +667,7 @@ function renderKvEditorView({
       'aria-label': `${label} ${keyPlaceholder} ${idx + 1}`,
       spellcheck: 'false',
       value: rowKey,
+      dataset: { kvKeyInput: 'true', kvRowIdx: String(idx) },
     });
     keyInput.addEventListener('input', (e) => onChangeKey(rowId, e.target.value));
 
@@ -1043,7 +1046,10 @@ function renderServerListsView({
     let refreshBtn = null;
     if (serverRefreshSupported && !s.disabled) {
       const refreshServerName = `${s.name}`;
-      const refreshTitle = translatePanelKey(lang, 'refreshServerTitle', refreshServerName);
+      const refreshLabel = translatePanelKey(lang, isRefreshBusy ? 'refreshingServer' : 'refreshServer');
+      const refreshTitle = isRefreshBusy
+        ? `${refreshLabel} (${refreshServerName})`
+        : translatePanelKey(lang, 'refreshServerTitle', refreshServerName);
       refreshBtn = el(
         'button',
         {
@@ -1055,7 +1061,7 @@ function renderServerListsView({
           'aria-busy': isRefreshBusy ? 'true' : undefined,
           dataset: { testid: `btn-refresh-${refreshServerName}` },
         },
-        translatePanelKey(lang, isRefreshBusy ? 'refreshingServer' : 'refreshServer')
+        refreshLabel
       );
       refreshBtn.addEventListener('click', () => onRefreshServer(s));
     }

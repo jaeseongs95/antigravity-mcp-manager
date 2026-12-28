@@ -48,7 +48,11 @@
       }
       try {
         window.history.replaceState(null, '', cleanUrl.pathname + cleanUrl.search + cleanUrl.hash);
-      } catch {}
+      } catch (err) {
+        if (typeof console !== 'undefined' && typeof console.warn === 'function') {
+          console.warn('[antigravity-mcp-manager] history.replaceState skipped:', err?.name || 'ERR_HISTORY_REPLACE');
+        }
+      }
     }
   }
   const isSettingsMode = urlParams.get('hostMode') === 'settings';
@@ -476,8 +480,32 @@
     }
   }
 
+  let lastEditorTriggerTestId = null;
+
+  function restoreStandaloneFocus(testid, fallbackTestId = 'btn-add') {
+    const target =
+      (testid ? document.querySelector(`[data-testid="${testid}"]`) : null) ||
+      (fallbackTestId ? document.querySelector(`[data-testid="${fallbackTestId}"]`) : null);
+    if (target && typeof target.focus === 'function') {
+      target.focus();
+    }
+  }
+
+  function focusLastStandaloneKvKeyInput() {
+    const inputs = document.querySelectorAll('[data-kv-key-input="true"]');
+    const last = inputs && inputs.length > 0 ? inputs[inputs.length - 1] : null;
+    if (last && typeof last.focus === 'function') {
+      last.focus();
+    }
+  }
+
   function setBanner(kind, message, actions = []) {
-    bannerState = { kind, message, actions };
+    bannerState = { kind, message, messageKey: null, messageArgs: [], actions };
+    renderBanners();
+  }
+
+  function setBannerKey(kind, messageKey, messageArgs = [], actions = []) {
+    bannerState = { kind, message: t(messageKey, ...messageArgs), messageKey, messageArgs, actions };
     renderBanners();
   }
 
@@ -488,18 +516,25 @@
 
   function handleConflictBanner() {
     pendingStdioConfirm = null;
-    bannerState = {
-      kind: 'warn',
-      message: t('conflictMessage'),
-      actions: [
-        { label: t('reloadLatest'), onClick: () => { clearBanner(); void loadSnapshot(true); } },
-      ],
-    };
+    setBannerKey('warn', 'conflictMessage', [], [
+      {
+        label: t('reloadLatest'),
+        labelKey: 'reloadLatest',
+        testid: 'btn-reload-latest',
+        onClick: () => {
+          rawDraft = '';
+          rawDraftDirty = false;
+          clearBanner();
+          void loadSnapshot(true);
+        },
+      },
+    ]);
     renderAll();
   }
 
   function openEditorForServer(serverEntry = null) {
     pendingStdioConfirm = null;
+    lastEditorTriggerTestId = serverEntry ? `btn-edit-${serverEntry.name}` : 'btn-add';
     if (!serverEntry) {
       editorState = {
         mode: 'create',
@@ -903,7 +938,12 @@
                   });
                   if (status === 409 || data.code === ERROR_CODES.CONFLICT) handleConflictBanner();
                   else if (!data.ok) setBanner('error', (data.errors || [t('restoreFailed')]).join(' '));
-                  else { clearBanner(); await loadSnapshot(true); }
+                  else {
+                    rawDraft = '';
+                    rawDraftDirty = false;
+                    clearBanner();
+                    await loadSnapshot(true);
+                  }
                 } finally {
                   mutating = false;
                   renderAll();
@@ -916,6 +956,9 @@
     }
 
     if (bannerState) {
+      const resolvedMessage = bannerState.messageKey
+        ? t(bannerState.messageKey, ...(bannerState.messageArgs || []))
+        : bannerState.message;
       bannerRegion.appendChild(
         el(
           'div',
@@ -931,13 +974,22 @@
             'aria-live': bannerState.kind === 'info' ? 'polite' : 'assertive',
             dataset: { testid: 'status-banner' },
           },
-          el('div', null, bannerState.message),
+          el('div', null, resolvedMessage),
           bannerState.actions?.length
             ? el(
                 'div',
                 { className: 'banner-actions' },
                 bannerState.actions.map((a) =>
-                  el('button', { type: 'button', className: 'btn btn-sm', onClick: a.onClick }, a.label)
+                  el(
+                    'button',
+                    {
+                      type: 'button',
+                      className: 'btn btn-sm',
+                      dataset: a.testid ? { testid: a.testid } : undefined,
+                      onClick: a.onClick,
+                    },
+                    a.labelKey ? t(a.labelKey, ...(a.labelArgs || [])) : a.label
+                  )
                 )
               )
             : null
@@ -1043,7 +1095,11 @@
   }
 
   function renderKvEditor(label, rows, onChange) {
-    const container = el('div', { className: 'field' }, el('label', null, label));
+    const container = el(
+      'fieldset',
+      { className: 'field kv-group' },
+      el('legend', { className: 'kv-legend' }, label)
+    );
     rows.forEach((row, idx) => {
       container.appendChild(
         el(
@@ -1055,6 +1111,7 @@
             'aria-label': `${label} ${t('kvKeyPlaceholder')} ${idx + 1}`,
             spellcheck: 'false',
             value: row.key,
+            dataset: { kvKeyInput: 'true', kvRowIdx: String(idx) },
             onInput: (e) => { row.key = e.target.value; onChange(); },
           }),
           el('input', {
@@ -1079,7 +1136,11 @@
       el('button', {
         type: 'button',
         className: 'btn btn-secondary btn-sm',
-        onClick: () => { rows.push({ key: '', value: '' }); renderAll(); },
+        onClick: () => {
+          rows.push({ key: '', value: '' });
+          renderAll();
+          focusLastStandaloneKvKeyInput();
+        },
       }, t('addKvItem', label))
     );
     return container;
@@ -1096,8 +1157,10 @@
         onKeydown: (e) => {
           if (isImeComposing(e)) return;
           if (e.key === 'Escape') {
+            const triggerId = lastEditorTriggerTestId;
             scrubSensitiveState({ keepRawIfMalformed: true, keepRawIfDirty: true });
             renderAll();
+            restoreStandaloneFocus(triggerId);
           }
         },
       },
@@ -1150,7 +1213,16 @@
         'div',
         { className: 'row-actions' },
         el('button', { type: 'button', className: 'btn btn-primary', disabled: mutating, 'aria-busy': mutating ? 'true' : undefined, dataset: { testid: 'btn-save-server' }, onClick: () => void submitEditor(false) }, t('save')),
-        el('button', { type: 'button', className: 'btn', onClick: () => { scrubSensitiveState({ keepRawIfMalformed: true, keepRawIfDirty: true }); renderAll(); } }, t('cancel'))
+        el('button', {
+          type: 'button',
+          className: 'btn',
+          onClick: () => {
+            const triggerId = lastEditorTriggerTestId;
+            scrubSensitiveState({ keepRawIfMalformed: true, keepRawIfDirty: true });
+            renderAll();
+            restoreStandaloneFocus(triggerId);
+          },
+        }, t('cancel'))
       )
     );
   }

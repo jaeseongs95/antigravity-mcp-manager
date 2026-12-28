@@ -34,19 +34,34 @@ function extractSyntaxPosition(rawText, errorMessage) {
   };
 }
 
-function hasForbiddenKeyRecursive(node) {
-  if (!node || typeof node !== 'object') return null;
-  if (Array.isArray(node)) {
-    for (const item of node) {
-      const hit = hasForbiddenKeyRecursive(item);
-      if (hit) return hit;
+function hasForbiddenKeyRecursive(root) {
+  if (!root || typeof root !== 'object') return null;
+  const stack = [root];
+  const seen = new WeakSet();
+  while (stack.length > 0) {
+    const node = stack.pop();
+    if (!node || typeof node !== 'object' || seen.has(node)) continue;
+    seen.add(node);
+    if (Array.isArray(node)) {
+      for (let i = node.length - 1; i >= 0; i -= 1) {
+        const item = node[i];
+        if (item && typeof item === 'object') {
+          stack.push(item);
+        }
+      }
+      continue;
     }
-    return null;
-  }
-  for (const [key, value] of Object.entries(node)) {
-    if (FORBIDDEN_OBJECT_KEYS.has(key)) return key;
-    const hit = hasForbiddenKeyRecursive(value);
-    if (hit) return hit;
+    const entries = Object.entries(node);
+    for (let i = 0; i < entries.length; i += 1) {
+      const [key] = entries[i];
+      if (FORBIDDEN_OBJECT_KEYS.has(key)) return key;
+    }
+    for (let i = entries.length - 1; i >= 0; i -= 1) {
+      const [, value] = entries[i];
+      if (value && typeof value === 'object') {
+        stack.push(value);
+      }
+    }
   }
   return null;
 }

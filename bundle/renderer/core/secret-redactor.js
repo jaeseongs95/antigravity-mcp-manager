@@ -43,8 +43,10 @@ const JSON_UNICODE_ESCAPE_RE = /\\u([0-9A-Fa-f]{4})/g;
 const SENSITIVE_SHORT_FLAG_EXACT_RE = /^-(?:b|u|H|P|p)$/;
 const SENSITIVE_SHORT_FLAG_VALUE_RE = /^(-(?:b|u|H|P|p))([ \t]*)(\S[^\r\n]*)$/;
 const SENSITIVE_SHORT_FLAG_WS_ONLY_RE = /^(-(?:b|u|H|P|p))([ \t]*)[ \t]$/;
-const INLINE_SENSITIVE_CLI_FLAG_EQ_RE = /(^|[\s"'])(-(?:b|u|H|P|p)|--(?:token|api[-_]?key|apikey|secret|password|passwd|pwd|auth(?:orization)?|header|hdr|headers|add[-_]?header|set[-_]?header|extra[-_]?header|cookie|bearer|access[-_]?token|client[-_]?secret|session[-_]?token|private[-_]?key))([ \t]*=[ \t]*)("(?:\\.|[^"\\])*"|'(?:\\.|[^'\\])*'|\S+)/g;
-const INLINE_SENSITIVE_CLI_FLAG_WS_RE = /(^|[\s"'])(-(?:b|u|H|P|p)|--(?:token|api[-_]?key|apikey|secret|password|passwd|pwd|auth(?:orization)?|header|hdr|headers|add[-_]?header|set[-_]?header|extra[-_]?header|cookie|bearer|access[-_]?token|client[-_]?secret|session[-_]?token|private[-_]?key))([ \t]+)("(?:\\.|[^"\\])*"|'(?:\\.|[^'\\])*'|[^=\s"']\S*)/g;
+const INLINE_SHORT_CLI_FLAG_EQ_RE = /(^|[\s"'])(-(?:b|u|H|P|p))([ \t]*=[ \t]*)("(?:\\.|[^"\\])*"|'(?:\\.|[^'\\])*'|\S+)/g;
+const INLINE_SHORT_CLI_FLAG_WS_RE = /(^|[\s"'])(-(?:b|u|H|P|p))([ \t]+)("(?:\\.|[^"\\])*"|'(?:\\.|[^'\\])*'|[^=\s"']\S*)/g;
+const INLINE_LONG_CLI_FLAG_EQ_RE = /(^|[\s"'])(--[a-z0-9][a-z0-9._-]*)([ \t]*=[ \t]*)("(?:\\.|[^"\\])*"|'(?:\\.|[^'\\])*'|\S+)/gi;
+const INLINE_LONG_CLI_FLAG_WS_RE = /(^|[\s"'])(--[a-z0-9][a-z0-9._-]*)([ \t]+)("(?:\\.|[^"\\])*"|'(?:\\.|[^'\\])*'|[^=\s"']\S*)/gi;
 const INLINE_SENSITIVE_CLI_SHORT_ATTACHED_RE = /(^|[\s"'])(-(?:b|u|H|P|p))("(?:\\.|[^"\\])*"|'(?:\\.|[^'\\])*'|[^=\s"']\S*)/g;
 const INLINE_KV_USERINFO_RE = /(^|[\s/?#"'=,;&<>`{}[\]])([^\s/:@?#"'=,;&<>`{}[\]]+:[^\s/?@#"'=,;&<>`{}[\]]+@[^\s/?#"'=,;&<>`{}[\]]+)/g;
 const MAX_INSPECT_LEN = 4096;
@@ -621,12 +623,18 @@ const OPAQUE_ADDRESS_SCHEME_RE = /^(?:mailto|sip|sips|xmpp):/i;
 function redactBareUserinfo(text) {
   if (!text || !text.includes('@') || !text.includes(':')) return text;
   return text.replace(INLINE_KV_USERINFO_RE, (full, lead, token) => {
-    if (token.startsWith('REDACTED:') || token.startsWith('REDACTED@')) return full;
-    if (OPAQUE_ADDRESS_SCHEME_RE.test(token) && !token.slice(token.indexOf(':') + 1).includes(':')) {
+    const schemeMatch = OPAQUE_ADDRESS_SCHEME_RE.exec(token);
+    const schemePrefix = schemeMatch ? schemeMatch[0] : '';
+    const rest = schemePrefix ? token.slice(schemePrefix.length) : token;
+    if (schemePrefix && !rest.includes(':')) {
       return full;
     }
-    const atIdx = token.lastIndexOf('@');
-    return `${lead}REDACTED:REDACTED@${token.slice(atIdx + 1)}`;
+    if (rest.startsWith('REDACTED:') || rest.startsWith('REDACTED@')) {
+      return full;
+    }
+    const atIdx = rest.lastIndexOf('@');
+    if (atIdx <= 0) return full;
+    return `${lead}${schemePrefix}REDACTED:REDACTED@${rest.slice(atIdx + 1)}`;
   });
 }
 
@@ -735,7 +743,8 @@ function redactPercentEncodedParams(token) {
 }
 
 function redactUrlSegment(segment, depth = 0) {
-  if (!segment || depth > 3) return segment;
+  if (!segment) return '';
+  if (depth > 3) return 'REDACTED';
   const afterUserinfo = redactEmbeddedUserinfo(segment);
   return redactRawUrlParams(afterUserinfo);
 }
@@ -753,7 +762,8 @@ function looksLikeUrlOrSchemeRelative(candidate) {
  * @returns {string}
  */
 function redactUrlParamValue(val, depth = 0) {
-  if (typeof val !== 'string' || !val || depth > 3) return String(val || '');
+  if (typeof val !== 'string' || !val) return String(val || '');
+  if (depth > 3) return 'REDACTED';
   const trimmed = val.trim();
   if (looksLikeUrlOrSchemeRelative(trimmed)) {
     return redactUrlInternal(trimmed, depth + 1);
@@ -819,7 +829,7 @@ function redactUrlInternal(rawUrl, depth = 0) {
   if (typeof rawUrl !== 'string') return '';
   const input = String(rawUrl);
   if (!input.trim()) return '';
-  if (depth > 3) return redactUrlSegment(input, depth);
+  if (depth > 3) return 'REDACTED';
   // Decode JSON \uXXXX escapes before WHATWG ASCII tab/CR/LF stripping and authority scanning.
   const unicodeDecoded = input.includes('\\u') ? decodeJsonUnicodeEscapesLinear(input) : input;
   const cleaned = unicodeDecoded.replace(/[\t\r\n]+/g, '').trim();
@@ -858,7 +868,15 @@ function redactUrlInternal(rawUrl, depth = 0) {
     return redactUrlSegment(decodedLead, depth);
   }
   if (parsed.origin === 'null' && parsed.protocol !== 'file:') {
-    return redactUrlSegment(workingUrl, depth);
+    const segScrubbed = redactUrlSegment(workingUrl, depth);
+    const bareScrubbed = redactBareUserinfo(segScrubbed);
+    if (bareScrubbed !== segScrubbed) return bareScrubbed;
+    if (segScrubbed.includes('%') && segScrubbed.includes('@')) {
+      const decOpaque = decodeAsciiPercentBounded(segScrubbed, 3);
+      const decBare = redactBareUserinfo(decOpaque);
+      if (decBare !== decOpaque) return decBare;
+    }
+    return segScrubbed;
   }
   if (parsed.username) parsed.username = 'REDACTED';
   if (parsed.password) parsed.password = 'REDACTED';
@@ -897,6 +915,23 @@ function redactUrl(rawUrl) {
   return redactUrlInternal(rawUrl, 0);
 }
 
+function readSafePlainEntries(obj) {
+  try {
+    return Object.entries(obj);
+  } catch (accessErr) {
+    // Fail closed when a hostile getter throws during property enumeration (never echo getter error text).
+    return accessErr ? null : null;
+  }
+}
+
+function failClosedObjectMask(obj) {
+  try {
+    return Object.fromEntries(Object.keys(obj).map((k) => [k, REDACTED_MASK]));
+  } catch (keysErr) {
+    return keysErr ? REDACTED_MASK : REDACTED_MASK;
+  }
+}
+
 /**
  * Replaces every non-empty string value in a plain key-value map with `REDACTED_MASK`.
  *
@@ -905,8 +940,13 @@ function redactUrl(rawUrl) {
  */
 function maskSecretMap(mapObj) {
   if (!isPlainObject(mapObj)) return {};
+  const entries = readSafePlainEntries(mapObj);
+  if (!entries) {
+    const masked = failClosedObjectMask(mapObj);
+    return typeof masked === 'object' && masked !== null ? masked : {};
+  }
   return Object.fromEntries(
-    Object.entries(mapObj).map(([k, v]) => [k, typeof v === 'string' && v.length > 0 ? REDACTED_MASK : ''])
+    entries.map(([k, v]) => [k, typeof v === 'string' && v.length > 0 ? REDACTED_MASK : ''])
   );
 }
 
@@ -919,17 +959,41 @@ function isUrlOrEncodedUrlArg(value) {
   return looksLikeUrlOrSchemeRelative(decoded);
 }
 
+function isNonSensitiveSingleDashLongFlag(flag, attachedVal) {
+  if (!flag || !attachedVal) return false;
+  const combined = `${flag.slice(1)}${attachedVal}`;
+  const eqIdx = combined.indexOf('=');
+  const word = eqIdx === -1 ? combined : combined.slice(0, eqIdx);
+  if (!/^[a-z][a-z-]{2,}$/.test(word)) return false;
+  if (isSensitiveKeyName(word)) return false;
+  if (word.length > 1 && isSensitiveKeyName(word.slice(1))) return false;
+  return true;
+}
+
 function replaceInlineCliFlagMatch(full, lead, flag, sep, val) {
   if (stripOuterQuotesAndTrim(val) === 'REDACTED') return full;
   return `${lead}${flag}${sep}REDACTED`;
 }
 
+function replaceInlineLongCliFlagMatch(full, lead, flag, sep, val) {
+  const flagName = flag.slice(2);
+  if (!SENSITIVE_ARG_FLAG_RE.test(flag) && !isSensitiveKeyName(flagName)) {
+    return full;
+  }
+  if (stripOuterQuotesAndTrim(val) === 'REDACTED') return full;
+  return `${lead}${flag}${sep}REDACTED`;
+}
+
 function redactInlineSensitiveCliFlags(text) {
-  const afterEq = text.replace(INLINE_SENSITIVE_CLI_FLAG_EQ_RE, replaceInlineCliFlagMatch);
-  const afterWs = afterEq.replace(INLINE_SENSITIVE_CLI_FLAG_WS_RE, replaceInlineCliFlagMatch);
-  return afterWs.replace(INLINE_SENSITIVE_CLI_SHORT_ATTACHED_RE, (full, lead, flag, val) =>
-    stripOuterQuotesAndTrim(val) === 'REDACTED' ? full : `${lead}${flag}REDACTED`
-  );
+  const afterShortEq = text.replace(INLINE_SHORT_CLI_FLAG_EQ_RE, replaceInlineCliFlagMatch);
+  const afterShortWs = afterShortEq.replace(INLINE_SHORT_CLI_FLAG_WS_RE, replaceInlineCliFlagMatch);
+  const afterLongEq = afterShortWs.replace(INLINE_LONG_CLI_FLAG_EQ_RE, replaceInlineLongCliFlagMatch);
+  const afterLongWs = afterLongEq.replace(INLINE_LONG_CLI_FLAG_WS_RE, replaceInlineLongCliFlagMatch);
+  return afterLongWs.replace(INLINE_SENSITIVE_CLI_SHORT_ATTACHED_RE, (full, lead, flag, val) => {
+    if (stripOuterQuotesAndTrim(val) === 'REDACTED') return full;
+    if (isNonSensitiveSingleDashLongFlag(flag, val)) return full;
+    return `${lead}${flag}REDACTED`;
+  });
 }
 
 /**
@@ -945,8 +1009,10 @@ function redactCliArgValue(arg) {
   }
   const shortMatch = SENSITIVE_SHORT_FLAG_VALUE_RE.exec(arg) || SENSITIVE_SHORT_FLAG_WS_ONLY_RE.exec(arg);
   if (shortMatch) {
-    const [, flag, ws] = shortMatch;
-    return `${flag}${ws}REDACTED`;
+    const [, flag, ws, val = ''] = shortMatch;
+    if (ws.length > 0 || !isNonSensitiveSingleDashLongFlag(flag, val)) {
+      return `${flag}${ws}REDACTED`;
+    }
   }
   const kvMatch = SENSITIVE_ARG_KV_RE.exec(arg);
   if (kvMatch) {
@@ -1014,30 +1080,51 @@ function redactArgsList(args) {
   });
 }
 
-function redactExtensionValue(value, depth = 0) {
-  if (value === null || value === undefined) return value;
+function redactExtensionValue(value, depth = 0, seen = new WeakSet()) {
+  if (
+    value === null ||
+    value === undefined ||
+    typeof value === 'boolean' ||
+    typeof value === 'number' ||
+    typeof value === 'bigint'
+  ) {
+    return value;
+  }
   if (typeof value === 'string') {
     if (AUTH_SCHEME_VALUE_RE.test(value.trim())) return REDACTED_MASK;
     return redactCliArgValue(value);
   }
-  // Fail closed past max nesting depth: never return raw nested objects/arrays unredacted.
-  if (depth > 6) {
+  if (typeof value !== 'object') {
     return REDACTED_MASK;
   }
+  // Fail closed past max nesting depth or on cyclic references.
+  if (depth > 6 || seen.has(value)) {
+    return REDACTED_MASK;
+  }
+  seen.add(value);
   if (Array.isArray(value)) {
-    return value.map((item) => redactExtensionValue(item, depth + 1));
+    try {
+      return value.map((item) => redactExtensionValue(item, depth + 1, seen));
+    } catch (accessErr) {
+      return accessErr ? REDACTED_MASK : REDACTED_MASK;
+    }
   }
   if (isPlainObject(value)) {
+    const entries = readSafePlainEntries(value);
+    if (!entries) {
+      return failClosedObjectMask(value);
+    }
     return Object.fromEntries(
-      Object.entries(value).map(([k, v]) => {
+      entries.map(([k, v]) => {
         if (isSensitiveKeyName(k)) {
           return [k, typeof v === 'string' ? (v.length > 0 ? REDACTED_MASK : '') : REDACTED_MASK];
         }
-        return [k, redactExtensionValue(v, depth + 1)];
+        return [k, redactExtensionValue(v, depth + 1, seen)];
       })
     );
   }
-  return value;
+  // Fail closed for all non-plain objects (URL, Map, Set, URLSearchParams, Buffer, Error, RegExp, class instances).
+  return REDACTED_MASK;
 }
 
 /**
@@ -1049,8 +1136,14 @@ function redactExtensionValue(value, depth = 0) {
  */
 function redactServerSpec(spec) {
   if (!isPlainObject(spec)) return {};
+  const entries = readSafePlainEntries(spec);
+  if (!entries) {
+    const masked = failClosedObjectMask(spec);
+    return typeof masked === 'object' && masked !== null ? masked : {};
+  }
+  const seen = new WeakSet([spec]);
   return Object.fromEntries(
-    Object.entries(spec).map(([k, v]) => {
+    entries.map(([k, v]) => {
       if (k === 'env' && isPlainObject(v)) {
         return ['env', maskSecretMap(v)];
       }
@@ -1066,7 +1159,7 @@ function redactServerSpec(spec) {
       if (isSensitiveKeyName(k)) {
         return [k, typeof v === 'string' ? (v.length > 0 ? REDACTED_MASK : '') : REDACTED_MASK];
       }
-      return [k, redactExtensionValue(v, 0)];
+      return [k, redactExtensionValue(v, 0, seen)];
     })
   );
 }

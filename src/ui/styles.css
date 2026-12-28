@@ -396,6 +396,7 @@ body.host-settings-mode .lang-btn.active {
 .btn {
   border-radius: 6px;
   padding: 5px 10px;
+  min-height: 24px;
   font-size: 12px;
   font-weight: 500;
   cursor: pointer;
@@ -438,6 +439,7 @@ body.host-settings-mode .lang-btn.active {
   border-radius: 999px;
   font-size: 11px;
   font-weight: 500;
+  font-variant-numeric: tabular-nums;
   border: 1px solid var(--border-color);
 }
 
@@ -486,9 +488,25 @@ body.host-settings-mode .lang-btn.active {
   margin: 8px 0 4px;
   font-size: 12px;
   font-weight: 600;
+  font-variant-numeric: tabular-nums;
   color: var(--muted);
   text-transform: uppercase;
   letter-spacing: 0.03em;
+}
+
+.kv-group {
+  border: 0;
+  padding: 0;
+  margin: 0;
+  min-width: 0;
+}
+
+.kv-legend {
+  font-size: 12px;
+  font-weight: 600;
+  color: var(--muted);
+  padding: 0;
+  margin-bottom: 4px;
 }
 
 .server-list {

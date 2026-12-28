@@ -162,6 +162,37 @@ export function createNativeMcpPanel({
   let backupsLoading = false;
   let backupsList = [];
   let backupsError = '';
+  let backupsErrorKey = null;
+  let lastEditorTriggerTestId = null;
+
+  function warnPanel(context, err, fallbackCode) {
+    if (typeof console !== 'undefined' && typeof console.warn === 'function') {
+      console.warn(`[antigravity-mcp-manager] ${context}:`, err?.code || err?.name || fallbackCode);
+    }
+  }
+
+  function restoreFocusByTestId(testid, fallbackEl = null) {
+    if (disposed) return;
+    let target = null;
+    if (testid && typeof root.querySelector === 'function') {
+      target = root.querySelector(`[data-testid="${testid}"]`);
+    }
+    if (!target && fallbackEl) {
+      target = fallbackEl;
+    }
+    if (target && typeof target.focus === 'function') {
+      target.focus();
+    }
+  }
+
+  function focusLastKvKeyInput() {
+    if (disposed || typeof root.querySelectorAll !== 'function') return;
+    const inputs = root.querySelectorAll('[data-kv-key-input="true"]');
+    const last = inputs && inputs.length > 0 ? inputs[inputs.length - 1] : null;
+    if (last && typeof last.focus === 'function') {
+      last.focus();
+    }
+  }
   let updateStatus = null;
   let updateChecking = false;
   let updateApplying = false;
@@ -282,20 +313,25 @@ export function createNativeMcpPanel({
     dataset: { testid: 'btn-refresh' },
   });
   btnRefresh.addEventListener('click', async () => {
-    if (rawDraftDirty && typeof runtime.confirm === 'function') {
-      const epoch = disconnectEpoch;
-      const ok = await runtime.confirm({
-        title: t('refresh'),
-        message: t('confirmDiscardRawDraft'),
-        variant: 'warning',
-        confirmLabel: t('refresh'),
-        cancelLabel: t('cancel'),
-      });
-      if (!ok || disposed || epoch !== disconnectEpoch) return;
-      rawDraft = '';
-      rawDraftDirty = false;
+    try {
+      if (rawDraftDirty && typeof runtime.confirm === 'function') {
+        const epoch = disconnectEpoch;
+        const ok = await runtime.confirm({
+          title: t('refresh'),
+          message: t('confirmDiscardRawDraft'),
+          variant: 'warning',
+          confirmLabel: t('refresh'),
+          cancelLabel: t('cancel'),
+        });
+        if (!ok || disposed || epoch !== disconnectEpoch) return;
+        rawDraft = '';
+        rawDraftDirty = false;
+      }
+      await loadSnapshot(activeTab === 'raw', { notifyUser: true });
+    } catch (err) {
+      warnPanel('refresh click handler failed', err, 'ERR_PANEL_REFRESH_FAILED');
+      if (!disposed) setBannerKey('error', 'loadFailed');
     }
-    void loadSnapshot(activeTab === 'raw', { notifyUser: true });
   });
   const btnAdd = el('button', {
     type: 'button',
@@ -573,6 +609,7 @@ export function createNativeMcpPanel({
     backupsLoading = false;
     backupsList = [];
     backupsError = '';
+    backupsErrorKey = null;
     busy = false;
     mutating = false;
     remoteBridgeDisconnected = true;
@@ -587,7 +624,9 @@ export function createNativeMcpPanel({
     if (notifyShell && typeof onRemoteBridgeDisconnect === 'function') {
       try {
         onRemoteBridgeDisconnect();
-      } catch {}
+      } catch (err) {
+        warnPanel('onRemoteBridgeDisconnect callback failed', err, 'ERR_DISCONNECT_CALLBACK_FAILED');
+      }
     }
   }
 
@@ -843,7 +882,9 @@ export function createNativeMcpPanel({
       if (typeof onSnapshotChange === 'function') {
         try {
           onSnapshotChange(fresh);
-        } catch {}
+        } catch (err) {
+          warnPanel('onSnapshotChange callback failed', err, 'ERR_SNAPSHOT_CALLBACK_FAILED');
+        }
       }
       return { status: 'ok', snapshot: fresh };
     }
@@ -944,6 +985,7 @@ export function createNativeMcpPanel({
         label: t('retryHostRefresh'),
         labelKey: 'retryHostRefresh',
         testid: 'btn-retry-host-refresh',
+        disableWhenMutating: true,
         onClick: () => void handleRetryHostRefresh(),
       },
     ];
@@ -1043,6 +1085,8 @@ export function createNativeMcpPanel({
           labelKey: 'reloadLatest',
           testid: 'btn-reload-latest',
           onClick: () => {
+            rawDraft = '';
+            rawDraftDirty = false;
             clearBanner();
             void loadSnapshot(true);
           },
@@ -1056,6 +1100,7 @@ export function createNativeMcpPanel({
     pendingStdioConfirm = null;
     const spec = serverEntry?.spec || {};
     const isEdit = Boolean(serverEntry);
+    lastEditorTriggerTestId = isEdit ? `btn-edit-${serverEntry.name}` : 'btn-add-server';
     const isStdio = isEdit && spec.command !== undefined;
     const safeArgs = Array.isArray(spec.args)
       ? spec.args.map((a) => String(a).replace(/[\r\n\0]+/g, '')).join('\n')
@@ -1230,7 +1275,9 @@ export function createNativeMcpPanel({
       if (typeof onSnapshotChange === 'function') {
         try {
           onSnapshotChange(data);
-        } catch {}
+        } catch (err) {
+          warnPanel('onSnapshotChange callback failed', err, 'ERR_SNAPSHOT_CALLBACK_FAILED');
+        }
       }
       if (notifyUser) {
         const count = Array.isArray(data.globalConfig?.servers) ? data.globalConfig.servers.length : 0;
@@ -1453,9 +1500,8 @@ export function createNativeMcpPanel({
         return handleMutationFailure(data, 'rawSaveFailed');
       }
       pendingStdioConfirm = null;
-      if (typeof rawTextOverride !== 'string') {
-        rawDraftDirty = false;
-      }
+      rawDraft = '';
+      rawDraftDirty = false;
       applyPostMutationSyncFeedback(data, { successNoticeKey });
       return activeTab === 'raw' ? 'raw' : 'list';
     });
@@ -1477,11 +1523,11 @@ export function createNativeMcpPanel({
     return '{\n  "mcpServers": {}\n}\n';
   }
 
-  async function handleImportJsonText(rawText) {
-    if (disposed) return;
+  async function handleImportJsonText(rawText, capturedEpoch = disconnectEpoch) {
+    if (disposed || capturedEpoch !== disconnectEpoch) return;
     if (!snapshot) {
       await loadSnapshot(true);
-      if (!snapshot || disposed) return;
+      if (!snapshot || disposed || capturedEpoch !== disconnectEpoch) return;
     }
     await submitRawJson(false, String(rawText ?? ''), 'importedJsonNotice');
   }
@@ -1514,7 +1560,8 @@ export function createNativeMcpPanel({
       if (disposed || epoch !== disconnectEpoch) return;
       setBannerKey('info', 'copiedJsonNotice');
       runtime.showToast?.({ message: t('copiedJsonNotice'), variant: 'success' });
-    } catch {
+    } catch (err) {
+      warnPanel('copy JSON failed', err, 'ERR_COPY_JSON_FAILED');
       if (!disposed && epoch === disconnectEpoch) setBannerKey('warn', 'copyJsonFailed');
     }
   }
@@ -1545,13 +1592,15 @@ export function createNativeMcpPanel({
         return;
       }
       setBannerKey('warn', 'downloadJsonFailed');
-    } catch {
+    } catch (err) {
+      warnPanel('download JSON failed', err, 'ERR_DOWNLOAD_JSON_FAILED');
       if (!disposed && epoch === disconnectEpoch) setBannerKey('error', 'downloadJsonFailed');
     }
   }
 
   async function handleImportButtonClick(fileInput) {
     if (disposed) return;
+    const epoch = disconnectEpoch;
     const canHostImport =
       typeof runtime.hasFilesImport === 'function'
         ? runtime.hasFilesImport()
@@ -1562,9 +1611,9 @@ export function createNativeMcpPanel({
     }
     try {
       const res = await runtime.importText({ accept: '.json,application/json', maxBytes: 262144 });
-      if (disposed || res?.cancelled) return;
+      if (disposed || epoch !== disconnectEpoch || res?.cancelled) return;
       if (res?.ok && typeof res.text === 'string') {
-        await handleImportJsonText(res.text);
+        await handleImportJsonText(res.text, epoch);
         return;
       }
       if (res?.reason === 'ERR_FILES_IMPORT_UNSUPPORTED') {
@@ -1572,19 +1621,24 @@ export function createNativeMcpPanel({
         return;
       }
       setBannerKey('error', 'importJsonFailed');
-    } catch {
-      if (!disposed) setBannerKey('error', 'importJsonFailed');
+    } catch (err) {
+      warnPanel('import JSON button failed', err, 'ERR_IMPORT_JSON_FAILED');
+      if (!disposed && epoch === disconnectEpoch) setBannerKey('error', 'importJsonFailed');
     }
   }
 
   async function refreshStorageQuota() {
     if (disposed || typeof runtime.getStorageQuota !== 'function') return;
     const seq = ++storageQuotaSeq;
-    const next = await runtime.getStorageQuota();
-    if (disposed || seq !== storageQuotaSeq) return;
-    storageQuota = next;
-    if (isRemoteDraftMode()) {
-      updateStorageQuotaInPlace();
+    try {
+      const next = await runtime.getStorageQuota();
+      if (disposed || seq !== storageQuotaSeq) return;
+      storageQuota = next;
+      if (isRemoteDraftMode()) {
+        updateStorageQuotaInPlace();
+      }
+    } catch (err) {
+      warnPanel('storage quota refresh failed', err, 'ERR_STORAGE_QUOTA_FAILED');
     }
   }
 
@@ -1640,6 +1694,7 @@ export function createNativeMcpPanel({
       const inputEl = ev.target;
       const file = inputEl?.files?.[0];
       if (!file) return;
+      const epoch = disconnectEpoch;
       Promise.resolve()
         .then(() => {
           if (typeof file.text === 'function') return file.text();
@@ -1655,9 +1710,13 @@ export function createNativeMcpPanel({
             reader.readAsText(file);
           });
         })
-        .then((text) => handleImportJsonText(text))
-        .catch(() => {
-          if (!disposed) setBannerKey('error', 'importJsonFailed');
+        .then((text) => {
+          if (disposed || epoch !== disconnectEpoch) return;
+          return handleImportJsonText(text, epoch);
+        })
+        .catch((err) => {
+          warnPanel('file input import failed', err, 'ERR_IMPORT_FILE_FAILED');
+          if (!disposed && epoch === disconnectEpoch) setBannerKey('error', 'importJsonFailed');
         })
         .finally(() => {
           if (inputEl) inputEl.value = '';
@@ -1669,6 +1728,8 @@ export function createNativeMcpPanel({
       {
         type: 'button',
         className: 'mcp-btn mcp-btn-sm',
+        disabled: Boolean(mutating),
+        'aria-busy': mutating ? 'true' : undefined,
         dataset: { testid: 'btn-import-json-file' },
       },
       t('importJsonFile')
@@ -1767,6 +1828,7 @@ export function createNativeMcpPanel({
     const epoch = disconnectEpoch;
     backupsLoading = true;
     backupsError = '';
+    backupsErrorKey = null;
     renderAll();
     try {
       const res =
@@ -1782,10 +1844,17 @@ export function createNativeMcpPanel({
           return;
         }
         backupsList = [];
-        backupsError = redactText(joinedErr || t('backupsLoadFailed'));
+        if (joinedErr) {
+          backupsError = redactText(joinedErr);
+          backupsErrorKey = null;
+        } else {
+          backupsError = '';
+          backupsErrorKey = 'backupsLoadFailed';
+        }
       } else {
         backupsList = Array.isArray(res.backups) ? res.backups : [];
         backupsError = '';
+        backupsErrorKey = null;
       }
     } catch (err) {
       if (!disposed && epoch === disconnectEpoch) {
@@ -1795,7 +1864,14 @@ export function createNativeMcpPanel({
           return;
         }
         backupsList = [];
-        backupsError = redactText(err?.message || '') || t('backupsLoadFailed');
+        const redacted = redactText(err?.message || '');
+        if (redacted) {
+          backupsError = redacted;
+          backupsErrorKey = null;
+        } else {
+          backupsError = '';
+          backupsErrorKey = 'backupsLoadFailed';
+        }
       }
     } finally {
       if (!disposed && epoch === disconnectEpoch) {
@@ -1862,6 +1938,8 @@ export function createNativeMcpPanel({
         return handleMutationFailure(data, 'restoreFailed');
       }
       backupsPanelOpen = false;
+      rawDraft = '';
+      rawDraftDirty = false;
       applyPostMutationSyncFeedback(data);
       return backupFileName ? 'list' : 'raw';
     });
@@ -1872,13 +1950,14 @@ export function createNativeMcpPanel({
       el,
       lang: getLang(),
       backupsLoading,
-      backupsError,
+      backupsError: backupsError || (backupsErrorKey ? t(backupsErrorKey) : ''),
       backupsList,
       mutating,
       onRestoreBackup: (fileName) => void handleRestoreBackup(fileName),
       onCloseBackups: () => {
         backupsPanelOpen = false;
         renderAll();
+        restoreFocusByTestId('btn-toggle-backups', btnAdd);
       },
     });
   }
@@ -1905,8 +1984,8 @@ export function createNativeMcpPanel({
       updateStatus = res;
       syncStaticLabels();
       renderBanners();
-    } catch {
-      // Non-fatal: ignore initial update status check errors
+    } catch (err) {
+      warnPanel('initial update status check failed', err, 'ERR_UPDATE_STATUS_FAILED');
     }
   }
 
@@ -1940,6 +2019,14 @@ export function createNativeMcpPanel({
         setBannerKey('info', 'updateUpToDateNotice', [ver]);
         runtime.showToast?.({ message: msg, variant: 'success' });
       }
+    } catch (err) {
+      warnPanel('update check failed', err, 'ERR_UPDATE_CHECK_FAILED');
+      if (!disposed) {
+        const reason = redactText(err?.code || err?.message || '');
+        const msg = t('updateCheckFailedNotice', reason);
+        setBannerKey('warn', 'updateCheckFailedNotice', [reason]);
+        runtime.showToast?.({ message: msg, variant: 'warning' });
+      }
     } finally {
       if (!disposed) {
         updateChecking = false;
@@ -1953,13 +2040,25 @@ export function createNativeMcpPanel({
     if (disposed || updateApplying || !canUseUpdates() || !updateStatus?.updateAvailable) return;
     if (typeof runtime.requestSelfUpdate !== 'function') return;
     const targetVer = updateStatus.latestVersion || '';
-    const confirmed = await runtime.confirm({
-      title: t('updateConfirmTitle'),
-      message: t('updateConfirmMessage', targetVer),
-      details: [t('updateConfirmDetail')],
-      confirmLabel: t('updateNow'),
-      cancelLabel: t('cancel'),
-    });
+    let confirmed = false;
+    try {
+      confirmed = await runtime.confirm({
+        title: t('updateConfirmTitle'),
+        message: t('updateConfirmMessage', targetVer),
+        details: [t('updateConfirmDetail')],
+        confirmLabel: t('updateNow'),
+        cancelLabel: t('cancel'),
+      });
+    } catch (err) {
+      warnPanel('update confirmation dialog failed', err, 'ERR_UPDATE_CONFIRM_FAILED');
+      if (!disposed) {
+        const reason = redactText(err?.code || err?.message || '');
+        const msg = t('updateApplyFailedNotice', reason);
+        setBannerKey('error', 'updateApplyFailedNotice', [reason]);
+        runtime.showToast?.({ message: msg, variant: 'error' });
+      }
+      return;
+    }
     if (!confirmed || disposed) return;
     updateApplying = true;
     renderBanners();
@@ -2010,6 +2109,14 @@ export function createNativeMcpPanel({
         setBannerKey('info', 'updateAppliedNotice', [appliedVer]);
       }
       runtime.showToast?.({ message: msg, variant: 'success' });
+    } catch (err) {
+      warnPanel('self-update apply failed', err, 'ERR_UPDATE_APPLY_FAILED');
+      if (!disposed) {
+        const reason = redactText(err?.code || err?.message || '');
+        const msg = t('updateApplyFailedNotice', reason);
+        setBannerKey('error', 'updateApplyFailedNotice', [reason]);
+        runtime.showToast?.({ message: msg, variant: 'error' });
+      }
     } finally {
       if (!disposed) {
         updateApplying = false;
@@ -2156,11 +2263,14 @@ export function createNativeMcpPanel({
         if (!targetRows) return;
         targetRows.set(Symbol('kv'), { key: '', value: '' });
         renderAll();
+        focusLastKvKeyInput();
       },
       onSave: () => void submitEditor(false),
       onCancel: () => {
+        const triggerId = lastEditorTriggerTestId;
         scrubSensitiveState({ keepRawIfMalformed: true, keepRawIfDirty: true });
         renderAll();
+        restoreFocusByTestId(triggerId, btnAdd);
       },
     });
   }
@@ -2454,19 +2564,25 @@ export function createNativeMcpPanel({
     if (typeof unsubscribeUpdates === 'function') {
       try {
         unsubscribeUpdates();
-      } catch {}
+      } catch (err) {
+        warnPanel('unsubscribeUpdates failed', err, 'ERR_DISPOSE_FAILED');
+      }
       unsubscribeUpdates = null;
     }
     if (typeof unsubscribeVisibility === 'function') {
       try {
         unsubscribeVisibility();
-      } catch {}
+      } catch (err) {
+        warnPanel('unsubscribeVisibility failed', err, 'ERR_DISPOSE_FAILED');
+      }
       unsubscribeVisibility = null;
     }
     if (typeof unsubscribeTheme === 'function') {
       try {
         unsubscribeTheme();
-      } catch {}
+      } catch (err) {
+        warnPanel('unsubscribeTheme failed', err, 'ERR_DISPOSE_FAILED');
+      }
       unsubscribeTheme = null;
     }
     activeRemoteIoBarEl = null;
@@ -2476,6 +2592,7 @@ export function createNativeMcpPanel({
     backupsPanelOpen = false;
     backupsList = [];
     backupsError = '';
+    backupsErrorKey = null;
     bannerState = null;
     while (root.firstChild) root.removeChild(root.firstChild);
   }
@@ -2521,16 +2638,20 @@ export function createNativeMcpPanel({
       stopOAuthPoll();
       scrubOAuthFlowState();
       renderAll();
+      restoreFocusByTestId(null, btnAdd);
       return true;
     }
     if (editorState) {
+      const triggerId = lastEditorTriggerTestId;
       scrubSensitiveState({ keepRawIfMalformed: true, keepRawIfDirty: true });
       renderAll();
+      restoreFocusByTestId(triggerId, btnAdd);
       return true;
     }
     if (backupsPanelOpen) {
       backupsPanelOpen = false;
       renderAll();
+      restoreFocusByTestId('btn-toggle-backups', btnAdd);
       return true;
     }
     if (smartPasteOpen) {
@@ -2538,6 +2659,7 @@ export function createNativeMcpPanel({
       pastePreview = null;
       pasteInputDraft = '';
       renderAll();
+      restoreFocusByTestId('btn-toggle-smart-paste', btnAdd);
       return true;
     }
     return false;
