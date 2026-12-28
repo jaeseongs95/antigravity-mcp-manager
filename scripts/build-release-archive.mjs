@@ -34,7 +34,17 @@ import {
   prepareSafeOutputDir,
   readRegularFileNoFollow,
   resolveSafeLocalDir,
+  writeFileAtomicSafe,
 } from './fs-safety.mjs';
+
+const PASSTHROUGH_RENDERER_CHECK_CODES = new Set([
+  'ERR_RENDERER_SYMLINK_FORBIDDEN',
+  'ERR_RENDERER_UNSAFE_OUTPUT',
+  'ERR_RENDERER_UNSAFE_MANIFEST',
+  'ERR_RENDERER_MISSING_MANIFEST',
+  'ERR_RENDERER_MISSING_SOURCE',
+  'ERR_RENDERER_UNSAFE_SOURCE',
+]);
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 export const ROOT_DIR = path.resolve(__dirname, '..');
@@ -371,11 +381,12 @@ export function buildReleaseArtifacts({
         nodeVersion,
       });
     } catch (err) {
-      const msg = err instanceof Error ? err.message : String(err);
-      if (/^ERR_RENDERER_(?:SYMLINK|UNSAFE|MISSING)/.test(msg)) {
+      if (err && typeof err.code === 'string' && PASSTHROUGH_RENDERER_CHECK_CODES.has(err.code)) {
         throw err;
       }
-      throw new Error('ERR_RELEASE_RENDERER_BUNDLE_STALE', { cause: err });
+      throw Object.assign(new Error('ERR_RELEASE_RENDERER_BUNDLE_STALE', { cause: err }), {
+        code: 'ERR_RELEASE_RENDERER_BUNDLE_STALE',
+      });
     }
   }
 
@@ -395,7 +406,7 @@ export function buildReleaseArtifacts({
   );
 
   const archivePath = safeReleaseOutputPath(realOutDir, archiveName);
-  fs.writeFileSync(archivePath, archiveBuf);
+  writeFileAtomicSafe(archivePath, archiveBuf);
 
   const checksumEntries = [
     { fileName: archiveName, sha256: archiveSha256, size: archiveBuf.length, path: archivePath },
@@ -431,7 +442,7 @@ export function buildReleaseArtifacts({
 
   const checksumsText = formatSha256Sums(checksumEntries);
   const checksumsPath = safeReleaseOutputPath(realOutDir, 'SHA256SUMS.txt');
-  fs.writeFileSync(checksumsPath, checksumsText, 'utf8');
+  writeFileAtomicSafe(checksumsPath, checksumsText, 'utf8');
   const checksumsSha256 = sha256Hex(Buffer.from(checksumsText, 'utf8'));
 
   return {

@@ -23,6 +23,7 @@
  *   and byte-exact determinism across two independent temp builds.
  */
 
+import * as acorn from 'acorn';
 import { spawnSync } from 'node:child_process';
 import crypto from 'node:crypto';
 import fs from 'node:fs';
@@ -48,6 +49,7 @@ import {
   prepareSafeOutputDir,
   readRegularFileNoFollow,
   resolveSafeLocalDir,
+  writeFileAtomicSafe,
 } from './fs-safety.mjs';
 import { assertSupportedNodeVersion } from '../src/adapters/node-version-guard.mjs';
 import { isUnsafeLocalPath } from '../src/adapters/antigravity/paths.mjs';
@@ -158,287 +160,196 @@ const FORBIDDEN_GLOBAL_IDENTS = createImmutableStringSet([
   'AsyncGeneratorFunction',
 ]);
 
-const GLOBAL_HOST_IDENTS = createImmutableStringSet([
-  'globalThis',
-  'window',
-  'self',
-  'global',
-  'frames',
-]);
+const FORBIDDEN_TIMER_NAMES = createImmutableStringSet(['setTimeout', 'setInterval']);
+const FORBIDDEN_DOCUMENT_WRITE_PROPS = createImmutableStringSet(['write', 'writeln']);
+const FORBIDDEN_WORKER_CTORS = createImmutableStringSet(['Worker', 'SharedWorker']);
 
-const REGEX_PRECEDING_KEYWORDS = createImmutableStringSet([
-  'return',
-  'throw',
-  'case',
-  'typeof',
-  'void',
-  'delete',
-  'in',
-  'of',
-  'new',
-  'yield',
-  'await',
-  'else',
-  'do',
-  'instanceof',
-]);
+function evalConstStringAst(node) {
+  if (!node || typeof node !== 'object') return null;
+  if (node.type === 'Literal' && typeof node.value === 'string') {
+    return node.value;
+  }
+  if (node.type === 'TemplateLiteral') {
+    let out = '';
+    for (let i = 0; i < node.quasis.length; i += 1) {
+      const cooked = node.quasis[i]?.value?.cooked;
+      if (typeof cooked !== 'string') return null;
+      out += cooked;
+      if (i < node.expressions.length) {
+        const part = evalConstStringAst(node.expressions[i]);
+        if (part === null) return null;
+        out += part;
+      }
+    }
+    return out;
+  }
+  if (node.type === 'BinaryExpression' && node.operator === '+') {
+    const left = evalConstStringAst(node.left);
+    if (left === null) return null;
+    const right = evalConstStringAst(node.right);
+    if (right === null) return null;
+    return left + right;
+  }
+  return null;
+}
 
-function isIdentStartChar(ch) {
-  const code = ch.charCodeAt(0);
-  return (
-    (code >= 65 && code <= 90) ||
-    (code >= 97 && code <= 122) ||
-    code === 95 ||
-    code === 36
+function unwrapChainExpr(node) {
+  let cur = node;
+  while (cur && cur.type === 'ChainExpression') {
+    cur = cur.expression;
+  }
+  return cur;
+}
+
+function getMemberPropName(memberNode) {
+  if (!memberNode || memberNode.type !== 'MemberExpression') return null;
+  if (!memberNode.computed && memberNode.property?.type === 'Identifier') {
+    return memberNode.property.name;
+  }
+  if (memberNode.computed) {
+    return evalConstStringAst(memberNode.property);
+  }
+  return null;
+}
+
+function isFunctionCallbackAst(node) {
+  return Boolean(
+    node &&
+      (node.type === 'ArrowFunctionExpression' || node.type === 'FunctionExpression')
   );
 }
 
-function isIdentPartChar(ch) {
-  const code = ch.charCodeAt(0);
-  return isIdentStartChar(ch) || (code >= 48 && code <= 57);
+function isNonReferenceIdentifier(parent, key) {
+  if (!parent) return false;
+  if (parent.type === 'MemberExpression' && key === 'property' && !parent.computed) return true;
+  if (parent.type === 'Property' && key === 'key' && !parent.computed) return true;
+  if (parent.type === 'MethodDefinition' && key === 'key' && !parent.computed) return true;
+  if (parent.type === 'PropertyDefinition' && key === 'key' && !parent.computed) return true;
+  if (parent.type === 'LabeledStatement' && key === 'label') return true;
+  if ((parent.type === 'BreakStatement' || parent.type === 'ContinueStatement') && key === 'label') return true;
+  return false;
 }
 
-function readJsStringToken(source, startIdx, quote) {
-  let i = startIdx + 1;
-  let value = '';
-  while (i < source.length) {
-    const ch = source[i];
-    if (ch === '\\' && i + 1 < source.length) {
-      const next = source[i + 1];
-      if (next === 'n') value += '\n';
-      else if (next === 'r') value += '\r';
-      else if (next === 't') value += '\t';
-      else value += next;
-      i += 2;
-      continue;
-    }
-    if (ch === quote) {
-      return { token: { type: quote === '`' ? 'template' : 'string', value }, nextIdx: i + 1 };
-    }
-    value += ch;
-    i += 1;
-  }
-  return { token: { type: quote === '`' ? 'template' : 'string', value }, nextIdx: i };
-}
-
-function tokenizeJsForSafety(source) {
-  const tokens = [];
-  let i = 0;
-  let canStartRegex = true;
-
-  while (i < source.length) {
-    const ch = source[i];
-    if (ch === ' ' || ch === '\t' || ch === '\n' || ch === '\r' || ch === '\f' || ch === '\v') {
-      i += 1;
-      continue;
-    }
-    // Line comment
-    if (ch === '/' && source[i + 1] === '/') {
-      i += 2;
-      while (i < source.length && source[i] !== '\n') i += 1;
-      continue;
-    }
-    // Block comment
-    if (ch === '/' && source[i + 1] === '*') {
-      i += 2;
-      while (i + 1 < source.length && !(source[i] === '*' && source[i + 1] === '/')) i += 1;
-      i += 2;
-      continue;
-    }
-    // String or template literal
-    if (ch === "'" || ch === '"' || ch === '`') {
-      const res = readJsStringToken(source, i, ch);
-      tokens.push(res.token);
-      i = res.nextIdx;
-      canStartRegex = false;
-      continue;
-    }
-    // Regex literal
-    if (ch === '/' && canStartRegex) {
-      let j = i + 1;
-      let inClass = false;
-      while (j < source.length) {
-        const rc = source[j];
-        if (rc === '\\' && j + 1 < source.length) {
-          j += 2;
-          continue;
-        }
-        if (rc === '[') inClass = true;
-        else if (rc === ']') inClass = false;
-        else if (rc === '/' && !inClass) {
-          j += 1;
-          while (j < source.length && /[a-zA-Z]/.test(source[j])) j += 1;
-          break;
-        }
-        j += 1;
-      }
-      tokens.push({ type: 'regex', value: source.slice(i, j) });
-      i = j;
-      canStartRegex = false;
-      continue;
-    }
-    // Identifier / keyword
-    if (isIdentStartChar(ch)) {
-      let j = i + 1;
-      while (j < source.length && isIdentPartChar(source[j])) j += 1;
-      const value = source.slice(i, j);
-      tokens.push({ type: 'ident', value });
-      canStartRegex = REGEX_PRECEDING_KEYWORDS.has(value);
-      i = j;
-      continue;
-    }
-    // Number
-    if (ch >= '0' && ch <= '9') {
-      let j = i + 1;
-      while (j < source.length && /[0-9a-zA-Z_.]/.test(source[j])) j += 1;
-      tokens.push({ type: 'number', value: source.slice(i, j) });
-      canStartRegex = false;
-      i = j;
-      continue;
-    }
-    tokens.push({ type: 'punct', value: ch });
-    canStartRegex = !')]}'.includes(ch);
-    i += 1;
-  }
-  return tokens;
-}
-
-function evalConstStringExpr(tokens, startIdx, endIdx) {
-  if (startIdx >= endIdx) return null;
-  let combined = '';
-  let expectStr = true;
-  for (let i = startIdx; i < endIdx; i += 1) {
-    const tok = tokens[i];
-    if (expectStr) {
-      if (tok.type === 'string' || (tok.type === 'template' && !tok.value.includes('${'))) {
-        combined += tok.value;
-        expectStr = false;
-      } else {
-        return null;
-      }
-    } else if (tok.type === 'punct' && tok.value === '+') {
-      expectStr = true;
-    } else {
-      return null;
-    }
-  }
-  return expectStr ? null : combined;
-}
-
-function readBracketMemberName(tokens, openBracketIdx) {
-  let depth = 1;
-  let j = openBracketIdx + 1;
-  while (j < tokens.length && depth > 0) {
-    if (tokens[j].type === 'punct' && tokens[j].value === '[') depth += 1;
-    else if (tokens[j].type === 'punct' && tokens[j].value === ']') depth -= 1;
-    j += 1;
-  }
-  if (depth !== 0) return { name: null, endIdx: openBracketIdx };
-  const closeIdx = j - 1;
-  return { name: evalConstStringExpr(tokens, openBracketIdx + 1, closeIdx), endIdx: closeIdx };
-}
-
-function scanSafetyTokens(tokens, violations) {
+function scanSafetyAst(ast, violations) {
   const pushOnce = (code) => {
     if (!violations.includes(code)) violations.push(code);
   };
-  let prevPropWasConstructor = false;
-  let skipUntilIdx = -1;
-  for (let i = 0; i < tokens.length; i += 1) {
-    if (i <= skipUntilIdx) continue;
-    const tok = tokens[i];
-    const prev = i > 0 ? tokens[i - 1] : null;
-    const next = i + 1 < tokens.length ? tokens[i + 1] : null;
+  const nodeVmSpecifier = 'node:' + 'vm';
+  const stack = [{ node: ast, parent: null, key: null }];
 
-    const nodeVmSpecifier = 'node:' + 'vm';
-    if (tok.type === 'string' && tok.value === nodeVmSpecifier) {
+  while (stack.length > 0) {
+    const { node, parent, key } = stack.pop();
+    if (!node || typeof node !== 'object' || typeof node.type !== 'string') continue;
+
+    if (node.type === 'Literal' && node.value === nodeVmSpecifier) {
       pushOnce(`FORBIDDEN_SINK:${nodeVmSpecifier}`);
     }
 
-    // Direct dot property access
-    if (tok.type === 'punct' && tok.value === '.' && next?.type === 'ident') {
-      const prop = next.value;
-      if (FORBIDDEN_DANGEROUS_MEMBER_PROPS.has(prop)) {
-        if (prev?.type === 'ident' && GLOBAL_HOST_IDENTS.has(prev.value) && FORBIDDEN_GLOBAL_IDENTS.has(prop)) {
-          pushOnce(`FORBIDDEN_SINK:${prev.value}.${prop}`);
-        } else if (prop !== 'eval' && prop !== 'Function') {
-          pushOnce(`FORBIDDEN_SINK:.${prop}`);
-        } else if (next && tokens[i + 2]?.type === 'punct' && tokens[i + 2].value === '(') {
-          pushOnce(`FORBIDDEN_SINK:.${prop}(`);
+    if (node.type === 'ObjectPattern') {
+      for (const prop of node.properties || []) {
+        if (prop.type !== 'Property') continue;
+        const propName = prop.computed
+          ? evalConstStringAst(prop.key)
+          : prop.key?.type === 'Identifier'
+            ? prop.key.name
+            : prop.key?.type === 'Literal' && typeof prop.key.value === 'string'
+              ? prop.key.value
+              : null;
+        if (
+          propName &&
+          (FORBIDDEN_DANGEROUS_MEMBER_PROPS.has(propName) ||
+            FORBIDDEN_GLOBAL_IDENTS.has(propName) ||
+            FORBIDDEN_DOCUMENT_WRITE_PROPS.has(propName) ||
+            propName === 'constructor')
+        ) {
+          pushOnce(`FORBIDDEN_SINK:destructure:${propName}`);
         }
       }
-      if (prop === 'write' || prop === 'writeln') {
-        if (prev?.type === 'ident' && prev.value === 'document') {
-          pushOnce(`FORBIDDEN_SINK:document.${prop}`);
-        }
-      }
-      if (prev?.type === 'ident' && prev.value === 'vm' && FORBIDDEN_MEMBER_PROPS.has(prop)) {
-        pushOnce(`FORBIDDEN_SINK:vm.${prop}`);
-      }
-      if (prop === 'constructor') {
-        if (prevPropWasConstructor) {
-          pushOnce('FORBIDDEN_SINK:constructor.constructor');
-        }
-        prevPropWasConstructor = true;
-      } else {
-        prevPropWasConstructor = false;
-      }
-      continue;
     }
 
-    // Computed bracket access: obj['ev'+'al'], obj['Fun'+'ction'], obj['constructor']['constructor']
-    if (tok.type === 'punct' && tok.value === '[' && prev && (prev.type === 'ident' || prev.type === 'punct' && ')]}'.includes(prev.value))) {
-      const { name, endIdx } = readBracketMemberName(tokens, i);
-      if (name !== null) {
-        if (FORBIDDEN_DANGEROUS_MEMBER_PROPS.has(name)) {
-          pushOnce(`FORBIDDEN_SINK:[${name}]`);
+    if (node.type === 'Identifier' && !isNonReferenceIdentifier(parent, key)) {
+      if (FORBIDDEN_GLOBAL_IDENTS.has(node.name)) {
+        pushOnce(`FORBIDDEN_SINK:${node.name}`);
+      }
+    }
+
+    if (node.type === 'MemberExpression') {
+      const propName = getMemberPropName(node);
+      const objNode = unwrapChainExpr(node.object);
+      if (propName) {
+        if (FORBIDDEN_DANGEROUS_MEMBER_PROPS.has(propName)) {
+          pushOnce(`FORBIDDEN_SINK:.${propName}`);
         }
-        if (name === 'constructor') {
-          if (prevPropWasConstructor) {
+        if (FORBIDDEN_DOCUMENT_WRITE_PROPS.has(propName)) {
+          if (node.computed || (objNode?.type === 'Identifier' && objNode.name === 'document')) {
+            pushOnce(`FORBIDDEN_SINK:document.${propName}`);
+          }
+        }
+        if (objNode?.type === 'Identifier' && objNode.name === 'vm' && FORBIDDEN_MEMBER_PROPS.has(propName)) {
+          pushOnce(`FORBIDDEN_SINK:vm.${propName}`);
+        }
+        if (propName === 'constructor' && objNode?.type === 'MemberExpression') {
+          if (getMemberPropName(objNode) === 'constructor') {
             pushOnce('FORBIDDEN_SINK:constructor.constructor');
           }
-          prevPropWasConstructor = true;
-          skipUntilIdx = endIdx;
-          continue;
         }
-        prevPropWasConstructor = false;
       }
-      continue;
     }
 
-    if (tok.type === 'ident') {
-      const isPropAccess = prev?.type === 'punct' && prev.value === '.';
-      const isObjKey = next?.type === 'punct' && next.value === ':' && prev?.type === 'punct' && '{,'.includes(prev.value);
-      if (!isPropAccess && !isObjKey) {
-        if (FORBIDDEN_GLOBAL_IDENTS.has(tok.value)) {
-          pushOnce(`FORBIDDEN_SINK:${tok.value}`);
-        }
-        if ((tok.value === 'Worker' || tok.value === 'SharedWorker') && prev?.type === 'ident' && prev.value === 'new') {
-          pushOnce(`FORBIDDEN_SINK:new ${tok.value}`);
-        }
-        if (tok.value === 'setTimeout' || tok.value === 'setInterval') {
-          if (next?.type === 'punct' && next.value === '(') {
-            const firstArg = tokens[i + 2];
-            if (firstArg && (firstArg.type === 'string' || firstArg.type === 'template')) {
-              pushOnce(`FORBIDDEN_SINK:${tok.value}(string)`);
-            }
-          }
-        }
-      } else if (isPropAccess && (tok.value === 'setTimeout' || tok.value === 'setInterval')) {
-        if (next?.type === 'punct' && next.value === '(') {
-          const firstArg = tokens[i + 2];
-          if (firstArg && (firstArg.type === 'string' || firstArg.type === 'template')) {
-            pushOnce(`FORBIDDEN_SINK:${tok.value}(string)`);
-          }
-        }
+    if (node.type === 'NewExpression') {
+      const callee = unwrapChainExpr(node.callee);
+      if (callee?.type === 'Identifier' && FORBIDDEN_WORKER_CTORS.has(callee.name)) {
+        pushOnce(`FORBIDDEN_SINK:new ${callee.name}`);
       }
-      if (!isPropAccess) {
-        prevPropWasConstructor = false;
-      }
-      continue;
     }
-    if (tok.type !== 'punct' || tok.value !== ')') {
-      prevPropWasConstructor = false;
+
+    if (node.type === 'CallExpression') {
+      const callee = unwrapChainExpr(node.callee);
+      let timerName = null;
+      if (callee?.type === 'Identifier' && FORBIDDEN_TIMER_NAMES.has(callee.name)) {
+        timerName = callee.name;
+      } else if (callee?.type === 'MemberExpression') {
+        const propName = getMemberPropName(callee);
+        if (propName && FORBIDDEN_TIMER_NAMES.has(propName)) {
+          timerName = propName;
+        }
+        if (
+          callee.object?.type === 'Identifier' &&
+          callee.object.name === 'Reflect' &&
+          propName === 'get'
+        ) {
+          const reflectedProp = evalConstStringAst(node.arguments?.[1]);
+          if (
+            reflectedProp &&
+            (FORBIDDEN_DANGEROUS_MEMBER_PROPS.has(reflectedProp) ||
+              FORBIDDEN_DOCUMENT_WRITE_PROPS.has(reflectedProp) ||
+              FORBIDDEN_TIMER_NAMES.has(reflectedProp) ||
+              reflectedProp === 'constructor')
+          ) {
+            pushOnce(`FORBIDDEN_SINK:Reflect.get:${reflectedProp}`);
+          }
+        }
+      }
+      if (timerName) {
+        const firstArg = node.arguments?.[0];
+        if (!isFunctionCallbackAst(firstArg)) {
+          pushOnce(`FORBIDDEN_SINK:${timerName}(non-function)`);
+        }
+      }
+    }
+
+    for (const [childKey, childVal] of Object.entries(node)) {
+      if (childKey === 'loc' || childKey === 'start' || childKey === 'end') continue;
+      if (Array.isArray(childVal)) {
+        for (let i = childVal.length - 1; i >= 0; i -= 1) {
+          const item = childVal[i];
+          if (item && typeof item === 'object' && typeof item.type === 'string') {
+            stack.push({ node: item, parent: node, key: childKey });
+          }
+        }
+      } else if (childVal && typeof childVal === 'object' && typeof childVal.type === 'string') {
+        stack.push({ node: childVal, parent: node, key: childKey });
+      }
     }
   }
 }
@@ -706,7 +617,7 @@ function resolveConfinedBundleRoot(realPluginDir, rawRootDir) {
 
 /**
  * Snapshots a confined `AddonManifest.v4` modular renderer bundle directory into sorted file buffers
- * and computes its exact Extenra v6.0.1 domain-separated Merkle SHA-256 digest.
+ * and computes its exact Extenra v6.1.0 domain-separated Merkle SHA-256 digest.
  *
  * @param {string} realPluginDir
  * @param {{ rootDir?: string, entryFile?: string, format?: string } | null | undefined} bundleSpec
@@ -791,7 +702,7 @@ function preprocessJsModuleSource(buf, moduleKey) {
 }
 
 /**
- * Emits a deterministic `function(__defineJs, __defineJson) { ... }` source matching Extenra v6.0.1
+ * Emits a deterministic `function(__defineJs, __defineJson) { ... }` source matching Extenra v6.1.0
  * `plugin-module-emitter.js` (Remote Web surface with full GM_* lexical parameter shadowing).
  *
  * @param {Map<string, Buffer>} filesMap
@@ -862,8 +773,22 @@ export function verifyUserscriptSafety(code) {
   if (syntaxErr) {
     violations.push(syntaxErr);
   }
-  const tokens = tokenizeJsForSafety(source);
-  scanSafetyTokens(tokens, violations);
+  let ast = null;
+  try {
+    ast = acorn.parse(source, {
+      ecmaVersion: 'latest',
+      sourceType: 'script',
+      allowHashBang: true,
+    });
+  } catch (parseErr) {
+    const msg = parseErr instanceof Error ? parseErr.message : String(parseErr);
+    if (!violations.some((v) => v.startsWith('SYNTAX_ERROR:'))) {
+      violations.push(`SYNTAX_ERROR:${msg}`);
+    }
+  }
+  if (ast) {
+    scanSafetyAst(ast, violations);
+  }
   return { ok: violations.length === 0, violations };
 }
 
@@ -1026,8 +951,8 @@ export function buildUserscriptArtifacts({
   const userscriptPath = safeUserscriptOutputPath(realOutDir, userscriptFile);
   const metaPath = safeUserscriptOutputPath(realOutDir, metaFile);
   const buildManifestPath = safeUserscriptOutputPath(realOutDir, 'build-manifest.json');
-  fs.writeFileSync(userscriptPath, userscriptSource, 'utf8');
-  fs.writeFileSync(metaPath, metaSource, 'utf8');
+  writeFileAtomicSafe(userscriptPath, userscriptSource, 'utf8');
+  writeFileAtomicSafe(metaPath, metaSource, 'utf8');
 
   const outputByName = {
     [metaFile]: Buffer.from(metaSource, 'utf8'),
@@ -1062,7 +987,7 @@ export function buildUserscriptArtifacts({
     metaFile,
     files: fileHashes,
   };
-  fs.writeFileSync(buildManifestPath, `${JSON.stringify(buildManifest, null, 2)}\n`, 'utf8');
+  writeFileAtomicSafe(buildManifestPath, `${JSON.stringify(buildManifest, null, 2)}\n`, 'utf8');
 
   return {
     ok: true,
