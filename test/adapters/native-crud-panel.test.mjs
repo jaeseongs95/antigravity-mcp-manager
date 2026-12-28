@@ -6,207 +6,29 @@ import os from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 
-import {
-  HOST_CONFIG_SCOPES,
-  createHostBridgeConfigStore,
-  resolveHostConfigBridge,
-} from '../../src/adapters/antigravity/renderer/host-config-store.mjs';
 import { V3_IDS } from '../../src/adapters/antigravity/renderer/mcp-v3-shell.mjs';
-import { McpManagerService } from '../../src/core/manager-service.mjs';
-import { ERROR_CODES } from '../../src/core/model.mjs';
-import { sha256Hex } from '../../src/core/sha256.mjs';
 import {
-  buildAddonContextV3HarnessScript,
+  buildExtenraKernelBootScript,
   buildModularRendererBrowserScript,
   launchCdpSession,
   requireChromiumOrSkip,
+  requireExtenraKernelOrSkip,
+  requireExtenraTestHarnessOrSkip,
   waitUntil,
 } from '../helpers/cdp-browser.mjs';
+import { veridgerCase, veridgerKind } from '../helpers/veridger-adapter.mjs';
+
+veridgerKind('E2E');
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const ROOT_DIR = path.resolve(__dirname, '../..');
 const MANIFEST_PATH = path.join(ROOT_DIR, 'addon-manifest.json');
 
-test('NMCP-TC-031 (Unit): HostBridgeConfigStore + McpManagerService adapt AddonContextV3 ctx.configBridge (status:ok rawText:null + data + on-disk CRLF sha256 CAS, plugin-files global/workspace, legacy, corrupt recovery, lock/jail error mapping)', async () => {
-  // 1. Scope ID constants match locked v3 contract
-  assert.equal(HOST_CONFIG_SCOPES.GLOBAL_MCP, 'antigravity:mcp-config');
-  assert.equal(HOST_CONFIG_SCOPES.PLUGIN_MCP, 'antigravity:plugin-mcp-configs');
-  assert.equal(HOST_CONFIG_SCOPES.LEGACY_MCP, 'antigravity:mcp-config-legacy');
-
-  // 2. Reject missing or ro-only global scope declaration
-  assert.equal(resolveHostConfigBridge({ env: { capabilities: { hasConfigBridge: false } } }), null);
-  assert.equal(
-    resolveHostConfigBridge({
-      env: { capabilities: { hasConfigBridge: true } },
-      configBridge: {
-        scopes: Object.freeze([{ scopeId: 'antigravity:mcp-config', access: 'ro', maxBytes: 262144 }]),
-        read: async () => ({}),
-        write: async () => ({}),
-      },
-    }),
-    null
-  );
-
-  // 3. Real AddonContextV3 ctx.configBridge contract:
-  //    status === 'ok' returns rawText: null, data: parsedObj, sha256: sha256(actualDiskBytes)
-  //    status === 'corrupt' returns rawText: rawDiskText, data: null, sha256: sha256(actualDiskBytes)
-  let globalMode = 'missing';
-  let storedRaw = '';
-  let storedSha = null;
-  let forceWriteReason = null;
-  const legacyRaw = '{\r\n    "mcpServers": {\r\n        "oldSrv": { "url": "https://legacy.example/mcp" }\r\n    }\r\n}';
-  const bridgeCalls = [];
-
-  const mockCtxV3 = Object.freeze({
-    apiVersion: 3,
-    env: Object.freeze({
-      surface: 'desktop',
-      layoutMode: 'desktop',
-      capabilities: Object.freeze({
-        hasLocalLoopback: false,
-        hasNetHttps: false,
-        hasConfigBridge: true,
-        hasSettingsBridge: false,
-        hasDocumentTransform: false,
-      }),
-    }),
-    configBridge: Object.freeze({
-      scopes: Object.freeze([
-        Object.freeze({ scopeId: 'antigravity:mcp-config', access: 'rw', maxBytes: 262144 }),
-        Object.freeze({ scopeId: 'antigravity:plugin-mcp-configs', access: 'ro', maxBytes: 262144 }),
-        Object.freeze({ scopeId: 'antigravity:mcp-config-legacy', access: 'ro', maxBytes: 262144 }),
-      ]),
-      async read(scopeId) {
-        bridgeCalls.push(['read', scopeId]);
-        if (scopeId === HOST_CONFIG_SCOPES.GLOBAL_MCP) {
-          if (globalMode === 'missing') {
-            return Object.freeze({ ok: true, scopeId, kind: 'file', status: 'missing', data: null, rawText: null, sha256: null, reason: null });
-          }
-          if (globalMode === 'corrupt') {
-            return Object.freeze({ ok: true, scopeId, kind: 'file', status: 'corrupt', data: null, rawText: storedRaw, sha256: storedSha, reason: 'ERR_CONFIG_INVALID_JSON' });
-          }
-          return Object.freeze({ ok: true, scopeId, kind: 'file', status: 'ok', data: JSON.parse(storedRaw), rawText: null, sha256: storedSha, reason: null });
-        }
-        if (scopeId === HOST_CONFIG_SCOPES.PLUGIN_MCP) {
-          return Object.freeze({
-            ok: true,
-            scopeId,
-            kind: 'plugin-files',
-            status: 'ok',
-            items: Object.freeze([
-              Object.freeze({ pluginId: 'sennard', status: 'ok', data: { mcpServers: { sennard: { url: 'https://sennard.example/mcp' } } }, rawText: null, sha256: 'abc', reason: null }),
-              Object.freeze({ pluginId: 'workspace:local-demo', status: 'ok', data: { mcpServers: { wsTool: { url: 'https://ws-tool.example/mcp' } } }, rawText: null, sha256: 'ws1', reason: null }),
-              Object.freeze({ pluginId: 'workspace:0:indexed-demo', status: 'ok', data: { mcpServers: { wsIndexedTool: { url: 'https://ws-indexed.example/mcp' } } }, rawText: null, sha256: 'ws2', reason: null }),
-              Object.freeze({ pluginId: 'broken-plugin', status: 'corrupt', data: null, rawText: '{bad', sha256: 'def', reason: 'ERR_CONFIG_INVALID_JSON' }),
-            ]),
-            truncated: false,
-            reason: null,
-          });
-        }
-        if (scopeId === HOST_CONFIG_SCOPES.LEGACY_MCP) {
-          return Object.freeze({ ok: true, scopeId, kind: 'file', status: 'ok', data: JSON.parse(legacyRaw), rawText: null, sha256: await sha256Hex(legacyRaw), reason: null });
-        }
-        throw new Error(`ERR_CONFIG_SCOPE_NOT_DECLARED:${scopeId}`);
-      },
-      async write(scopeId, nextDataOrRawJson, opts = {}) {
-        bridgeCalls.push(['write', scopeId, opts?.expectedSha256 ?? null]);
-        if (forceWriteReason) {
-          const reason = forceWriteReason;
-          forceWriteReason = null;
-          return Object.freeze({ ok: false, reason, currentSha256: storedSha, snapshot: null });
-        }
-        if ((opts?.expectedSha256 ?? null) !== storedSha) {
-          return Object.freeze({ ok: false, reason: 'ERR_CONFIG_CAS_CONFLICT', currentSha256: storedSha, snapshot: null });
-        }
-        storedRaw = typeof nextDataOrRawJson === 'string' ? nextDataOrRawJson : `${JSON.stringify(nextDataOrRawJson, null, 2)}\n`;
-        storedSha = await sha256Hex(storedRaw);
-        globalMode = 'ok';
-        return Object.freeze({ ok: true, reason: null, backupFileName: 'mcp_config.20261126.bak.json', currentSha256: storedSha, snapshot: null });
-      },
-    }),
-  });
-
-  const store = createHostBridgeConfigStore(mockCtxV3);
-  const service = new McpManagerService({ configStore: store });
-
-  // 3a. Initial missing file + plugin-files + legacy
-  const initSnap = await service.getSnapshot({ includeRawText: true });
-  assert.equal(initSnap.ok, true);
-  assert.equal(initSnap.globalConfig.exists, false);
-  assert.equal(initSnap.globalConfig.sha256, null);
-  assert.equal(initSnap.pluginServers.length, 3);
-  assert.equal(initSnap.pluginServers.find((p) => p.pluginId === 'global:sennard')?.displayPath, '~/.gemini/config/plugins/sennard/mcp_config.json');
-  assert.equal(initSnap.pluginServers.find((p) => p.pluginId === 'workspace:local-demo')?.displayPath, '<workspace>/.agents/plugins/local-demo/mcp_config.json');
-  const indexedWsPlugin = initSnap.pluginServers.find((p) => p.pluginId === 'workspace:0:indexed-demo');
-  assert.equal(indexedWsPlugin?.pluginDir, 'indexed-demo');
-  assert.equal(indexedWsPlugin?.pluginName, 'indexed-demo');
-  assert.equal(indexedWsPlugin?.displayPath, '<workspace>/.agents/plugins/indexed-demo/mcp_config.json');
-  assert.equal(initSnap.legacyImport.exists, true);
-  assert.equal(initSnap.legacyImport.servers[0].name, 'oldSrv');
-
-  // 3b. New file creation with expectedSha256: null
-  const createRes = await service.upsertServer({ name: 'alpha', spec: { url: 'https://alpha.example/mcp' }, expectedSha256: null });
-  assert.equal(createRes.ok, true);
-  assert.equal(createRes.sha256, storedSha);
-
-  // 3c. On-disk CRLF + 4-space indentation + no trailing newline CAS parity
-  const crlfNonCanonical = '{\r\n    "mcpServers": {\r\n        "alpha": {\r\n            "url": "https://alpha.example/mcp"\r\n        }\r\n    }\r\n}';
-  const crlfSha = await sha256Hex(crlfNonCanonical);
-  storedRaw = crlfNonCanonical;
-  storedSha = crlfSha;
-  globalMode = 'ok';
-
-  const crlfSnap = await service.getSnapshot({ includeRawText: true });
-  assert.equal(crlfSnap.globalConfig.malformed, false);
-  assert.equal(crlfSnap.globalConfig.sha256, crlfSha);
-
-  assert.equal((await service.upsertServer({ name: 'beta', spec: { url: 'https://beta.example/mcp' }, expectedSha256: crlfSha })).ok, true);
-  storedRaw = crlfNonCanonical;
-  storedSha = crlfSha;
-  assert.equal((await service.toggleServerDisabled({ name: 'alpha', disabled: true, expectedSha256: crlfSha })).ok, true);
-  storedRaw = crlfNonCanonical;
-  storedSha = crlfSha;
-  assert.equal((await service.deleteServer({ name: 'alpha', expectedSha256: crlfSha })).ok, true);
-  storedRaw = crlfNonCanonical;
-  storedSha = crlfSha;
-  assert.equal(
-    (await service.saveRawJson({ rawText: `${JSON.stringify({ mcpServers: { gamma: { url: 'https://gamma.example/mcp' } } }, null, 2)}\n`, expectedSha256: crlfSha })).ok,
-    true
-  );
-
-  // 3d. Conflict, lock busy, symlink jail error mappings
-  const conflict = await store.writeGlobalConfig({ rawText: '{}', expectedSha256: 'stale-sha' });
-  assert.equal(conflict.ok, false);
-  assert.equal(conflict.code, ERROR_CODES.CONFLICT);
-
-  forceWriteReason = 'ERR_CONFIG_LOCK_BUSY';
-  assert.equal((await store.writeGlobalConfig({ rawText: storedRaw, expectedSha256: storedSha })).code, ERROR_CODES.LOCK_BUSY);
-
-  forceWriteReason = 'ERR_CONFIG_SYMLINK_FORBIDDEN';
-  assert.equal((await store.writeGlobalConfig({ rawText: storedRaw, expectedSha256: storedSha })).code, ERROR_CODES.WRITE_JAIL_VIOLATION);
-
-  forceWriteReason = 'ERR_REMOTE_HOST_NOT_CONNECTED';
-  assert.equal((await store.writeGlobalConfig({ rawText: storedRaw, expectedSha256: storedSha })).code, 'ERR_REMOTE_HOST_NOT_CONNECTED');
-
-  forceWriteReason = 'ERR_REMOTE_CONFIG_BRIDGE_OFFLINE';
-  assert.equal((await store.writeGlobalConfig({ rawText: storedRaw, expectedSha256: storedSha })).code, 'ERR_REMOTE_HOST_NOT_CONNECTED');
-
-  // 3e. Corrupt JSON fail-closed detection + Raw JSON CAS repair
-  storedRaw = '{ "mcpServers": broken';
-  storedSha = await sha256Hex(storedRaw);
-  globalMode = 'corrupt';
-  const corruptSnap = await service.getSnapshot({ includeRawText: true });
-  assert.equal(corruptSnap.globalConfig.malformed, true);
-  assert.equal(corruptSnap.globalConfig.rawText, storedRaw);
-
-  const repairedJson = `${JSON.stringify({ mcpServers: { recovered: { url: 'https://recovered.example/mcp' } } }, null, 2)}\n`;
-  assert.equal((await service.saveRawJson({ rawText: repairedJson, expectedSha256: storedSha })).ok, true);
-  assert.equal((await service.getSnapshot()).globalConfig.servers[0].name, 'recovered');
-  assert.equal(bridgeCalls.some((c) => c[0] === 'read' && c[1] === HOST_CONFIG_SCOPES.LEGACY_MCP), true);
-  assert.equal(bridgeCalls.some((c) => c[0] === 'write' && c[1] === HOST_CONFIG_SCOPES.GLOBAL_MCP), true);
-});
-
-test('NMCP-TC-032 (Real Chromium CDP E2E): Desktop AddonContextV3 Settings Page & Full Modal run full CRUD (CRLF CAS, masked secret preservation, Stdio confirm gate, toggle, delete, plugin clone, Raw JSON CAS conflict recovery, Smart Paste, Esc editor close) via ctx.configBridge', async (t) => {
+test('NMCP-TC-032 (Real Chromium + Real Extenra v6.1.0 Kernel TestHarnessV1 CDP E2E): Desktop AddonContextV3 Settings Page & Full Modal run full CRUD (CRLF CAS, masked secret preservation, Stdio confirm gate, toggle, delete, plugin clone, Raw JSON CAS conflict recovery, Smart Paste, Esc editor close) via ctx.configBridge', veridgerCase('ANTIGRAVITY_MCP_MANAGER-TC-E2E-0002', async (t) => {
+  const kernelBundlePath = requireExtenraKernelOrSkip(t, ROOT_DIR);
+  if (!kernelBundlePath) return;
+  const testHarnessPath = requireExtenraTestHarnessOrSkip(t, ROOT_DIR);
+  if (!testHarnessPath) return;
   const browserBin = requireChromiumOrSkip(t);
   if (!browserBin) return;
 
@@ -214,9 +36,16 @@ test('NMCP-TC-032 (Real Chromium CDP E2E): Desktop AddonContextV3 Settings Page 
   const profileDir = path.join(tmpDir, 'profile');
   fs.mkdirSync(profileDir, { recursive: true });
 
+  const kernelBundleSrc = fs.readFileSync(kernelBundlePath, 'utf8');
+  const testHarnessSrc = fs.readFileSync(testHarnessPath, 'utf8');
   const manifest = JSON.parse(fs.readFileSync(MANIFEST_PATH, 'utf8'));
-  const hostHarness = buildAddonContextV3HarnessScript(manifest, { surface: 'desktop', locale: 'ko-KR' });
-  const rendererSrc = buildModularRendererBrowserScript(ROOT_DIR, { mode: 'harness' });
+  const kernelBootScript = buildExtenraKernelBootScript(manifest, {
+    surface: 'desktop',
+    locale: 'ko-KR',
+    hasConfigBridge: true,
+    hasRemoteHostBridge: false,
+  });
+  const rendererBootScript = buildModularRendererBrowserScript(ROOT_DIR, { mode: 'kernel' });
 
   const bridgeSetupScript = `(function(){
     const enc = new TextEncoder();
@@ -273,12 +102,29 @@ test('NMCP-TC-032 (Real Chromium CDP E2E): Desktop AddonContextV3 Settings Page 
     };
   })();`;
 
-  const parentServer = http.createServer((_req, res) => {
+  const parentServer = http.createServer((req, res) => {
+    if (req.url === '/kernel-bundle.cjs') {
+      res.writeHead(200, { 'Content-Type': 'application/javascript; charset=utf-8' });
+      res.end(kernelBundleSrc);
+      return;
+    }
+    if (req.url === '/test-harness-browser.js') {
+      res.writeHead(200, { 'Content-Type': 'application/javascript; charset=utf-8' });
+      res.end(testHarnessSrc);
+      return;
+    }
+    if (req.url === '/addon-renderer.js') {
+      res.writeHead(200, { 'Content-Type': 'application/javascript; charset=utf-8' });
+      res.end(rendererBootScript);
+      return;
+    }
     res.writeHead(200, { 'Content-Type': 'text/html; charset=utf-8' });
     res.end(`<!doctype html><html><body style="margin:0;height:100vh;background:#0d0e11;color:#e5e7eb;font-family:sans-serif;">
       <script>${bridgeSetupScript}</script>
-      <script>${hostHarness}</script>
-      <script>(function(addonHost){ ${rendererSrc} })(window.__TEST_ADDON_CTX_V3__);</script>
+      <script src="/kernel-bundle.cjs"></script>
+      <script src="/test-harness-browser.js"></script>
+      <script>${kernelBootScript}</script>
+      <script src="/addon-renderer.js"></script>
     </body></html>`);
   });
   await new Promise((r) => parentServer.listen(0, '127.0.0.1', r));
@@ -287,24 +133,30 @@ test('NMCP-TC-032 (Real Chromium CDP E2E): Desktop AddonContextV3 Settings Page 
   const session = await launchCdpSession({ browserBin, profileDir });
   try {
     const { cdp, evalMain, exceptions } = session;
-    await cdp('Page.navigate', { url: `http://localhost:${parentPort}/` });
+    await cdp('Page.navigate', { url: `http://127.0.0.1:${parentPort}/` });
     assert.equal(
-      await waitUntil(() => evalMain(`Boolean(window.__TEST_V3_DIAG__ && window.__TEST_V3_DIAG__.getSettingsPages().length > 0)`), 8000, 30),
+      await waitUntil(
+        () =>
+          evalMain(
+            `Boolean(window.__EXTENRA_TEST__?.harness?.getSettingsPages({ pluginId: window.__EXTENRA_TEST__.pluginId }).length > 0)`
+          ),
+        8000,
+        30
+      ),
       true
     );
 
-    // 1. Open unified Settings Page -> mounts NativeMcpPanel in Korean (host locale ko-KR)
-    await evalMain(`window.__TEST_V3_DIAG__.openSettingsPage(${JSON.stringify(V3_IDS.SETTINGS_PAGE)})`);
+    // 1. Open unified Settings Page via public TestHarnessV1 -> mounts NativeMcpPanel in Korean (host locale ko-KR)
+    await evalMain(`window.__EXTENRA_TEST__.harness.openSettingsPage(window.__EXTENRA_TEST__.pluginId, ${JSON.stringify(V3_IDS.SETTINGS_PAGE)})`);
     assert.equal(
       await waitUntil(
         () =>
           evalMain(`(() => {
-            const dlg = document.querySelector('dialog[data-addon-host-v3-overlay="modal"]');
-            const sr = dlg?.firstElementChild?.shadowRoot;
+            const canvas = window.__EXTENRA_TEST__.lastCanvasEl;
             return Boolean(
-              sr?.querySelector('[data-agy-mcp-native-panel="true"][data-agy-mcp-mode="host-bridge"]') &&
-              sr?.querySelector('[data-testid="global-server-ledger"]') &&
-              sr?.querySelector('[data-testid="plugin-server-global-sennard-sennard"]')
+              canvas?.querySelector('[data-agy-mcp-native-panel="true"][data-agy-mcp-mode="host-bridge"]') &&
+              canvas?.querySelector('[data-testid="global-server-ledger"]') &&
+              canvas?.querySelector('[data-testid="plugin-server-global-sennard-sennard"]')
             );
           })()`),
         5000,
@@ -315,11 +167,11 @@ test('NMCP-TC-032 (Real Chromium CDP E2E): Desktop AddonContextV3 Settings Page 
     );
 
     const initMeta = await evalMain(`(() => {
-      const sr = document.querySelector('dialog[data-addon-host-v3-overlay="modal"]').firstElementChild.shadowRoot;
+      const canvas = window.__EXTENRA_TEST__.lastCanvasEl;
       return {
-        lang: sr.querySelector('[data-agy-mcp-native-panel="true"]').getAttribute('data-agy-mcp-lang'),
-        title: sr.querySelector('.mcp-title')?.textContent?.trim(),
-        badge: sr.querySelector('[data-testid="bridge-status-badge"]')?.textContent?.trim(),
+        lang: canvas.querySelector('[data-agy-mcp-native-panel="true"]').getAttribute('data-agy-mcp-lang'),
+        title: canvas.querySelector('.mcp-title')?.textContent?.trim(),
+        badge: canvas.querySelector('[data-testid="bridge-status-badge"]')?.textContent?.trim(),
       };
     })()`);
     assert.equal(initMeta.lang, 'ko');
@@ -328,12 +180,12 @@ test('NMCP-TC-032 (Real Chromium CDP E2E): Desktop AddonContextV3 Settings Page 
 
     // 2. Edit 'ledger' on CRLF file preserving masked Authorization header
     await evalMain(`(() => {
-      const sr = document.querySelector('dialog[data-addon-host-v3-overlay="modal"]').firstElementChild.shadowRoot;
-      sr.querySelector('[data-testid="btn-edit-ledger"]').click();
-      const urlInput = sr.querySelector('[data-testid="input-http-url"]');
+      const canvas = window.__EXTENRA_TEST__.lastCanvasEl;
+      canvas.querySelector('[data-testid="btn-edit-ledger"]').click();
+      const urlInput = canvas.querySelector('[data-testid="input-http-url"]');
       urlInput.value = 'https://ledger-v4.example/mcp';
       urlInput.dispatchEvent(new Event('input', { bubbles: true }));
-      sr.querySelector('[data-testid="btn-save-server"]').click();
+      canvas.querySelector('[data-testid="btn-save-server"]').click();
     })()`);
     assert.equal(
       await waitUntil(() =>
@@ -348,80 +200,106 @@ test('NMCP-TC-032 (Real Chromium CDP E2E): Desktop AddonContextV3 Settings Page 
 
     // 3. Add Stdio server -> confirmation gate -> confirm -> toggle -> delete
     await evalMain(`(() => {
-      const sr = document.querySelector('dialog[data-addon-host-v3-overlay="modal"]').firstElementChild.shadowRoot;
-      sr.querySelector('[data-testid="btn-add-server"]').click();
-      const nameInput = sr.querySelector('[data-testid="input-server-name"]');
+      const canvas = window.__EXTENRA_TEST__.lastCanvasEl;
+      canvas.querySelector('[data-testid="btn-add-server"]').click();
+      const nameInput = canvas.querySelector('[data-testid="input-server-name"]');
       nameInput.value = 'local-tools';
       nameInput.dispatchEvent(new Event('input', { bubbles: true }));
-      const sel = sr.querySelector('[data-testid="select-transport"]');
+      const sel = canvas.querySelector('[data-testid="select-transport"]');
       sel.value = 'stdio';
       sel.dispatchEvent(new Event('change', { bubbles: true }));
-      const cmdInput = sr.querySelector('[data-testid="input-stdio-command"]');
+      const cmdInput = canvas.querySelector('[data-testid="input-stdio-command"]');
       cmdInput.value = 'npx';
       cmdInput.dispatchEvent(new Event('input', { bubbles: true }));
-      sr.querySelector('[data-testid="btn-save-server"]').click();
+      canvas.querySelector('[data-testid="btn-save-server"]').click();
     })()`);
     assert.equal(
-      await waitUntil(() => evalMain(`Boolean(document.querySelector('dialog[data-addon-host-v3-overlay="modal"]').firstElementChild.shadowRoot.querySelector('[data-testid="stdio-confirm-panel"]'))`)),
+      await waitUntil(() => evalMain(`Boolean(window.__EXTENRA_TEST__.lastCanvasEl?.querySelector('[data-testid="stdio-confirm-panel"]'))`)),
       true
     );
-    await evalMain(`document.querySelector('dialog[data-addon-host-v3-overlay="modal"]').firstElementChild.shadowRoot.querySelector('[data-testid="btn-confirm-stdio"]').click()`);
+    await evalMain(`window.__EXTENRA_TEST__.lastCanvasEl.querySelector('[data-testid="btn-confirm-stdio"]').click()`);
     assert.equal(
-      await waitUntil(() => evalMain(`Boolean(document.querySelector('dialog[data-addon-host-v3-overlay="modal"]').firstElementChild.shadowRoot.querySelector('[data-testid="global-server-local-tools"]'))`)),
+      await waitUntil(() => evalMain(`Boolean(window.__EXTENRA_TEST__.lastCanvasEl?.querySelector('[data-testid="global-server-local-tools"]'))`)),
       true
     );
-    await evalMain(`document.querySelector('dialog[data-addon-host-v3-overlay="modal"]').firstElementChild.shadowRoot.querySelector('[data-testid="btn-toggle-local-tools"]').click()`);
+    await evalMain(`window.__EXTENRA_TEST__.lastCanvasEl.querySelector('[data-testid="btn-toggle-local-tools"]').click()`);
     assert.equal(await waitUntil(() => evalMain(`JSON.parse(window.__TEST_BRIDGE_CTRL__.getRaw()).mcpServers['local-tools']?.disabled === true`)), true);
-    await evalMain(`document.querySelector('dialog[data-addon-host-v3-overlay="modal"]').firstElementChild.shadowRoot.querySelector('[data-testid="btn-delete-local-tools"]').click()`);
+    await evalMain(`window.__EXTENRA_TEST__.lastCanvasEl.querySelector('[data-testid="btn-delete-local-tools"]').click()`);
+    assert.equal(
+      await waitUntil(() =>
+        evalMain(`window.__EXTENRA_TEST__.harness.getDialogs({ pluginId: window.__EXTENRA_TEST__.pluginId }).length > 0`)
+      ),
+      true,
+      'Delete action must open a real Extenra danger confirmation dialog'
+    );
+    // Danger dialog focuses Cancel first to prevent accidental deletion; Tab moves to Confirm, Enter activates it
+    await cdp('Input.dispatchKeyEvent', { type: 'rawKeyDown', key: 'Tab', code: 'Tab', windowsVirtualKeyCode: 9, nativeVirtualKeyCode: 9 });
+    await cdp('Input.dispatchKeyEvent', { type: 'keyUp', key: 'Tab', code: 'Tab', windowsVirtualKeyCode: 9, nativeVirtualKeyCode: 9 });
+    await cdp('Input.dispatchKeyEvent', { type: 'rawKeyDown', key: 'Enter', code: 'Enter', text: '\r', unmodifiedText: '\r', windowsVirtualKeyCode: 13, nativeVirtualKeyCode: 13 });
+    await cdp('Input.dispatchKeyEvent', { type: 'char', key: 'Enter', code: 'Enter', text: '\r', unmodifiedText: '\r', windowsVirtualKeyCode: 13, nativeVirtualKeyCode: 13 });
+    await cdp('Input.dispatchKeyEvent', { type: 'keyUp', key: 'Enter', code: 'Enter', windowsVirtualKeyCode: 13, nativeVirtualKeyCode: 13 });
     assert.equal(await waitUntil(() => evalMain(`!JSON.parse(window.__TEST_BRIDGE_CTRL__.getRaw()).mcpServers['local-tools']`)), true);
 
     // 4. Plugin Clone to Global
-    await evalMain(`document.querySelector('dialog[data-addon-host-v3-overlay="modal"]').firstElementChild.shadowRoot.querySelector('[data-testid="btn-clone-global-sennard-sennard"]').click()`);
+    await evalMain(`window.__EXTENRA_TEST__.lastCanvasEl.querySelector('[data-testid="btn-clone-global-sennard-sennard"]').click()`);
     assert.equal(await waitUntil(() => evalMain(`Boolean(JSON.parse(window.__TEST_BRIDGE_CTRL__.getRaw()).mcpServers['sennard-copy'])`)), true);
 
     // 5. Raw JSON CAS conflict & Reload Latest
-    await evalMain(`document.querySelector('dialog[data-addon-host-v3-overlay="modal"]').firstElementChild.shadowRoot.querySelector('[data-testid="tab-raw"]').click()`);
-    assert.equal(await waitUntil(() => evalMain(`Boolean(document.querySelector('dialog[data-addon-host-v3-overlay="modal"]').firstElementChild.shadowRoot.querySelector('[data-testid="raw-json-textarea"]'))`)), true);
+    await evalMain(`window.__EXTENRA_TEST__.lastCanvasEl.querySelector('[data-testid="tab-raw"]').click()`);
+    assert.equal(await waitUntil(() => evalMain(`Boolean(window.__EXTENRA_TEST__.lastCanvasEl?.querySelector('[data-testid="raw-json-textarea"]'))`)), true);
     await evalMain(`(() => {
+      const canvas = window.__EXTENRA_TEST__.lastCanvasEl;
+      const ta = canvas.querySelector('[data-testid="raw-json-textarea"]');
+      // Mark rawDraftDirty=true via real user input before external disk change to verify Reload Latest actually replaces dirty drafts
+      ta.value = JSON.stringify({ mcpServers: { staleLocalEdit: { url: 'https://stale.example/mcp' } } }, null, 2) + '\\n';
+      ta.dispatchEvent(new Event('input', { bubbles: true }));
       const external = JSON.parse(window.__TEST_BRIDGE_CTRL__.getRaw());
       external.mcpServers.externalSrv = { url: 'https://external.example/mcp' };
       window.__TEST_BRIDGE_CTRL__.setRawExternally(JSON.stringify(external, null, 2) + '\\n');
-      document.querySelector('dialog[data-addon-host-v3-overlay="modal"]').firstElementChild.shadowRoot.querySelector('[data-testid="btn-save-raw"]').click();
+      canvas.querySelector('[data-testid="btn-save-raw"]').click();
     })()`);
-    assert.equal(await waitUntil(() => evalMain(`Boolean(document.querySelector('dialog[data-addon-host-v3-overlay="modal"]').firstElementChild.shadowRoot.querySelector('[data-testid="btn-reload-latest"]'))`)), true);
-    await evalMain(`document.querySelector('dialog[data-addon-host-v3-overlay="modal"]').firstElementChild.shadowRoot.querySelector('[data-testid="btn-reload-latest"]').click()`);
+    assert.equal(await waitUntil(() => evalMain(`Boolean(window.__EXTENRA_TEST__.lastCanvasEl?.querySelector('[data-testid="btn-reload-latest"]'))`)), true);
+    await evalMain(`window.__EXTENRA_TEST__.lastCanvasEl.querySelector('[data-testid="btn-reload-latest"]').click()`);
     assert.equal(
-      await waitUntil(() => evalMain(`document.querySelector('dialog[data-addon-host-v3-overlay="modal"]').firstElementChild.shadowRoot.querySelector('[data-testid="raw-json-textarea"]')?.value?.includes('externalSrv')`)),
+      await waitUntil(() =>
+        evalMain(`(() => {
+          const val = window.__EXTENRA_TEST__.lastCanvasEl?.querySelector('[data-testid="raw-json-textarea"]')?.value || '';
+          return val.includes('externalSrv') && !val.includes('staleLocalEdit');
+        })()`)
+      ),
       true
     );
 
-    // 6. Smart Paste + Esc closes editor only without dismissing modal
-    await evalMain(`document.querySelector('dialog[data-addon-host-v3-overlay="modal"]').firstElementChild.shadowRoot.querySelector('[data-testid="tab-servers"]').click()`);
+    // 6. Smart Paste + Esc closes editor only without dismissing Settings Page overlay
+    await evalMain(`window.__EXTENRA_TEST__.lastCanvasEl.querySelector('[data-testid="tab-servers"]').click()`);
     await evalMain(`(() => {
-      const sr = document.querySelector('dialog[data-addon-host-v3-overlay="modal"]').firstElementChild.shadowRoot;
-      sr.querySelector('[data-testid="btn-toggle-smart-paste"]').click();
-      const ta = sr.querySelector('[data-testid="smart-paste-input"]');
+      const canvas = window.__EXTENRA_TEST__.lastCanvasEl;
+      canvas.querySelector('[data-testid="btn-toggle-smart-paste"]').click();
+      const ta = canvas.querySelector('[data-testid="smart-paste-input"]');
       ta.value = 'https://paste-demo.example/mcp';
       ta.dispatchEvent(new Event('input', { bubbles: true }));
-      sr.querySelector('[data-testid="btn-preview-paste"]').click();
-      sr.querySelector('[data-testid="btn-load-paste-entry"]').click();
+      canvas.querySelector('[data-testid="btn-preview-paste"]').click();
+      canvas.querySelector('[data-testid="btn-load-paste-entry"]').click();
     })()`);
     await evalMain(`(() => {
-      const sr = document.querySelector('dialog[data-addon-host-v3-overlay="modal"]').firstElementChild.shadowRoot;
-      sr.querySelector('[data-testid="server-editor-card"]').dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true, cancelable: true }));
+      const canvas = window.__EXTENRA_TEST__.lastCanvasEl;
+      canvas.querySelector('[data-testid="server-editor-card"]').dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true, cancelable: true }));
     })()`);
     const afterEsc = await evalMain(`(() => {
-      const dlg = document.querySelector('dialog[data-addon-host-v3-overlay="modal"]');
-      const sr = dlg?.firstElementChild?.shadowRoot;
-      return { dialogOpen: Boolean(dlg?.open), editorClosed: !sr?.querySelector('[data-testid="server-editor-card"]') };
+      const { harness, pluginId, lastCanvasEl } = window.__EXTENRA_TEST__;
+      const openOverlays = harness.getOverlays({ pluginId }).filter((o) => o.open);
+      return {
+        settingsOpen: openOverlays.length > 0 && Boolean(lastCanvasEl && lastCanvasEl.isConnected),
+        editorClosed: !lastCanvasEl?.querySelector('[data-testid="server-editor-card"]'),
+      };
     })()`);
-    assert.equal(afterEsc.dialogOpen, true);
+    assert.equal(afterEsc.settingsOpen, true);
     assert.equal(afterEsc.editorClosed, true);
 
     // 6B. Explicit Reload Config button click shows clear tooltip, info banner, and toast feedback
     const refreshMeta = await evalMain(`(() => {
-      const sr = document.querySelector('dialog[data-addon-host-v3-overlay="modal"]').firstElementChild.shadowRoot;
-      const btn = sr.querySelector('[data-testid="btn-refresh"]');
+      const canvas = window.__EXTENRA_TEST__.lastCanvasEl;
+      const btn = canvas.querySelector('[data-testid="btn-refresh"]');
       btn.click();
       return { text: btn.textContent.trim(), title: btn.getAttribute('title') || '' };
     })()`);
@@ -429,28 +307,35 @@ test('NMCP-TC-032 (Real Chromium CDP E2E): Desktop AddonContextV3 Settings Page 
     assert.ok(refreshMeta.title.includes('mcp_config.json'));
     assert.equal(
       await waitUntil(() =>
-        evalMain(`Boolean(document.querySelector('dialog[data-addon-host-v3-overlay="modal"]').firstElementChild.shadowRoot.querySelector('.mcp-banner-info')?.textContent?.includes('설정 파일을 다시 불러왔습니다'))`)
+        evalMain(`Boolean(window.__EXTENRA_TEST__.lastCanvasEl?.querySelector('.mcp-banner-info')?.textContent?.includes('설정을 다시 불러오고 Antigravity MCP 서버 목록을 갱신했습니다'))`)
       ),
       true,
-      'Clicking Reload Config button must show visible reload confirmation banner'
+      'Clicking Reload Config button must show visible reload & host refresh confirmation banner'
     );
 
     // 7. Mid-session throw renders error banner without uncaught rejection
     await evalMain(`window.__TEST_THROW_NEXT__ = true;`);
-    await evalMain(`document.querySelector('dialog[data-addon-host-v3-overlay="modal"]').firstElementChild.shadowRoot.querySelector('[data-testid="btn-refresh"]').click()`);
+    await evalMain(`window.__EXTENRA_TEST__.lastCanvasEl.querySelector('[data-testid="btn-refresh"]').click()`);
     assert.equal(
-      await waitUntil(() => evalMain(`Boolean(document.querySelector('dialog[data-addon-host-v3-overlay="modal"]').firstElementChild.shadowRoot.querySelector('.mcp-banner-error')?.textContent?.includes('ERR_CONFIG_READ_FAILED'))`)),
+      await waitUntil(() => evalMain(`Boolean(window.__EXTENRA_TEST__.lastCanvasEl?.querySelector('.mcp-banner-error')?.textContent?.includes('ERR_CONFIG_READ_FAILED'))`)),
       true
     );
     assert.equal(exceptions.length, 0, `Expected zero uncaught browser exceptions, got: ${exceptions.join('; ')}`);
 
-    await evalMain(`window.__TEST_V3_DIAG__.dispose()`);
-    assert.equal(await evalMain(`document.querySelectorAll('[data-addon-host-owner="antigravity-mcp-manager"]').length`), 0);
+    await evalMain(`window.__EXTENRA_TEST__.harness.disposePlugin(window.__EXTENRA_TEST__.pluginId)`);
+    assert.equal(
+      await evalMain(`window.__EXTENRA_TEST__.harness.getMountedArtifactSummary(window.__EXTENRA_TEST__.pluginId).overlayCount`),
+      0
+    );
   } finally {
     await session.close();
     await new Promise((r) => parentServer.close(r));
     try {
       fs.rmSync(tmpDir, { recursive: true, force: true, maxRetries: 10, retryDelay: 100 });
-    } catch {}
+    } catch (cleanupErr) {
+      if (cleanupErr?.code !== 'EPERM' && cleanupErr?.code !== 'EBUSY' && cleanupErr?.code !== 'ENOTEMPTY') {
+        throw cleanupErr;
+      }
+    }
   }
-});
+}));

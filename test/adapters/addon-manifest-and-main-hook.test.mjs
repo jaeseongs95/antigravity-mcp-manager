@@ -18,6 +18,9 @@ import {
   assertAddonContextV3,
   createHostRuntime,
 } from '../../src/adapters/antigravity/renderer/host-runtime.mjs';
+import { veridgerCase, veridgerKind } from '../helpers/veridger-adapter.mjs';
+
+veridgerKind('INT');
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const ROOT_DIR = path.resolve(__dirname, '../..');
@@ -25,7 +28,7 @@ const MANIFEST_PATH = path.join(ROOT_DIR, 'addon-manifest.json');
 const RENDERER_SRC_DIR = path.join(ROOT_DIR, 'src', 'adapters', 'antigravity', 'renderer');
 const LEGACY_ELECTRON_HOOK_PATH = path.join(ROOT_DIR, 'scripts', 'electron-hook.cjs');
 
-test('NMCP-TC-022 (Contract & SOLID Parity): addon-manifest.json satisfies AddonManifest.v4 (minimal permissions: ui, storage, configBridge only; net/dom/events/services/uiSlots omitted), obsolete v2 DOM mounts are removed, zero hostProfileId/app.asar/unsafe DOM sinks exist, and bundle/renderer/** matches modular SOLID sources', () => {
+test('NMCP-TC-022 (Contract & SOLID Parity): addon-manifest.json satisfies AddonManifest.v4 (minimal permissions: ui, storage, configBridge only; net/dom/events/services/uiSlots omitted), obsolete v2 DOM mounts are removed, zero hostProfileId/app.asar/unsafe DOM sinks exist, and bundle/renderer/** matches modular SOLID sources', veridgerCase('ANTIGRAVITY_MCP_MANAGER-TC-INT-0001', () => {
   // 1. AddonManifest.v4 schema & minimal-permission contract
   assert.equal(fs.existsSync(MANIFEST_PATH), true, 'addon-manifest.json must exist at repository root');
   const manifest = JSON.parse(fs.readFileSync(MANIFEST_PATH, 'utf8'));
@@ -36,7 +39,7 @@ test('NMCP-TC-022 (Contract & SOLID Parity): addon-manifest.json satisfies Addon
   assert.equal(manifest.schemaVersion, 4);
   assert.equal(manifest.apiVersion, 3);
   assert.equal(manifest.pluginId, 'antigravity-mcp-manager');
-  assert.equal(manifest.version, '7.0.0');
+  assert.equal(manifest.version, '7.1.0');
   const fallbackRt = createHostRuntime({
     ctx: {
       apiVersion: 3,
@@ -72,7 +75,7 @@ test('NMCP-TC-022 (Contract & SOLID Parity): addon-manifest.json satisfies Addon
   assert.deepEqual(manifest.compatibility, {
     surfaces: ['desktop', 'remote-web'],
     hostProfiles: ['antigravity-desktop', 'antigravity-remote-web'],
-    minHostVersion: '6.0.1',
+    minHostVersion: '6.1.0',
   });
   assert.deepEqual(manifest.update, {
     github: 'jaeseongs95/antigravity-mcp-manager',
@@ -163,9 +166,9 @@ test('NMCP-TC-022 (Contract & SOLID Parity): addon-manifest.json satisfies Addon
       assert.equal(rx.test(codeOnly), false, `Forbidden pattern ${rx} in ${filePath}`);
     }
   }
-});
+}));
 
-test('NMCP-TC-024 (Unit): host-runtime enforces AddonContextV3 contract, branches strictly on env.capabilities.hasConfigBridge, persists language via ctx.storage, and omits hostProfileId', async () => {
+test('NMCP-TC-024 (Unit): host-runtime enforces AddonContextV3 contract, branches strictly on env.capabilities.hasConfigBridge, persists language via ctx.storage, and omits hostProfileId', veridgerCase('ANTIGRAVITY_MCP_MANAGER-TC-INT-0002', async () => {
   // 1. Reject missing or v2 handles
   assert.throws(() => assertAddonContextV3(null), /ERR_MISSING_ADDON_CONTEXT_V3/);
   assert.throws(() => assertAddonContextV3({ apiVersion: 2 }), /ERR_UNSUPPORTED_ADDON_API_VERSION:2/);
@@ -461,4 +464,4 @@ test('NMCP-TC-024 (Unit): host-runtime enforces AddonContextV3 contract, branche
   assert.equal(seenBridgeEvents.length, 1);
   assert.equal(seenBridgeEvents[0].connected, true);
   unsubBridge();
-});
+}));

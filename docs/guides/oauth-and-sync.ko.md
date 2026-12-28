@@ -6,7 +6,7 @@ OAuth 인증이 필요한 MCP 서버에 로그인·로그아웃하는 방법과 
 
 ## 사전 요구사항
 
-- **Desktop 및 Remote Host Bridge**: [Extenra](https://github.com/jaeseongs95/extenra) `v6.0.1+` (저장 직후 호스트 갱신, 서버별 `refresh-server` 재조회, 실시간 인증 배지 및 대화형 OAuth 기본 포함)
+- **Desktop 및 Remote Host Bridge**: [Extenra](https://github.com/jaeseongs95/extenra) `v6.1.0+` (저장 직후 호스트 갱신, 서버별 `refresh-server` 재조회, 실시간 인증 배지 및 대화형 OAuth 기본 포함)
 - 원격 웹 오프라인 초안 모드(또는 스코프 액션이 비활성화된 브리지)에서는 `설정됨` 기본 배지로 표시되며 설정 저장은 정상 동작합니다.
 
 ## 실시간 서버 상태 배지 확인
@@ -20,7 +20,7 @@ OAuth 인증이 필요한 MCP 서버에 로그인·로그아웃하는 방법과 
 | `연결 중` | 호스트가 MCP 서버에 연결을 수립하고 있습니다. |
 | `오류` | 런타임에서 연결 또는 시작 실패를 보고했습니다(민감 토큰은 자동 마스킹됩니다). |
 | `비활성화됨` / `관리자 비활성화` | 사용자 설정 또는 관리자 정책으로 비활성화된 상태입니다. |
-| `설정됨` | 실시간 런타임 상태를 제공하지 않는 환경(Extenra `< v3.3.12` 또는 오프라인 초안 모드)의 기본 표시입니다. |
+| `설정됨` | 실시간 런타임 상태를 제공하지 않는 환경(호스트가 `get-states`를 미제공하거나 오프라인 초안 모드인 경우)의 기본 표시입니다. |
 
 ## OAuth 로그인 (Desktop 및 Remote Web)
 
@@ -39,7 +39,7 @@ OAuth 인증이 필요한 MCP 서버에 로그인·로그아웃하는 방법과 
 
 ## 저장 직후 호스트 MCP 목록 갱신 확인 및 재시도
 
-Extenra `v6.0.1+` 환경에서 서버를 추가·편집·토글·삭제·가져오기·복원하면 다음 상태로 표시됩니다:
+Extenra `v6.1.0+` 환경에서 서버를 추가·편집·토글·삭제·가져오기·복원하면 다음 상태로 표시됩니다:
 
 1. 상단 상태 배너 또는 빠른 패널 토스트를 확인합니다:
    - **동기화 완료**: `mcp_config.json` 저장과 호스트 MCP 서버 목록 갱신이 모두 완료되었습니다.
@@ -55,9 +55,9 @@ Extenra `v6.0.1+` 환경에서 서버를 추가·편집·토글·삭제·가져�
 
 | 증상 / 오류 코드 | 원인 | 해결 방법 |
 | --- | --- | --- |
-| `ERR_OAUTH_UNSUPPORTED` | Extenra 버전이 `v3.3.12` 미만이거나 오프라인 초안 모드임 | `extenra --upgrade`로 호스트를 업그레이드하고 Remote Web에서는 Host Bridge를 페어링합니다. |
+| `ERR_OAUTH_UNSUPPORTED` | 연결된 호스트가 OAuth 스코프 액션을 제공하지 않거나 오프라인 초안 모드임 | `extenra --upgrade`로 호스트를 `v6.1.0+`로 업그레이드하고 Remote Web에서는 Host Bridge를 페어링합니다. |
 | `ERR_OAUTH_INVALID_URL` | 호스트가 비-HTTPS 또는 유효하지 않은 인증 URL을 반환함 | 해당 MCP 서버의 OAuth 메타데이터 설정을 점검한 뒤 다시 시도합니다. |
-| `ERR_HOST_REFRESH_UNSUPPORTED` | Extenra 버전이 `v3.3.11` 미만임 | Extenra를 `v3.3.11+`로 업그레이드하거나 Antigravity를 수동 재시작해 변경을 반영합니다. |
+| `ERR_HOST_REFRESH_UNSUPPORTED` | Extenra 호스트가 즉시 호스트 갱신을 지원하지 않음 | Extenra를 `v6.1.0+`로 업그레이드하거나 Antigravity를 수동 재시작해 변경을 반영합니다. |
 | 리다이렉트 폴링 시간 초과 | 브라우저 로그인이 취소되었거나 제한 시간 내에 완료되지 않음 | 브라우저 로그인을 완료한 뒤 **설정 다시 읽기**를 클릭하거나 **인증하기**를 다시 실행합니다. |
 
 전체 오류 코드와 스코프 액션 명세는 [오류 코드 및 API 레퍼런스](../reference/errors-and-api.ko.md)를 참조하세요.

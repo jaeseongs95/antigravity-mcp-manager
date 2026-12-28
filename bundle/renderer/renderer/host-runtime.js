@@ -41,7 +41,7 @@ function normalizeLangCode(raw) {
 /**
  * Creates a visibility-aware bounded polling scheduler that pauses while hidden and resumes immediately when visible.
  *
- * @param {{ runtime?: Record<string, Function>, intervalMs?: number, maxAttempts?: number, isActive?: () => boolean, onTick: (ctx: { target: unknown, attempts: number, isLastAttempt: boolean, isCurrent: () => boolean }) => Promise<boolean> | boolean }} options
+ * @param {{ runtime?: Record<string, unknown>, intervalMs?: number, maxAttempts?: number, isActive?: () => boolean, onTick: (ctx: { target: unknown, attempts: number, isLastAttempt: boolean, isCurrent: () => boolean }) => Promise<boolean> | boolean }} options
  * @returns {Readonly<{ start: (nextTarget: unknown) => void, stop: () => void, onVisibility: (visible: boolean) => void }>}
  */
 function createVisibilityAwarePoller({
@@ -59,7 +59,12 @@ function createVisibilityAwarePoller({
   let generation = 0;
 
   function scheduleTimeout(fn, delayMs) {
-    return typeof runtime?.setTimeout === 'function' ? runtime.setTimeout(fn, delayMs) : setTimeout(fn, delayMs);
+    if (typeof fn !== 'function') {
+      throw new TypeError('ERR_INVALID_TIMER_CALLBACK');
+    }
+    return typeof runtime?.setTimeout === 'function'
+      ? runtime.setTimeout(() => fn(), delayMs)
+      : setTimeout(() => fn(), delayMs);
   }
 
   function cancelTimeout(id) {
@@ -126,7 +131,13 @@ function createVisibilityAwarePoller({
             isCurrent: () => isActive() && generation === expectedGen && target === expectedTarget,
           })
         );
-      } catch {
+      } catch (tickErr) {
+        if (typeof console !== 'undefined' && typeof console.warn === 'function') {
+          console.warn(
+            '[antigravity-mcp-manager] visibility poller stopped on tick error:',
+            tickErr?.code || tickErr?.name || 'ERR_POLLER_TICK_FAILED'
+          );
+        }
         if (generation === expectedGen && target === expectedTarget) {
           stop();
         }
@@ -191,21 +202,23 @@ function assertAddonContextV3(ctx) {
   if (ctx.apiVersion !== 3) {
     throw new Error(`ERR_UNSUPPORTED_ADDON_API_VERSION:${String(ctx.apiVersion)}`);
   }
-  for (const ns of ['meta', 'env', 'ui', 'storage', 'i18n', 'theme', 'lifecycle']) {
-    if (!ctx[ns] || typeof ctx[ns] !== 'object') {
-      throw new Error(`ERR_INVALID_ADDON_CONTEXT_V3:${ns}`);
-    }
-  }
-  for (const fn of ['openPanel', 'openModal', 'registerSettingsPage', 'registerStatusItem', 'registerCommand', 'showToast', 'confirm']) {
-    if (typeof ctx.ui[fn] !== 'function') {
-      throw new Error(`ERR_INVALID_ADDON_CONTEXT_V3:ui.${fn}`);
-    }
-  }
-  for (const fn of ['get', 'set', 'onDidChange']) {
-    if (typeof ctx.storage[fn] !== 'function') {
-      throw new Error(`ERR_INVALID_ADDON_CONTEXT_V3:storage.${fn}`);
-    }
-  }
+  if (!ctx.meta || typeof ctx.meta !== 'object') throw new Error('ERR_INVALID_ADDON_CONTEXT_V3:meta');
+  if (!ctx.env || typeof ctx.env !== 'object') throw new Error('ERR_INVALID_ADDON_CONTEXT_V3:env');
+  if (!ctx.ui || typeof ctx.ui !== 'object') throw new Error('ERR_INVALID_ADDON_CONTEXT_V3:ui');
+  if (!ctx.storage || typeof ctx.storage !== 'object') throw new Error('ERR_INVALID_ADDON_CONTEXT_V3:storage');
+  if (!ctx.i18n || typeof ctx.i18n !== 'object') throw new Error('ERR_INVALID_ADDON_CONTEXT_V3:i18n');
+  if (!ctx.theme || typeof ctx.theme !== 'object') throw new Error('ERR_INVALID_ADDON_CONTEXT_V3:theme');
+  if (!ctx.lifecycle || typeof ctx.lifecycle !== 'object') throw new Error('ERR_INVALID_ADDON_CONTEXT_V3:lifecycle');
+  if (typeof ctx.ui.openPanel !== 'function') throw new Error('ERR_INVALID_ADDON_CONTEXT_V3:ui.openPanel');
+  if (typeof ctx.ui.openModal !== 'function') throw new Error('ERR_INVALID_ADDON_CONTEXT_V3:ui.openModal');
+  if (typeof ctx.ui.registerSettingsPage !== 'function') throw new Error('ERR_INVALID_ADDON_CONTEXT_V3:ui.registerSettingsPage');
+  if (typeof ctx.ui.registerStatusItem !== 'function') throw new Error('ERR_INVALID_ADDON_CONTEXT_V3:ui.registerStatusItem');
+  if (typeof ctx.ui.registerCommand !== 'function') throw new Error('ERR_INVALID_ADDON_CONTEXT_V3:ui.registerCommand');
+  if (typeof ctx.ui.showToast !== 'function') throw new Error('ERR_INVALID_ADDON_CONTEXT_V3:ui.showToast');
+  if (typeof ctx.ui.confirm !== 'function') throw new Error('ERR_INVALID_ADDON_CONTEXT_V3:ui.confirm');
+  if (typeof ctx.storage.get !== 'function') throw new Error('ERR_INVALID_ADDON_CONTEXT_V3:storage.get');
+  if (typeof ctx.storage.set !== 'function') throw new Error('ERR_INVALID_ADDON_CONTEXT_V3:storage.set');
+  if (typeof ctx.storage.onDidChange !== 'function') throw new Error('ERR_INVALID_ADDON_CONTEXT_V3:storage.onDidChange');
   if (typeof ctx.lifecycle.onDispose !== 'function') {
     throw new Error('ERR_INVALID_ADDON_CONTEXT_V3:lifecycle.onDispose');
   }
@@ -219,16 +232,23 @@ function assertAddonContextV3(ctx) {
  * @returns {Readonly<Record<string, unknown>>}
  */
 function createHostRuntime({ ctx, doc = typeof document !== 'undefined' ? document : null }) {
-  const v3 = assertAddonContextV3(ctx);
+  assertAddonContextV3(ctx);
+  const v3 = ctx;
   const pluginId = String(v3.meta.pluginId || 'antigravity-mcp-manager');
   const displayName = String(v3.meta.displayName || 'Antigravity MCP Manager');
-  const version = String(v3.meta.version || '7.0.0');
+  const version = String(v3.meta.version || '7.1.0');
   const trustLevel = String(v3.meta.trustLevel || 'restricted');
   const surface = v3.env.surface === ADDON_SURFACES.REMOTE_WEB ? ADDON_SURFACES.REMOTE_WEB : ADDON_SURFACES.DESKTOP;
   const hostVersion =
     typeof v3.env.hostVersion === 'string' && v3.env.hostVersion.trim() ? v3.env.hostVersion.trim() : null;
 
   let savedLang = '';
+
+  function warnRuntime(context, err, fallbackCode) {
+    if (typeof console !== 'undefined' && typeof console.warn === 'function') {
+      console.warn(`[antigravity-mcp-manager] ${context}:`, err?.code || err?.name || fallbackCode);
+    }
+  }
 
   function detectDefaultLang() {
     try {
@@ -239,7 +259,8 @@ function createHostRuntime({ ctx, doc = typeof document !== 'undefined' ? docume
             ? v3.i18n.getLocale()
             : 'en';
       return normalizeLangCode(locale) || 'en';
-    } catch {
+    } catch (err) {
+      warnRuntime('failed to detect host locale', err, 'ERR_LOCALE_DETECT_FAILED');
       return 'en';
     }
   }
@@ -257,8 +278,11 @@ function createHostRuntime({ ctx, doc = typeof document !== 'undefined' ? docume
     try {
       const stored = await v3.storage.get(LANG_STORAGE_KEY);
       savedLang = normalizeLangCode(stored);
-    } catch {
-      // Ignore storage read errors; fall back to host locale
+    } catch (err) {
+      // Fall back to host locale while preserving observability of storage read failures
+      if (typeof console !== 'undefined' && typeof console.warn === 'function') {
+        console.warn('[antigravity-mcp-manager] failed to load saved locale:', err?.code || 'ERR_STORAGE_READ_FAILED');
+      }
     }
     return resolveEffectiveLang();
   }
@@ -270,14 +294,19 @@ function createHostRuntime({ ctx, doc = typeof document !== 'undefined' ? docume
     if (typeof v3.i18n.setLocale === 'function') {
       try {
         v3.i18n.setLocale(norm, { persist: true });
-      } catch {
-        // Ignore host locale sync errors; still persist plugin storage preference
+      } catch (err) {
+        if (typeof console !== 'undefined' && typeof console.warn === 'function') {
+          console.warn('[antigravity-mcp-manager] failed to sync host locale:', err?.code || 'ERR_LOCALE_SYNC_FAILED');
+        }
       }
     }
     try {
-      Promise.resolve(v3.storage.set(LANG_STORAGE_KEY, norm)).catch(() => {});
+      Promise.resolve(v3.storage.set(LANG_STORAGE_KEY, norm)).catch((err) => {
+        warnRuntime('failed to persist locale', err, 'ERR_STORAGE_WRITE_FAILED');
+      });
       return true;
-    } catch {
+    } catch (err) {
+      warnRuntime('failed to schedule locale persistence', err, 'ERR_STORAGE_WRITE_FAILED');
       return false;
     }
   }
@@ -305,8 +334,8 @@ function createHostRuntime({ ctx, doc = typeof document !== 'undefined' ? docume
             baseUrl: typeof st.baseUrl === 'string' && st.baseUrl.trim() ? st.baseUrl.trim() : null,
           };
         }
-      } catch {
-        // Fall back to capability flags
+      } catch (err) {
+        warnRuntime('getRemoteBridgeState failed', err, 'ERR_REMOTE_BRIDGE_STATE_FAILED');
       }
     }
     const connected = Boolean(v3.env?.capabilities?.hasRemoteHostBridge === true);
@@ -352,8 +381,8 @@ function createHostRuntime({ ctx, doc = typeof document !== 'undefined' ? docume
       try {
         const hostRedacted = v3.security.redactText(coreRedacted);
         if (typeof hostRedacted === 'string') return hostRedacted;
-      } catch {
-        // Keep core redaction result on host helper failure
+      } catch (err) {
+        warnRuntime('host security.redactText failed', err, 'ERR_HOST_REDACT_FAILED');
       }
     }
     return coreRedacted;
@@ -434,7 +463,8 @@ function createHostRuntime({ ctx, doc = typeof document !== 'undefined' ? docume
     if (typeof v3.ui.hasSectionTarget !== 'function') return true;
     try {
       return Boolean(v3.ui.hasSectionTarget(targetId));
-    } catch {
+    } catch (err) {
+      warnRuntime('hasSectionTarget check failed', err, 'ERR_SECTION_TARGET_FAILED');
       return false;
     }
   }
@@ -491,11 +521,15 @@ function createHostRuntime({ ctx, doc = typeof document !== 'undefined' ? docume
   }
 
   async function callUpdateStatusMethod(methodName, failReason) {
-    if (!v3.updates || typeof v3.updates[methodName] !== 'function') {
+    const isCheck = methodName === 'check';
+    const hasMethod = isCheck
+      ? Boolean(v3.updates && typeof v3.updates.check === 'function')
+      : Boolean(v3.updates && typeof v3.updates.getStatus === 'function');
+    if (!hasMethod) {
       return normalizeUpdateStatus({ ok: false, supported: false }, 'ERR_UPDATES_UNSUPPORTED');
     }
     try {
-      const res = await v3.updates[methodName]();
+      const res = isCheck ? await v3.updates.check() : await v3.updates.getStatus();
       return normalizeUpdateStatus(res);
     } catch (err) {
       return normalizeUpdateStatus(
@@ -604,7 +638,8 @@ function createHostRuntime({ ctx, doc = typeof document !== 'undefined' ? docume
   function showToast(opts) {
     try {
       return v3.ui.showToast(opts);
-    } catch {
+    } catch (err) {
+      warnRuntime('showToast failed', err, 'ERR_SHOW_TOAST_FAILED');
       return { id: '', dismiss() {} };
     }
   }
@@ -612,7 +647,8 @@ function createHostRuntime({ ctx, doc = typeof document !== 'undefined' ? docume
   async function confirm(opts) {
     try {
       return Boolean(await v3.ui.confirm(opts));
-    } catch {
+    } catch (err) {
+      warnRuntime('confirm dialog failed', err, 'ERR_CONFIRM_DIALOG_FAILED');
       return false;
     }
   }
@@ -639,9 +675,11 @@ function createHostRuntime({ ctx, doc = typeof document !== 'undefined' ? docume
       if (norm && savedLang !== norm) {
         savedLang = norm;
         try {
-          Promise.resolve(v3.storage.set(LANG_STORAGE_KEY, norm)).catch(() => {});
-        } catch {
-          // Ignore storage sync errors on central locale change
+          Promise.resolve(v3.storage.set(LANG_STORAGE_KEY, norm)).catch((err) => {
+            warnRuntime('failed to sync locale change to storage', err, 'ERR_STORAGE_WRITE_FAILED');
+          });
+        } catch (err) {
+          warnRuntime('failed to schedule locale change sync', err, 'ERR_STORAGE_WRITE_FAILED');
         }
       }
       cb(norm || nextLocale);
@@ -661,7 +699,8 @@ function createHostRuntime({ ctx, doc = typeof document !== 'undefined' ? docume
         : Math.max(0, maxBytes - usedBytes);
       const keyCount = Number.isFinite(Number(q.keyCount)) ? Math.max(0, Number(q.keyCount)) : 0;
       return { usedBytes: Math.max(0, usedBytes), maxBytes, remainingBytes, keyCount };
-    } catch {
+    } catch (err) {
+      warnRuntime('failed to read storage quota', err, 'ERR_STORAGE_QUOTA_FAILED');
       return null;
     }
   }
@@ -671,7 +710,8 @@ function createHostRuntime({ ctx, doc = typeof document !== 'undefined' ? docume
     try {
       const mode = v3.storage.getPersistenceMode();
       return typeof mode === 'string' && mode.trim() ? mode.trim() : null;
-    } catch {
+    } catch (err) {
+      warnRuntime('failed to read storage persistence mode', err, 'ERR_STORAGE_MODE_FAILED');
       return null;
     }
   }
@@ -701,8 +741,8 @@ function createHostRuntime({ ctx, doc = typeof document !== 'undefined' ? docume
         if (typeof d === 'function') d();
         else if (typeof d?.dispose === 'function') d.dispose();
         else if (typeof d?.unregister === 'function') d.unregister();
-      } catch {
-        // Ignore teardown errors
+      } catch (err) {
+        warnRuntime('disposable teardown failed', err, 'ERR_DISPOSE_FAILED');
       }
     };
     return Object.freeze({
@@ -796,18 +836,26 @@ function createHostRuntime({ ctx, doc = typeof document !== 'undefined' ? docume
       typeof v3.lifecycle.whenDomReady === 'function'
         ? Promise.resolve(v3.lifecycle.whenDomReady())
         : Promise.resolve(true),
-    setTimeout: (fn, delayMs) =>
-      typeof v3.lifecycle.setTimeout === 'function'
-        ? v3.lifecycle.setTimeout(fn, delayMs)
-        : globalThis.setTimeout(fn, delayMs),
+    setTimeout: (fn, delayMs) => {
+      if (typeof fn !== 'function') {
+        throw new TypeError('ERR_INVALID_TIMER_CALLBACK');
+      }
+      return typeof v3.lifecycle.setTimeout === 'function'
+        ? v3.lifecycle.setTimeout(() => fn(), delayMs)
+        : globalThis.setTimeout(() => fn(), delayMs);
+    },
     clearTimeout: (id) =>
       typeof v3.lifecycle.clearTimeout === 'function'
         ? v3.lifecycle.clearTimeout(id)
         : globalThis.clearTimeout(id),
-    setInterval: (fn, intervalMs) =>
-      typeof v3.lifecycle.setInterval === 'function'
-        ? v3.lifecycle.setInterval(fn, intervalMs)
-        : globalThis.setInterval(fn, intervalMs),
+    setInterval: (fn, intervalMs) => {
+      if (typeof fn !== 'function') {
+        throw new TypeError('ERR_INVALID_TIMER_CALLBACK');
+      }
+      return typeof v3.lifecycle.setInterval === 'function'
+        ? v3.lifecycle.setInterval(() => fn(), intervalMs)
+        : globalThis.setInterval(() => fn(), intervalMs);
+    },
     clearInterval: (id) =>
       typeof v3.lifecycle.clearInterval === 'function'
         ? v3.lifecycle.clearInterval(id)
@@ -821,7 +869,9 @@ function createHostRuntime({ ctx, doc = typeof document !== 'undefined' ? docume
         return () => {
           try {
             target.removeEventListener(type, listener, opts);
-          } catch {}
+          } catch (err) {
+            warnRuntime('listener removal failed', err, 'ERR_LISTENER_REMOVE_FAILED');
+          }
         };
       }
       return () => {};

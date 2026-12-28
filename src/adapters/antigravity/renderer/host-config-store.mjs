@@ -11,7 +11,7 @@
  */
 
 import { ERROR_CODES, FORBIDDEN_OBJECT_KEYS, MCP_SERVER_STATUS } from '../../../core/model.mjs';
-import { isAllowlistedDiagnosticCode, redactErrorMessage } from '../../../core/secret-redactor.mjs';
+import { classifyDiagnostic, isAllowlistedDiagnosticCode, redactErrorMessage } from '../../../core/secret-redactor.mjs';
 import { isSafeOAuthUrl, normalizeSafeOAuthUrl } from '../../../core/validator.mjs';
 
 export { isSafeOAuthUrl, normalizeSafeOAuthUrl };
@@ -55,7 +55,11 @@ export function isRemoteBridgeDisconnectedReason(reasonOrError) {
 }
 
 function createRemoteDisconnectedError(rawReason) {
-  const err = new Error(String(rawReason || REMOTE_HOST_NOT_CONNECTED_CODE));
+  const isErrObj = rawReason instanceof Error;
+  const msg = isErrObj
+    ? String(rawReason.message || REMOTE_HOST_NOT_CONNECTED_CODE)
+    : String(rawReason || REMOTE_HOST_NOT_CONNECTED_CODE);
+  const err = isErrObj ? new Error(msg, { cause: rawReason }) : new Error(msg);
   err.code = REMOTE_HOST_NOT_CONNECTED_CODE;
   return err;
 }
@@ -325,6 +329,14 @@ export function createHostBridgeConfigStore(ctx) {
     }
     try {
       const res = await bridge.read(HOST_CONFIG_SCOPES.LEGACY_MCP);
+      if (
+        res &&
+        typeof res === 'object' &&
+        (res.status === 'unavailable' ||
+          isRemoteBridgeDisconnectedReason(res.reason || res.error || res.diagnostic?.code || ''))
+      ) {
+        throw createRemoteDisconnectedError(res.reason || res.diagnostic?.code || 'ERR_REMOTE_HOST_NOT_CONNECTED');
+      }
       if (!res || typeof res !== 'object' || res.ok === false || res.status === 'missing' || res.status === 'error') {
         return { exists: false, rawText: '', displayPath: '' };
       }
@@ -337,7 +349,13 @@ export function createHostBridgeConfigStore(ctx) {
         rawText,
         displayPath: resolveScopeDisplayPath(bridge, HOST_CONFIG_SCOPES.LEGACY_MCP, res),
       };
-    } catch {
+    } catch (err) {
+      if (isRemoteBridgeDisconnectedReason(err)) {
+        throw err?.code === ERROR_CODES.REMOTE_HOST_NOT_CONNECTED ? err : createRemoteDisconnectedError(err);
+      }
+      if (typeof console !== 'undefined' && typeof console.warn === 'function') {
+        console.warn('[antigravity-mcp-manager] legacy config read fallback:', err?.code || 'ERR_LEGACY_READ_FAILED');
+      }
       return { exists: false, rawText: '', displayPath: '' };
     }
   }
@@ -602,16 +620,13 @@ export function createHostBridgeConfigStore(ctx) {
 function normalizeDiagnosticObject(raw) {
   if (!raw || typeof raw !== 'object') return null;
   const rawCode = typeof raw.code === 'string' && raw.code.trim() ? raw.code.trim() : null;
-  const code = rawCode && isAllowlistedDiagnosticCode(rawCode) ? rawCode : null;
-  const safeSummary =
-    typeof raw.safeSummary === 'string' && raw.safeSummary.trim()
-      ? raw.safeSummary.replace(/[\x00-\x1f\x7f]/g, ' ').trim().slice(0, 160)
-      : null;
-  if (!code && !safeSummary) return null;
+  if (!rawCode || !isAllowlistedDiagnosticCode(rawCode)) return null;
+  const normalized = classifyDiagnostic(raw, rawCode);
   return {
-    ...(code ? { code } : {}),
-    ...(safeSummary ? { safeSummary } : {}),
-    redacted: Boolean(raw.redacted ?? true),
+    code: normalized.code,
+    category: normalized.category,
+    safeSummary: normalized.safeSummary,
+    redacted: true,
   };
 }
 
@@ -653,30 +668,39 @@ export function createHostBridgeRuntimeInspector(ctx) {
         return { available: false, isLoading: false, servers: {}, plugins: [] };
       }
       const rawServers = res.servers && typeof res.servers === 'object' ? res.servers : {};
-      const servers = Object.create(null);
+      const serverEntries = [];
       for (const [name, entry] of Object.entries(rawServers)) {
         if (!name || !entry || typeof entry !== 'object') continue;
         const diagnostic = normalizeDiagnosticObject(entry.diagnostic);
         const safeErr =
           diagnostic?.safeSummary ||
           (typeof entry.error === 'string' && entry.error.trim() ? redactErrorMessage(entry.error.trim()) : null);
-        servers[name] = {
-          status: String(entry.status || MCP_SERVER_STATUS.UNKNOWN),
-          toolCount: Number.isFinite(Number(entry.toolCount)) ? Math.max(0, Number(entry.toolCount)) : 0,
-          toolNames: [],
-          hasAuthToken: Boolean(entry.hasAuthToken),
-          needsAuth: Boolean(entry.needsAuth),
-          ...(diagnostic ? { diagnostic } : {}),
-          error: safeErr,
-        };
+        serverEntries.push([
+          name,
+          {
+            status: String(entry.status || MCP_SERVER_STATUS.UNKNOWN),
+            toolCount: Number.isFinite(Number(entry.toolCount)) ? Math.max(0, Number(entry.toolCount)) : 0,
+            toolNames: [],
+            hasAuthToken: Boolean(entry.hasAuthToken),
+            needsAuth: Boolean(entry.needsAuth),
+            ...(diagnostic ? { diagnostic } : {}),
+            error: safeErr,
+          },
+        ]);
       }
       return {
         available: true,
         isLoading: Boolean(res.isLoading),
-        servers,
+        servers: Object.fromEntries(serverEntries),
         plugins: [],
       };
-    } catch {
+    } catch (err) {
+      if (typeof console !== 'undefined' && typeof console.warn === 'function') {
+        console.warn(
+          '[antigravity-mcp-manager] runtime state inspection failed:',
+          err?.code || err?.name || 'ERR_RUNTIME_INSPECT_FAILED'
+        );
+      }
       return { available: false, isLoading: false, servers: {}, plugins: [] };
     }
   }

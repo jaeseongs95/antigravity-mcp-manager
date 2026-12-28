@@ -6,6 +6,9 @@ import { sha256Hex } from '../../src/core/sha256.mjs';
 import { parseConfigDocument } from '../../src/core/document-engine.mjs';
 import { REDACTED_MASK } from '../../src/core/secret-redactor.mjs';
 import { McpManagerService } from '../../src/core/manager-service.mjs';
+import { veridgerCase, veridgerKind } from '../helpers/veridger-adapter.mjs';
+
+veridgerKind('UNIT');
 
 function createMemoryStore({ initialRaw = null, plugins = [], legacyRaw = null } = {}) {
   const state = {
@@ -62,7 +65,7 @@ function createMemoryStore({ initialRaw = null, plugins = [], legacyRaw = null }
   };
 }
 
-test('NMCP-TC-007: lossless unknown-key preservation & masked secret + URL query REDACTED restoration across updates and toggles', async () => {
+test('NMCP-TC-007: lossless unknown-key preservation & masked secret + URL query REDACTED restoration across updates and toggles', veridgerCase('ANTIGRAVITY_MCP_MANAGER-TC-UNIT-0016', async () => {
   const initial = JSON.stringify({
     $schema: 'https://example.com/mcp-schema.json',
     customTopLevel: { keepMe: true },
@@ -128,9 +131,9 @@ test('NMCP-TC-007: lossless unknown-key preservation & masked secret + URL query
   });
   assert.equal(suRes.ok, true);
   assert.equal(JSON.parse(suStore.state.rawText).mcpServers.legacyRemote.url, 'https://legacy.example.com/mcp?token=secret-srv-url');
-});
+}));
 
-test('NMCP-TC-008: fail-closed malformed JSON blocks structured edits and allows explicit Raw JSON repair', async () => {
+test('NMCP-TC-008: fail-closed malformed JSON blocks structured edits and allows explicit Raw JSON repair', veridgerCase('ANTIGRAVITY_MCP_MANAGER-TC-UNIT-0017', async () => {
   const broken = '{\n  "mcpServers": { "broken": \n';
   const parsed = await parseConfigDocument(broken, true);
   assert.equal(parsed.ok, false);
@@ -159,9 +162,9 @@ test('NMCP-TC-008: fail-closed malformed JSON blocks structured edits and allows
   });
   assert.equal(repaired.ok, true);
   assert.equal(JSON.parse(store.state.rawText).mcpServers.good.url, 'https://mcp.example.com/mcp');
-});
+}));
 
-test('NMCP-TC-009: mandatory expectedSha256 CAS rejects undefined and stale digests, and blocks exact same-name create overwrite', async () => {
+test('NMCP-TC-009: mandatory expectedSha256 CAS rejects undefined and stale digests, and blocks exact same-name create overwrite', veridgerCase('ANTIGRAVITY_MCP_MANAGER-TC-UNIT-0018', async () => {
   const store = createMemoryStore({
     initialRaw: '{\n  "mcpServers": { "existing": { "url": "https://existing.example.com/mcp" } }\n}\n',
   });
@@ -200,9 +203,9 @@ test('NMCP-TC-009: mandatory expectedSha256 CAS rejects undefined and stale dige
   });
   assert.equal(conflict.ok, false);
   assert.equal(conflict.code, ERROR_CODES.CONFLICT);
-});
+}));
 
-test('NMCP-TC-010: ManagerService preserves real secrets on clone/import, enforces Stdio gate, and surfaces runtime.plugins status', async () => {
+test('NMCP-TC-010: ManagerService preserves real secrets on clone/import, enforces Stdio gate, and surfaces runtime.plugins status', veridgerCase('ANTIGRAVITY_MCP_MANAGER-TC-UNIT-0019', async () => {
   const pluginRaw = JSON.stringify({
     mcpServers: {
       p1: {
@@ -266,4 +269,4 @@ test('NMCP-TC-010: ManagerService preserves real secrets on clone/import, enforc
   assert.equal(imported.ok, true);
   assert.equal(JSON.parse(store.state.rawText).mcpServers.oldStdio.env.API_TOKEN, 'real-legacy-secret');
   assert.equal(store.state.legacyRaw, legacyRaw);
-});
+}));

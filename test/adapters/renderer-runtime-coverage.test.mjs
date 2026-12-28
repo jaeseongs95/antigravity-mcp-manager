@@ -28,6 +28,9 @@ import {
   createMcpV3Shell,
 } from '../../src/adapters/antigravity/renderer/mcp-v3-shell.mjs';
 import { ERROR_CODES } from '../../src/core/model.mjs';
+import { veridgerCase, veridgerKind } from '../helpers/veridger-adapter.mjs';
+
+veridgerKind('INT');
 
 function flushAsync(ticks = 6) {
   let p = Promise.resolve();
@@ -164,7 +167,7 @@ function makeBaseCtx(overrides = {}) {
   return { ctx, storageListeners, themeListeners, localeListeners, eventListeners, disposeCallbacks, kv, ac };
 }
 
-test('NMCP-TC-045 (Host Config Store Unit): covers all scope checks, error code mappings, invalid payloads, plugin/legacy edge cases, and remote disconnected errors', async () => {
+test('NMCP-TC-045 (Host Config Store Unit): covers all scope checks, error code mappings, invalid payloads, plugin/legacy edge cases, and remote disconnected errors', veridgerCase('ANTIGRAVITY_MCP_MANAGER-TC-INT-0003', async () => {
   assert.equal(isRemoteBridgeDisconnectedReason(null), false);
   assert.equal(isRemoteBridgeDisconnectedReason({ code: REMOTE_HOST_NOT_CONNECTED_CODE }), true);
   assert.equal(isRemoteBridgeDisconnectedReason('ERR_REMOTE_CONFIG_BRIDGE_OFFLINE'), true);
@@ -280,9 +283,9 @@ test('NMCP-TC-045 (Host Config Store Unit): covers all scope checks, error code 
   });
   assert.deepEqual(await minimalStore.readPluginConfigs(), []);
   assert.equal((await minimalStore.readLegacyConfig()).exists, false);
-});
+}));
 
-test('NMCP-TC-046 (Host Runtime & Storage Draft Unit): covers assertAddonContextV3 guards, runtime fallbacks, locale/storage sync, and storage draft errors', async () => {
+test('NMCP-TC-046 (Host Runtime & Storage Draft Unit): covers assertAddonContextV3 guards, runtime fallbacks, locale/storage sync, and storage draft errors', veridgerCase('ANTIGRAVITY_MCP_MANAGER-TC-INT-0004', async () => {
   assert.equal(normalizeLangCode('ko_KR'), 'ko');
   assert.equal(normalizeLangCode('en-GB'), 'en');
   assert.equal(normalizeLangCode('fr-FR'), '');
@@ -378,12 +381,20 @@ test('NMCP-TC-046 (Host Runtime & Storage Draft Unit): covers assertAddonContext
   const failFalse = await draftStore.writeGlobalConfig({ rawText: '{"mcpServers":{}}\n', expectedSha256: snap.sha256 });
   assert.equal(failFalse.code, ERROR_CODES.IO_ERROR);
 
-  // set throwing QUOTA -> VALIDATION_ERROR, generic -> IO_ERROR
+  // set throwing structured ERR_STORAGE_QUOTA_EXCEEDED -> VALIDATION_ERROR; uncoded QUOTA message & generic -> IO_ERROR
   setBehavior = () => {
-    throw new Error('QUOTA_EXCEEDED');
+    const err = new Error('QUOTA_EXCEEDED');
+    err.code = 'ERR_STORAGE_QUOTA_EXCEEDED';
+    throw err;
   };
   const failQuota = await draftStore.writeGlobalConfig({ rawText: '{"mcpServers":{}}\n', expectedSha256: snap.sha256 });
   assert.equal(failQuota.code, ERROR_CODES.VALIDATION_ERROR);
+
+  setBehavior = () => {
+    throw new Error('QUOTA_EXCEEDED');
+  };
+  const failUncodedQuota = await draftStore.writeGlobalConfig({ rawText: '{"mcpServers":{}}\n', expectedSha256: snap.sha256 });
+  assert.equal(failUncodedQuota.code, ERROR_CODES.IO_ERROR);
 
   setBehavior = () => {
     throw new Error('DISK_FAIL');
@@ -393,9 +404,9 @@ test('NMCP-TC-046 (Host Runtime & Storage Draft Unit): covers assertAddonContext
 
   assert.deepEqual(await draftStore.readPluginConfigs(), []);
   assert.equal((await draftStore.readLegacyConfig()).exists, false);
-});
+}));
 
-test('NMCP-TC-047 (MCP v3 Shell Unit): covers quick toggle errors/conflicts/disconnects, panel/modal/settings lifecycle, locale/storage/theme/bridge events, and disposal', async () => {
+test('NMCP-TC-047 (MCP v3 Shell Unit): covers quick toggle errors/conflicts/disconnects, panel/modal/settings lifecycle, locale/storage/theme/bridge events, and disposal', veridgerCase('ANTIGRAVITY_MCP_MANAGER-TC-INT-0005', async () => {
   const { ctx, storageListeners, themeListeners, localeListeners, eventListeners, ac } = makeBaseCtx();
   const toasts = [];
   let panelOpts = null;
@@ -808,7 +819,7 @@ test('NMCP-TC-047 (MCP v3 Shell Unit): covers quick toggle errors/conflicts/disc
   assert.equal(errPanel.lastState.serverCount, 1);
   assert.equal(statusHandle.lastPatch.badge, '1');
 
-  // Regression guard for F12: Quick Panel refresh action must NOT emit a false-positive success toast
+  // Regression guard: Quick Panel refresh action must NOT emit a false-positive success toast
   // when getSnapshot() returns { ok: false } or throws AFTER a prior successful snapshot
   statusSpec.onClick({});
   await flushAsync();
@@ -874,7 +885,8 @@ test('NMCP-TC-047 (MCP v3 Shell Unit): covers quick toggle errors/conflicts/disc
   assert.equal(cmdHandles.length, 3);
   assert.ok(cmdHandles.every((c) => c.unregisterCount === 1), 'dispose() must unregister all 3 commands');
   assert.equal(unsubCounts.storage, 1);
-  assert.equal(unsubCounts.theme, 1);
+  assert.equal(unsubCounts.theme, themeListeners.length);
+  assert.ok(unsubCounts.theme >= 1);
   assert.equal(unsubCounts.locale, 1);
   assert.equal(unsubCounts.events, 1);
   assert.equal(shell.openSettingsPage(), null);
@@ -888,9 +900,9 @@ test('NMCP-TC-047 (MCP v3 Shell Unit): covers quick toggle errors/conflicts/disc
   assert.equal(statusHandle.disposeCount, 1);
   assert.equal(sectionHandle.disposeCount, 1);
   assert.equal(settingsHandle.disposeCount, 1);
-});
+}));
 
-test('NMCP-TC-053 (Host Bridge & Quick Panel Host Refresh Unit): host-config-store forwards write hostRefreshed/hostRefreshReason and refreshGlobalConfig, and Quick Panel emits accurate refresh/toggle toast variants', async () => {
+test('NMCP-TC-053 (Host Bridge & Quick Panel Host Refresh Unit): host-config-store forwards write hostRefreshed/hostRefreshReason and refreshGlobalConfig, and Quick Panel emits accurate refresh/toggle toast variants', veridgerCase('ANTIGRAVITY_MCP_MANAGER-TC-INT-0006', async () => {
   // 1. HostBridgeConfigStore writeGlobalConfig + refreshGlobalConfig across all Extenra v3.3.11+ & legacy host shapes
   let writeResponse = { ok: true, currentSha256: 'sha-new', backupFileName: 'b1.bak', hostRefreshed: true, hostRefreshReason: null };
   let refreshResponse = { ok: true, scopeId: HOST_CONFIG_SCOPES.GLOBAL_MCP, hostRefreshed: true, hostRefreshReason: null, reason: null };
@@ -1044,7 +1056,7 @@ test('NMCP-TC-053 (Host Bridge & Quick Panel Host Refresh Unit): host-config-sto
   panelOpts.onAction({ actionId: 'toggle-server', payload: { name: 'veridger', disabled: true } });
   await flushAsync();
   assert.equal(toasts.at(-1).variant, 'info');
-  assert.ok(toasts.at(-1).message.includes('Extenra v3.3.11+'));
+  assert.ok(toasts.at(-1).message.includes('Extenra v6.1.0+'));
 
   // Quick Panel refresh: hostRefreshed=true (success), supported=false (standard reload success), hostRefreshed=false (warning)
   panelOpts.onAction({ actionId: 'refresh' });
@@ -1066,9 +1078,9 @@ test('NMCP-TC-053 (Host Bridge & Quick Panel Host Refresh Unit): host-config-sto
   assert.ok(toasts.at(-1).message.includes('host MCP refresh did not complete'));
 
   shell.dispose();
-});
+}));
 
-test('NMCP-TC-056 (Host Bridge Scope Actions & Quick Panel OAuth Unit): isSafeOAuthUrl, RuntimeInspector, OAuthPort, host-runtime wiring, and Quick Panel OAuth actions', async () => {
+test('NMCP-TC-056 (Host Bridge Scope Actions & Quick Panel OAuth Unit): isSafeOAuthUrl, RuntimeInspector, OAuthPort, host-runtime wiring, and Quick Panel OAuth actions', veridgerCase('ANTIGRAVITY_MCP_MANAGER-TC-INT-0007', async () => {
   // 1. isSafeOAuthUrl strict allowlist
   assert.equal(isSafeOAuthUrl('https://auth.example.com/authorize?state=1'), true);
   assert.equal(isSafeOAuthUrl('http://127.0.0.1:8765/callback'), true);
@@ -1238,9 +1250,11 @@ test('NMCP-TC-056 (Host Bridge Scope Actions & Quick Panel OAuth Unit): isSafeOA
   const listNode = quickSchema.tree.children.find((n) => n.id === 'mcp-summary-section').children.find((n) => n.id === 'mcp-server-list');
   assert.equal(listNode.items[0].actionId, 'start-oauth');
   assert.equal(listNode.items[0].actionLabel, '인증하기');
-  assert.ok(listNode.items[0].label.includes('인증 필요'));
+  assert.equal(listNode.items[0].label, 'test_server_mcp');
+  assert.ok(listNode.items[0].badges.some((b) => b.label === '인증 필요'));
   assert.equal(listNode.items[1].actionId, 'toggle-server');
-  assert.ok(listNode.items[1].label.includes('인증됨'));
+  assert.equal(listNode.items[1].label, 'prod_server_mcp');
+  assert.ok(listNode.items[1].badges.some((b) => b.label === '인증됨'));
 
   // Quick Panel start-oauth: opened=true, opened=false (opens modal), failure, disconnect code, disconnect throw, generic throw
   const toasts = [];
@@ -1377,9 +1391,9 @@ test('NMCP-TC-056 (Host Bridge Scope Actions & Quick Panel OAuth Unit): isSafeOA
   assert.equal(toasts.at(-1).variant, 'warning');
 
   shell.dispose();
-});
+}));
 
-test('NMCP-TC-064 (Extenra v3.5.0 Store, Runtime & Shell Unit): covers scope metadata, item.meta, listBackups/restoreLastBackup errors, runtime v3.5.0 facades & fallbacks, and rich Quick Panel list schema', async () => {
+test('NMCP-TC-064 (Extenra v3.5.0 Store, Runtime & Shell Unit): covers scope metadata, item.meta, listBackups/restoreLastBackup errors, runtime v3.5.0 facades & fallbacks, and rich Quick Panel list schema', veridgerCase('ANTIGRAVITY_MCP_MANAGER-TC-INT-0008', async () => {
   // 1. Scope displayPath priority (res.displayPath > scopes[].displayPath > DEFAULT), supportsRefresh, actions gating, item.meta & item.pluginMeta
   let listBackupHandler = async () => ({ ok: true, backups: [] });
   let restoreBackupHandler = async () => ({ ok: true, currentSha256: 'sha-restored', restoredFrom: 'b1.bak', hostRefreshed: true });
@@ -1669,9 +1683,9 @@ test('NMCP-TC-064 (Extenra v3.5.0 Store, Runtime & Shell Unit): covers scope met
   const quickActions = richSchema.tree.children.find((n) => n.id === 'mcp-quick-actions').children;
   assert.ok(quickActions[0].tooltip);
   assert.ok(quickActions[1].tooltip);
-});
+}));
 
-test('NMCP-TC-067A (Extenra v3.7.0 host-runtime updates facade coverage): supported, unsupported, error redaction, and status subscription', async () => {
+test('NMCP-TC-067A (Extenra v3.7.0 host-runtime updates facade coverage): supported, unsupported, error redaction, and status subscription', veridgerCase('ANTIGRAVITY_MCP_MANAGER-TC-INT-0009', async () => {
   // 1. Unsupported pre-v3.7.0 host (ctx.updates absent)
   const { ctx: legacyCtx } = makeBaseCtx();
   const legacyRt = createHostRuntime({ ctx: legacyCtx, doc: null });
@@ -1879,9 +1893,9 @@ test('NMCP-TC-067A (Extenra v3.7.0 host-runtime updates facade coverage): suppor
   assert.ok(cmdUpdates.length >= 1, 'Locale change must update registered command labels');
   shell.dispose();
   assert.equal(shellUpdateCb, null);
-});
+}));
 
-test('NMCP-TC-070A (Extenra SDK v4.9.0 Runtime, Atomic CAS Storage, Visibility & DisposableStore Unit): storage-draft-config-store uses native ctx.storage.compareAndSet with conflict recovery, host-runtime exposes getStorageQuota/isVisible/onVisibilityChange/createDisposableStore and redacts host update summaries, and shell cleans up with and without host DisposableStore', async () => {
+test('NMCP-TC-070A (Extenra SDK v4.9.0 Runtime, Atomic CAS Storage, Visibility & DisposableStore Unit): storage-draft-config-store uses native ctx.storage.compareAndSet with conflict recovery, host-runtime exposes getStorageQuota/isVisible/onVisibilityChange/createDisposableStore and redacts host update summaries, and shell cleans up with and without host DisposableStore', veridgerCase('ANTIGRAVITY_MCP_MANAGER-TC-INT-0010', async () => {
   // 1. storage-draft-config-store with native compareAndSet (success, ERR_STORAGE_CONFLICT throw, false return)
   let stored = undefined;
   let casCalls = 0;
@@ -2084,9 +2098,9 @@ test('NMCP-TC-070A (Extenra SDK v4.9.0 Runtime, Atomic CAS Storage, Visibility &
   fallbackShell.start();
   fallbackShell.dispose();
   assert.ok(disposedFlags.includes('cmd') && disposedFlags.includes('settings') && disposedFlags.includes('storage'));
-});
+}));
 
-test('NMCP-TC-071A (Extenra SDK v4.10.0 PersistenceMode, Shortcut & Overlay pushEscapeHandler Unit): host-runtime exposes getStoragePersistenceMode safely, shell registers Alt+Shift+M shortcut, and modal/settings overlays wire and dispose pushEscapeHandler', async () => {
+test('NMCP-TC-071A (Extenra SDK v4.10.0 PersistenceMode, Shortcut & Overlay pushEscapeHandler Unit): host-runtime exposes getStoragePersistenceMode safely, shell registers Alt+Shift+M shortcut, and modal/settings overlays wire and dispose pushEscapeHandler', veridgerCase('ANTIGRAVITY_MCP_MANAGER-TC-INT-0011', async () => {
   // 1. host-runtime.getStoragePersistenceMode (normal, empty, throwing, unsupported)
   let persistMode = 'gm-storage';
   let persistThrows = false;
@@ -2233,9 +2247,9 @@ test('NMCP-TC-071A (Extenra SDK v4.10.0 PersistenceMode, Shortcut & Overlay push
   fallbackShell.start();
   fallbackAc.abort();
   assert.equal(fallbackShell.openFullModal(), null, 'Fallback signal abort listener must also dispose shell');
-});
+}));
 
-test('NMCP-TC-073 (Shell-Panel Remote Bridge Disconnect Propagation Regression): full modal and settings canvas disconnects converge to shell status badge "!" and Quick Panel disconnected notice', async () => {
+test('NMCP-TC-073 (Shell-Panel Remote Bridge Disconnect Propagation Regression): full modal and settings canvas disconnects converge to shell status badge "!" and Quick Panel disconnected notice', veridgerCase('ANTIGRAVITY_MCP_MANAGER-TC-INT-0012', async () => {
   const findByTestId = (node, id) => {
     if (!node || typeof node !== 'object') return null;
     if (typeof node.getAttribute === 'function' && node.getAttribute('data-testid') === id) return node;
@@ -2674,9 +2688,9 @@ test('NMCP-TC-073 (Shell-Panel Remote Bridge Disconnect Propagation Regression):
   simulModal.close();
   settingsOnClose();
   shell.dispose();
-});
+}));
 
-test('NMCP-TC-074B (Host Config Store refresh-server + Fallback + Quick Panel Per-Server Refresh Unit): covers Desktop v3.10.0 refresh-server action, <3.10.0 Desktop & Remote Web ERR_CONFIG_ACTION_NOT_SUPPORTED fallbacks, Quick Panel per-server schema/busy/polling/error/auth/disconnect handling', async () => {
+test('NMCP-TC-074B (Host Config Store refresh-server + Fallback + Quick Panel Per-Server Refresh Unit): covers Desktop v3.10.0 refresh-server action, <3.10.0 Desktop & Remote Web ERR_CONFIG_ACTION_NOT_SUPPORTED fallbacks, Quick Panel per-server schema/busy/polling/error/auth/disconnect handling', veridgerCase('ANTIGRAVITY_MCP_MANAGER-TC-INT-0013', async () => {
   assert.equal(HOST_MCP_ACTIONS.REFRESH_SERVER, 'refresh-server');
 
   // 1. Desktop v3.10.0 HostBridgeConfigStore with refresh-server in scopes[].actions
@@ -3371,4 +3385,4 @@ test('NMCP-TC-074B (Host Config Store refresh-server + Fallback + Quick Panel Pe
   await flushAsync(2);
   assert.equal(pollerTimers.size, 0, 'Poller must stop scheduling once attempts reach maxAttempts');
   poller.stop();
-});
+}));

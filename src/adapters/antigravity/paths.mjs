@@ -7,6 +7,7 @@
  * Private Backup Dir: `~/.gemini/config/.mcp-manager-backups`
  */
 
+import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -15,7 +16,23 @@ const CONTROL_CHAR_RE = /[\x00-\x1f\x7f]/;
 const LOCAL_FILE_URI_PREFIX_RE = /^file:\/\/\/(?![\\/])/i;
 const MIXED_UNC_OR_DEVICE_PREFIX_RE = /^(?:\\\\|\/\/|\\\/|\/\\)/;
 const DRIVE_RELATIVE_RE = /^[A-Za-z]:(?![\\/])/;
-const WINDOWS_RESERVED_BASE_RE = /^(?:con|prn|aux|nul|com[0-9]|lpt[0-9])$/i;
+const WINDOWS_RESERVED_BASE_RE = /^(?:con|prn|aux|nul|conin\$|conout\$|clock\$|com[0-9\u00b9\u00b2\u00b3]|lpt[0-9\u00b9\u00b2\u00b3])$/i;
+
+/**
+ * Resolves OS temporary directory aliases (e.g. macOS `/var` -> `/private/var`) to their real prefix.
+ *
+ * @param {string} absPath
+ * @returns {string}
+ */
+export function normalizeOsTempAlias(absPath) {
+  const tmpPrefix = path.resolve(os.tmpdir());
+  const realTmp = fs.realpathSync(tmpPrefix);
+  const rel = path.relative(tmpPrefix, absPath);
+  if (rel === '' || (rel !== '..' && !rel.startsWith(`..${path.sep}`) && !path.isAbsolute(rel))) {
+    return rel ? path.join(realTmp, rel) : realTmp;
+  }
+  return absPath;
+}
 
 /**
  * Rejects Windows trailing spaces/dots and Windows reserved DOS device names
@@ -48,7 +65,7 @@ export function isUnsafeWindowsSegment(seg) {
 export function isUnsafeLocalPath(rawPath) {
   if (typeof rawPath !== 'string') return true;
   const trimmed = rawPath.trim();
-  if (!trimmed || rawPath.endsWith(' ') || CONTROL_CHAR_RE.test(rawPath)) return true;
+  if (!trimmed || rawPath !== trimmed || CONTROL_CHAR_RE.test(rawPath)) return true;
   if (MIXED_UNC_OR_DEVICE_PREFIX_RE.test(trimmed)) return true;
   if (DRIVE_RELATIVE_RE.test(trimmed)) return true;
   const withoutDrive = /^[A-Za-z]:[\\/]/.test(trimmed) ? trimmed.slice(2) : trimmed;
@@ -92,8 +109,16 @@ export function workspaceUriToLocalPath(rawUri) {
     const localPath = fileURLToPath(parsed);
     if (isUnsafeLocalPath(localPath)) return null;
     return localPath;
-  } catch {
-    return null;
+  } catch (err) {
+    if (
+      err instanceof TypeError ||
+      err?.code === 'ERR_INVALID_FILE_URL_PATH' ||
+      err?.code === 'ERR_INVALID_FILE_URL_HOST' ||
+      err?.code === 'ERR_INVALID_URL_SCHEME'
+    ) {
+      return null;
+    }
+    throw err;
   }
 }
 

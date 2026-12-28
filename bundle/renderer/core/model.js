@@ -98,23 +98,70 @@ const QUICK_PANEL_ACTIONS = Object.freeze({
   CONNECT_HOST_BRIDGE: 'connect-host-bridge',
 });
 
+const _SetProtoHas = Set.prototype.has;
+const _SetProtoAdd = Set.prototype.add;
+const _ArrayProtoValues = Array.prototype.values;
+const _ReflectApply = Reflect.apply;
+const _ObjectGetPrototypeOf = Object.getPrototypeOf;
+const _ObjectProto = Object.prototype;
+const _ArrayIsArray = Array.isArray;
+
+/**
+ * Creates a truly immutable read-only string set backed by a private closure-scoped Set and frozen array.
+ * Captures intrinsic prototype methods at load time so shared-world prototype tampering cannot bypass `.has()`.
+ *
+ * @param {Iterable<string>} values
+ * @returns {Readonly<{ readonly size: number, has: (value: unknown) => boolean, values: () => IterableIterator<string>, forEach: (callback: (value: string, value2: string, set: unknown) => void, thisArg?: unknown) => void, [Symbol.iterator]: () => IterableIterator<string> }>}
+ */
+function createImmutableStringSet(values) {
+  const inner = new Set();
+  const ordered = [];
+  for (const val of values) {
+    if (typeof val === 'string' && !_ReflectApply(_SetProtoHas, inner, [val])) {
+      _ReflectApply(_SetProtoAdd, inner, [val]);
+      ordered.push(val);
+    }
+  }
+  Object.freeze(ordered);
+  const size = ordered.length;
+  const facade = Object.create(null);
+  facade.size = size;
+  facade.has = function has(value) {
+    return typeof value === 'string' && _ReflectApply(_SetProtoHas, inner, [value]);
+  };
+  facade.values = function values() {
+    return _ReflectApply(_ArrayProtoValues, ordered, []);
+  };
+  facade.forEach = function forEach(callback, thisArg) {
+    for (let i = 0; i < ordered.length; i += 1) {
+      const item = ordered[i];
+      _ReflectApply(callback, thisArg, [item, item, facade]);
+    }
+  };
+  facade[Symbol.iterator] = function iterator() {
+    return _ReflectApply(_ArrayProtoValues, ordered, []);
+  };
+  return Object.freeze(facade);
+}
+
 /**
  * Prototype-pollution keys forbidden in user-supplied objects.
  *
- * @type {Readonly<Set<string>>}
+ * @type {ReadonlySet<string>}
  */
-const FORBIDDEN_OBJECT_KEYS = Object.freeze(
-  new Set(['__proto__', 'constructor', 'prototype'])
-);
+const FORBIDDEN_OBJECT_KEYS = createImmutableStringSet([
+  '__proto__',
+  'constructor',
+  'prototype',
+]);
 
 /**
  * Environment variables that hijack dynamic linkers, interpreters, or command resolution.
  * Hard-blocked or flagged before persistence.
  *
- * @type {Readonly<Set<string>>}
+ * @type {ReadonlySet<string>}
  */
-const DANGEROUS_ENV_KEYS = Object.freeze(
-  new Set([
+const DANGEROUS_ENV_KEYS = createImmutableStringSet([
     'LD_PRELOAD',
     'LD_LIBRARY_PATH',
     'LD_AUDIT',
@@ -157,15 +204,14 @@ const DANGEROUS_ENV_KEYS = Object.freeze(
     'COMSPEC',
     'PATHEXT',
     'PROMPT_COMMAND',
-  ])
-);
+]);
 
 /**
  * Environment variables that trigger a non-blocking warning before persistence.
  *
- * @type {Readonly<Set<string>>}
+ * @type {ReadonlySet<string>}
  */
-const CAUTION_ENV_KEYS = Object.freeze(new Set(['PATH']));
+const CAUTION_ENV_KEYS = createImmutableStringSet(['PATH']);
 
 /**
  * @typedef {'stdio' | 'streamable_http' | 'legacy_sse'} TransportKind
@@ -182,9 +228,9 @@ const CAUTION_ENV_KEYS = Object.freeze(new Set(['PATH']));
  * @returns {value is Record<string, unknown>}
  */
 function isPlainObject(value) {
-  if (!value || typeof value !== 'object' || Array.isArray(value)) return false;
-  const proto = Object.getPrototypeOf(value);
-  return proto === Object.prototype || proto === null;
+  if (!value || typeof value !== 'object' || _ArrayIsArray(value)) return false;
+  const proto = _ObjectGetPrototypeOf(value);
+  return proto === _ObjectProto || proto === null;
 }
 
 /**
@@ -203,6 +249,7 @@ exports.CONFIG_STORE_MODES = CONFIG_STORE_MODES;
 exports.OAUTH_SIGN_IN_MODES = OAUTH_SIGN_IN_MODES;
 exports.ADDON_SURFACES = ADDON_SURFACES;
 exports.QUICK_PANEL_ACTIONS = QUICK_PANEL_ACTIONS;
+exports.createImmutableStringSet = createImmutableStringSet;
 exports.FORBIDDEN_OBJECT_KEYS = FORBIDDEN_OBJECT_KEYS;
 exports.DANGEROUS_ENV_KEYS = DANGEROUS_ENV_KEYS;
 exports.CAUTION_ENV_KEYS = CAUTION_ENV_KEYS;

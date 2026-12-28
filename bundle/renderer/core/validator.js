@@ -12,6 +12,46 @@ const { isSensitiveKeyName } = require("./secret-redactor.js");
  */
 
 
+const _WeakSetProtoHas = WeakSet.prototype.has;
+const _WeakSetProtoAdd = WeakSet.prototype.add;
+const _ReflectApply = Reflect.apply;
+const MAX_SPEC_NESTING_DEPTH = 64;
+
+function findNestedForbiddenOrExcessDepth(root, maxDepth = MAX_SPEC_NESTING_DEPTH) {
+  if (!root || typeof root !== 'object') return [];
+  const errors = [];
+  const stack = [{ node: root, depth: 0 }];
+  const seen = new WeakSet();
+  while (stack.length > 0) {
+    const { node, depth } = stack.pop();
+    if (depth > maxDepth) {
+      errors.push(`Server spec exceeds maximum nesting depth (${maxDepth}).`);
+      break;
+    }
+    if (!node || typeof node !== 'object' || _ReflectApply(_WeakSetProtoHas, seen, [node])) continue;
+    _ReflectApply(_WeakSetProtoAdd, seen, [node]);
+    if (Array.isArray(node)) {
+      for (let i = node.length - 1; i >= 0; i -= 1) {
+        const item = node[i];
+        if (item && typeof item === 'object') {
+          stack.push({ node: item, depth: depth + 1 });
+        }
+      }
+      continue;
+    }
+    const entries = Object.entries(node);
+    for (let i = 0; i < entries.length; i += 1) {
+      const [key, value] = entries[i];
+      if (FORBIDDEN_OBJECT_KEYS.has(key)) {
+        errors.push(`Forbidden property "${key}" in server spec.`);
+      } else if (value && typeof value === 'object') {
+        stack.push({ node: value, depth: depth + 1 });
+      }
+    }
+  }
+  return errors;
+}
+
 const SERVER_NAME_RE = /^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$/;
 const HEADER_NAME_RE = /^[!#$%&'*+\-.^_`|~0-9A-Za-z]+$/;
 const ENV_KEY_RE = /^[A-Za-z_][A-Za-z0-9_]{0,127}$/;
@@ -47,8 +87,17 @@ function isStrictSemver(rawVersion) {
  * @returns {boolean}
  */
 function isLoopbackHostname(hostname) {
-  const clean = String(hostname || '').trim().toLowerCase().replace(/^\[|\]$/g, '');
+  const clean = String(hostname || '').trim().toLowerCase().replace(/^\[|]$/g, '');
   return clean === 'localhost' || clean === '127.0.0.1' || clean === '::1';
+}
+
+function isSafeOAuthUrlCandidate(rawUrl) {
+  if (typeof rawUrl !== 'string' || !rawUrl) return false;
+  if (RAW_URL_FORBIDDEN_CHAR_RE.test(rawUrl)) return false;
+  const parsed = URL.parse(rawUrl);
+  if (!parsed || parsed.username || parsed.password) return false;
+  if (parsed.protocol === 'https:') return true;
+  return parsed.protocol === 'http:' && isLoopbackHostname(parsed.hostname);
 }
 
 /**
@@ -58,12 +107,9 @@ function isLoopbackHostname(hostname) {
  * @returns {string | null}
  */
 function normalizeSafeOAuthUrl(rawUrl) {
-  if (typeof rawUrl !== 'string' || !rawUrl) return null;
-  if (RAW_URL_FORBIDDEN_CHAR_RE.test(rawUrl)) return null;
+  if (!isSafeOAuthUrlCandidate(rawUrl)) return null;
   const parsed = URL.parse(rawUrl);
-  if (!parsed || parsed.username || parsed.password) return null;
-  if (parsed.protocol === 'https:') return parsed.href;
-  if (parsed.protocol === 'http:' && isLoopbackHostname(parsed.hostname)) {
+  if (parsed && (parsed.protocol === 'https:' || parsed.protocol === 'http:')) {
     return parsed.href;
   }
   return null;
@@ -275,9 +321,7 @@ function validateServerSpec(spec) {
     };
   }
 
-  const forbiddenPropErrors = Object.keys(spec)
-    .filter((key) => FORBIDDEN_OBJECT_KEYS.has(key))
-    .map((key) => `Forbidden property "${key}" in server spec.`);
+  const forbiddenPropErrors = findNestedForbiddenOrExcessDepth(spec, MAX_SPEC_NESTING_DEPTH);
 
   const hasCommand = Object.hasOwn(spec, 'command') && spec.command !== undefined;
   const urlInfo = extractUrlFromSpec(spec);

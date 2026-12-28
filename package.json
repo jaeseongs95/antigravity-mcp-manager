@@ -1,6 +1,6 @@
 {
   "name": "antigravity-mcp-manager",
-  "version": "7.0.0",
+  "version": "7.1.0",
   "type": "module",
   "description": "Vendor-independent MCP Server Manager built on Extenra (AddonManifest.v4 + AddonContextV3 API-First) for Antigravity Desktop and Remote Web.",
   "license": "MIT",
@@ -19,8 +19,28 @@
   "exports": {
     "./core": "./src/core/manager-service.mjs"
   },
+  "files": [
+    "addon-manifest.json",
+    "plugin.json",
+    "bundle/",
+    "src/",
+    "assets/",
+    "README.md",
+    "README.ko.md",
+    "CHANGELOG.md",
+    "CHANGELOG.ko.md",
+    "SECURITY.md",
+    "SECURITY.ko.md",
+    "LICENSE"
+  ],
   "repository": {
     "type": "git",
     "url": "https://github.com/jaeseongs95/antigravity-mcp-manager.git"
+  },
+  "devDependencies": {
+    "acorn": "^8.19.2"
+  },
+  "optionalDependencies": {
+    "@jaeseongs95/veridger-test-adapter": "18.1.1"
   }
 }

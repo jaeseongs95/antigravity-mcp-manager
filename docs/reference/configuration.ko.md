@@ -15,7 +15,7 @@
 | `trustLevel` | `trusted` | Desktop에서 Merkle SHA-256 신뢰 핀 승인 필요 |
 | `compatibility.surfaces` | `["desktop", "remote-web"]` | 지원 호스트 표면 |
 | `compatibility.hostProfiles` | `["antigravity-desktop", "antigravity-remote-web"]` | 지원 Extenra 호스트 프로파일 |
-| `compatibility.minHostVersion` | `"6.0.1"` | 최소 Extenra 호스트 버전 |
+| `compatibility.minHostVersion` | `"6.1.0"` | 최소 Extenra 호스트 버전 |
 | `update` | `{ github: "jaeseongs95/antigravity-mcp-manager", checksumAsset: "SHA256SUMS.txt", channel: "stable" }` | 신뢰 소스 GitHub 릴리즈 업데이트 메타데이터 (`ctx.updates`) |
 | `entry.rendererBundle` | `{ rootDir: "bundle/renderer", entryFile: "index.js", format: "cjs" }` | 다중 파일 모듈형 CommonJS + JSON 렌더러 번들 |
 | `integrity.rendererBundleSha256` | `<64-hex>` | `bundle/renderer/**` 도메인 분리 Merkle SHA-256 |

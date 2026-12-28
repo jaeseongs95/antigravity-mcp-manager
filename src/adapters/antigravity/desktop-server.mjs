@@ -39,18 +39,21 @@ class DesktopResponse {
 const MINIMAL_PRELOAD_JS =
   'window.sidecar = window.sidecar || { getWorkspaceUris: async () => [] };\n';
 
-function sendAsyncResponse(res, producer, fallbackError) {
+function sendAsyncResponse(res, producer, fallbackError, { headOnly = false } = {}) {
   Promise.resolve()
     .then(producer)
     .then((out) => {
       if (res.headersSent) return;
       res.writeHead(out.status || 200, { 'Content-Type': out.contentType, ...out.headers });
-      res.end(out.body);
+      res.end(headOnly ? undefined : out.body);
     })
-    .catch(() => {
+    .catch((err) => {
+      if (typeof console !== 'undefined' && typeof console.warn === 'function') {
+        console.warn('[antigravity-mcp-manager] async HTTP handler error:', err?.code || err?.name || 'ERR_INTERNAL');
+      }
       if (!res.headersSent) {
         res.writeHead(500, { 'Content-Type': 'application/json; charset=utf-8', ...SECURITY_HEADERS });
-        res.end(JSON.stringify({ ok: false, error: fallbackError }));
+        res.end(headOnly ? undefined : JSON.stringify({ ok: false, error: fallbackError }));
       }
     });
 }
@@ -119,20 +122,23 @@ export async function startDesktopMcpServer({
     }
     const { pathname } = parsedUrl;
 
-    if (req.method === 'GET' && pages.has(pathname)) {
-      sendAsyncResponse(res, () => pages.get(pathname)(), 'Failed to serve page');
+    if ((req.method === 'GET' || req.method === 'HEAD') && pages.has(pathname)) {
+      sendAsyncResponse(res, () => pages.get(pathname)(), 'Failed to serve page', { headOnly: req.method === 'HEAD' });
       return;
     }
 
     if (apis.has(pathname)) {
       const methodMap = apis.get(pathname);
-      if (!methodMap.has(req.method)) {
+      const effectiveMethod = req.method === 'HEAD' && methodMap.has('GET') ? 'GET' : req.method;
+      if (!methodMap.has(effectiveMethod)) {
         res.writeHead(405, { 'Content-Type': 'application/json; charset=utf-8', ...SECURITY_HEADERS });
-        res.end(JSON.stringify({ ok: false, error: 'Method Not Allowed' }));
+        res.end(req.method === 'HEAD' ? undefined : JSON.stringify({ ok: false, error: 'Method Not Allowed' }));
         return;
       }
       if (req.method === 'GET' || req.method === 'HEAD') {
-        sendAsyncResponse(res, () => methodMap.get(req.method)({}), 'Failed to serve resource');
+        sendAsyncResponse(res, () => methodMap.get(effectiveMethod)({}), 'Failed to serve resource', {
+          headOnly: req.method === 'HEAD',
+        });
         return;
       }
       // Note: attachSidecarSecurityMiddleware enforces DEFAULT_MAX_BODY_BYTES (413)
@@ -147,10 +153,19 @@ export async function startDesktopMcpServer({
         try {
           const rawBody = Buffer.concat(chunks).toString('utf8');
           data = rawBody ? JSON.parse(rawBody) : {};
-        } catch {
+        } catch (parseErr) {
           if (!res.headersSent) {
-            res.writeHead(400, { 'Content-Type': 'application/json; charset=utf-8', ...SECURITY_HEADERS });
-            res.end(JSON.stringify({ ok: false, error: 'Invalid JSON request body' }));
+            const isSyntaxErr = parseErr instanceof SyntaxError;
+            res.writeHead(isSyntaxErr ? 400 : 500, {
+              'Content-Type': 'application/json; charset=utf-8',
+              ...SECURITY_HEADERS,
+            });
+            res.end(
+              JSON.stringify({
+                ok: false,
+                error: isSyntaxErr ? 'Invalid JSON request body' : 'Internal server error',
+              })
+            );
           }
           return;
         }
@@ -160,7 +175,10 @@ export async function startDesktopMcpServer({
             res.writeHead(out.status || 200, { 'Content-Type': out.contentType, ...out.headers });
             res.end(out.body);
           }
-        } catch {
+        } catch (err) {
+          if (typeof console !== 'undefined' && typeof console.warn === 'function') {
+            console.warn('[antigravity-mcp-manager] API route handler error:', err?.code || err?.name || 'ERR_INTERNAL');
+          }
           if (!res.headersSent) {
             res.writeHead(500, { 'Content-Type': 'application/json; charset=utf-8', ...SECURITY_HEADERS });
             res.end(JSON.stringify({ ok: false, error: 'Internal server error' }));
@@ -194,6 +212,8 @@ export async function startDesktopMcpServer({
     url,
     close: () =>
       new Promise((resolve) => {
+        server.closeIdleConnections?.();
+        server.closeAllConnections?.();
         server.close(() => resolve());
       }),
   };

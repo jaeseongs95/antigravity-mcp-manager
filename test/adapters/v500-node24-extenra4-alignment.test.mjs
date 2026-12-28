@@ -45,6 +45,9 @@ import {
   runReleaseArchiveCli,
 } from '../../scripts/build-release-archive.mjs';
 import { runAllTests } from '../../scripts/run-tests.mjs';
+import { veridgerCase, veridgerKind } from '../helpers/veridger-adapter.mjs';
+
+veridgerKind('CLI');
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const ROOT_DIR = path.resolve(__dirname, '../..');
@@ -64,7 +67,7 @@ function collectSourceFiles(dirAbs, out = []) {
 // ============================================================================
 // NMCP-TC-076A: Node.js >= 24.0.0 minimum-version policy & fail-fast guards
 // ============================================================================
-test('NMCP-TC-076A: node-version-guard and all Node CLI/server entry points enforce Node.js >= 24.0.0 fail-fast', async () => {
+test('NMCP-TC-076A: node-version-guard and all Node CLI/server entry points enforce Node.js >= 24.0.0 fail-fast', veridgerCase('ANTIGRAVITY_MCP_MANAGER-TC-CLI-0002', async () => {
   assert.equal(MIN_NODE_MAJOR, 24);
   assert.equal(MIN_NODE_RANGE, '>=24.0.0');
 
@@ -143,13 +146,13 @@ test('NMCP-TC-076A: node-version-guard and all Node CLI/server entry points enfo
       await unexpectedServer.close();
     }
   }
-});
+}));
 
 // ============================================================================
 // NMCP-TC-076B: Node 24 native standard APIs (URL.parse, AbortSignal.timeout/any,
 //               crypto.hash, Object.hasOwn, Array.prototype.toSorted) equivalence
 // ============================================================================
-test('NMCP-TC-076B: Node 24 modernized APIs preserve exact fail-closed validation, abort composition, hashing, and null-proto safety', async () => {
+test('NMCP-TC-076B: Node 24 modernized APIs preserve exact fail-closed validation, abort composition, hashing, and null-proto safety', veridgerCase('ANTIGRAVITY_MCP_MANAGER-TC-CLI-0003', async () => {
   // 1) URL.parse fail-closed paths across core, adapters, and build scripts
   assert.equal(normalizeSafeOAuthUrl('http://[invalid-url'), null);
   assert.equal(isLegacySseUrl(':::bad-url'), false);
@@ -260,18 +263,18 @@ test('NMCP-TC-076B: Node 24 modernized APIs preserve exact fail-closed validatio
   assert.ok(applyToggleDisabledToDocument(parsedDoc, 'srv', true).includes('"disabled": true'));
   assert.equal(applyToggleDisabledToDocument(parsedDoc, 'toString', true), null);
   assert.equal(applyDeleteFromDocument(parsedDoc, 'toString'), null);
-});
+}));
 
 // ============================================================================
-// NMCP-TC-076C: Node >=24.0.0, Extenra v6.0.1 pinning, docs & JSDoc alignment
+// NMCP-TC-076C: Node >=24.0.0, Extenra v6.1.0 pinning, docs & JSDoc alignment
 // ============================================================================
-test('NMCP-TC-076C: Node >=24.0.0 metadata, Extenra v6.0.1 pins, CI workflow, bilingual docs, SECURITY, and 100% JSDoc coverage stay aligned', () => {
+test('NMCP-TC-076C: Node >=24.0.0 metadata, Extenra v6.1.0 pins, CI workflow, bilingual docs, SECURITY, and 100% JSDoc coverage stay aligned', veridgerCase('ANTIGRAVITY_MCP_MANAGER-TC-CLI-0004', () => {
   const rootPkg = JSON.parse(fs.readFileSync(path.join(ROOT_DIR, 'package.json'), 'utf8'));
   const lockPkg = JSON.parse(fs.readFileSync(path.join(ROOT_DIR, 'package-lock.json'), 'utf8'));
   const pluginJson = JSON.parse(fs.readFileSync(path.join(ROOT_DIR, 'plugin.json'), 'utf8'));
   const manifest = JSON.parse(fs.readFileSync(path.join(ROOT_DIR, 'addon-manifest.json'), 'utf8'));
 
-  assert.equal(rootPkg.version, '7.0.0');
+  assert.equal(rootPkg.version, '7.1.0');
   assert.equal(rootPkg.engines.node, '>=24.0.0');
   assert.equal(lockPkg.version, rootPkg.version);
   assert.equal(lockPkg.packages[''].version, rootPkg.version);
@@ -279,29 +282,30 @@ test('NMCP-TC-076C: Node >=24.0.0 metadata, Extenra v6.0.1 pins, CI workflow, bi
   assert.equal(pluginJson.version, rootPkg.version);
   assert.equal(manifest.version, rootPkg.version);
   assert.equal(manifest.schemaVersion, 4);
-  assert.equal(manifest.compatibility.minHostVersion, '6.0.1');
+  assert.equal(manifest.compatibility.minHostVersion, '6.1.0');
 
-  // Extenra v6.0.1 Userscript @require SRI pin
+  // Extenra v6.1.0 Userscript @require SRI pin
   assert.equal(
     DEFAULT_HOST_LIB_BASE_URL,
-    'https://github.com/jaeseongs95/extenra/releases/download/v6.0.1/antigravity-remote-host.lib.js'
+    'https://github.com/jaeseongs95/extenra/releases/download/v6.1.0/antigravity-remote-host.lib.js'
   );
   assert.equal(
     DEFAULT_HOST_LIB_SHA256,
-    '2e8297ef8281167b5b547691e64012f21283233fc827d9207ebf64db4aa32359'
+    '5ae561fcc73a8e09ac5b8e0307d59f648c54e0865bd7c4740b04bd549d3d7a44'
   );
   assert.equal(DEFAULT_HOST_LIB_URL, `${DEFAULT_HOST_LIB_BASE_URL}#sha256=${DEFAULT_HOST_LIB_SHA256}`);
 
-  // CI workflow pinned to Node 24, 40-char commit SHAs, and Extenra v6.0.1
+  // CI workflow pinned to Node 24, 40-char commit SHAs, and Extenra v6.1.0
   const ciYml = fs.readFileSync(path.join(ROOT_DIR, '.github', 'workflows', 'ci.yml'), 'utf8');
   assert.match(ciYml, /node-version:\s*'24'/);
   assert.doesNotMatch(ciYml, /node-version:\s*'(?:18|20|22)'/);
   assert.match(ciYml, /actions\/checkout@[a-f0-9]{40}/);
   assert.match(ciYml, /actions\/setup-node@[a-f0-9]{40}/);
   assert.match(ciYml, /persist-credentials:\s*false/);
-  assert.match(ciYml, /10842a10cba5e2a33b1b8fde147fe561f3c4cf2b/);
+  assert.match(ciYml, /3449efd94fbc5254d774ec5e8c118b2b2bc58f83/);
+  assert.match(ciYml, /ag-addon\.js"\s+check\s+--policy\s+1\s+--format\s+json/);
 
-  // Primary bilingual docs & security policy synchronized to Node 24 / Extenra v6.0.1 / 7.0.x
+  // Primary bilingual docs & security policy synchronized to Node 24 / Extenra v6.1.0 / 7.1.x
   for (const rel of [
     'README.md',
     'README.ko.md',
@@ -327,12 +331,12 @@ test('NMCP-TC-076C: Node >=24.0.0 metadata, Extenra v6.0.1 pins, CI workflow, bi
     'docs/architecture/overview.ko.md',
   ]) {
     const doc = fs.readFileSync(path.join(ROOT_DIR, rel), 'utf8');
-    assert.match(doc, /6\.0\.1/, `${rel} must document Extenra 6.0.1 requirement`);
+    assert.match(doc, /6\.1\.0/, `${rel} must document Extenra 6.1.0 requirement`);
   }
   for (const rel of ['SECURITY.md', 'SECURITY.ko.md']) {
     const sec = fs.readFileSync(path.join(ROOT_DIR, rel), 'utf8');
-    assert.match(sec, /`7\.0\.x`/);
-    assert.match(sec, /`< 7\.0\.0`/);
+    assert.match(sec, /`7\.1\.x`/);
+    assert.match(sec, /`< 7\.1\.0`/);
   }
 
   // 100% JSDoc type contract coverage across all src/ and scripts/ modules
@@ -374,4 +378,4 @@ test('NMCP-TC-076C: Node >=24.0.0 metadata, Extenra v6.0.1 pins, CI workflow, bi
       }
     }
   }
-});
+}));

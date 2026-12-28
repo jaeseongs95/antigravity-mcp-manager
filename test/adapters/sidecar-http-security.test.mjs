@@ -16,6 +16,9 @@ import {
   statusForErrorCode,
   STRICT_SIDECAR_CSP,
 } from '../../src/adapters/sidecar/http-app.mjs';
+import { veridgerCase, veridgerKind } from '../helpers/veridger-adapter.mjs';
+
+veridgerKind('SEC');
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const ROOT_DIR = path.resolve(__dirname, '../..');
@@ -96,7 +99,7 @@ function sendRawHttpRequest({ port, method = 'POST', reqPath = '/api/snapshot', 
   });
 }
 
-test('NMCP-TC-014: Official plugin.json, .gitignore, src/ui assets, and zero legacy/AUX_PANE sidecar artifacts', () => {
+test('NMCP-TC-014: Official plugin.json, .gitignore, src/ui assets, and zero legacy/AUX_PANE sidecar artifacts', veridgerCase('ANTIGRAVITY_MCP_MANAGER-TC-SEC-0005', () => {
   const pluginManifest = JSON.parse(fs.readFileSync(path.join(ROOT_DIR, 'plugin.json'), 'utf8'));
   const allowedTopFields = new Set(['name', 'displayName', 'description', 'version', 'logo', 'author', 'homepage', 'repository', 'suggestedPrompts', 'disabled']);
   for (const key of Object.keys(pluginManifest)) {
@@ -124,7 +127,7 @@ test('NMCP-TC-014: Official plugin.json, .gitignore, src/ui assets, and zero leg
       `dist/ may only contain gitignored userscript/release build output (unexpected: ${unexpectedDistEntries.join(', ')})`
     );
   }
-});
+}));
 
 function collectRuntimeSourceFiles(dir, out = []) {
   for (const entry of fs.readdirSync(dir, { withFileTypes: true })) {
@@ -142,7 +145,7 @@ function assertAllSecurityHeaders(headers, label = 'response') {
   assert.equal(headers['referrer-policy'], 'no-referrer', `${label}: Referrer-Policy: no-referrer required`);
 }
 
-test('NMCP-TC-015 & NMCP-TC-016: Sidecar security middleware enforces Host/Origin/Sec-Fetch-Site/body-limit/timingSafeEqual, exact HTTP status codes, all security headers, and zero child_process across all runtime code', async () => {
+test('NMCP-TC-015 & NMCP-TC-016: Sidecar security middleware enforces Host/Origin/Sec-Fetch-Site/body-limit/timingSafeEqual, exact HTTP status codes, all security headers, and zero child_process across all runtime code', veridgerCase('ANTIGRAVITY_MCP_MANAGER-TC-SEC-0006', async () => {
   assert.equal(statusForErrorCode(ERROR_CODES.IO_ERROR), 500);
   assert.equal(statusForErrorCode(ERROR_CODES.CONFIRMATION_REQUIRED), 428);
   assert.equal(statusForErrorCode(ERROR_CODES.CONFLICT), 409);
@@ -271,7 +274,7 @@ test('NMCP-TC-015 & NMCP-TC-016: Sidecar security middleware enforces Host/Origi
       await jailApp.close();
     }
 
-    // 2d. Cross-origin iframe GET / with Sec-Fetch-Site: cross-site succeeds (200 + strict CSP) for AUX_PANE,
+    // 2d. Static GET / with Sec-Fetch-Site: cross-site still returns 200 with strict CSP/XFO: DENY,
     // while GET / with attacker Host STILL fails with 403.
     const crossSiteGet = await sendRawHttpRequest({
       port,
@@ -373,9 +376,9 @@ test('NMCP-TC-015 & NMCP-TC-016: Sidecar security middleware enforces Host/Origi
     await app.close();
     fs.rmSync(tmpDir, { recursive: true, force: true });
   }
-});
+}));
 
-test('NMCP-TC-015B (Real Entrypoint): startDesktopMcpServer boots and serves src/ui assets + security guards', async () => {
+test('NMCP-TC-015B (Real Entrypoint): startDesktopMcpServer boots and serves src/ui assets + security guards', veridgerCase('ANTIGRAVITY_MCP_MANAGER-TC-SEC-0007', async () => {
   const tmpHome = fs.mkdtempSync(path.join(os.tmpdir(), 'agy-real-desktop-home-'));
   const cfgDir = path.join(tmpHome, '.gemini', 'config');
   fs.mkdirSync(cfgDir, { recursive: true });
@@ -395,8 +398,8 @@ test('NMCP-TC-015B (Real Entrypoint): startDesktopMcpServer boots and serves src
   const port = desktop.port;
 
   try {
-    // Verify GET /, /styles.css, /app.js (strict CSP + nosniff) and /preload.js (200)
-    // including Sec-Fetch-Site: cross-site for cross-origin iframe embedding
+    // Verify GET /, /styles.css, /app.js (strict CSP + XFO: DENY + nosniff) and /preload.js (200)
+    // even when Sec-Fetch-Site: cross-site is present.
     for (const assetPath of ['/', '/styles.css', '/app.js']) {
       const assetRes = await sendRawHttpRequest({
         port,
@@ -559,4 +562,4 @@ test('NMCP-TC-015B (Real Entrypoint): startDesktopMcpServer boots and serves src
     await desktop.close();
     fs.rmSync(tmpHome, { recursive: true, force: true });
   }
-});
+}));

@@ -31,7 +31,7 @@ flowchart LR
 ## 사전 요구사항
 
 - **운영체제**: Windows, macOS 또는 Linux
-- **Antigravity Desktop 호스트**: [Extenra](https://github.com/jaeseongs95/extenra) `v6.0.1+` (Node.js `>= 24.0.0`, `AddonManifest.v4` 다중 파일 모듈형 번들 + `AddonContextV3` 3-Tier UI, 격리된 인플레이스 플러그인 업데이트 스테이징, `ctx.updates` 신뢰 업데이트, 서버별 `refresh-server` 스코프 액션, 실시간 OAuth 인증/로그아웃, 백업 이력 조회·선택 복원, 원자적 `ctx.storage.compareAndSet`, 대화 뷰 DOM 격리 및 최소 권한 런타임 경계)
+- **Antigravity Desktop 호스트**: [Extenra](https://github.com/jaeseongs95/extenra) `v6.1.0+` (Node.js `>= 24.0.0`, `AddonManifest.v4` 다중 파일 모듈형 번들 + `AddonContextV3` 3-Tier UI, `AnalyzerPolicyV1` 정적 검증, closed Shadow DOM 오버레이 격리, `TestHarnessV1` 공개 테스트 계약, `ctx.files.exportText` 호스트 중재 내보내기, 격리된 인플레이스 플러그인 업데이트 스테이징, `ctx.updates` 신뢰 업데이트, 서버별 `refresh-server` 스코프 액션, 실시간 OAuth 인증/로그아웃, 백업 이력 조회·선택 복원, 원자적 `ctx.storage.compareAndSet`, 대화 뷰 DOM 격리 및 최소 권한 런타임 경계)
 - **Antigravity Remote Web**: Violentmonkey / Tampermonkey(데스크톱) 또는 Userscripts(iOS/iPadOS Safari), 또는 Extenra 호스트 브리지 자동 업데이트 URL
 - **소스 빌드 및 개발**: Node.js `>= 24.0.0` (Active LTS)
 
@@ -39,7 +39,7 @@ flowchart LR
 
 ### Antigravity Desktop (Extenra 경유)
 
-1. Extenra를 `v6.0.1+`로 업그레이드합니다(Node.js `>= 24.0.0` 필요):
+1. Extenra를 `v6.1.0+`로 업그레이드합니다(Node.js `>= 24.0.0` 필요):
 
 ```bash
 extenra --upgrade
@@ -118,6 +118,7 @@ extenra --doctor
 ```bash
 git clone https://github.com/jaeseongs95/antigravity-mcp-manager.git
 cd antigravity-mcp-manager
+npm ci --ignore-scripts
 npm run build:renderer
 npm run check:userscript
 npm test

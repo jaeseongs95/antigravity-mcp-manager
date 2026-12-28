@@ -4,6 +4,7 @@ on:
   push:
     branches:
       - main
+      - develop
   pull_request:
   workflow_dispatch:
 
@@ -44,40 +45,61 @@ jobs:
             echo "Nexus npm mirror secrets not configured; using default npm registry."
             exit 0
           fi
-          base="${NEXUS_MIRROR_URL%/}"
-          host="${base#https://}"
-          host="${host#http://}"
+          validated="$(node -e '
+            const raw = process.env.NEXUS_MIRROR_URL || "";
+            if (/[\r\n\t\s]/.test(raw)) { console.error("NEXUS_MIRROR_URL contains forbidden whitespace or newline."); process.exit(1); }
+            const parsed = URL.parse(raw);
+            if (!parsed || parsed.protocol !== "https:" || parsed.username || parsed.password || parsed.search || parsed.hash || (parsed.pathname !== "/" && parsed.pathname !== "")) {
+              console.error("NEXUS_MIRROR_URL must be an origin-only https:// URL without userinfo, path, query, or fragment.");
+              process.exit(1);
+            }
+            process.stdout.write(`${parsed.origin}\n${parsed.host}\n`);
+          ')"
+          origin="$(printf '%s\n' "$validated" | sed -n '1p')"
+          host="$(printf '%s\n' "$validated" | sed -n '2p')"
+          if [ -z "$origin" ] || [ -z "$host" ]; then
+            echo "Failed to parse validated NEXUS_MIRROR_URL." >&2
+            exit 1
+          fi
           umask 077
-          printf 'registry=%s/repository/npm-group/\n//%s/repository/npm-group/:_authToken=${NEXUS_NPM_TOKEN}\n' "$base" "$host" > "$HOME/.npmrc"
+          printf 'registry=%s/repository/npm-group/\n//%s/repository/npm-group/:_authToken=${NEXUS_NPM_TOKEN}\n' "$origin" "$host" > "$HOME/.npmrc"
 
-      - name: Checkout Extenra v6.0.1 (pinned commit SHA for 0-skip parity tests)
+      - name: Checkout Extenra v6.1.0 (pinned commit SHA for 0-skip parity tests)
         shell: bash
-        env:
-          NEXUS_NPM_TOKEN: ${{ secrets.NEXUS_NPM_TOKEN }}
         run: |
           rm -rf "${RUNNER_TEMP}/extenra"
           mkdir -p "${RUNNER_TEMP}/extenra"
           git -C "${RUNNER_TEMP}/extenra" init
           git -C "${RUNNER_TEMP}/extenra" remote add origin https://github.com/jaeseongs95/extenra.git
-          git -C "${RUNNER_TEMP}/extenra" fetch --depth 1 origin 10842a10cba5e2a33b1b8fde147fe561f3c4cf2b
+          git -C "${RUNNER_TEMP}/extenra" fetch --depth 1 origin 3449efd94fbc5254d774ec5e8c118b2b2bc58f83
           git -C "${RUNNER_TEMP}/extenra" checkout --detach FETCH_HEAD
-          npm ci --omit=dev --ignore-scripts --prefix "${RUNNER_TEMP}/extenra"
+
+      - name: Install Extenra dependencies
+        shell: bash
+        env:
+          NEXUS_NPM_TOKEN: ${{ secrets.NEXUS_NPM_TOKEN }}
+        run: npm ci --omit=dev --ignore-scripts --prefix "${RUNNER_TEMP}/extenra"
 
       - name: Install dependencies
         env:
           NEXUS_NPM_TOKEN: ${{ secrets.NEXUS_NPM_TOKEN }}
-        run: npm ci
+        run: npm ci --ignore-scripts
 
       - name: Verify modular renderer bundle parity (AddonManifest.v4)
         run: npm run check:renderer
 
-      - name: Run Extenra v6.0.1 SDK static safety check (ag-addon check)
+      - name: Run Extenra v6.1.0 SDK static safety check (ag-addon check --policy 1)
         shell: bash
-        run: node "${RUNNER_TEMP}/extenra/packages/sdk/bin/ag-addon.js" check -- .
+        run: node "${RUNNER_TEMP}/extenra/packages/sdk/bin/ag-addon.js" check --policy 1 --format json -- .
 
-      - name: Run full test suite (Core Purity, Security, FS Store, Antigravity Adapter, Sidecar HTTP, UI Safety, Extenra v6.0.1 SDK/CDP Parity, Node 24 Contracts & Release Archive)
+      - name: Run full test suite (Core Purity, Security, FS Store, Antigravity Adapter, Sidecar HTTP, UI Safety, Extenra v6.1.0 SDK/CDP Parity, Node 24 Contracts & Release Archive)
         timeout-minutes: 10
         env:
           EXTENRA_ROOT: ${{ runner.temp }}/extenra
           EXTENRA_SDK_PATH: ${{ runner.temp }}/extenra/packages/sdk/src/index.js
         run: npm test
+
+      - name: Cleanup npm registry credentials
+        if: always()
+        shell: bash
+        run: rm -f "$HOME/.npmrc"

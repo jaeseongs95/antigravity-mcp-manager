@@ -62,6 +62,10 @@ export const SHELL_I18N = Object.freeze({
     noServersItem: 'No global MCP servers configured yet.',
     enableAction: 'Enable',
     disableAction: 'Disable',
+    disabledStatus: 'Disabled',
+    transportLegacySse: 'Legacy SSE',
+    transportUnknown: 'Unknown',
+    toolCountSuffix: (count) => `${count} tool${count === 1 ? '' : 's'}`,
     authRequiredLabel: 'Auth Required',
     authenticatedLabel: 'Authenticated',
     authenticateAction: 'Authenticate',
@@ -94,8 +98,8 @@ export const SHELL_I18N = Object.freeze({
       disabled ? `Disabled "${name}".` : `Enabled "${name}".`,
     toggledPendingHostRefreshToast: (name, disabled) =>
       disabled
-        ? `Disabled "${name}" in mcp_config.json (native list syncs on next turn/restart without Extenra v3.3.11+).`
-        : `Enabled "${name}" in mcp_config.json (native list syncs on next turn/restart without Extenra v3.3.11+).`,
+        ? `Disabled "${name}" in mcp_config.json (native list syncs on next turn/restart without Extenra v6.1.0+).`
+        : `Enabled "${name}" in mcp_config.json (native list syncs on next turn/restart without Extenra v6.1.0+).`,
     toggledHostRefreshFailedToast: (name, disabled) =>
       disabled
         ? `Disabled "${name}" in mcp_config.json, but host MCP refresh did not complete.`
@@ -134,6 +138,10 @@ export const SHELL_I18N = Object.freeze({
     noServersItem: '등록된 전역 MCP 서버가 없습니다.',
     enableAction: '활성화',
     disableAction: '비활성화',
+    disabledStatus: '비활성화됨',
+    transportLegacySse: '레거시 SSE',
+    transportUnknown: '알 수 없음',
+    toolCountSuffix: (count) => `도구 ${count}개`,
     authRequiredLabel: '인증 필요',
     authenticatedLabel: '인증됨',
     authenticateAction: '인증하기',
@@ -166,8 +174,8 @@ export const SHELL_I18N = Object.freeze({
       disabled ? `"${name}" 서버를 비활성화했습니다.` : `"${name}" 서버를 활성화했습니다.`,
     toggledPendingHostRefreshToast: (name, disabled) =>
       disabled
-        ? `"${name}" 서버를 비활성화했습니다 (Extenra v3.3.11+ 미적용 시 다음 대화/재시작 후 기본 목록 반영).`
-        : `"${name}" 서버를 활성화했습니다 (Extenra v3.3.11+ 미적용 시 다음 대화/재시작 후 기본 목록 반영).`,
+        ? `"${name}" 서버를 비활성화했습니다 (Extenra v6.1.0+ 미적용 시 다음 대화/재시작 후 기본 목록 반영).`
+        : `"${name}" 서버를 활성화했습니다 (Extenra v6.1.0+ 미적용 시 다음 대화/재시작 후 기본 목록 반영).`,
     toggledHostRefreshFailedToast: (name, disabled) =>
       disabled
         ? `"${name}" 서버를 비활성화했으나 호스트 MCP 자동 갱신이 완료되지 않았습니다.`
@@ -196,6 +204,7 @@ export function buildQuickPanelSchema({
   supportsOAuth = false,
   supportsServerRefresh = false,
   refreshBusyServer = null,
+  toggleBusy = false,
 }) {
   const dict = SHELL_I18N[lang === 'ko' ? 'ko' : 'en'];
   const globalServers = snapshot?.globalConfig?.servers || [];
@@ -224,17 +233,28 @@ export function buildQuickPanelSchema({
           const needsAuth = !s.disabled && !s.runtime?.hasAuthToken && Boolean(s.runtime?.needsAuth);
           const isAuthenticated = !s.disabled && Boolean(s.runtime?.hasAuthToken);
           const statusSuffix = s.disabled
-            ? dict.disableAction
+            ? dict.disabledStatus
             : needsAuth
               ? dict.authRequiredLabel
               : isAuthenticated
                 ? dict.authenticatedLabel
                 : s.transport === TRANSPORT_KINDS.STDIO
                   ? 'Stdio'
-                  : 'HTTP';
-          const transportLabel = s.transport === TRANSPORT_KINDS.STDIO ? 'Stdio' : 'Streamable HTTP';
+                  : s.transport === TRANSPORT_KINDS.STREAMABLE_HTTP
+                    ? 'HTTP'
+                    : s.transport === TRANSPORT_KINDS.LEGACY_SSE
+                      ? dict.transportLegacySse
+                      : dict.transportUnknown;
+          const transportLabel =
+            s.transport === TRANSPORT_KINDS.STDIO
+              ? 'Stdio'
+              : s.transport === TRANSPORT_KINDS.STREAMABLE_HTTP
+                ? 'Streamable HTTP'
+                : s.transport === TRANSPORT_KINDS.LEGACY_SSE
+                  ? dict.transportLegacySse
+                  : dict.transportUnknown;
           const toolCount = Number(s.runtime?.toolCount || 0);
-          const subtitle = toolCount > 0 ? `${transportLabel} · ${toolCount} tools` : transportLabel;
+          const subtitle = toolCount > 0 ? `${transportLabel} · ${dict.toolCountSuffix(toolCount)}` : transportLabel;
           const statusBadgeVariant = s.disabled
             ? 'default'
             : needsAuth
@@ -247,6 +267,7 @@ export function buildQuickPanelSchema({
             actionId: QUICK_PANEL_ACTIONS.TOGGLE_SERVER,
             label: s.disabled ? dict.enableAction : dict.disableAction,
             variant: s.disabled ? 'primary' : 'default',
+            disabled: Boolean(toggleBusy),
             payload: { name: s.name, disabled: !s.disabled },
           };
           const refreshAction =
@@ -262,7 +283,7 @@ export function buildQuickPanelSchema({
           if (needsAuth && supportsOAuth) {
             return {
               id: `srv-${s.name}`,
-              label: `${s.name} · ${statusSuffix}`,
+              label: s.name,
               subtitle,
               badges,
               actions: [
@@ -282,7 +303,7 @@ export function buildQuickPanelSchema({
           }
           return {
             id: `srv-${s.name}`,
-            label: `${s.name} · ${statusSuffix}`,
+            label: s.name,
             subtitle,
             badges,
             actions: [...(refreshAction ? [refreshAction] : []), toggleAction],
@@ -424,11 +445,26 @@ export function createMcpV3Shell({
   let disposed = false;
   let latestSnapshot = null;
   let latestError = '';
+  let latestErrorKey = null;
   let configCorruptDesktopRecovery = false;
   let remoteBridgeDisconnected = false;
   let snapshotRequestSeq = 0;
   let disconnectEpoch = 0;
   let refreshBusyServer = null;
+  let toggleBusy = false;
+
+  function warnShell(context, err, fallbackCode) {
+    if (typeof console !== 'undefined' && typeof console.warn === 'function') {
+      console.warn(`[antigravity-mcp-manager] ${context}:`, err?.code || err?.name || fallbackCode);
+    }
+  }
+
+  function resolveLatestErrorText() {
+    if (latestError) return latestError;
+    if (latestErrorKey === 'loadErrorAlert') return dict().loadErrorAlert;
+    if (latestErrorKey === 'configCorruptDesktopRecoveryNotice') return dict().configCorruptDesktopRecoveryNotice;
+    return '';
+  }
   let statusItemHandle = null;
   let sectionActionHandle = null;
   let settingsPageHandle = null;
@@ -465,7 +501,7 @@ export function createMcpV3Shell({
   }
 
   function dict() {
-    return SHELL_I18N[getLang()];
+    return getLang() === 'ko' ? SHELL_I18N.ko : SHELL_I18N.en;
   }
 
   function syncSectionAction() {
@@ -479,8 +515,8 @@ export function createMcpV3Shell({
         tooltip: d.statusTooltip(mode, count),
         badge: mode === CONFIG_STORE_MODES.REMOTE_BRIDGE_DISCONNECTED ? '!' : null,
       });
-    } catch {
-      // Ignore updates during disposal
+    } catch (err) {
+      if (!disposed) warnShell('section action update failed', err, 'ERR_SECTION_ACTION_UPDATE_FAILED');
     }
   }
 
@@ -496,8 +532,8 @@ export function createMcpV3Shell({
         tooltip: d.statusTooltip(mode, count),
         badge: mode === CONFIG_STORE_MODES.REMOTE_BRIDGE_DISCONNECTED ? '!' : latestSnapshot ? String(count) : null,
       });
-    } catch {
-      // Ignore updates during disposal
+    } catch (err) {
+      if (!disposed) warnShell('status item update failed', err, 'ERR_STATUS_ITEM_UPDATE_FAILED');
     }
   }
 
@@ -531,7 +567,7 @@ export function createMcpV3Shell({
       const epoch = disconnectEpoch;
       await refreshSnapshot();
       if (!isCurrent() || epoch !== disconnectEpoch || remoteBridgeDisconnected) return true;
-      if (!latestError && latestSnapshot?.ok && !isQuickServerLoading(latestSnapshot, serverName)) {
+      if (!latestError && !latestErrorKey && !configCorruptDesktopRecovery && latestSnapshot?.ok && !isQuickServerLoading(latestSnapshot, serverName)) {
         quickRefreshPoller.stop();
         emitQuickServerRefreshToast(serverName, latestSnapshot);
         return true;
@@ -580,22 +616,36 @@ export function createMcpV3Shell({
       mode: getMode(),
       surface,
       lang: getLang(),
-      errorMessage: latestError,
+      errorMessage: resolveLatestErrorText(),
       remoteBridgeConnected: isRemoteBridgeConnected(),
       configCorruptDesktopRecovery,
       supportsOAuth: supportsOAuth(),
       supportsServerRefresh: supportsServerRefresh(),
       refreshBusyServer,
+      toggleBusy,
     });
     try {
       quickPanelHandle.update(tree, state);
-    } catch {
-      // Panel may already be closed
+    } catch (err) {
+      warnShell('quick panel update failed', err, 'ERR_QUICK_PANEL_UPDATE_FAILED');
     }
   }
 
   function redactText(text) {
     return typeof runtime.redactText === 'function' ? runtime.redactText(text) : redactErrorMessage(text);
+  }
+
+  function resolveCommandLabel(d, labelKey) {
+    switch (labelKey) {
+      case 'cmdOpenManager':
+        return d.cmdOpenManager;
+      case 'cmdOpenPanel':
+        return d.cmdOpenPanel;
+      case 'cmdOpenSettings':
+        return d.cmdOpenSettings;
+      default:
+        return '';
+    }
   }
 
   function syncAllUi() {
@@ -606,24 +656,32 @@ export function createMcpV3Shell({
     for (const entry of commandHandles) {
       if (entry?.handle && typeof entry.handle.update === 'function') {
         try {
-          entry.handle.update({ label: d[entry.labelKey] });
-        } catch {}
+          entry.handle.update({ label: resolveCommandLabel(d, entry.labelKey) });
+        } catch (err) {
+          warnShell('command label update failed', err, 'ERR_COMMAND_UPDATE_FAILED');
+        }
       }
     }
     if (quickPanelHandle && typeof quickPanelHandle.setTitle === 'function') {
       try {
         quickPanelHandle.setTitle(d.panelTitle);
-      } catch {}
+      } catch (err) {
+        warnShell('quick panel title update failed', err, 'ERR_TITLE_UPDATE_FAILED');
+      }
     }
     if (fullModalHandle && typeof fullModalHandle.setTitle === 'function') {
       try {
         fullModalHandle.setTitle(d.title);
-      } catch {}
+      } catch (err) {
+        warnShell('full modal title update failed', err, 'ERR_TITLE_UPDATE_FAILED');
+      }
     }
     if (settingsOverlayHandle && typeof settingsOverlayHandle.setTitle === 'function') {
       try {
         settingsOverlayHandle.setTitle(d.title);
-      } catch {}
+      } catch (err) {
+        warnShell('settings overlay title update failed', err, 'ERR_TITLE_UPDATE_FAILED');
+      }
     }
     if (fullModalPanel) fullModalPanel.syncLang();
     if (settingsCanvasPanel) settingsCanvasPanel.syncLang();
@@ -644,9 +702,12 @@ export function createMcpV3Shell({
     snapshotRequestSeq += 1;
     stopQuickRefreshPoll();
     refreshBusyServer = null;
+    toggleBusy = false;
     remoteBridgeDisconnected = true;
+    configCorruptDesktopRecovery = false;
     latestSnapshot = null;
     latestError = '';
+    latestErrorKey = null;
     propagateRemoteDisconnectedToPanels();
     if (showToast) {
       runtime.showToast({ message: dict().remoteBridgeDisconnectedNotice, variant: 'warning' });
@@ -675,21 +736,24 @@ export function createMcpV3Shell({
         configCorruptDesktopRecovery = false;
         latestSnapshot = snap;
         latestError = '';
+        latestErrorKey = null;
       } else {
-        const joinedErr = (Array.isArray(snap?.errors) && snap.errors.length ? snap.errors.join(' ') : '') || dict().loadErrorAlert;
+        const joinedErr = Array.isArray(snap?.errors) && snap.errors.length ? snap.errors.join(' ') : '';
         if (
           snap?.code === CONFIG_CORRUPT_DESKTOP_RECOVERY_REQUIRED_CODE ||
-          joinedErr.includes(ERROR_CODES.CONFIG_CORRUPT_DESKTOP_RECOVERY_REQUIRED)
+          (Array.isArray(snap?.errors) && snap.errors.includes(ERROR_CODES.CONFIG_CORRUPT_DESKTOP_RECOVERY_REQUIRED))
         ) {
           configCorruptDesktopRecovery = true;
           latestSnapshot = null;
-          latestError = dict().configCorruptDesktopRecoveryNotice;
+          latestError = '';
+          latestErrorKey = 'configCorruptDesktopRecoveryNotice';
         } else if (isRemoteBridgeDisconnectedReason(snap?.code || joinedErr)) {
           applyShellRemoteDisconnected();
           return null;
         } else {
           configCorruptDesktopRecovery = false;
           latestError = joinedErr;
+          latestErrorKey = joinedErr ? null : 'loadErrorAlert';
         }
       }
     } catch (err) {
@@ -698,17 +762,20 @@ export function createMcpV3Shell({
       const errMsg = String(err?.message || '');
       if (
         errCode === CONFIG_CORRUPT_DESKTOP_RECOVERY_REQUIRED_CODE ||
-        errMsg.includes(ERROR_CODES.CONFIG_CORRUPT_DESKTOP_RECOVERY_REQUIRED)
+        errMsg === ERROR_CODES.CONFIG_CORRUPT_DESKTOP_RECOVERY_REQUIRED
       ) {
         configCorruptDesktopRecovery = true;
         latestSnapshot = null;
-        latestError = dict().configCorruptDesktopRecoveryNotice;
+        latestError = '';
+        latestErrorKey = 'configCorruptDesktopRecoveryNotice';
       } else if (isRemoteBridgeDisconnectedReason(err)) {
         applyShellRemoteDisconnected();
         return null;
       } else {
         configCorruptDesktopRecovery = false;
-        latestError = redactText(err?.message || '') || dict().loadErrorAlert;
+        const redacted = redactText(err?.message || '');
+        latestError = redacted;
+        latestErrorKey = redacted ? null : 'loadErrorAlert';
       }
     }
     syncStatusItem();
@@ -731,7 +798,17 @@ export function createMcpV3Shell({
   async function handleQuickRefresh() {
     const epoch = disconnectEpoch;
     await refreshSnapshot();
-    if (disposed || epoch !== disconnectEpoch || latestError || remoteBridgeDisconnected || !latestSnapshot?.ok) return;
+    if (
+      disposed ||
+      epoch !== disconnectEpoch ||
+      latestError ||
+      latestErrorKey ||
+      configCorruptDesktopRecovery ||
+      remoteBridgeDisconnected ||
+      !latestSnapshot?.ok
+    ) {
+      return;
+    }
     const count = Array.isArray(latestSnapshot.globalConfig?.servers) ? latestSnapshot.globalConfig.servers.length : 0;
     const canRefreshHost =
       getMode() === CONFIG_STORE_MODES.HOST_BRIDGE &&
@@ -755,7 +832,17 @@ export function createMcpV3Shell({
       }
       if (hr?.ok && hr?.hostRefreshed === true) {
         await refreshSnapshot();
-        if (disposed || epoch !== disconnectEpoch || latestError || remoteBridgeDisconnected || !latestSnapshot?.ok) return;
+        if (
+          disposed ||
+          epoch !== disconnectEpoch ||
+          latestError ||
+          latestErrorKey ||
+          configCorruptDesktopRecovery ||
+          remoteBridgeDisconnected ||
+          !latestSnapshot?.ok
+        ) {
+          return;
+        }
         const freshCount = Array.isArray(latestSnapshot.globalConfig?.servers)
           ? latestSnapshot.globalConfig.servers.length
           : count;
@@ -807,7 +894,17 @@ export function createMcpV3Shell({
         return;
       }
       await refreshSnapshot();
-      if (disposed || epoch !== disconnectEpoch || latestError || remoteBridgeDisconnected || !latestSnapshot?.ok) return;
+      if (
+        disposed ||
+        epoch !== disconnectEpoch ||
+        latestError ||
+        latestErrorKey ||
+        configCorruptDesktopRecovery ||
+        remoteBridgeDisconnected ||
+        !latestSnapshot?.ok
+      ) {
+        return;
+      }
       if (fullModalPanel) void fullModalPanel.refresh();
       if (settingsCanvasPanel) void settingsCanvasPanel.refresh();
       if (isQuickServerLoading(latestSnapshot, name) && refreshPollMaxAttempts > 0) {
@@ -831,10 +928,13 @@ export function createMcpV3Shell({
     }
   }
 
+  let oauthBusyServer = null;
+
   async function handleQuickStartOAuth(payload) {
-    if (!payload || !payload.name || disposed || !supportsOAuth()) return;
+    if (!payload || !payload.name || disposed || oauthBusyServer || !supportsOAuth()) return;
     const name = String(payload.name);
     const epoch = disconnectEpoch;
+    oauthBusyServer = name;
     try {
       const res = await service.startServerOAuth({
         serverName: name,
@@ -857,7 +957,9 @@ export function createMcpV3Shell({
       if (quickPanelHandle) {
         try {
           quickPanelHandle.close();
-        } catch {}
+        } catch (err) {
+          warnShell('quick panel close failed', err, 'ERR_PANEL_CLOSE_FAILED');
+        }
       }
       openFullModal();
     } catch (err) {
@@ -867,17 +969,23 @@ export function createMcpV3Shell({
       } else {
         runtime.showToast({ message: dict().oauthStartFailedToast(name), variant: 'error' });
       }
+    } finally {
+      if (oauthBusyServer === name) {
+        oauthBusyServer = null;
+      }
     }
   }
 
   async function handleQuickToggle(payload) {
-    if (!payload || !payload.name || disposed) return;
+    if (!payload || !payload.name || disposed || toggleBusy) return;
     const epoch = disconnectEpoch;
-    if (!latestSnapshot) {
-      await refreshSnapshot();
-      if (!latestSnapshot || disposed || epoch !== disconnectEpoch) return;
-    }
+    toggleBusy = true;
+    syncQuickPanel();
     try {
+      if (!latestSnapshot) {
+        await refreshSnapshot();
+        if (!latestSnapshot || disposed || epoch !== disconnectEpoch) return;
+      }
       const res = await service.toggleServerDisabled({
         name: payload.name,
         disabled: Boolean(payload.disabled),
@@ -910,6 +1018,11 @@ export function createMcpV3Shell({
           runtime.showToast({ message: redactText(err?.message || '') || dict().toggleFailedToast, variant: 'error' });
         }
       }
+    } finally {
+      if (epoch === disconnectEpoch) {
+        toggleBusy = false;
+        if (!disposed) syncQuickPanel();
+      }
     }
   }
 
@@ -931,8 +1044,10 @@ export function createMcpV3Shell({
       onLangChange: () => syncAllUi(),
       onSnapshotChange: (snap) => {
         remoteBridgeDisconnected = false;
+        configCorruptDesktopRecovery = false;
         latestSnapshot = snap;
         latestError = '';
+        latestErrorKey = null;
         syncStatusItem();
         syncQuickPanel();
       },
@@ -953,7 +1068,9 @@ export function createMcpV3Shell({
         if (typeof removeEscape === 'function') {
           try {
             removeEscape();
-          } catch {}
+          } catch (err) {
+            warnShell('escape handler cleanup failed', err, 'ERR_DISPOSE_FAILED');
+          }
           removeEscape = null;
         }
         panel.dispose();
@@ -966,7 +1083,9 @@ export function createMcpV3Shell({
     if (fullModalHandle) {
       try {
         fullModalHandle.close();
-      } catch {}
+      } catch (err) {
+        warnShell('previous full modal close failed', err, 'ERR_MODAL_CLOSE_FAILED');
+      }
       fullModalHandle = null;
     }
     if (fullModalPanel) {
@@ -1004,7 +1123,9 @@ export function createMcpV3Shell({
     if (quickPanelHandle) {
       try {
         quickPanelHandle.close();
-      } catch {}
+      } catch (err) {
+        warnShell('previous quick panel close failed', err, 'ERR_PANEL_CLOSE_FAILED');
+      }
       quickPanelHandle = null;
     }
 
@@ -1013,11 +1134,13 @@ export function createMcpV3Shell({
       mode: getMode(),
       surface,
       lang: getLang(),
-      errorMessage: latestError,
+      errorMessage: resolveLatestErrorText(),
       remoteBridgeConnected: isRemoteBridgeConnected(),
+      configCorruptDesktopRecovery,
       supportsOAuth: supportsOAuth(),
       supportsServerRefresh: supportsServerRefresh(),
       refreshBusyServer,
+      toggleBusy,
     });
 
     const placement = {
@@ -1046,11 +1169,15 @@ export function createMcpV3Shell({
           if (quickPanelHandle) {
             try {
               quickPanelHandle.close();
-            } catch {}
+            } catch (err) {
+              warnShell('quick panel close on editor open failed', err, 'ERR_PANEL_CLOSE_FAILED');
+            }
           }
           openFullModal();
         } else if (ev.actionId === QUICK_PANEL_ACTIONS.REFRESH) {
-          void handleQuickRefresh().catch(() => {});
+          void handleQuickRefresh().catch((err) => {
+            warnShell('quick refresh failed', err, 'ERR_QUICK_REFRESH_FAILED');
+          });
         } else if (ev.actionId === QUICK_PANEL_ACTIONS.TOGGLE_SERVER) {
           void handleQuickToggle(ev.payload);
         } else if (ev.actionId === QUICK_PANEL_ACTIONS.START_OAUTH) {
@@ -1079,10 +1206,13 @@ export function createMcpV3Shell({
     disposed = true;
     stopQuickRefreshPoll();
     refreshBusyServer = null;
+    toggleBusy = false;
     if (disposableStore) {
       try {
         disposableStore.dispose();
-      } catch {}
+      } catch (err) {
+        warnShell('disposableStore teardown failed', err, 'ERR_DISPOSE_FAILED');
+      }
     }
     const fallbackSnapshot = Array.from(fallbackDisposables.values()).reverse();
     fallbackDisposables.clear();
@@ -1091,19 +1221,25 @@ export function createMcpV3Shell({
         if (typeof entry === 'function') entry();
         else if (typeof entry?.dispose === 'function') entry.dispose();
         else if (typeof entry?.unregister === 'function') entry.unregister();
-      } catch {}
+      } catch (err) {
+        warnShell('fallback disposable teardown failed', err, 'ERR_DISPOSE_FAILED');
+      }
     }
     commandHandles = [];
     if (quickPanelHandle) {
       try {
         quickPanelHandle.close();
-      } catch {}
+      } catch (err) {
+        warnShell('quick panel close on dispose failed', err, 'ERR_DISPOSE_FAILED');
+      }
       quickPanelHandle = null;
     }
     if (fullModalHandle) {
       try {
         fullModalHandle.close();
-      } catch {}
+      } catch (err) {
+        warnShell('full modal close on dispose failed', err, 'ERR_DISPOSE_FAILED');
+      }
       fullModalHandle = null;
     }
     if (fullModalPanel) {
@@ -1144,7 +1280,7 @@ export function createMcpV3Shell({
       );
     }
 
-    // Extenra v3.3.1+ Tier-1 Declarative Section Action:
+    // Extenra v6.1.0+ Tier-1 Declarative Section Action:
     // Mounts a host-styled action button on the Customizations -> MCP Servers section header
     // (Desktop & Remote Web) with zero plugin-side DOM scraping.
     const canMountSectionAction =
@@ -1193,7 +1329,7 @@ export function createMcpV3Shell({
       })
     );
 
-    const registeredCommands = [
+    commandHandles = [
       {
         labelKey: 'cmdOpenManager',
         handle: trackDisposable(
@@ -1226,7 +1362,6 @@ export function createMcpV3Shell({
         ),
       },
     ];
-    commandHandles = registeredCommands;
 
     trackDisposable(
       runtime.onStorageChange((ev) => {
@@ -1260,6 +1395,8 @@ export function createMcpV3Shell({
           }
           remoteBridgeDisconnected = false;
           latestError = '';
+          latestErrorKey = null;
+          configCorruptDesktopRecovery = false;
           void refreshSnapshot();
           if (fullModalPanel) void fullModalPanel.refresh();
           if (settingsCanvasPanel) void settingsCanvasPanel.refresh();
@@ -1304,7 +1441,9 @@ export function createMcpV3Shell({
         trackDisposable(() => {
           try {
             runtime.signal.removeEventListener('abort', onAbort);
-          } catch {}
+          } catch (err) {
+            warnShell('abort listener cleanup failed', err, 'ERR_DISPOSE_FAILED');
+          }
         });
       }
     }

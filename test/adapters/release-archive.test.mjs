@@ -16,6 +16,9 @@ import {
   parseCliArgs,
   runReleaseArchiveCli,
 } from '../../scripts/build-release-archive.mjs';
+import { veridgerCase, veridgerKind } from '../helpers/veridger-adapter.mjs';
+
+veridgerKind('CLI');
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 
@@ -32,7 +35,7 @@ function resolveExtenraRoot() {
   return null;
 }
 
-test('NMCP-TC-068 (Release Archive & Extenra v3.7.0 Trusted Asset Parity): deterministic .tar.gz + SHA256SUMS.txt pass Extenra extractTarGzSafe, parseSha256SumsText, verifyDownloadedAssetIntegrity, installAddonFromGitHub, and symlink/traversal guards', async (t) => {
+test('NMCP-TC-068 (Release Archive & Extenra v6.1.0 Trusted Asset Parity): deterministic .tar.gz + SHA256SUMS.txt pass Extenra extractTarGzSafe, parseSha256SumsText, verifyDownloadedAssetIntegrity, installAddonFromGitHub, and symlink/traversal guards', veridgerCase('ANTIGRAVITY_MCP_MANAGER-TC-CLI-0001', async (t) => {
   // 1. Deterministic double-build check
   const checkRes = checkReleaseArtifacts({ rootDir: ROOT_DIR });
   assert.equal(checkRes.ok, true);
@@ -41,7 +44,7 @@ test('NMCP-TC-068 (Release Archive & Extenra v3.7.0 Trusted Asset Parity): deter
   assert.ok(checkRes.fileCount >= 30);
   assert.equal(checkRes.assetCount, 3);
 
-  // 2. Build into temp dir and verify SHA256SUMS.txt + real Extenra v6.0.1 extractor, verifier & installer
+  // 2. Build into temp dir and verify SHA256SUMS.txt + real Extenra v6.1.0 extractor, verifier & installer
   const tmpOut = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), 'nmcp-tc068-out-')));
   const tmpExtract = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), 'nmcp-tc068-extract-')));
   const tmpInstallRoot = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), 'nmcp-tc068-install-')));
@@ -54,7 +57,7 @@ test('NMCP-TC-068 (Release Archive & Extenra v3.7.0 Trusted Asset Parity): deter
     assert.ok(sumsText.includes('  antigravity-mcp-manager.user.js\n'));
     assert.ok(sumsText.includes('  antigravity-mcp-manager.meta.js\n'));
 
-    await t.test('Extenra v6.0.1 extractTarGzSafe, verifyDownloadedAssetIntegrity & installAddonFromGitHub parity', async (st) => {
+    await t.test('Extenra v6.1.0 extractTarGzSafe, verifyDownloadedAssetIntegrity & installAddonFromGitHub parity', async (st) => {
       const extenraRoot = resolveExtenraRoot();
       if (!extenraRoot) {
         if (process.env.CI === 'true') {
@@ -135,7 +138,7 @@ test('NMCP-TC-068 (Release Archive & Extenra v3.7.0 Trusted Asset Parity): deter
         repoUrl: 'https://github.com/jaeseongs95/antigravity-mcp-manager',
         addonsDir,
         pluginsRootDir,
-        hostVersion: '6.0.1',
+        hostVersion: '6.1.0',
         profile: {
           id: 'antigravity-desktop',
           compatibleHostProfiles: ['antigravity-desktop', 'antigravity-remote-web'],
@@ -261,7 +264,7 @@ test('NMCP-TC-068 (Release Archive & Extenra v3.7.0 Trusted Asset Parity): deter
     );
 
     // Reject outDir NTFS junction / symlink (direct and nested) and verify zero files written outside
-    const linkType = process.platform === 'win32' ? 'junction' : 'dir';
+    const linkType = 'junction';
     const junctionOutDir = path.join(tmpJail, 'out-junction');
     fs.symlinkSync(tmpOutside, junctionOutDir, linkType);
     assert.throws(
@@ -294,6 +297,7 @@ test('NMCP-TC-068 (Release Archive & Extenra v3.7.0 Trusted Asset Parity): deter
       'addon-manifest.json',
       'plugin.json',
       'package.json',
+      'bundle/package.json',
       'LICENSE',
       'README.md',
       'README.ko.md',
@@ -376,6 +380,7 @@ test('NMCP-TC-068 (Release Archive & Extenra v3.7.0 Trusted Asset Parity): deter
     );
     fs.rmSync(path.join(tmpRepo, 'bundle'), { force: true });
     fs.mkdirSync(path.join(tmpRepo, 'bundle', 'renderer'), { recursive: true });
+    fs.writeFileSync(path.join(tmpRepo, 'bundle', 'package.json'), '{"type":"commonjs"}\n', 'utf8');
     fs.writeFileSync(path.join(tmpRepo, 'bundle', 'renderer', 'index.js'), 'module.exports = function() {};\n', 'utf8');
 
     fs.writeFileSync(path.join(tmpOutside, 'secret.txt'), 'outside', 'utf8');
@@ -391,4 +396,4 @@ test('NMCP-TC-068 (Release Archive & Extenra v3.7.0 Trusted Asset Parity): deter
     fs.rmSync(tmpOutside, { recursive: true, force: true });
     fs.rmSync(tmpJail, { recursive: true, force: true });
   }
-});
+}));

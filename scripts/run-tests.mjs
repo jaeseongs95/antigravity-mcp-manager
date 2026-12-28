@@ -29,8 +29,13 @@ function compareAscii(a, b) {
  * @returns {string[]}
  */
 export function collectTestFiles(dir) {
-  if (!fs.existsSync(dir)) return [];
-  const entries = fs.readdirSync(dir, { withFileTypes: true });
+  let entries;
+  try {
+    entries = fs.readdirSync(dir, { withFileTypes: true });
+  } catch (err) {
+    if (err?.code === 'ENOENT') return [];
+    throw err;
+  }
   const files = [];
   for (const entry of entries) {
     const full = path.join(dir, entry.name);
@@ -76,7 +81,7 @@ export function runAllTests(extraArgs = process.argv.slice(2), options = {}) {
   });
 
   if (res.error) {
-    process.stderr.write(`${res.error.stack || res.error}\n`);
+    stderr.write(`${res.error.stack || res.error}\n`);
     return 1;
   }
   return typeof res.status === 'number' ? res.status : 1;

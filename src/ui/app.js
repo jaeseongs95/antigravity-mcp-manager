@@ -48,20 +48,61 @@
       }
       try {
         window.history.replaceState(null, '', cleanUrl.pathname + cleanUrl.search + cleanUrl.hash);
-      } catch {}
+      } catch (err) {
+        if (typeof console !== 'undefined' && typeof console.warn === 'function') {
+          console.warn('[antigravity-mcp-manager] history.replaceState skipped:', err?.name || 'ERR_HISTORY_REPLACE');
+        }
+      }
     }
   }
   const isSettingsMode = urlParams.get('hostMode') === 'settings';
   (() => {
     const hostFont = urlParams.get('hostFont');
     if (hostFont && /^[a-zA-Z0-9\s,'"._-]{1,240}$/.test(hostFont)) {
-      document.documentElement.style.setProperty('--font-family', hostFont);
+      document.documentElement.style.setProperty('--agy-host-font', hostFont);
     }
     const safeColor = (v) => typeof v === 'string' && /^(?:#[0-9a-fA-F]{3,8}|rgba?\([0-9.,\s%]+\))$/.test(v.trim());
+    const parseColorLuminance = (raw) => {
+      if (typeof raw !== 'string') return null;
+      const s = raw.trim();
+      let r; let g; let b;
+      if (s.startsWith('#')) {
+        const hex = s.slice(1);
+        if (hex.length === 3 || hex.length === 4) {
+          r = parseInt(hex[0] + hex[0], 16);
+          g = parseInt(hex[1] + hex[1], 16);
+          b = parseInt(hex[2] + hex[2], 16);
+        } else if (hex.length === 6 || hex.length === 8) {
+          r = parseInt(hex.slice(0, 2), 16);
+          g = parseInt(hex.slice(2, 4), 16);
+          b = parseInt(hex.slice(4, 6), 16);
+        } else return null;
+      } else {
+        const m = /^rgba?\(\s*([0-9]+(?:\.[0-9]+)?%?)\s*[,\s]\s*([0-9]+(?:\.[0-9]+)?%?)\s*[,\s]\s*([0-9]+(?:\.[0-9]+)?%?)/.exec(s);
+        if (!m) return null;
+        const parseChan = (token) => (token.endsWith('%') ? (Number.parseFloat(token) / 100) * 255 : Number(token));
+        r = parseChan(m[1]);
+        g = parseChan(m[2]);
+        b = parseChan(m[3]);
+      }
+      if (![r, g, b].every((v) => Number.isFinite(v) && v >= 0 && v <= 255)) return null;
+      const lin = (c) => {
+        const n = c / 255;
+        return n <= 0.03928 ? n / 12.92 : ((n + 0.055) / 1.055) ** 2.4;
+      };
+      return 0.2126 * lin(r) + 0.7152 * lin(g) + 0.0722 * lin(b);
+    };
     const hostBg = urlParams.get('hostBg');
-    if (safeColor(hostBg)) document.documentElement.style.setProperty('--background', hostBg.trim());
+    if (safeColor(hostBg)) {
+      const trimmedBg = hostBg.trim();
+      document.documentElement.style.setProperty('--agy-host-bg', trimmedBg);
+      const lum = parseColorLuminance(trimmedBg);
+      if (lum !== null) {
+        document.documentElement.setAttribute('data-theme', lum > 0.4 ? 'light' : 'dark');
+      }
+    }
     const hostFg = urlParams.get('hostFg');
-    if (safeColor(hostFg)) document.documentElement.style.setProperty('--foreground', hostFg.trim());
+    if (safeColor(hostFg)) document.documentElement.style.setProperty('--agy-host-fg', hostFg.trim());
     if (isSettingsMode && document.body) {
       document.body.classList.add('host-settings-mode');
     }
@@ -78,6 +119,9 @@
       addServer: '+ Add Server',
       tabServers: 'Servers',
       tabRaw: 'Raw JSON',
+      tabsAria: 'MCP Manager Views',
+      rawJsonLabel: 'Raw mcp_config.json content',
+      confirmDiscardRawDraft: 'Discard unsaved Raw JSON edits?',
       networkFailed: 'Network request failed',
       loadFailed: 'Failed to load MCP configuration',
       saveFailed: 'Save failed',
@@ -130,9 +174,13 @@
       noGlobalServers: 'No global MCP servers configured yet.',
       statusDisabled: 'Disabled',
       statusReady: 'Ready',
+      statusPending: 'Connecting…',
+      statusError: 'Error',
+      statusDisabledByAdmin: 'Disabled by Admin',
       statusConfigured: 'Configured',
       toolsSuffix: (count) => ` · ${count} tools`,
-      transportUnknown: 'unknown',
+      transportUnknown: 'Unknown',
+      transportLegacySse: 'Legacy SSE',
       enable: 'Enable',
       disable: 'Disable',
       edit: 'Edit',
@@ -152,6 +200,9 @@
       addServer: '+ 서버 추가',
       tabServers: '서버 목록',
       tabRaw: '원본 JSON',
+      tabsAria: 'MCP 매니저 보기',
+      rawJsonLabel: '원본 mcp_config.json 내용',
+      confirmDiscardRawDraft: '저장하지 않은 원본 JSON 변경 사항을 버릴까요?',
       networkFailed: '네트워크 요청에 실패했습니다.',
       loadFailed: 'MCP 설정을 불러오지 못했습니다.',
       saveFailed: '저장에 실패했습니다.',
@@ -204,9 +255,13 @@
       noGlobalServers: '등록된 전역 MCP 서버가 없습니다.',
       statusDisabled: '비활성화됨',
       statusReady: '준비됨',
+      statusPending: '연결 중',
+      statusError: '오류',
+      statusDisabledByAdmin: '관리자 비활성화',
       statusConfigured: '설정됨',
       toolsSuffix: (count) => ` · 도구 ${count}개`,
       transportUnknown: '알 수 없음',
+      transportLegacySse: '레거시 SSE',
       enable: '활성화',
       disable: '비활성화',
       edit: '편집',
@@ -218,21 +273,27 @@
     },
   };
 
+  function warnStandalone(context, err, fallbackCode) {
+    if (typeof console !== 'undefined' && typeof console.warn === 'function') {
+      console.warn(`[antigravity-mcp-manager] ${context}:`, err?.code || err?.name || fallbackCode);
+    }
+  }
+
   function resolveInitialLang() {
     const queryLang = urlParams.get('lang');
     if (queryLang === 'ko' || queryLang === 'en') {
       try {
         window.localStorage?.setItem(LANG_STORAGE_KEY, queryLang);
-      } catch {
-        // Ignore storage errors
+      } catch (err) {
+        warnStandalone('localStorage.setItem failed', err, 'ERR_STORAGE_WRITE_FAILED');
       }
       return queryLang;
     }
     try {
       const saved = window.localStorage?.getItem(LANG_STORAGE_KEY);
       if (saved === 'ko' || saved === 'en') return saved;
-    } catch {
-      // Ignore storage errors
+    } catch (err) {
+      warnStandalone('localStorage.getItem failed', err, 'ERR_STORAGE_READ_FAILED');
     }
     return 'en';
   }
@@ -257,12 +318,16 @@
   let smartPasteOpen = !isSettingsMode;
   let rawDraft = '';
   let rawDraftDirty = false;
+  let rawDraftBaseSha256 = null;
+  let mutating = false;
   let snapshotRequestSeq = 0;
 
   const appTitleEl = document.getElementById('app-title');
-  const mainRegion = document.getElementById('main-region');
+  const panelServers = document.getElementById('panel-servers');
+  const panelRaw = document.getElementById('panel-raw');
   const bannerRegion = document.getElementById('banner-region');
   const runtimeBadge = document.getElementById('runtime-badge');
+  const tabsEl = document.querySelector('[role="tablist"]');
   const tabServers = document.getElementById('tab-servers');
   const tabRaw = document.getElementById('tab-raw');
   const btnRefresh = document.getElementById('btn-refresh');
@@ -294,6 +359,7 @@
     if (langSwitchEl) langSwitchEl.setAttribute('aria-label', t('langAria'));
     if (btnRefresh) btnRefresh.textContent = t('refresh');
     if (btnAdd) btnAdd.textContent = t('addServer');
+    if (tabsEl) tabsEl.setAttribute('aria-label', t('tabsAria'));
     if (tabServers) tabServers.textContent = t('tabServers');
     if (tabRaw) tabRaw.textContent = t('tabRaw');
     if (btnLangEn) {
@@ -312,14 +378,22 @@
     currentLang = nextLang;
     try {
       window.localStorage?.setItem(LANG_STORAGE_KEY, nextLang);
-    } catch {
-      // Ignore storage errors
+    } catch (err) {
+      warnStandalone('localStorage.setItem failed', err, 'ERR_STORAGE_WRITE_FAILED');
     }
     if (window.parent && window.parent !== window) {
       try {
-        window.parent.postMessage({ type: 'agy-mcp-lang-change', lang: nextLang }, '*');
-      } catch {
-        // Ignore cross-origin postMessage errors
+        const refUrl = document.referrer ? URL.parse(document.referrer) : null;
+        const parentOrigin = refUrl
+          ? refUrl.origin !== 'null'
+            ? refUrl.origin
+            : `${refUrl.protocol}//${refUrl.host}`
+          : '';
+        if (parentOrigin && isTrustedParentOrigin(parentOrigin)) {
+          window.parent.postMessage({ type: 'agy-mcp-lang-change', lang: nextLang }, parentOrigin);
+        }
+      } catch (err) {
+        warnStandalone('parent postMessage skipped', err, 'ERR_POST_MESSAGE_FAILED');
       }
     }
     applyStaticTranslations();
@@ -398,7 +472,7 @@
     }
   }
 
-  function scrubSensitiveState({ keepRawIfMalformed = false, clearSnapshot = false } = {}) {
+  function scrubSensitiveState({ keepRawIfMalformed = false, keepRawIfDirty = false, clearSnapshot = false } = {}) {
     if (editorState) {
       editorState.envRows = [];
       editorState.headerRows = [];
@@ -407,17 +481,56 @@
     pendingStdioConfirm = null;
     pastePreview = null;
     pasteInputDraft = '';
-    if (!keepRawIfMalformed || !snapshot?.globalConfig?.malformed) {
+    const preserveRaw =
+      (keepRawIfMalformed && Boolean(snapshot?.globalConfig?.malformed)) ||
+      (keepRawIfDirty && rawDraftDirty);
+    if (!preserveRaw) {
       rawDraft = '';
       rawDraftDirty = false;
+      rawDraftBaseSha256 = null;
     }
     if (clearSnapshot) {
       snapshot = null;
     }
   }
 
+  let lastEditorTriggerTestId = null;
+
+  function findStandaloneByTestId(testid) {
+    if (!testid) return null;
+    const nodes = document.querySelectorAll('[data-testid]');
+    for (let i = 0; i < nodes.length; i += 1) {
+      if (nodes[i]?.getAttribute('data-testid') === testid) return nodes[i];
+    }
+    return null;
+  }
+
+  function restoreStandaloneFocus(testid, fallbackTestId = 'btn-add') {
+    const target = findStandaloneByTestId(testid) || findStandaloneByTestId(fallbackTestId);
+    if (target && typeof target.focus === 'function') {
+      target.focus();
+    }
+  }
+
+  function focusLastStandaloneKvKeyInput(fallbackTestId = null) {
+    const inputs = document.querySelectorAll('[data-kv-key-input="true"]');
+    const last = inputs && inputs.length > 0 ? inputs[inputs.length - 1] : null;
+    if (last && typeof last.focus === 'function') {
+      last.focus();
+      return;
+    }
+    if (fallbackTestId) {
+      restoreStandaloneFocus(fallbackTestId);
+    }
+  }
+
   function setBanner(kind, message, actions = []) {
-    bannerState = { kind, message, actions };
+    bannerState = { kind, message, messageKey: null, messageArgs: [], actions };
+    renderBanners();
+  }
+
+  function setBannerKey(kind, messageKey, messageArgs = [], actions = []) {
+    bannerState = { kind, message: t(messageKey, ...messageArgs), messageKey, messageArgs, actions };
     renderBanners();
   }
 
@@ -428,18 +541,27 @@
 
   function handleConflictBanner() {
     pendingStdioConfirm = null;
-    bannerState = {
-      kind: 'warn',
-      message: t('conflictMessage'),
-      actions: [
-        { label: t('reloadLatest'), onClick: () => { clearBanner(); void loadSnapshot(true); } },
-      ],
-    };
+    setBannerKey('warn', 'conflictMessage', [], [
+      {
+        label: t('reloadLatest'),
+        labelKey: 'reloadLatest',
+        testid: 'btn-reload-latest',
+        onClick: () => {
+          rawDraft = '';
+          rawDraftDirty = false;
+          rawDraftBaseSha256 = null;
+          clearBanner();
+          void loadSnapshot(true);
+        },
+      },
+    ]);
     renderAll();
   }
 
   function openEditorForServer(serverEntry = null) {
+    if (snapshot?.globalConfig?.malformed) return;
     pendingStdioConfirm = null;
+    lastEditorTriggerTestId = serverEntry ? `btn-edit-${serverEntry.name}` : 'btn-add';
     if (!serverEntry) {
       editorState = {
         mode: 'create',
@@ -473,6 +595,10 @@
     }
     activeTab = 'servers';
     renderAll();
+    const nameInput = document.getElementById('input-server-name');
+    if (nameInput && typeof nameInput.focus === 'function') {
+      nameInput.focus();
+    }
   }
 
   function buildSpecFromEditor() {
@@ -510,13 +636,16 @@
     });
     if (seq !== snapshotRequestSeq) return;
     if (!data || !data.ok) {
-      setBanner('error', (data?.errors || [t('loadFailed')]).join(' '));
+      if (Array.isArray(data?.errors) && data.errors.length > 0) setBanner('error', data.errors.join(' '));
+      else setBannerKey('error', 'loadFailed');
       return;
     }
     snapshot = data;
-    if (typeof data.globalConfig?.rawText === 'string' && (includeRawText || (!rawDraftDirty && !rawDraft))) {
+    if (typeof data.globalConfig?.rawText === 'string' && !rawDraftDirty && (includeRawText || !rawDraft)) {
       rawDraft = data.globalConfig.rawText;
-      if (includeRawText) rawDraftDirty = false;
+      rawDraftBaseSha256 = data.globalConfig?.sha256 ?? null;
+    } else if (!rawDraftDirty) {
+      rawDraftBaseSha256 = data.globalConfig?.sha256 ?? null;
     }
     if (data.globalConfig?.malformed) {
       activeTab = 'raw';
@@ -525,37 +654,63 @@
     renderAll();
   }
 
-  async function submitEditor(confirmStdio = false) {
-    if (!editorState || !snapshot) return;
-    const spec = buildSpecFromEditor();
-    const payload = {
-      name: editorState.name.trim(),
-      originalName: editorState.originalName,
-      spec,
-      expectedSha256: snapshot.globalConfig.sha256,
-      confirmStdio,
-    };
-    const { status, data } = await apiPost('/api/upsert', payload);
-    if (status === 428 || data.code === ERROR_CODES.CONFIRMATION_REQUIRED) {
-      pendingStdioConfirm = {
-        kind: 'upsert',
-        payload,
-        preview: normalizeStdioConfirmPreview(data, { name: payload.name, command: spec.command, args: spec.args || [] }),
-      };
+  async function submitEditor(confirmStdio = false, frozenPayload = null) {
+    if ((!editorState && !frozenPayload) || !snapshot || mutating) return;
+    const payload = frozenPayload
+      ? {
+          ...frozenPayload,
+          expectedSha256: frozenPayload.expectedSha256 ?? snapshot.globalConfig.sha256,
+          confirmStdio,
+        }
+      : (() => {
+          const spec = buildSpecFromEditor();
+          return {
+            name: editorState.name.trim(),
+            originalName: editorState.originalName,
+            spec,
+            expectedSha256: snapshot.globalConfig.sha256,
+            confirmStdio,
+          };
+        })();
+    const spec = payload.spec || {};
+    mutating = true;
+    renderAll();
+    try {
+      const { status, data } = await apiPost('/api/upsert', payload);
+      if (status === 428 || data.code === ERROR_CODES.CONFIRMATION_REQUIRED) {
+        pendingStdioConfirm = {
+          kind: 'upsert',
+          payload: {
+            name: payload.name,
+            originalName: payload.originalName,
+            spec: {
+              ...spec,
+              ...(Array.isArray(spec.args) ? { args: [...spec.args] } : {}),
+              ...(spec.env && typeof spec.env === 'object' ? { env: { ...spec.env } } : {}),
+              ...(spec.headers && typeof spec.headers === 'object' ? { headers: { ...spec.headers } } : {}),
+            },
+            expectedSha256: payload.expectedSha256,
+          },
+          preview: normalizeStdioConfirmPreview(data, { name: payload.name, command: spec.command, args: spec.args || [] }),
+        };
+        return;
+      }
+      if (status === 409 || data.code === ERROR_CODES.CONFLICT) {
+        handleConflictBanner();
+        return;
+      }
+      if (!data.ok) {
+        if (Array.isArray(data.errors) && data.errors.length > 0) setBanner('error', data.errors.join(' '));
+        else setBannerKey('error', 'saveFailed');
+        return;
+      }
+      scrubSensitiveState({ keepRawIfMalformed: true, keepRawIfDirty: true });
+      clearBanner();
+      await loadSnapshot(activeTab === 'raw');
+    } finally {
+      mutating = false;
       renderAll();
-      return;
     }
-    if (status === 409 || data.code === ERROR_CODES.CONFLICT) {
-      handleConflictBanner();
-      return;
-    }
-    if (!data.ok) {
-      setBanner('error', (data.errors || [t('saveFailed')]).join(' '));
-      return;
-    }
-    scrubSensitiveState({ keepRawIfMalformed: true });
-    clearBanner();
-    await loadSnapshot(activeTab === 'raw');
   }
 
   function normalizeStdioConfirmPreview(data, fallback) {
@@ -572,7 +727,7 @@
   }
 
   async function submitClonePlugin(ps, confirmStdio = false) {
-    if (!snapshot) return;
+    if (!snapshot || mutating) return;
     const targetName = `${ps.name}-copy`;
     const payload = {
       pluginId: ps.pluginId || null,
@@ -583,107 +738,132 @@
       expectedSha256: snapshot.globalConfig.sha256,
       confirmStdio,
     };
-    const { status, data } = await apiPost('/api/clone-plugin', payload);
-    if (status === 428 || data.code === ERROR_CODES.CONFIRMATION_REQUIRED) {
-      pendingStdioConfirm = {
-        kind: 'clone',
-        payload,
-        preview: normalizeStdioConfirmPreview(data, {
-          name: targetName,
-          command: ps.spec?.command || '',
-          args: ps.spec?.args || [],
-        }),
-      };
+    mutating = true;
+    renderAll();
+    try {
+      const { status, data } = await apiPost('/api/clone-plugin', payload);
+      if (status === 428 || data.code === ERROR_CODES.CONFIRMATION_REQUIRED) {
+        pendingStdioConfirm = {
+          kind: 'clone',
+          payload,
+          preview: normalizeStdioConfirmPreview(data, {
+            name: targetName,
+            command: ps.spec?.command || '',
+            args: ps.spec?.args || [],
+          }),
+        };
+        return;
+      }
+      if (status === 409 || data.code === ERROR_CODES.CONFLICT) {
+        handleConflictBanner();
+        return;
+      }
+      if (!data.ok) {
+        if (Array.isArray(data.errors) && data.errors.length > 0) setBanner('error', data.errors.join(' '));
+        else setBannerKey('error', 'cloneFailed');
+        return;
+      }
+      pendingStdioConfirm = null;
+      clearBanner();
+      await loadSnapshot(false);
+    } finally {
+      mutating = false;
       renderAll();
-      return;
     }
-    if (status === 409 || data.code === ERROR_CODES.CONFLICT) {
-      handleConflictBanner();
-      return;
-    }
-    if (!data.ok) {
-      setBanner('error', (data.errors || [t('cloneFailed')]).join(' '));
-      return;
-    }
-    pendingStdioConfirm = null;
-    clearBanner();
-    await loadSnapshot(false);
   }
 
   async function submitImportLegacy(ls, confirmStdio = false) {
-    if (!snapshot) return;
+    if (!snapshot || mutating) return;
     const payload = {
       serverName: ls.name,
       expectedSha256: snapshot.globalConfig.sha256,
       confirmStdio,
     };
-    const { status, data } = await apiPost('/api/import-legacy', payload);
-    if (status === 428 || data.code === ERROR_CODES.CONFIRMATION_REQUIRED) {
-      pendingStdioConfirm = {
-        kind: 'legacy',
-        payload,
-        preview: normalizeStdioConfirmPreview(data, {
-          name: ls.name,
-          command: ls.spec?.command || '',
-          args: ls.spec?.args || [],
-        }),
-      };
+    mutating = true;
+    renderAll();
+    try {
+      const { status, data } = await apiPost('/api/import-legacy', payload);
+      if (status === 428 || data.code === ERROR_CODES.CONFIRMATION_REQUIRED) {
+        pendingStdioConfirm = {
+          kind: 'legacy',
+          payload,
+          preview: normalizeStdioConfirmPreview(data, {
+            name: ls.name,
+            command: ls.spec?.command || '',
+            args: ls.spec?.args || [],
+          }),
+        };
+        return;
+      }
+      if (status === 409 || data.code === ERROR_CODES.CONFLICT) {
+        handleConflictBanner();
+        return;
+      }
+      if (!data.ok) {
+        if (Array.isArray(data.errors) && data.errors.length > 0) setBanner('error', data.errors.join(' '));
+        else setBannerKey('error', 'importFailed');
+        return;
+      }
+      pendingStdioConfirm = null;
+      clearBanner();
+      await loadSnapshot(false);
+    } finally {
+      mutating = false;
       renderAll();
-      return;
     }
-    if (status === 409 || data.code === ERROR_CODES.CONFLICT) {
-      handleConflictBanner();
-      return;
-    }
-    if (!data.ok) {
-      setBanner('error', (data.errors || [t('importFailed')]).join(' '));
-      return;
-    }
-    pendingStdioConfirm = null;
-    clearBanner();
-    await loadSnapshot(false);
   }
 
   async function submitRawJson(confirmStdio = false) {
-    if (!snapshot) return;
+    if (!snapshot || mutating) return;
+    const expectedSha256 =
+      rawDraftDirty && rawDraftBaseSha256 !== null ? rawDraftBaseSha256 : snapshot.globalConfig.sha256;
     const payload = {
       rawText: rawDraft,
-      expectedSha256: snapshot.globalConfig.sha256,
+      expectedSha256,
       confirmStdio,
     };
-    const { status, data } = await apiPost('/api/save-raw', payload);
-    if (status === 428 || data.code === ERROR_CODES.CONFIRMATION_REQUIRED) {
-      pendingStdioConfirm = {
-        kind: 'raw',
-        payload,
-        preview: normalizeStdioConfirmPreview(data, {
-          name: t('rawStdioPreviewName'),
-          command: t('rawStdioPreviewCmd'),
-          args: [],
-          envKeys: [],
-        }),
-      };
+    mutating = true;
+    renderAll();
+    try {
+      const { status, data } = await apiPost('/api/save-raw', payload);
+      if (status === 428 || data.code === ERROR_CODES.CONFIRMATION_REQUIRED) {
+        pendingStdioConfirm = {
+          kind: 'raw',
+          payload,
+          preview: normalizeStdioConfirmPreview(data, {
+            name: t('rawStdioPreviewName'),
+            command: t('rawStdioPreviewCmd'),
+            args: [],
+            envKeys: [],
+          }),
+        };
+        return;
+      }
+      if (status === 409 || data.code === ERROR_CODES.CONFLICT) {
+        handleConflictBanner();
+        return;
+      }
+      if (!data.ok) {
+        if (Array.isArray(data.errors) && data.errors.length > 0) setBanner('error', data.errors.join(' '));
+        else setBannerKey('error', 'rawSaveFailed');
+        return;
+      }
+      pendingStdioConfirm = null;
+      rawDraftDirty = false;
+      rawDraftBaseSha256 = null;
+      clearBanner();
+      await loadSnapshot(true);
+    } finally {
+      mutating = false;
       renderAll();
-      return;
     }
-    if (status === 409 || data.code === ERROR_CODES.CONFLICT) {
-      handleConflictBanner();
-      return;
-    }
-    if (!data.ok) {
-      setBanner('error', (data.errors || [t('rawSaveFailed')]).join(' '));
-      return;
-    }
-    pendingStdioConfirm = null;
-    clearBanner();
-    await loadSnapshot(true);
   }
 
   async function confirmPendingStdio() {
     if (!pendingStdioConfirm) return;
     const pending = pendingStdioConfirm;
     if (pending.kind === 'upsert') {
-      await submitEditor(true);
+      await submitEditor(true, pending.payload);
     } else if (pending.kind === 'clone') {
       await submitClonePlugin(
         {
@@ -701,43 +881,61 @@
   }
 
   async function handleToggleDisabled(server) {
-    const { status, data } = await apiPost('/api/toggle-disabled', {
-      name: server.name,
-      disabled: !server.disabled,
-      expectedSha256: snapshot.globalConfig.sha256,
-    });
-    if (status === 409 || data.code === ERROR_CODES.CONFLICT) {
-      handleConflictBanner();
-      return;
+    if (!snapshot || mutating) return;
+    mutating = true;
+    renderAll();
+    try {
+      const { status, data } = await apiPost('/api/toggle-disabled', {
+        name: server.name,
+        disabled: !server.disabled,
+        expectedSha256: snapshot.globalConfig.sha256,
+      });
+      if (status === 409 || data.code === ERROR_CODES.CONFLICT) {
+        handleConflictBanner();
+        return;
+      }
+      if (!data.ok) {
+        if (Array.isArray(data.errors) && data.errors.length > 0) setBanner('error', data.errors.join(' '));
+        else setBannerKey('error', 'toggleFailed');
+        return;
+      }
+      clearBanner();
+      await loadSnapshot(false);
+    } finally {
+      mutating = false;
+      renderAll();
     }
-    if (!data.ok) {
-      setBanner('error', (data.errors || [t('toggleFailed')]).join(' '));
-      return;
-    }
-    clearBanner();
-    await loadSnapshot(false);
   }
 
   async function handleDelete(server) {
+    if (!snapshot || mutating) return;
     if (typeof window !== 'undefined' && typeof window.confirm === 'function') {
       if (!window.confirm(t('confirmDeleteServer', server.name))) {
         return;
       }
     }
-    const { status, data } = await apiPost('/api/delete', {
-      name: server.name,
-      expectedSha256: snapshot.globalConfig.sha256,
-    });
-    if (status === 409 || data.code === ERROR_CODES.CONFLICT) {
-      handleConflictBanner();
-      return;
+    mutating = true;
+    renderAll();
+    try {
+      const { status, data } = await apiPost('/api/delete', {
+        name: server.name,
+        expectedSha256: snapshot.globalConfig.sha256,
+      });
+      if (status === 409 || data.code === ERROR_CODES.CONFLICT) {
+        handleConflictBanner();
+        return;
+      }
+      if (!data.ok) {
+        if (Array.isArray(data.errors) && data.errors.length > 0) setBanner('error', data.errors.join(' '));
+        else setBannerKey('error', 'deleteFailed');
+        return;
+      }
+      clearBanner();
+      await loadSnapshot(false);
+    } finally {
+      mutating = false;
+      renderAll();
     }
-    if (!data.ok) {
-      setBanner('error', (data.errors || [t('deleteFailed')]).join(' '));
-      return;
-    }
-    clearBanner();
-    await loadSnapshot(false);
   }
 
   function renderStdioConfirmPanel() {
@@ -758,6 +956,8 @@
         el('button', {
           type: 'button',
           className: 'btn btn-primary btn-sm',
+          disabled: mutating,
+          'aria-busy': mutating ? 'true' : undefined,
           dataset: { testid: 'btn-confirm-stdio' },
           onClick: () => void confirmPendingStdio(),
         }, t('confirmAndSave')),
@@ -765,7 +965,11 @@
           type: 'button',
           className: 'btn btn-sm',
           dataset: { testid: 'btn-cancel-stdio' },
-          onClick: () => { pendingStdioConfirm = null; renderAll(); },
+          onClick: () => {
+            pendingStdioConfirm = null;
+            renderAll();
+            restoreStandaloneFocus('btn-save-server');
+          },
         }, t('cancel'))
       )
     );
@@ -775,7 +979,11 @@
     clearNode(bannerRegion);
     if (snapshot?.globalConfig?.malformed) {
       const err = snapshot.globalConfig.parseError;
-      const loc = err?.line ? ` (line ${err.line}, col ${err.column || 1})` : '';
+      const loc = err?.line
+        ? currentLang === 'ko'
+          ? ` (${err.line}행 ${err.column || 1}열)`
+          : ` (line ${err.line}, col ${err.column || 1})`
+        : '';
       bannerRegion.appendChild(
         el(
           'div',
@@ -788,14 +996,32 @@
             el('button', {
               type: 'button',
               className: 'btn btn-secondary btn-sm',
+              disabled: mutating,
+              'aria-busy': mutating ? 'true' : undefined,
               dataset: { testid: 'btn-restore-backup' },
               onClick: async () => {
-                const { status, data } = await apiPost('/api/restore-backup', {
-                  expectedSha256: snapshot.globalConfig.sha256,
-                });
-                if (status === 409 || data.code === ERROR_CODES.CONFLICT) handleConflictBanner();
-                else if (!data.ok) setBanner('error', (data.errors || [t('restoreFailed')]).join(' '));
-                else { clearBanner(); await loadSnapshot(true); }
+                if (!snapshot || mutating) return;
+                mutating = true;
+                renderAll();
+                try {
+                  const { status, data } = await apiPost('/api/restore-backup', {
+                    expectedSha256: snapshot.globalConfig.sha256,
+                  });
+                  if (status === 409 || data.code === ERROR_CODES.CONFLICT) handleConflictBanner();
+                  else if (!data.ok) {
+                    if (Array.isArray(data.errors) && data.errors.length > 0) setBanner('error', data.errors.join(' '));
+                    else setBannerKey('error', 'restoreFailed');
+                  } else {
+                    rawDraft = '';
+                    rawDraftDirty = false;
+                    rawDraftBaseSha256 = null;
+                    clearBanner();
+                    await loadSnapshot(true);
+                  }
+                } finally {
+                  mutating = false;
+                  renderAll();
+                }
               },
             }, t('restoreBackup'))
           )
@@ -804,21 +1030,40 @@
     }
 
     if (bannerState) {
+      const resolvedMessage = bannerState.messageKey
+        ? t(bannerState.messageKey, ...(bannerState.messageArgs || []))
+        : bannerState.message;
       bannerRegion.appendChild(
         el(
           'div',
           {
-            className: `banner ${bannerState.kind === 'error' ? 'banner-error' : 'banner-warn'}`,
-            role: 'alert',
+            className: `banner ${
+              bannerState.kind === 'error'
+                ? 'banner-error'
+                : bannerState.kind === 'info'
+                  ? 'banner-info'
+                  : 'banner-warn'
+            }`,
+            role: bannerState.kind === 'info' ? 'status' : 'alert',
+            'aria-live': bannerState.kind === 'info' ? 'polite' : 'assertive',
             dataset: { testid: 'status-banner' },
           },
-          el('div', null, bannerState.message),
+          el('div', null, resolvedMessage),
           bannerState.actions?.length
             ? el(
                 'div',
                 { className: 'banner-actions' },
                 bannerState.actions.map((a) =>
-                  el('button', { type: 'button', className: 'btn btn-sm', onClick: a.onClick }, a.label)
+                  el(
+                    'button',
+                    {
+                      type: 'button',
+                      className: 'btn btn-sm',
+                      dataset: a.testid ? { testid: a.testid } : undefined,
+                      onClick: a.onClick,
+                    },
+                    a.labelKey ? t(a.labelKey, ...(a.labelArgs || [])) : a.label
+                  )
                 )
               )
             : null
@@ -829,7 +1074,10 @@
 
   function renderSmartPasteCard() {
     const inputEl = el('textarea', {
+      id: 'smart-paste-input',
       rows: '3',
+      'aria-label': t('smartPasteTitle'),
+      spellcheck: 'false',
       value: pasteInputDraft,
       placeholder: t('smartPastePlaceholder'),
       dataset: { testid: 'smart-paste-input' },
@@ -901,7 +1149,7 @@
       'section',
       { className: 'card' },
       el('div', { className: 'server-header' },
-        el('strong', null, t('smartPasteTitle')),
+        el('label', { for: 'smart-paste-input' }, el('strong', null, t('smartPasteTitle'))),
         isSettingsMode
           ? el('button', {
               type: 'button',
@@ -921,7 +1169,11 @@
   }
 
   function renderKvEditor(label, rows, onChange) {
-    const container = el('div', { className: 'field' }, el('label', null, label));
+    const container = el(
+      'fieldset',
+      { className: 'field kv-group' },
+      el('legend', { className: 'kv-legend' }, label)
+    );
     rows.forEach((row, idx) => {
       container.appendChild(
         el(
@@ -930,13 +1182,17 @@
           el('input', {
             type: 'text',
             placeholder: t('kvKeyPlaceholder'),
+            'aria-label': `${label} ${t('kvKeyPlaceholder')} ${idx + 1}`,
+            spellcheck: 'false',
             value: row.key,
+            dataset: { kvKeyInput: 'true', kvRowIdx: String(idx) },
             onInput: (e) => { row.key = e.target.value; onChange(); },
           }),
           el('input', {
             type: 'password',
             autocomplete: 'off',
             placeholder: t('kvValuePlaceholder'),
+            'aria-label': `${label} ${t('kvValuePlaceholder')} ${idx + 1}`,
             value: row.value,
             dataset: { secretInput: 'true' },
             onInput: (e) => { row.value = e.target.value; onChange(); },
@@ -944,7 +1200,13 @@
           el('button', {
             type: 'button',
             className: 'btn btn-danger btn-sm',
-            onClick: () => { rows.splice(idx, 1); renderAll(); },
+            'aria-label': `${t('remove')} ${label} ${idx + 1}`,
+            onClick: () => {
+              rows.splice(idx, 1);
+              if (pendingStdioConfirm?.kind === 'upsert') pendingStdioConfirm = null;
+              renderAll();
+              focusLastStandaloneKvKeyInput('btn-add-kv-row');
+            },
           }, t('remove'))
         )
       );
@@ -953,7 +1215,13 @@
       el('button', {
         type: 'button',
         className: 'btn btn-secondary btn-sm',
-        onClick: () => { rows.push({ key: '', value: '' }); renderAll(); },
+        dataset: { testid: 'btn-add-kv-row' },
+        onClick: () => {
+          rows.push({ key: '', value: '' });
+          if (pendingStdioConfirm?.kind === 'upsert') pendingStdioConfirm = null;
+          renderAll();
+          focusLastStandaloneKvKeyInput('btn-add-kv-row');
+        },
       }, t('addKvItem', label))
     );
     return container;
@@ -970,28 +1238,39 @@
         onKeydown: (e) => {
           if (isImeComposing(e)) return;
           if (e.key === 'Escape') {
-            scrubSensitiveState({ keepRawIfMalformed: true });
+            const triggerId = lastEditorTriggerTestId;
+            scrubSensitiveState({ keepRawIfMalformed: true, keepRawIfDirty: true });
             renderAll();
+            restoreStandaloneFocus(triggerId);
           }
         },
       },
       el('strong', null, editorState.mode === 'edit' ? t('editServerTitle', editorState.originalName) : t('addGlobalServerTitle')),
       el('div', { className: 'field' },
-        el('label', null, t('serverNameLabel')),
+        el('label', { for: 'input-server-name' }, t('serverNameLabel')),
         el('input', {
+          id: 'input-server-name',
           type: 'text',
+          spellcheck: 'false',
           value: editorState.name,
           dataset: { testid: 'input-server-name' },
-          onInput: (e) => { editorState.name = e.target.value; },
+          onInput: (e) => { editorState.name = e.target.value; if (pendingStdioConfirm?.kind === 'upsert') pendingStdioConfirm = null; },
         })
       ),
       el('div', { className: 'field' },
-        el('label', null, t('transportLabel')),
+        el('label', { for: 'select-transport' }, t('transportLabel')),
         el(
           'select',
           {
+            id: 'select-transport',
             value: editorState.transport,
-            onChange: (e) => { editorState.transport = e.target.value; pendingStdioConfirm = null; renderAll(); },
+            onChange: (e) => {
+              editorState.transport = e.target.value;
+              pendingStdioConfirm = null;
+              renderAll();
+              const sel = document.getElementById('select-transport');
+              if (sel && typeof sel.focus === 'function') sel.focus();
+            },
           },
           el('option', { value: TRANSPORT_KINDS.STREAMABLE_HTTP, selected: !isStdio }, t('transportHttpOption')),
           el('option', { value: TRANSPORT_KINDS.STDIO, selected: isStdio }, t('transportStdioOption'))
@@ -1000,28 +1279,37 @@
       isStdio
         ? [
             el('div', { className: 'field' },
-              el('label', null, t('commandLabel')),
-              el('input', { type: 'text', value: editorState.command, placeholder: 'node / npx / uvx', onInput: (e) => { editorState.command = e.target.value; } })
+              el('label', { for: 'input-stdio-command' }, t('commandLabel')),
+              el('input', { id: 'input-stdio-command', type: 'text', spellcheck: 'false', value: editorState.command, placeholder: 'node / npx / uvx', onInput: (e) => { editorState.command = e.target.value; if (pendingStdioConfirm?.kind === 'upsert') pendingStdioConfirm = null; } })
             ),
             el('div', { className: 'field' },
-              el('label', null, t('argsLabel')),
-              el('textarea', { rows: '3', value: editorState.argsText, onInput: (e) => { editorState.argsText = e.target.value; } })
+              el('label', { for: 'input-stdio-args' }, t('argsLabel')),
+              el('textarea', { id: 'input-stdio-args', rows: '3', spellcheck: 'false', value: editorState.argsText, onInput: (e) => { editorState.argsText = e.target.value; if (pendingStdioConfirm?.kind === 'upsert') pendingStdioConfirm = null; } })
             ),
-            renderKvEditor(t('envVarLabel'), editorState.envRows, () => {}),
+            renderKvEditor(t('envVarLabel'), editorState.envRows, () => { if (pendingStdioConfirm?.kind === 'upsert') pendingStdioConfirm = null; }),
           ]
         : [
             el('div', { className: 'field' },
-              el('label', null, t('endpointUrlLabel')),
-              el('input', { type: 'text', value: editorState.url, placeholder: 'https://example.com/mcp', onInput: (e) => { editorState.url = e.target.value; } })
+              el('label', { for: 'input-http-url' }, t('endpointUrlLabel')),
+              el('input', { id: 'input-http-url', type: 'text', spellcheck: 'false', value: editorState.url, placeholder: 'https://example.com/mcp', onInput: (e) => { editorState.url = e.target.value; if (pendingStdioConfirm?.kind === 'upsert') pendingStdioConfirm = null; } })
             ),
-            renderKvEditor(t('httpHeaderLabel'), editorState.headerRows, () => {}),
+            renderKvEditor(t('httpHeaderLabel'), editorState.headerRows, () => { if (pendingStdioConfirm?.kind === 'upsert') pendingStdioConfirm = null; }),
           ],
       pendingStdioConfirm?.kind === 'upsert' ? renderStdioConfirmPanel() : null,
       el(
         'div',
         { className: 'row-actions' },
-        el('button', { type: 'button', className: 'btn btn-primary', dataset: { testid: 'btn-save-server' }, onClick: () => void submitEditor(false) }, t('save')),
-        el('button', { type: 'button', className: 'btn', onClick: () => { scrubSensitiveState({ keepRawIfMalformed: true }); renderAll(); } }, t('cancel'))
+        el('button', { type: 'button', className: 'btn btn-primary', disabled: mutating, 'aria-busy': mutating ? 'true' : undefined, dataset: { testid: 'btn-save-server' }, onClick: () => void submitEditor(false) }, t('save')),
+        el('button', {
+          type: 'button',
+          className: 'btn',
+          onClick: () => {
+            const triggerId = lastEditorTriggerTestId;
+            scrubSensitiveState({ keepRawIfMalformed: true, keepRawIfDirty: true });
+            renderAll();
+            restoreStandaloneFocus(triggerId);
+          },
+        }, t('cancel'))
       )
     );
   }
@@ -1046,6 +1334,8 @@
               el('button', {
                 type: 'button',
                 className: 'btn btn-sm',
+                disabled: mutating,
+                'aria-busy': mutating ? 'true' : undefined,
                 dataset: { testid: `btn-import-legacy-${ls.name}` },
                 onClick: () => void submitImportLegacy(ls, false),
               }, t('importNamed', ls.name))
@@ -1078,7 +1368,14 @@
       }
     }
 
-    const formatTransport = (tr) => (tr === TRANSPORT_KINDS.STREAMABLE_HTTP ? 'HTTP' : tr === TRANSPORT_KINDS.STDIO ? 'Stdio' : tr || t('transportUnknown'));
+    const formatTransport = (tr) =>
+      tr === TRANSPORT_KINDS.STREAMABLE_HTTP
+        ? 'HTTP'
+        : tr === TRANSPORT_KINDS.STDIO
+          ? 'Stdio'
+          : tr === TRANSPORT_KINDS.LEGACY_SSE
+            ? t('transportLegacySse')
+            : t('transportUnknown');
     nodes.push(el('h2', { className: 'section-title' }, t('globalServersTitle', snapshot?.globalConfig?.servers?.length || 0)));
     const globalList = el('div', { className: 'server-list' });
     for (const s of snapshot?.globalConfig?.servers || []) {
@@ -1086,7 +1383,13 @@
         ? t('statusDisabled')
         : s.runtime?.status === MCP_SERVER_STATUS.READY
           ? t('statusReady')
-          : s.runtime?.status || t('statusConfigured');
+          : s.runtime?.status === MCP_SERVER_STATUS.PENDING
+            ? t('statusPending')
+            : s.runtime?.status === MCP_SERVER_STATUS.ERROR
+              ? t('statusError')
+              : s.runtime?.status === MCP_SERVER_STATUS.DISABLED_BY_ADMIN
+                ? t('statusDisabledByAdmin')
+                : t('statusConfigured');
       const badgeClass = s.disabled ? 'badge-muted' : s.runtime?.error ? 'badge-err' : s.runtime?.status === MCP_SERVER_STATUS.READY ? 'badge-ok' : 'badge-muted';
       globalList.appendChild(
         el(
@@ -1103,12 +1406,12 @@
               )
             ),
             el('div', { className: 'server-meta' }, s.spec?.url || s.spec?.serverUrl || s.spec?.command || ''),
-            s.runtime?.error ? el('div', { className: 'badge badge-err' }, s.runtime.error) : null
+            s.runtime?.error ? el('div', { className: 'server-error' }, s.runtime.error) : null
           ),
           el('div', { className: 'row-actions server-row-actions' },
-            el('button', { type: 'button', className: 'btn btn-sm', onClick: () => void handleToggleDisabled(s) }, s.disabled ? t('enable') : t('disable')),
-            el('button', { type: 'button', className: 'btn btn-sm', onClick: () => openEditorForServer(s) }, t('edit')),
-            el('button', { type: 'button', className: 'btn btn-danger btn-sm', onClick: () => void handleDelete(s) }, t('delete'))
+            el('button', { type: 'button', className: 'btn btn-sm', disabled: mutating, 'aria-busy': mutating ? 'true' : undefined, onClick: () => void handleToggleDisabled(s) }, s.disabled ? t('enable') : t('disable')),
+            el('button', { type: 'button', className: 'btn btn-sm', dataset: { testid: `btn-edit-${s.name}` }, onClick: () => openEditorForServer(s) }, t('edit')),
+            el('button', { type: 'button', className: 'btn btn-danger btn-sm', disabled: mutating, 'aria-busy': mutating ? 'true' : undefined, onClick: () => void handleDelete(s) }, t('delete'))
           )
         )
       );
@@ -1146,6 +1449,8 @@
               el('button', {
                 type: 'button',
                 className: 'btn btn-sm',
+                disabled: mutating,
+                'aria-busy': mutating ? 'true' : undefined,
                 dataset: { testid: `btn-clone-${safePluginKey}-${ps.name}` },
                 onClick: () => void submitClonePlugin(ps, false),
               }, t('cloneToGlobal'))
@@ -1161,10 +1466,19 @@
 
   function renderRawTab() {
     const ta = el('textarea', {
+      id: 'raw-json-textarea',
       className: 'mono',
+      'aria-label': t('rawJsonLabel'),
+      spellcheck: 'false',
       value: rawDraft,
       dataset: { testid: 'raw-json-textarea' },
-      onInput: (e) => { rawDraft = e.target.value; rawDraftDirty = true; },
+      onInput: (e) => {
+        if (!rawDraftDirty) {
+          rawDraftBaseSha256 = rawDraftBaseSha256 ?? (snapshot?.globalConfig?.sha256 ?? null);
+        }
+        rawDraft = e.target.value;
+        rawDraftDirty = true;
+      },
     });
     return [
       el(
@@ -1179,6 +1493,8 @@
           el('button', {
             type: 'button',
             className: 'btn btn-primary',
+            disabled: mutating,
+            'aria-busy': mutating ? 'true' : undefined,
             dataset: { testid: 'btn-save-raw' },
             onClick: () => void submitRawJson(false),
           }, t('validateAndSaveRaw'))
@@ -1188,31 +1504,78 @@
   }
 
   function renderAll() {
-    tabServers.classList.toggle('active', activeTab === 'servers');
-    tabServers.setAttribute('aria-selected', String(activeTab === 'servers'));
-    tabRaw.classList.toggle('active', activeTab === 'raw');
-    tabRaw.setAttribute('aria-selected', String(activeTab === 'raw'));
+    const isRaw = activeTab === 'raw';
+    if (btnAdd) {
+      btnAdd.disabled = Boolean(mutating || snapshot?.globalConfig?.malformed);
+    }
+    tabServers.classList.toggle('active', !isRaw);
+    tabServers.setAttribute('aria-selected', String(!isRaw));
+    tabServers.setAttribute('tabindex', isRaw ? '-1' : '0');
+    tabRaw.classList.toggle('active', isRaw);
+    tabRaw.setAttribute('aria-selected', String(isRaw));
+    tabRaw.setAttribute('tabindex', isRaw ? '0' : '-1');
+    if (panelServers) {
+      panelServers.hidden = isRaw;
+      if (isRaw) panelServers.setAttribute('hidden', '');
+      else panelServers.removeAttribute('hidden');
+    }
+    if (panelRaw) {
+      panelRaw.hidden = !isRaw;
+      if (isRaw) panelRaw.removeAttribute('hidden');
+      else panelRaw.setAttribute('hidden', '');
+    }
     renderBanners();
-    clearNode(mainRegion);
-    const content = activeTab === 'raw' ? renderRawTab() : renderServersTab();
+    const targetPanel = isRaw ? panelRaw : panelServers;
+    const otherPanel = isRaw ? panelServers : panelRaw;
+    clearNode(otherPanel);
+    clearNode(targetPanel);
+    const content = isRaw ? renderRawTab() : renderServersTab();
     for (const node of content) {
-      if (node) mainRegion.appendChild(node);
+      if (node && targetPanel) targetPanel.appendChild(node);
     }
   }
 
-  tabServers.addEventListener('click', () => {
+  function switchToTab(nextTab, { focusTab = false } = {}) {
+    if (nextTab === 'raw') {
+      activeTab = 'raw';
+      pastePreview = null;
+      scrubSensitiveState({ keepRawIfMalformed: true, keepRawIfDirty: true });
+      renderAll();
+      if (focusTab) tabRaw.focus();
+      if (!rawDraftDirty) {
+        void loadSnapshot(true);
+      }
+      return;
+    }
     activeTab = 'servers';
     pastePreview = null;
-    scrubSensitiveState({ keepRawIfMalformed: true });
+    scrubSensitiveState({ keepRawIfMalformed: true, keepRawIfDirty: true });
     renderAll();
+    if (focusTab) tabServers.focus();
+  }
+
+  tabServers.addEventListener('click', () => switchToTab('servers'));
+  tabRaw.addEventListener('click', () => switchToTab('raw'));
+  if (tabsEl) {
+    tabsEl.addEventListener('keydown', (e) => {
+      if (isImeComposing(e)) return;
+      if (e.key !== 'ArrowLeft' && e.key !== 'ArrowRight' && e.key !== 'Home' && e.key !== 'End') return;
+      e.preventDefault();
+      const goRaw = e.key === 'End' ? true : e.key === 'Home' ? false : activeTab === 'servers';
+      switchToTab(goRaw ? 'raw' : 'servers', { focusTab: true });
+    });
+  }
+  btnRefresh.addEventListener('click', () => {
+    if (rawDraftDirty && typeof window !== 'undefined' && typeof window.confirm === 'function') {
+      if (!window.confirm(t('confirmDiscardRawDraft'))) {
+        return;
+      }
+      rawDraft = '';
+      rawDraftDirty = false;
+      rawDraftBaseSha256 = null;
+    }
+    void loadSnapshot(activeTab === 'raw');
   });
-  tabRaw.addEventListener('click', () => {
-    activeTab = 'raw';
-    pastePreview = null;
-    scrubSensitiveState({ keepRawIfMalformed: true });
-    void loadSnapshot(true);
-  });
-  btnRefresh.addEventListener('click', () => void loadSnapshot(activeTab === 'raw'));
   btnAdd.addEventListener('click', () => openEditorForServer(null));
   if (btnLangEn) btnLangEn.addEventListener('click', () => setLanguage('en'));
   if (btnLangKo) btnLangKo.addEventListener('click', () => setLanguage('ko'));
@@ -1220,7 +1583,15 @@
   function isTrustedParentOrigin(origin) {
     if (!origin || origin === 'null') return false;
     if (origin === window.location.origin) return true;
-    return /^(?:vscode-webview|vscode-file|antigravity|app):/i.test(origin);
+    const parsed = URL.parse(String(origin));
+    if (!parsed || parsed.username || parsed.password) return false;
+    if (parsed.protocol === 'vscode-file:') {
+      return parsed.hostname === '' || parsed.hostname === 'vscode-app';
+    }
+    if (parsed.protocol === 'vscode-webview:' || parsed.protocol === 'antigravity:' || parsed.protocol === 'app:') {
+      return /^[a-z0-9][a-z0-9.-]*$/i.test(parsed.hostname);
+    }
+    return false;
   }
 
   window.addEventListener('message', (event) => {
@@ -1241,14 +1612,19 @@
     // never resolves getWorkspaceUris() until the host sends a workspace-change postMessage.
     // Subsequent workspace-change events are handled exclusively by the strict message listener above.
     if (window.sidecar && typeof window.sidecar.getWorkspaceUris === 'function') {
+      let timerId = null;
       try {
         const initialUris = await Promise.race([
           window.sidecar.getWorkspaceUris(),
-          new Promise((resolve) => setTimeout(() => resolve(null), 100)),
+          new Promise((resolve) => {
+            timerId = setTimeout(() => resolve(null), 100);
+          }),
         ]);
         if (Array.isArray(initialUris)) workspaceUris = [...initialUris];
-      } catch {
-        // Ignore if preload does not provide workspace list yet
+      } catch (err) {
+        warnStandalone('sidecar.getWorkspaceUris skipped', err, 'ERR_WORKSPACE_URIS_FAILED');
+      } finally {
+        if (timerId !== null) clearTimeout(timerId);
       }
     }
     await loadSnapshot(false);

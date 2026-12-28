@@ -17,6 +17,21 @@ const { sha256Hex } = require("./sha256.js");
  */
 
 
+const _WeakSetProtoHas = WeakSet.prototype.has;
+const _WeakSetProtoAdd = WeakSet.prototype.add;
+const _ReflectApply = Reflect.apply;
+const _ObjectHasOwn = Object.hasOwn;
+const _ObjectEntries = Object.entries;
+const _ObjectKeys = Object.keys;
+
+/**
+ * Maximum allowed JSON nesting depth in config documents.
+ * Prevents V8 `JSON.stringify` call-stack overflow and quadratic 2-space indent amplification.
+ *
+ * @type {64}
+ */
+const MAX_JSON_NESTING_DEPTH = 64;
+
 function detectEol(text) {
   return String(text || '').includes('\r\n') ? '\r\n' : '\n';
 }
@@ -34,19 +49,38 @@ function extractSyntaxPosition(rawText, errorMessage) {
   };
 }
 
-function hasForbiddenKeyRecursive(node) {
-  if (!node || typeof node !== 'object') return null;
-  if (Array.isArray(node)) {
-    for (const item of node) {
-      const hit = hasForbiddenKeyRecursive(item);
-      if (hit) return hit;
+function inspectDocumentStructure(root, maxDepth = MAX_JSON_NESTING_DEPTH) {
+  if (!root || typeof root !== 'object') return null;
+  const stack = [{ node: root, depth: 0 }];
+  const seen = new WeakSet();
+  while (stack.length > 0) {
+    const current = stack.pop();
+    const { node, depth } = current;
+    if (depth > maxDepth) {
+      return { kind: 'depth', maxDepth };
     }
-    return null;
-  }
-  for (const key of Object.keys(node)) {
-    if (FORBIDDEN_OBJECT_KEYS.has(key)) return key;
-    const hit = hasForbiddenKeyRecursive(node[key]);
-    if (hit) return hit;
+    if (!node || typeof node !== 'object' || _ReflectApply(_WeakSetProtoHas, seen, [node])) continue;
+    _ReflectApply(_WeakSetProtoAdd, seen, [node]);
+    if (Array.isArray(node)) {
+      for (let i = node.length - 1; i >= 0; i -= 1) {
+        const item = node[i];
+        if (item && typeof item === 'object') {
+          stack.push({ node: item, depth: depth + 1 });
+        }
+      }
+      continue;
+    }
+    const entries = _ObjectEntries(node);
+    for (let i = 0; i < entries.length; i += 1) {
+      const [key] = entries[i];
+      if (FORBIDDEN_OBJECT_KEYS.has(key)) return { kind: 'forbidden', key };
+    }
+    for (let i = entries.length - 1; i >= 0; i -= 1) {
+      const [, value] = entries[i];
+      if (value && typeof value === 'object') {
+        stack.push({ node: value, depth: depth + 1 });
+      }
+    }
   }
   return null;
 }
@@ -63,6 +97,32 @@ function hasForbiddenKeyRecursive(node) {
  * @property {string} rawText
  * @property {{ message: string, line: number | null, column: number | null } | null} parseError
  */
+
+function readOwnPlainEntry(obj, key) {
+  if (!isPlainObject(obj)) return undefined;
+  const entries = _ObjectEntries(obj);
+  for (let i = 0; i < entries.length; i += 1) {
+    if (entries[i][0] === key) return entries[i][1];
+  }
+  return undefined;
+}
+
+function replacePlainKey(obj, key, value) {
+  const entries = [];
+  let replaced = false;
+  for (const [k, v] of Object.entries(obj)) {
+    if (k === key) {
+      entries.push([k, value]);
+      replaced = true;
+    } else {
+      entries.push([k, v]);
+    }
+  }
+  if (!replaced) {
+    entries.push([key, value]);
+  }
+  return Object.fromEntries(entries);
+}
 
 /**
  * Parses `rawText` fail-closed.
@@ -81,7 +141,7 @@ async function parseConfigDocument(rawText, exists = true, serversRootKey = 'mcp
       exists: false,
       sha256: null,
       eol: '\n',
-      doc: { [serversRootKey]: {} },
+      doc: Object.fromEntries([[serversRootKey, {}]]),
       servers: {},
       rawText: '',
       parseError: null,
@@ -150,8 +210,8 @@ async function parseConfigDocument(rawText, exists = true, serversRootKey = 'mcp
     };
   }
 
-  const forbidden = hasForbiddenKeyRecursive(parsed);
-  if (forbidden) {
+  const structureIssue = inspectDocumentStructure(parsed, MAX_JSON_NESTING_DEPTH);
+  if (structureIssue) {
     return {
       ok: false,
       code: ERROR_CODES.VALIDATION_ERROR,
@@ -162,14 +222,17 @@ async function parseConfigDocument(rawText, exists = true, serversRootKey = 'mcp
       servers: {},
       rawText: text,
       parseError: {
-        message: `Forbidden key "${forbidden}" detected in config JSON.`,
+        message:
+          structureIssue.kind === 'depth'
+            ? `Config JSON exceeds maximum nesting depth (${structureIssue.maxDepth}).`
+            : `Forbidden key "${structureIssue.key}" detected in config JSON.`,
         line: null,
         column: null,
       },
     };
   }
 
-  const serversObj = parsed[serversRootKey];
+  const serversObj = readOwnPlainEntry(parsed, serversRootKey);
   if (serversObj !== undefined && !isPlainObject(serversObj)) {
     return {
       ok: false,
@@ -221,38 +284,47 @@ function serializeConfigDocument(doc, eol = '\n') {
  */
 function mergeServerSpecLossless(existingSpec, nextSpec) {
   const base = isPlainObject(existingSpec) ? { ...existingSpec } : {};
-  const isNextStdio = nextSpec.command !== undefined;
-  const isNextHttp = nextSpec.url !== undefined || nextSpec.serverUrl !== undefined;
+  const hasOwnCommand = isPlainObject(nextSpec) && _ObjectHasOwn(nextSpec, 'command') && nextSpec.command !== undefined;
+  const hasOwnUrl = isPlainObject(nextSpec) && _ObjectHasOwn(nextSpec, 'url') && nextSpec.url !== undefined;
+  const hasOwnServerUrl = isPlainObject(nextSpec) && _ObjectHasOwn(nextSpec, 'serverUrl') && nextSpec.serverUrl !== undefined;
+  const isNextStdio = hasOwnCommand;
+  const isNextHttp = hasOwnUrl || hasOwnServerUrl;
 
   if (isNextStdio) {
     delete base.url;
     delete base.serverUrl;
     delete base.headers;
     base.command = nextSpec.command;
-    if (Array.isArray(nextSpec.args) && nextSpec.args.length > 0) base.args = [...nextSpec.args];
+    const nextArgs = _ObjectHasOwn(nextSpec, 'args') ? nextSpec.args : undefined;
+    if (Array.isArray(nextArgs) && nextArgs.length > 0) base.args = [...nextArgs];
     else delete base.args;
-    if (isPlainObject(nextSpec.env) && Object.keys(nextSpec.env).length > 0) base.env = { ...nextSpec.env };
+    const nextEnv = _ObjectHasOwn(nextSpec, 'env') ? nextSpec.env : undefined;
+    if (isPlainObject(nextEnv) && _ObjectKeys(nextEnv).length > 0) base.env = { ...nextEnv };
     else delete base.env;
   } else if (isNextHttp) {
     delete base.command;
     delete base.args;
     delete base.env;
     delete base.serverUrl;
-    base.url = nextSpec.url !== undefined ? nextSpec.url : nextSpec.serverUrl;
-    if (isPlainObject(nextSpec.headers) && Object.keys(nextSpec.headers).length > 0) {
-      base.headers = { ...nextSpec.headers };
+    base.url = hasOwnUrl ? nextSpec.url : nextSpec.serverUrl;
+    const nextHeaders = _ObjectHasOwn(nextSpec, 'headers') ? nextSpec.headers : undefined;
+    if (isPlainObject(nextHeaders) && _ObjectKeys(nextHeaders).length > 0) {
+      base.headers = { ...nextHeaders };
     } else {
       delete base.headers;
     }
   }
 
-  if (typeof nextSpec.disabled === 'boolean') {
-    if (nextSpec.disabled) base.disabled = true;
+  const nextDisabled = isPlainObject(nextSpec) && _ObjectHasOwn(nextSpec, 'disabled') ? nextSpec.disabled : undefined;
+  if (typeof nextDisabled === 'boolean') {
+    if (nextDisabled) base.disabled = true;
     else delete base.disabled;
   }
 
-  if (Array.isArray(nextSpec.disabledTools)) {
-    if (nextSpec.disabledTools.length > 0) base.disabledTools = [...nextSpec.disabledTools];
+  const nextDisabledTools =
+    isPlainObject(nextSpec) && _ObjectHasOwn(nextSpec, 'disabledTools') ? nextSpec.disabledTools : undefined;
+  if (Array.isArray(nextDisabledTools)) {
+    if (nextDisabledTools.length > 0) base.disabledTools = [...nextDisabledTools];
     else delete base.disabledTools;
   }
 
@@ -268,32 +340,32 @@ function mergeServerSpecLossless(existingSpec, nextSpec) {
  * @returns {string}
  */
 function applyUpsertToDocument(parsedDoc, { name, originalName = null, spec }, serversRootKey = 'mcpServers') {
-  const nextDoc = { ...parsedDoc.doc };
-  const prevServers = isPlainObject(parsedDoc.doc[serversRootKey]) ? parsedDoc.doc[serversRootKey] : {};
-  const nextServers = {};
+  const rawPrev = readOwnPlainEntry(parsedDoc.doc, serversRootKey);
+  const prevServers = isPlainObject(rawPrev) ? rawPrev : {};
   const targetLookup = originalName || name;
   const existingSpec = Object.hasOwn(prevServers, targetLookup)
-    ? prevServers[targetLookup]
+    ? readOwnPlainEntry(prevServers, targetLookup)
     : null;
   const merged = mergeServerSpecLossless(existingSpec, spec);
 
+  const nextEntries = [];
   let inserted = false;
   for (const [k, v] of Object.entries(prevServers)) {
     if (originalName && k === originalName) {
-      nextServers[name] = merged;
+      nextEntries.push([name, merged]);
       inserted = true;
     } else if (!originalName && k === name) {
-      nextServers[name] = merged;
+      nextEntries.push([name, merged]);
       inserted = true;
     } else {
-      nextServers[k] = v;
+      nextEntries.push([k, v]);
     }
   }
   if (!inserted) {
-    nextServers[name] = merged;
+    nextEntries.push([name, merged]);
   }
 
-  nextDoc[serversRootKey] = nextServers;
+  const nextDoc = replacePlainKey(parsedDoc.doc, serversRootKey, Object.fromEntries(nextEntries));
   return serializeConfigDocument(nextDoc, parsedDoc.eol);
 }
 
@@ -307,17 +379,17 @@ function applyUpsertToDocument(parsedDoc, { name, originalName = null, spec }, s
  * @returns {string | null}
  */
 function applyToggleDisabledToDocument(parsedDoc, name, disabled, serversRootKey = 'mcpServers') {
-  const prevServers = isPlainObject(parsedDoc.doc[serversRootKey]) ? parsedDoc.doc[serversRootKey] : {};
+  const rawPrev = readOwnPlainEntry(parsedDoc.doc, serversRootKey);
+  const prevServers = isPlainObject(rawPrev) ? rawPrev : {};
   if (!Object.hasOwn(prevServers, name)) {
     return null;
   }
-  const nextDoc = { ...parsedDoc.doc };
-  const nextServers = { ...prevServers };
-  const updated = { ...prevServers[name] };
+  const existing = readOwnPlainEntry(prevServers, name);
+  const updated = { ...(isPlainObject(existing) ? existing : {}) };
   if (disabled) updated.disabled = true;
   else delete updated.disabled;
-  nextServers[name] = updated;
-  nextDoc[serversRootKey] = nextServers;
+  const nextServers = replacePlainKey(prevServers, name, updated);
+  const nextDoc = replacePlainKey(parsedDoc.doc, serversRootKey, nextServers);
   return serializeConfigDocument(nextDoc, parsedDoc.eol);
 }
 
@@ -330,19 +402,20 @@ function applyToggleDisabledToDocument(parsedDoc, name, disabled, serversRootKey
  * @returns {string | null}
  */
 function applyDeleteFromDocument(parsedDoc, name, serversRootKey = 'mcpServers') {
-  const prevServers = isPlainObject(parsedDoc.doc[serversRootKey]) ? parsedDoc.doc[serversRootKey] : {};
+  const rawPrev = readOwnPlainEntry(parsedDoc.doc, serversRootKey);
+  const prevServers = isPlainObject(rawPrev) ? rawPrev : {};
   if (!Object.hasOwn(prevServers, name)) {
     return null;
   }
-  const nextDoc = { ...parsedDoc.doc };
-  const nextServers = {};
+  const nextEntries = [];
   for (const [k, v] of Object.entries(prevServers)) {
-    if (k !== name) nextServers[k] = v;
+    if (k !== name) nextEntries.push([k, v]);
   }
-  nextDoc[serversRootKey] = nextServers;
+  const nextDoc = replacePlainKey(parsedDoc.doc, serversRootKey, Object.fromEntries(nextEntries));
   return serializeConfigDocument(nextDoc, parsedDoc.eol);
 }
 
+exports.MAX_JSON_NESTING_DEPTH = MAX_JSON_NESTING_DEPTH;
 exports.parseConfigDocument = parseConfigDocument;
 exports.serializeConfigDocument = serializeConfigDocument;
 exports.mergeServerSpecLossless = mergeServerSpecLossless;

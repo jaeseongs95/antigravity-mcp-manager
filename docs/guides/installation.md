@@ -6,7 +6,7 @@ This guide covers installing Antigravity MCP Manager on Antigravity Desktop and 
 
 ## Prerequisites
 
-- [Extenra](https://github.com/jaeseongs95/extenra) `v6.0.1+` (upgrade first via `extenra --upgrade`; required for Node.js 24 runtime parity, `AddonManifest.v4` multi-file modular renderer bundles, isolated in-place update staging, trusted GitHub installation/updates, mobile-first Remote Web & workspace iframe support, backup restore, per-server `refresh-server` & live refresh, and OAuth)
+- [Extenra](https://github.com/jaeseongs95/extenra) `v6.1.0+` (upgrade first via `extenra --upgrade`; required for Node.js 24 runtime parity, `AddonManifest.v4` multi-file modular renderer bundles, `AnalyzerPolicyV1` static verification, closed Shadow DOM overlay isolation, `ctx.files.exportText`, isolated in-place update staging, trusted GitHub installation/updates, mobile-first Remote Web & workspace iframe support, backup restore, per-server `refresh-server` & live refresh, and OAuth)
 - For source builds: Node.js `>= 24.0.0`
 
 ## Install on Antigravity Desktop
@@ -51,6 +51,7 @@ Confirm `antigravity-mcp-manager` is active and approved, `unapprovedTrustedAddo
 ### Option B: Build the Userscript locally
 
 ```bash
+npm ci --ignore-scripts
 npm run build:renderer
 npm run build:userscript
 npm run check:userscript

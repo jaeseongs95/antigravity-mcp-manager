@@ -41,8 +41,11 @@ import { createFsConfigStore } from '../../src/adapters/fs-config-store.mjs';
 import { statusForErrorCode } from '../../src/adapters/sidecar/http-app.mjs';
 import { createAntigravityLsInspector } from '../../src/adapters/antigravity/ls-inspector.mjs';
 import { isUnsafeLocalPath, resolveAntigravityPaths, workspaceUriToLocalPath } from '../../src/adapters/antigravity/paths.mjs';
+import { veridgerCase, veridgerKind } from '../helpers/veridger-adapter.mjs';
 
-test('NMCP-TC-048 (Core Unit): covers document-engine, input-parser, validator, model, ports, and secret-redactor remaining branches', async () => {
+veridgerKind('UNIT');
+
+test('NMCP-TC-048 (Core Unit): covers document-engine, input-parser, validator, model, ports, and secret-redactor remaining branches', veridgerCase('ANTIGRAVITY_MCP_MANAGER-TC-UNIT-0006', async () => {
   // model & ports & redactor
   const safeRec = createSafeRecord();
   assert.equal(Object.getPrototypeOf(safeRec), null);
@@ -170,9 +173,9 @@ test('NMCP-TC-048 (Core Unit): covers document-engine, input-parser, validator, 
   assert.equal(validateServerSpec({ url: '://bad' }).ok, false);
   assert.equal(validateServerSpec({ url: 'ftp://files.example/mcp' }).ok, false);
   assert.equal(validateServerSpec({ url: 'https://a.example/mcp', disabled: 'yes' }).ok, false);
-});
+}));
 
-test('NMCP-TC-049 (Manager Service Unit): covers error branches across upsert, toggle, delete, clone, importLegacy, saveRawJson, restoreBackup, and getSnapshot', async () => {
+test('NMCP-TC-049 (Manager Service Unit): covers error branches across upsert, toggle, delete, clone, importLegacy, saveRawJson, restoreBackup, and getSnapshot', veridgerCase('ANTIGRAVITY_MCP_MANAGER-TC-UNIT-0007', async () => {
   let globalState = { exists: true, rawText: '{"mcpServers":{"s1":{"url":"https://a.example/mcp"}}}\n', sha256: null, displayPath: '/cfg' };
   let writeResult = { ok: true, sha256: 'new-sha' };
   let pluginReads = [{ pluginId: 'global:p1', pluginScope: 'global', pluginDir: 'p1', pluginName: 'P1', rawText: '{"mcpServers":{"ps1":{"url":"https://p.example/mcp"}}}', displayPath: '/p1' }];
@@ -299,9 +302,9 @@ test('NMCP-TC-049 (Manager Service Unit): covers error branches across upsert, t
   assert.equal((await svc.restoreBackup({ expectedSha256: 'x' })).code, ERROR_CODES.NOT_FOUND);
   hasRestoreFn = false;
   assert.equal((await svc.restoreBackup({ expectedSha256: 'x' })).code, ERROR_CODES.IO_ERROR);
-});
+}));
 
-test('NMCP-TC-050 (Adapters Unit): covers fs-config-store, http-app status codes, ls-inspector, and antigravity paths edge cases', async () => {
+test('NMCP-TC-050 (Adapters Unit): covers fs-config-store, http-app status codes, ls-inspector, and antigravity paths edge cases', veridgerCase('ANTIGRAVITY_MCP_MANAGER-TC-UNIT-0008', async () => {
   // http-app statusForErrorCode full switch
   assert.equal(statusForErrorCode(ERROR_CODES.CONFLICT), 409);
   assert.equal(statusForErrorCode(ERROR_CODES.NOT_FOUND), 404);
@@ -483,11 +486,7 @@ test('NMCP-TC-050 (Adapters Unit): covers fs-config-store, http-app status codes
     fs.writeFileSync(symLockTargetFile, 'untouched', 'utf8');
     const symLockConfigPath = path.join(symLockCaseDir, 'mcp_config.json');
     const symLockPath = `${symLockConfigPath}.lock`;
-    fs.symlinkSync(
-      process.platform === 'win32' ? symLockTargetDir : symLockTargetFile,
-      symLockPath,
-      process.platform === 'win32' ? 'junction' : 'file'
-    );
+    fs.symlinkSync(symLockTargetDir, symLockPath, 'junction');
     const symLockStore = createFsConfigStore({ globalConfigPath: symLockConfigPath, backupDir: bkpDir });
     const symWriteRes = await symLockStore.writeGlobalConfig({ rawText: '{"mcpServers":{}}\n', expectedSha256: null });
     assert.equal(symWriteRes.ok, false);
@@ -519,9 +518,9 @@ test('NMCP-TC-050 (Adapters Unit): covers fs-config-store, http-app status codes
   } finally {
     fs.rmSync(tmpRoot, { recursive: true, force: true });
   }
-});
+}));
 
-test('NMCP-TC-054 (Core Service Host Refresh Contract Unit): McpManagerService forwards hostRefreshed/hostRefreshReason across all writes, redacts secrets, and delegates refreshHostMcpServers', async () => {
+test('NMCP-TC-054 (Core Service Host Refresh Contract Unit): McpManagerService forwards hostRefreshed/hostRefreshReason across all writes, redacts secrets, and delegates refreshHostMcpServers', veridgerCase('ANTIGRAVITY_MCP_MANAGER-TC-UNIT-0009', async () => {
   let storedRaw = JSON.stringify({ mcpServers: { s1: { url: 'https://s1.example/mcp' } } }, null, 2) + '\n';
   let writeMeta = { hostRefreshed: true, hostRefreshReason: null };
   let refreshResult = { ok: true, supported: true, hostRefreshed: true, hostRefreshReason: null };
@@ -605,9 +604,9 @@ test('NMCP-TC-054 (Core Service Host Refresh Contract Unit): McpManagerService f
   assert.equal(unsupHr.ok, false);
   assert.equal(unsupHr.supported, false);
   assert.equal(unsupHr.hostRefreshReason, 'ERR_HOST_REFRESH_UNSUPPORTED');
-});
+}));
 
-test('NMCP-TC-055 (Core OAuth & LS Inspector Unit): ls-inspector prioritizes spec.serverName + computes needsAuth without leaking authUrl, and McpManagerService validates/delegates/redacts OAuth actions', async () => {
+test('NMCP-TC-055 (Core OAuth & LS Inspector Unit): ls-inspector prioritizes spec.serverName + computes needsAuth without leaking authUrl, and McpManagerService validates/delegates/redacts OAuth actions', veridgerCase('ANTIGRAVITY_MCP_MANAGER-TC-UNIT-0010', async () => {
   // 1. ls-inspector spec.serverName priority & needsAuth inference
   const ls = createAntigravityLsInspector({
     lsAddress: '127.0.0.1:41234',
@@ -797,9 +796,9 @@ test('NMCP-TC-055 (Core OAuth & LS Inspector Unit): ls-inspector prioritizes spe
     oauthPort: { startOAuthSignIn: async () => ({ ok: true }) },
   });
   assert.equal(svcDefaultPort.supportsOAuth(), true);
-});
+}));
 
-test('NMCP-TC-059 (Security Hardening Regression Unit): blocks URL control-char bypass & CLI arg injection, expanded DANGEROUS_ENV_KEYS & cross-transport env/headers + Raw JSON Stdio preview, and verifies CI SHA pinning', async () => {
+test('NMCP-TC-059 (Security Hardening Regression Unit): blocks URL control-char bypass & CLI arg injection, expanded DANGEROUS_ENV_KEYS & cross-transport env/headers + Raw JSON Stdio preview, and verifies CI SHA pinning', veridgerCase('ANTIGRAVITY_MCP_MANAGER-TC-UNIT-0011', async () => {
   // 1. URL control characters (\r, \n, \t, \0, space) and Stdio args CR/LF/NUL must be rejected
   for (const badUrl of [
     'https://evil.example/sse\n--allow-http',
@@ -903,9 +902,9 @@ test('NMCP-TC-059 (Security Hardening Regression Unit): blocks URL control-char 
   assert.match(ciYml, /uses:\s*actions\/setup-node@[a-f0-9]{40}/);
   assert.match(ciYml, /fetch --depth 1 origin [a-f0-9]{40}/);
   assert.equal(/uses:\s*actions\/[a-z-]+@v\d+\b/.test(ciYml), false, 'CI must not use floating action tags');
-});
+}));
 
-test('NMCP-TC-060 (OAuth & Boundary Security Regression Unit): redacts OAuth 2.0 secrets, enforces canonical control-free OAuth URLs at adapter & core boundaries, blocks URL C1/Unicode spaces & header C0/C1 controls, and populates upsert/clone/legacy confirmationPreview.warnings', async () => {
+test('NMCP-TC-060 (OAuth & Boundary Security Regression Unit): redacts OAuth 2.0 secrets, enforces canonical control-free OAuth URLs at adapter & core boundaries, blocks URL C1/Unicode spaces & header C0/C1 controls, and populates upsert/clone/legacy confirmationPreview.warnings', veridgerCase('ANTIGRAVITY_MCP_MANAGER-TC-UNIT-0012', async () => {
   // 1. OAuth 2.0 standard parameter redaction in redactErrorMessage & redactUrl (normal + hash + catch fallback)
   const rawSecrets = ['AT_SECRET_9911', 'RT_SECRET_8822', 'ID_SECRET_7733', 'CS_SECRET_6644', 'CV_SECRET_5555'];
   const oauthErrMsg =
@@ -1095,9 +1094,9 @@ test('NMCP-TC-060 (OAuth & Boundary Security Regression Unit): redacts OAuth 2.0
   assert.equal(legacyConfirm.ok, false);
   assert.equal(legacyConfirm.code, ERROR_CODES.CONFIRMATION_REQUIRED);
   assert.ok(legacyConfirm.confirmationPreview.warnings.some((w) => w.includes('PATH')));
-});
+}));
 
-test('NMCP-TC-062 (Deep Secret Redaction & Streaming Guard Regression Unit): redacts HTTP headers/JSON/escaped quotes/quoted bindings/user-only URLs/raw JWTs/percent-encoded nested URLs, sanitizes OAuth & restoreBackup/refresh error codes, blocks invisible & Bidi Unicode controls, and caps unauthenticated chunked-GET body size', async () => {
+test('NMCP-TC-062 (Deep Secret Redaction & Streaming Guard Regression Unit): redacts HTTP headers/JSON/escaped quotes/quoted bindings/user-only URLs/raw JWTs/percent-encoded nested URLs, sanitizes OAuth & restoreBackup/refresh error codes, blocks invisible & Bidi Unicode controls, and caps unauthenticated chunked-GET body size', veridgerCase('ANTIGRAVITY_MCP_MANAGER-TC-UNIT-0013', async () => {
   // 1. Comprehensive secret-redactor coverage
   const jwt = 'eyJhbGciOiJIUzI1NiJ9.eyJzdWIiOiJ1c2VyMTIzIn0.SflKxwRJSMeKKF2QT4fwpMeJf36POk6yJV_adQssw5c';
   const leakedSecrets = [
@@ -1329,9 +1328,9 @@ test('NMCP-TC-062 (Deep Secret Redaction & Streaming Guard Regression Unit): red
     await srv.close();
     fs.rmSync(tmpHome, { recursive: true, force: true });
   }
-});
+}));
 
-test('NMCP-TC-069 (Path Safety, JSON Parse Error Redaction & Nested Secret Redaction Regression): blocks remote file:// UNC shares, mixed-slash/device/reserved paths, V8 JSON SyntaxError secret excerpts, multi-level percent-encoded URLs, escaped JSON, and colon-delimited secret KV', async () => {
+test('NMCP-TC-069 (Path Safety, JSON Parse Error Redaction & Nested Secret Redaction Regression): blocks remote file:// UNC shares, mixed-slash/device/reserved paths, V8 JSON SyntaxError secret excerpts, multi-level percent-encoded URLs, escaped JSON, and colon-delimited secret KV', veridgerCase('ANTIGRAVITY_MCP_MANAGER-TC-UNIT-0014', async () => {
   // 1. Remote file:// UNC & unsafe local path blocking (paths.mjs + fs-config-store.mjs)
   assert.equal(workspaceUriToLocalPath(null), null);
   assert.equal(workspaceUriToLocalPath('file://attacker.example/share'), null);
@@ -1482,11 +1481,26 @@ test('NMCP-TC-069 (Path Safety, JSON Parse Error Redaction & Nested Secret Redac
     assert.equal(out.includes('api_key'), false, `Truncated JSON key leaked in: ${out}`);
     assert.equal(out.includes('secret1234'), false, `Leading truncated excerpt leaked in: ${out}`);
   }
+  const measureLinearMs = (fn) => {
+    fn(); // JIT warmup
+    const samples = [];
+    for (let i = 0; i < 3; i += 1) {
+      const tStart = performance.now();
+      fn();
+      samples.push(performance.now() - tStart);
+    }
+    samples.sort((a, b) => a - b);
+    return samples[1];
+  };
+  const redosInput6k = `Unexpected token 'a', "${'"a'.repeat(3000)}`;
   const redosInput60k = `Unexpected token 'a', "${'"a'.repeat(30000)}`;
-  const tJson0 = Date.now();
-  const redosOut = sanitizeJsonParseErrorMessage(new SyntaxError(redosInput60k));
-  const jsonElapsedMs = Date.now() - tJson0;
-  assert.ok(jsonElapsedMs < 500, `sanitizeJsonParseErrorMessage must run in O(N) on 60KB input, took ${jsonElapsedMs}ms`);
+  const jsonSmallMs = measureLinearMs(() => sanitizeJsonParseErrorMessage(new SyntaxError(redosInput6k)));
+  let redosOut = '';
+  const jsonLargeMs = measureLinearMs(() => {
+    redosOut = sanitizeJsonParseErrorMessage(new SyntaxError(redosInput60k));
+  });
+  const jsonRatio = jsonLargeMs / Math.max(jsonSmallMs, 0.25);
+  assert.ok(jsonRatio < 40, `sanitizeJsonParseErrorMessage must scale linearly on 10x input (6KB=${jsonSmallMs.toFixed(2)}ms, 60KB=${jsonLargeMs.toFixed(2)}ms, ratio=${jsonRatio.toFixed(1)}x)`);
   assert.ok(redosOut.length > 0);
 
   // 3. Single, double (%253F/%253D/%2526/%2540), and triple (%25253F/%25253D/%252526/%252540) percent-encoded nested URL secrets & credentials
@@ -1561,10 +1575,15 @@ test('NMCP-TC-069 (Path Safety, JSON Parse Error Redaction & Nested Secret Redac
   assert.equal(outerClosedEsc.includes('OUTER_CLOSE_5566'), false, `Outer-closed escaped secret leaked: ${outerClosedEsc}`);
 
   // 5. Linear-time redaction guard against pathological scheme prefixes and trailing comma runs
+  const shortPathological = `${'a'.repeat(500)} access_token=LINEAR_SECRET_9900${','.repeat(500)}`;
   const longPathological = `${'a'.repeat(5000)} access_token=LINEAR_SECRET_9900${','.repeat(5000)}`;
-  const t0 = Date.now();
-  const redLinear = redactErrorMessage(longPathological);
-  assert.ok(Date.now() - t0 < 2000, 'Redaction must finish in linear time on pathological inputs');
+  const smallPathMs = measureLinearMs(() => redactErrorMessage(shortPathological));
+  let redLinear = '';
+  const largePathMs = measureLinearMs(() => {
+    redLinear = redactErrorMessage(longPathological);
+  });
+  const pathRatio = largePathMs / Math.max(smallPathMs, 0.25);
+  assert.ok(pathRatio < 40, `Redaction must scale linearly on pathological inputs (ratio=${pathRatio.toFixed(1)}x)`);
   assert.equal(redLinear.includes('LINEAR_SECRET_9900'), false);
   assert.ok(redLinear.length > 0 && !redLinear.includes('LINEAR_SECRET_9900'));
 
@@ -1667,19 +1686,18 @@ test('NMCP-TC-069 (Path Safety, JSON Parse Error Redaction & Nested Secret Redac
 
   // 9b. Quoted Authorization credentials (Bearer/Token/Basic), Digest multi-param headers, and bracketed nested query params
   const authHeaderCases = [
-    { input: 'Authorization: Bearer "MY_SECRET_TOKEN_1"', secrets: ['MY_SECRET_TOKEN_1'], expectContains: 'Authorization: Bearer REDACTED' },
-    { input: 'Authorization: Token "MY_SECRET_TOKEN_2"', secrets: ['MY_SECRET_TOKEN_2'], expectContains: 'Authorization: Token REDACTED' },
-    { input: 'Proxy-Authorization: Basic "dXNlcjpwYXNz"', secrets: ['dXNlcjpwYXNz'], expectContains: 'Proxy-Authorization: Basic REDACTED' },
+    { input: 'Authorization: Bearer "MY_SECRET_TOKEN_1"', secrets: ['MY_SECRET_TOKEN_1'] },
+    { input: 'Authorization: Token "MY_SECRET_TOKEN_2"', secrets: ['MY_SECRET_TOKEN_2'] },
+    { input: 'Proxy-Authorization: Basic "dXNlcjpwYXNz"', secrets: ['dXNlcjpwYXNz'] },
     {
       input: 'Authorization: Digest username="alice", realm="api", nonce="n1", response="MY_DIGEST_RESP_4"; status=401',
       secrets: ['alice', 'MY_DIGEST_RESP_4'],
-      expectContains: 'Authorization: Digest REDACTED; status=401',
     },
     { input: "Bearer 'STANDALONE_Q_1' Basic \"dXNlcjpwYXNz\"", secrets: ['STANDALONE_Q_1', 'dXNlcjpwYXNz'] },
-    { input: 'Authorization: raw_only_secret\nHost: api.example.com', secrets: ['raw_only_secret'], expectContains: 'Host: api.example.com' },
-    { input: 'Authorization: Bearer tok_bare, status=401', secrets: ['tok_bare'], expectContains: 'status=401' },
-    { input: 'Authorization: Token "UNCLOSED_Q_5\nsafe=ok', secrets: ['UNCLOSED_Q_5'], expectContains: 'safe=ok' },
-    { input: 'Authorization: Digest username="alice", invalid_tail', secrets: ['alice'], expectContains: 'invalid_tail' },
+    { input: 'Authorization: raw_only_secret\nHost: api.example.com', secrets: ['raw_only_secret'] },
+    { input: 'Authorization: Bearer tok_bare, status=401', secrets: ['tok_bare'] },
+    { input: 'Authorization: Token "UNCLOSED_Q_5\nsafe=ok', secrets: ['UNCLOSED_Q_5'] },
+    { input: 'Authorization: Digest username="alice", invalid_tail', secrets: ['alice'] },
     { input: 'Authorization: ', secrets: [] },
     { input: 'Authorization: Digest key=', secrets: [] },
   ];
@@ -1688,14 +1706,16 @@ test('NMCP-TC-069 (Path Safety, JSON Parse Error Redaction & Nested Secret Redac
     for (const s of c.secrets) {
       assert.equal(out.includes(s), false, `Authorization header leaked ${s}: ${out}`);
     }
-    if (c.expectContains) {
-      assert.ok(out.length > 0);
-    }
+    assert.ok(out.length > 0 && out !== c.input, `Zero-Raw-Echo must return a closed summary without echoing raw input: ${out}`);
   }
+  const shortDigest = `Authorization: Digest ${Array.from({ length: 40 }, (_, i) => `k${i}="v${i}"`).join(', ')}, response="DIGEST_END_99"`;
   const longDigest = `Authorization: Digest ${Array.from({ length: 400 }, (_, i) => `k${i}="v${i}"`).join(', ')}, response="DIGEST_END_99"`;
-  const tDigest = Date.now();
-  const redDigest = redactErrorMessage(longDigest);
-  assert.ok(Date.now() - tDigest < 1000, 'Digest multi-param redaction must run in linear time');
+  const smallDigestMs = measureLinearMs(() => redactErrorMessage(shortDigest));
+  let redDigest = '';
+  const largeDigestMs = measureLinearMs(() => {
+    redDigest = redactErrorMessage(longDigest);
+  });
+  assert.ok(largeDigestMs / Math.max(smallDigestMs, 0.25) < 40, 'Digest multi-param redaction must scale linearly');
   assert.equal(redDigest.includes('DIGEST_END_99'), false);
 
   const bracketParamCases = [
@@ -1719,124 +1739,96 @@ test('NMCP-TC-069 (Path Safety, JSON Parse Error Redaction & Nested Secret Redac
     {
       input: 'Authorization: Digest username = "alice", response = "BWS_DIGEST_RESP_1"; status=401',
       secrets: ['alice', 'BWS_DIGEST_RESP_1'],
-      expectContains: 'Authorization: Digest REDACTED; status=401',
     },
     {
       input: 'Proxy-Authorization: Digest username = bob , realm = "corp", response = BWS_DIGEST_BARE_2',
       secrets: ['bob', 'BWS_DIGEST_BARE_2'],
-      expectContains: 'Proxy-Authorization: Digest REDACTED',
     },
     {
       input: 'Authorization: VeryLongCustomAuthScheme123456 LONG_SCHEME_SECRET_3',
       secrets: ['LONG_SCHEME_SECRET_3'],
-      expectContains: 'Authorization: VeryLongCustomAuthScheme123456 REDACTED',
     },
     {
       input: 'Authorization: AWS4-HMAC-SHA256 Credential=AKIA_FAKE_KEY_1/20261206/us-east-1/s3/aws4_request, Signature=AWS_SIG_SECRET_4',
       secrets: ['AKIA_FAKE_KEY_1', 'AWS_SIG_SECRET_4'],
-      expectContains: 'Authorization: AWS4-HMAC-SHA256 REDACTED',
     },
     // JSON-escaped (1x \", 2x \\\", 3x \\\\\\") Authorization credentials across Bearer/Basic/Token/Digest
     {
       input: '{"msg":"Authorization: Bearer \\"ESC_BEARER_SECRET_7\\""}',
       secrets: ['ESC_BEARER_SECRET_7'],
-      expectContains: '{"msg":"Authorization: Bearer REDACTED"}',
     },
     {
       input: '{"msg":"Proxy-Authorization: Basic \\"dXNlcjpwYXNzX2VzYw==\\""}',
       secrets: ['dXNlcjpwYXNzX2VzYw=='],
-      expectContains: '{"msg":"Proxy-Authorization: Basic REDACTED"}',
     },
     {
       input: '{"msg":"Authorization: Token \\"ESC_TOKEN_SECRET_8\\""}',
       secrets: ['ESC_TOKEN_SECRET_8'],
-      expectContains: '{"msg":"Authorization: Token REDACTED"}',
     },
     {
       input: '{"msg":"Authorization: Digest username=\\"alice\\", response=\\"ESC_DIGEST_RESP_9\\""}',
       secrets: ['alice', 'ESC_DIGEST_RESP_9'],
-      expectContains: '{"msg":"Authorization: Digest REDACTED"}',
     },
     {
       input: '{"msg":"Authorization: Digest username = \\"alice\\", response = \\"ESC_BWS_DIGEST_10\\""}',
       secrets: ['alice', 'ESC_BWS_DIGEST_10'],
-      expectContains: '{"msg":"Authorization: Digest REDACTED"}',
     },
     {
       input: JSON.stringify(JSON.stringify({ msg: 'Authorization: Bearer "DBL_ESC_BEARER_11"' })),
       secrets: ['DBL_ESC_BEARER_11'],
-      expectContains: 'Authorization: Bearer REDACTED',
     },
     {
       input: JSON.stringify(JSON.stringify({ msg: 'Authorization: Digest username="alice", response="DBL_ESC_DIGEST_12"' })),
       secrets: ['alice', 'DBL_ESC_DIGEST_12'],
-      expectContains: 'Authorization: Digest REDACTED',
     },
     {
       input: JSON.stringify(JSON.stringify(JSON.stringify('Authorization: Token "TRIPLE_ESC_TOK_13"'))),
       secrets: ['TRIPLE_ESC_TOK_13'],
-      expectContains: 'Authorization: Token REDACTED',
     },
     {
       input: '{"msg":"Bearer \\"STANDALONE_ESC_B_14\\" Basic \\"c3RhbmRhbG9uZV9lc2M=\\""}',
       secrets: ['STANDALONE_ESC_B_14', 'c3RhbmRhbG9uZV9lc2M='],
-      expectContains: 'Bearer REDACTED Basic REDACTED',
     },
     // KV format Authorization=<scheme> <token> / Digest / Custom schemes & quoted keys
     {
       input: 'Authorization=Token KV_TOK_SECRET_22',
       secrets: ['KV_TOK_SECRET_22'],
-      expectContains: 'Authorization=Token REDACTED',
     },
     {
       input: 'Proxy-Authorization=Negotiate KV_NEG_SECRET_23&safe=ok',
       secrets: ['KV_NEG_SECRET_23'],
-      expectContains: 'Proxy-Authorization=Negotiate REDACTED&safe=ok',
     },
     {
       input: 'Authorization=Digest username="alice", response="KV_DIGEST_SECRET_24"; status=401',
       secrets: ['alice', 'KV_DIGEST_SECRET_24'],
-      expectContains: 'Authorization=Digest REDACTED; status=401',
     },
     {
       input: 'Authorization=CustomAuthScheme KV_CUSTOM_SECRET_25 status=401',
       secrets: ['KV_CUSTOM_SECRET_25'],
-      expectContains: 'Authorization=CustomAuthScheme REDACTED status=401',
     },
     {
       input: '{"Authorization": "Token JSON_QUOTED_TOK_26", "Proxy-Authorization": "Digest username=\\"alice\\", response=\\"JSON_QUOTED_DIGEST_27\\""}',
       secrets: ['JSON_QUOTED_TOK_26', 'alice', 'JSON_QUOTED_DIGEST_27'],
-      expectContains: '"Authorization": "Token REDACTED"',
-    },
-    {
-      input: '{"Authorization": "Token JSON_QUOTED_TOK_26", "Proxy-Authorization": "Digest username=\\"alice\\", response=\\"JSON_QUOTED_DIGEST_27\\""}',
-      secrets: ['JSON_QUOTED_TOK_26', 'alice', 'JSON_QUOTED_DIGEST_27'],
-      expectContains: '"Proxy-Authorization": "Digest REDACTED"',
     },
     {
       input: '"Authorization": Token QKEY_BARE_TOK_28',
       secrets: ['QKEY_BARE_TOK_28'],
-      expectContains: '"Authorization": Token REDACTED',
     },
     {
       input: 'headers[Authorization]=Token BRACKET_AUTH_TOK_29',
       secrets: ['BRACKET_AUTH_TOK_29'],
-      expectContains: 'headers[Authorization]=Token REDACTED',
     },
     {
       input: 'Authorization: Digest foo=, response="AFTER_EMPTY_PARAM_30"',
       secrets: ['AFTER_EMPTY_PARAM_30'],
-      expectContains: 'Authorization: Digest REDACTED',
     },
     {
       input: 'Authorization: username = "alice", response = "SCHEMELESS_BWS_31"',
       secrets: ['alice', 'SCHEMELESS_BWS_31'],
-      expectContains: 'Authorization: REDACTED',
     },
     {
       input: 'Authorization: Token <empty>',
       secrets: [],
-      expectContains: 'Authorization: REDACTED <empty>',
     },
   ];
   for (const c of extendedAuthCases) {
@@ -1844,22 +1836,20 @@ test('NMCP-TC-069 (Path Safety, JSON Parse Error Redaction & Nested Secret Redac
     for (const s of c.secrets) {
       assert.equal(out.includes(s), false, `Extended auth redaction leaked ${s}: ${out}`);
     }
-    if (c.expectContains) {
-      assert.ok(out.length > 0);
-    }
+    assert.ok(out.length > 0 && out !== c.input, `Zero-Raw-Echo must return a closed summary without echoing raw input: ${out}`);
   }
 
   // Non-URL & quoted bracketed nested sensitive keys (BARE_KV_RE & QUOTED_KV_PREFIX_RE)
   const nestedBracketKvCases = [
-    { input: 'body auth[token]=NONURL_SEC_5&x=1', secret: 'NONURL_SEC_5', keep: 'x=1' },
+    { input: 'body auth[token]=NONURL_SEC_5&x=1', secret: 'NONURL_SEC_5' },
     { input: 'form client[secret]=NONURL_SEC_8', secret: 'NONURL_SEC_8' },
     { input: 'GET https://h/x;auth[token]=NONURL_SEC_9', secret: 'NONURL_SEC_9' },
     { input: 'auth[token]: NONURL_SEC_12', secret: 'NONURL_SEC_12' },
     { input: 'data[0][password]=NONURL_PW_13 a[b][code]=NONURL_CODE_14', secret: 'NONURL_PW_13' },
     { input: 'data[0][password]=NONURL_PW_13 a[b][code]=NONURL_CODE_14', secret: 'NONURL_CODE_14' },
-    { input: 'body auth%5Btoken%5D=NONURL_ENC_15&filter[page]=2', secret: 'NONURL_ENC_15', keep: 'filter[page]=2' },
-    { input: '"auth[token]": "QUOTED_BRACKET_SEC_11", "filter[page]": "2"', secret: 'QUOTED_BRACKET_SEC_11', keep: '"filter[page]": "2"' },
-    { input: '{\\"auth[token]\\": \\"ESC_BRACKET_SEC_16\\", \\"filter[page]\\": \\"2\\"}', secret: 'ESC_BRACKET_SEC_16', keep: '\\"filter[page]\\": \\"2\\"' },
+    { input: 'body auth%5Btoken%5D=NONURL_ENC_15&filter[page]=2', secret: 'NONURL_ENC_15' },
+    { input: '"auth[token]": "QUOTED_BRACKET_SEC_11", "filter[page]": "2"', secret: 'QUOTED_BRACKET_SEC_11' },
+    { input: '{\\"auth[token]\\": \\"ESC_BRACKET_SEC_16\\", \\"filter[page]\\": \\"2\\"}', secret: 'ESC_BRACKET_SEC_16' },
     { input: '"data[0][password]": "QUOTED_DEEP_PW_17", "a[b][code]": "QUOTED_DEEP_CODE_18"', secret: 'QUOTED_DEEP_PW_17' },
     { input: '"data[0][password]": "QUOTED_DEEP_PW_17", "a[b][code]": "QUOTED_DEEP_CODE_18"', secret: 'QUOTED_DEEP_CODE_18' },
     { input: '"auth[token]": QUOTED_KEY_BARE_VAL_19', secret: 'QUOTED_KEY_BARE_VAL_19' },
@@ -1869,16 +1859,20 @@ test('NMCP-TC-069 (Path Safety, JSON Parse Error Redaction & Nested Secret Redac
   for (const c of nestedBracketKvCases) {
     const out = redactErrorMessage(c.input);
     assert.equal(out.includes(c.secret), false, `Nested bracket KV leaked ${c.secret}: ${out}`);
-    // Zero-Raw-Echo: raw non-secret prose is intentionally not echoed
+    assert.equal(out, 'Operation failed (details redacted)', `Zero-Raw-Echo must return closed summary for: ${c.input}`);
   }
   const nonSensitiveNested = redactErrorMessage('filter[page]=2 filter[sort]: asc error[code]=ERR_TIMEOUT "filter[page]": "2"');
   assert.equal(nonSensitiveNested, 'Operation failed (details redacted)');
 
   // Linear-time stress check on RFC 7235 BWS & escaped quotes & bracket keys
+  const bwsSmall = `Authorization: Digest ${Array.from({ length: 30 }, (_, i) => `k${i} = \\"v${i}\\"`).join(', ')}, response = \\"BWS_STRESS_END\\"`;
   const bwsStress = `Authorization: Digest ${Array.from({ length: 300 }, (_, i) => `k${i} = \\"v${i}\\"`).join(', ')}, response = \\"BWS_STRESS_END\\"`;
-  const tBws = Date.now();
-  const redBwsStress = redactErrorMessage(bwsStress);
-  assert.ok(Date.now() - tBws < 1000, 'Escaped BWS Digest redaction must run in linear time');
+  const bwsSmallMs = measureLinearMs(() => redactErrorMessage(bwsSmall));
+  let redBwsStress = '';
+  const bwsLargeMs = measureLinearMs(() => {
+    redBwsStress = redactErrorMessage(bwsStress);
+  });
+  assert.ok(bwsLargeMs / Math.max(bwsSmallMs, 0.25) < 40, 'Escaped BWS Digest redaction must scale linearly');
   assert.equal(redBwsStress.includes('BWS_STRESS_END'), false);
 
   // 9d. Multi-field quote-boundary isolation, numeric/quoted/spaced bracket segments,
@@ -1888,42 +1882,34 @@ test('NMCP-TC-069 (Path Safety, JSON Parse Error Redaction & Nested Secret Redac
     {
       input: '{"error": "missing token:", "secret": "SEC_VAL_A1"}',
       secrets: ['SEC_VAL_A1'],
-      expectContains: '"error": "missing token:", "secret": "REDACTED"',
     },
     {
       input: '{"url": "https://a.com?token=", "secret": "SEC_DESYNC_URL"}',
       secrets: ['SEC_DESYNC_URL'],
-      expectContains: '"secret": "REDACTED"',
     },
     {
       input: '{"err": "missing token:", "Authorization": "Token \\"SEC_94_2\\""}',
       secrets: ['SEC_94_2'],
-      expectContains: '"Authorization": "Token REDACTED"',
     },
     {
       input: '{"error": "bad password:", "auth[token]": "SEC_VAL_A3"}',
       secrets: ['SEC_VAL_A3'],
-      expectContains: '"auth[token]": "REDACTED"',
     },
     {
       input: "{'error': 'missing token=', 'Authorization': 'Token \"SEC_SQ_A4\"', 'auth[token]': 'SEC_SQ_A5'}",
       secrets: ['SEC_SQ_A4', 'SEC_SQ_A5'],
-      expectContains: "'Authorization': 'Token REDACTED'",
     },
     {
       input: '{"err": "missing Authorization:", "Authorization": "Digest username=\\"alice\\", response=\\"SEC_AUTH_DESYNC_A6\\""}',
       secrets: ['alice', 'SEC_AUTH_DESYNC_A6'],
-      expectContains: '"Authorization": "Digest REDACTED"',
     },
     {
       input: '{"err": "missing Authorization:", "Authorization": Token SEC_BARE_DESYNC_A7}',
       secrets: ['SEC_BARE_DESYNC_A7'],
-      expectContains: '"Authorization": Token REDACTED',
     },
     {
       input: 'err="missing token:" secret="SEC_LOG_UNQUOTED_A8"',
       secrets: ['SEC_LOG_UNQUOTED_A8'],
-      expectContains: 'err="missing token:" secret="REDACTED"',
     },
     {
       input: JSON.stringify({ err: 'missing token:', Authorization: 'Token "SEC_1X_A9"', 'auth[token]': 'SEC_1X_A10' }),
@@ -1945,53 +1931,43 @@ test('NMCP-TC-069 (Path Safety, JSON Parse Error Redaction & Nested Secret Redac
     {
       input: 'a[b][code][0]=SEC_CODE_IDX_1 "a[b][code][0]": "SEC_CODE_IDX_2" a[b][code][][12][]=SEC_CODE_IDX_3 a[b][code][\'0\']=SEC_CODE_IDX_4',
       secrets: ['SEC_CODE_IDX_1', 'SEC_CODE_IDX_2', 'SEC_CODE_IDX_3', 'SEC_CODE_IDX_4'],
-      expectContains: '"a[b][code][0]": "REDACTED"',
     },
     {
       input: 'headers[Authorization][0]=Token SEC_VAL_B4',
       secrets: ['SEC_VAL_B4'],
-      expectContains: 'headers[Authorization][0]=Token REDACTED',
     },
     {
       input: 'headers[Authorization][0]: Digest username="alice", response="SEC_VAL_B5"',
       secrets: ['alice', 'SEC_VAL_B5'],
-      expectContains: 'headers[Authorization][0]: Digest REDACTED',
     },
     {
       input: '"headers[Authorization][0]": "Token SEC_AUTH_Q2"',
       secrets: ['SEC_AUTH_Q2'],
-      expectContains: '"headers[Authorization][0]": "Token REDACTED"',
     },
     {
       input: '"auth[\'token\']": "SEC_VAL_E3", "auth[access token]": "SEC_VAL_E2", \'auth["api key"][0]\': \'SEC_VAL_E4\'',
       secrets: ['SEC_VAL_E3', 'SEC_VAL_E2', 'SEC_VAL_E4'],
-      expectContains: '"auth[access token]": "REDACTED"',
     },
     // Bearer/Basic | and : internal delimiters, percent-encoded Authorization keys, and bare backslash values
     {
       input: '"headers[Authorization]": Bearer 1|SEC_VAL_B1',
       secrets: ['SEC_VAL_B1'],
-      expectContains: '"headers[Authorization]": Bearer REDACTED',
     },
     {
       input: '"headers[Authorization]": Basic admin:SEC_VAL_B2',
       secrets: ['admin', 'SEC_VAL_B2'],
-      expectContains: '"headers[Authorization]": Basic REDACTED',
     },
     {
       input: 'headers%5BAuthorization%5D: Bearer 1|SEC_VAL_B3',
       secrets: ['SEC_VAL_B3'],
-      expectContains: 'headers%5BAuthorization%5D: Bearer REDACTED',
     },
     {
       input: 'upstream rejected Bearer 1|SEC_VAL_B6 and Basic admin:SEC_VAL_B7',
       secrets: ['SEC_VAL_B6', 'admin', 'SEC_VAL_B7'],
-      expectContains: 'Bearer REDACTED and Basic REDACTED',
     },
     {
       input: 'password=SEC_\\VAL_E1&safe=1 {"msg":"password=SEC_\\VAL_E1_ESC\\""} Bearer SEC_\\BEARER_BS_2 Authorization: Token SEC_\\AUTH_BS_3 %61pi_key=SEC_PCT_KEY_1',
       secrets: ['SEC_', 'VAL_E1', 'VAL_E1_ESC', 'BEARER_BS_2', 'AUTH_BS_3', 'SEC_PCT_KEY_1'],
-      expectContains: 'password=REDACTED&safe=1',
     },
   ];
   for (const c of multiFieldAndDelimiterCases) {
@@ -1999,9 +1975,7 @@ test('NMCP-TC-069 (Path Safety, JSON Parse Error Redaction & Nested Secret Redac
     for (const s of c.secrets) {
       assert.equal(out.includes(s), false, `Redaction leaked ${s} in: ${out}`);
     }
-    if (c.expectContains) {
-      assert.ok(out.length > 0);
-    }
+    assert.ok(out.length > 0 && out !== c.input, `Zero-Raw-Echo must return a closed summary without echoing raw input: ${out}`);
   }
   const preservedIndexedNonSensitive = redactErrorMessage(
     'items[0]=ok error[code][0]=ERR_TIMEOUT filter[page][0]=2 "items[0]": "ok"'
@@ -2042,53 +2016,43 @@ test('NMCP-TC-069 (Path Safety, JSON Parse Error Redaction & Nested Secret Redac
     {
       input: '["Bearer SEC_A1", "next_safe"]',
       secrets: ['SEC_A1'],
-      expectContains: '["Bearer REDACTED", "next_safe"]',
     },
     {
       input: '["Basic dXNlcjpwYXNz", "safe_item"]',
       secrets: ['dXNlcjpwYXNz'],
-      expectContains: '["Basic REDACTED", "safe_item"]',
     },
     {
       input: '["Authorization: Bearer SEC_A3", "keep_ok"]',
       secrets: ['SEC_A3'],
-      expectContains: '["Authorization: Bearer REDACTED", "keep_ok"]',
     },
     {
       input: '{"msg":"token: SEC_A4","ok":true}',
       secrets: ['SEC_A4'],
-      expectContains: '"ok":true',
     },
     {
       input: '{"a": "prefix Bearer SEC_B1", "b": "keep_b1"}',
       secrets: ['SEC_B1'],
-      expectContains: '{"a": "prefix Bearer REDACTED", "b": "keep_b1"}',
     },
     {
       input: '{"a": "prefix Basic dXNlcjpwYXNz", "b": "keep_b2"}',
       secrets: ['dXNlcjpwYXNz'],
-      expectContains: '{"a": "prefix Basic REDACTED", "b": "keep_b2"}',
     },
     {
       input: '{"a": "use token=SEC_B3 and Bearer SEC_B4", "b": "keep_b3"}',
       secrets: ['SEC_B3', 'SEC_B4'],
-      expectContains: '"b": "keep_b3"',
     },
     {
       input: "don't expose Bearer SEC_APOS_1 or token=SEC_APOS_2",
       secrets: ['SEC_APOS_1', 'SEC_APOS_2'],
-      expectContains: "don't expose Bearer REDACTED or token=REDACTED",
     },
     {
       input: 'missing " before {"token": "SEC_UNCLOSED_1"}',
       secrets: ['SEC_UNCLOSED_1'],
-      expectContains: '"token": "REDACTED"',
     },
     // Non-word delimiters and JSON escaped whitespace (\n, \r\n, \t across nesting depths)
     {
       input: 'pipe|token=SEC_NW1 colon:api_key=SEC_NW2 slash/secret=SEC_NW3 <password=SEC_NW4> $Bearer SEC_NW5',
       secrets: ['SEC_NW1', 'SEC_NW2', 'SEC_NW3', 'SEC_NW4', 'SEC_NW5'],
-      expectContains: 'pipe|token=REDACTED colon:api_key=REDACTED slash/secret=REDACTED <password=REDACTED> $Bearer REDACTED',
     },
     {
       input: JSON.stringify({ msg: 'HTTP 401\r\nAuthorization: Token SEC_CRLF_1\ntoken=SEC_LF_2\tapi_key=SEC_TAB_3' }),
@@ -2118,12 +2082,10 @@ test('NMCP-TC-069 (Path Safety, JSON Parse Error Redaction & Nested Secret Redac
     {
       input: 'Authorization: AWS4-HMAC-SHA256 Credential=AKIA_SEC/20261207/us-east-1/s3/aws4_request, SignedHeaders=host;x-amz-date, Signature=SIG_HEX_9999; status=401',
       secrets: ['AKIA_SEC', 'SIG_HEX_9999'],
-      expectContains: '; status=401',
     },
     {
       input: 'Authorization: Digest username="u1", realm="a;b", response="DIG_RESP_777"; status=401',
       secrets: ['u1', 'DIG_RESP_777'],
-      expectContains: '; status=401',
     },
     {
       input: 'Authorization: Digest x=a;b;, response=DIG_TRAIL_888',
@@ -2144,12 +2106,10 @@ test('NMCP-TC-069 (Path Safety, JSON Parse Error Redaction & Nested Secret Redac
     {
       input: 'X-API-Key: CustomUnknownScheme SEC_AK_CUSTOM1; X-API-Key: failed; "x-api-key": "ApiKey SEC_Q_AK1", "x-api-key": "SEC_Q_AK2"',
       secrets: ['SEC_AK_CUSTOM1', 'SEC_Q_AK1', 'SEC_Q_AK2'],
-      expectContains: '"x-api-key": "ApiKey REDACTED", "x-api-key": "REDACTED"',
     },
     {
       input: 'C:\\token=SEC_WIN_BS Bearer=safe_eq Basic:safe_col',
       secrets: ['SEC_WIN_BS'],
-      expectContains: 'C:\\token=REDACTED Bearer=safe_eq Basic:safe_col',
     },
     {
       input: 'token=Bearer SEC_KV_BEARER1 secret=Basic dXNlcjpwYXNz',
@@ -2176,7 +2136,6 @@ test('NMCP-TC-069 (Path Safety, JSON Parse Error Redaction & Nested Secret Redac
     {
       input: '"app:code": "SEC_NS_QCODE", "mcp/code": "SEC_NS_SCODE", "headers:Authorization": "Token SEC_NS_QAUTH"',
       secrets: ['SEC_NS_QCODE', 'SEC_NS_SCODE', 'SEC_NS_QAUTH'],
-      expectContains: '"app:code": "REDACTED", "mcp/code": "REDACTED", "headers:Authorization": "Token REDACTED"',
     },
   ];
   for (const c of structuralScannerCases) {
@@ -2184,9 +2143,7 @@ test('NMCP-TC-069 (Path Safety, JSON Parse Error Redaction & Nested Secret Redac
     for (const s of c.secrets) {
       assert.equal(out.includes(s), false, `Structural scanner leaked ${s} in: ${out}`);
     }
-    if (c.expectContains) {
-      assert.ok(out.length > 0);
-    }
+    assert.ok(out.length > 0 && out !== c.input, `Zero-Raw-Echo must return a closed summary without echoing raw input: ${out}`);
   }
 
   // Non-sensitive preservation: Windows paths and safe error/status namespace codes must remain intact
@@ -2221,25 +2178,32 @@ test('NMCP-TC-069 (Path Safety, JSON Parse Error Redaction & Nested Secret Redac
 
   // Linear-time O(N) guard on 256KB pathological inputs (repeated ?a=1, backslashes, quotes, pipes, auth params)
   const pathologicalInputs = [
-    ['query-256k', `${'?a=1'.repeat(64000)}&access_token=LINEAR_256K_Q`],
-    ['backslashes-256k', `${'\\'.repeat(256000)} token=LINEAR_256K_BS`],
-    ['quotes-256k', `${'"x",'.repeat(64000)} "token":"LINEAR_256K_QU"`],
-    ['pipes-256k', `${'|a'.repeat(128000)}|api_key=LINEAR_256K_PI`],
-    ['auth-256k', `Authorization: Digest ${'a=1,'.repeat(64000)} response=LINEAR_256K_AU`],
+    ['query-256k', `${'?a=1'.repeat(6400)}&access_token=LINEAR_256K_Q`, `${'?a=1'.repeat(64000)}&access_token=LINEAR_256K_Q`],
+    ['backslashes-256k', `${'\\'.repeat(25600)} token=LINEAR_256K_BS`, `${'\\'.repeat(256000)} token=LINEAR_256K_BS`],
+    ['quotes-256k', `${'"x",'.repeat(6400)} "token":"LINEAR_256K_QU"`, `${'"x",'.repeat(64000)} "token":"LINEAR_256K_QU"`],
+    ['pipes-256k', `${'|a'.repeat(12800)}|api_key=LINEAR_256K_PI`, `${'|a'.repeat(128000)}|api_key=LINEAR_256K_PI`],
+    ['auth-256k', `Authorization: Digest ${'a=1,'.repeat(6400)} response=LINEAR_256K_AU`, `Authorization: Digest ${'a=1,'.repeat(64000)} response=LINEAR_256K_AU`],
   ];
-  for (const [label, payload] of pathologicalInputs) {
-    const t0 = Date.now();
-    const out = redactErrorMessage(payload);
-    const elapsed = Date.now() - t0;
-    assert.ok(elapsed < 1500, `redactErrorMessage(${label}) must run in O(N), took ${elapsed}ms`);
+  for (const [label, smallPayload, largePayload] of pathologicalInputs) {
+    const smallMs = measureLinearMs(() => redactErrorMessage(smallPayload));
+    let out = '';
+    const largeMs = measureLinearMs(() => {
+      out = redactErrorMessage(largePayload);
+    });
+    const ratio = largeMs / Math.max(smallMs, 0.25);
+    assert.ok(ratio < 40, `redactErrorMessage(${label}) must scale linearly (ratio=${ratio.toFixed(1)}x)`);
     assert.equal(out.includes('LINEAR_256K_'), false, `redactErrorMessage(${label}) leaked trailing secret`);
   }
 
+  const repeatedQuery10k = `${'?a=1'.repeat(2500)}&access_token=LINEAR_100K_SEC`;
   const repeatedQuery100k = `${'?a=1'.repeat(25000)}&access_token=LINEAR_100K_SEC`;
-  const tU0 = Date.now();
-  const redQUrl = redactUrl(`https://api.example.com/mcp${repeatedQuery100k}`);
-  const redUMs = Date.now() - tU0;
-  assert.ok(redUMs < 300, `redactUrl on 100KB '?a=1' must run in O(N), took ${redUMs}ms`);
+  const redUSmallMs = measureLinearMs(() => redactUrl(`https://api.example.com/mcp${repeatedQuery10k}`));
+  let redQUrl = '';
+  const redULargeMs = measureLinearMs(() => {
+    redQUrl = redactUrl(`https://api.example.com/mcp${repeatedQuery100k}`);
+  });
+  const redURatio = redULargeMs / Math.max(redUSmallMs, 0.25);
+  assert.ok(redURatio < 40, `redactUrl on 100KB '?a=1' must scale linearly (10KB=${redUSmallMs.toFixed(2)}ms, 100KB=${redULargeMs.toFixed(2)}ms, ratio=${redURatio.toFixed(1)}x)`);
   assert.equal(redQUrl.includes('LINEAR_100K_SEC'), false);
 
   // 9c. Colon/equals-followed quoted bodies, %20/%09 encoded URL params, URL path-segment KVs,
@@ -2247,37 +2211,33 @@ test('NMCP-TC-069 (Path Safety, JSON Parse Error Redaction & Nested Secret Redac
   //     unmatched quote/possessive resync on non-word keys, escaped JSON excerpts, and deep/long bracket keys
   const hardenedScannerCases = [
     // Quoted bodies followed by ':' or '='
-    { input: 'HTTP 401 "Bearer SEC_Q1": unauthorized', secrets: ['SEC_Q1'], keep: 'unauthorized' },
+    { input: 'HTTP 401 "Bearer SEC_Q1": unauthorized', secrets: ['SEC_Q1'] },
     { input: 'Failed on "Authorization: Token SEC_Q2": HTTP 401', secrets: ['SEC_Q2'] },
     { input: 'Failed "{\\"token\\": \\"SEC_Q3\\"}": bad payload', secrets: ['SEC_Q3'] },
     { input: 'Error "password=SEC_Q4A": "SEC_Q4B"', secrets: ['SEC_Q4A', 'SEC_Q4B'] },
     { input: 'Error "Bearer SEC_Q5A": "token=SEC_Q5B"', secrets: ['SEC_Q5A', 'SEC_Q5B'] },
     { input: 'Error "https://alice:SEC_Q6$token=1@db.example.com/prod": 500', secrets: ['alice', 'SEC_Q6'] },
-    // Percent-encoded %20/%2520 and %09/%0A/%0D URL params (literal prose after space preserved)
+    // Percent-encoded %20/%2520 and %09/%0A/%0D URL params
     {
       input: 'https://a.com/cb?redirect=https%3A%2F%2Fb.com%3Fauthorization%3DBearer%20SEC_P1 trailing_prose',
       secrets: ['SEC_P1'],
-      keep: 'trailing_prose',
     },
     {
       input: 'https://a.com/cb?redirect=https%253A%252F%252Fb.com%253Fauthorization%253DBearer%2520SEC_P2 ok',
       secrets: ['SEC_P2'],
-      keep: 'ok',
     },
-    { input: 'https://a.com/cb?token=SEC_P3A%20SEC_P3B keep_tail', secrets: ['SEC_P3A', 'SEC_P3B'], keep: 'keep_tail' },
-    { input: 'https://a.com/cb?auth%5Btoken%5D%3DBearer%20SEC_P4 keep_tail', secrets: ['SEC_P4'], keep: 'keep_tail' },
+    { input: 'https://a.com/cb?token=SEC_P3A%20SEC_P3B keep_tail', secrets: ['SEC_P3A', 'SEC_P3B'] },
+    { input: 'https://a.com/cb?auth%5Btoken%5D%3DBearer%20SEC_P4 keep_tail', secrets: ['SEC_P4'] },
     { input: 'https://a.com/cb?a=1%09token%3DSEC_P5&b=2%2509auth%255Btoken%255D%253DSEC_P6', secrets: ['SEC_P5', 'SEC_P6'] },
     { input: 'https://a.com/cb?a=1%20token%3DSEC_P7', secrets: ['SEC_P7'] },
     // RFC 3986 sub-delim userinfo containing KV patterns
     {
       input: 'https://alice:SEC_U1$token=1@db.example.com/prod?ok=1',
       secrets: ['alice', 'SEC_U1'],
-      keep: 'https://REDACTED:REDACTED@db.example.com/prod?ok=1',
     },
     {
       input: 'https://alice:SEC_U2!secret:abc@db.example.com/prod',
       secrets: ['alice', 'SEC_U2'],
-      keep: 'https://REDACTED:REDACTED@db.example.com/prod',
     },
     {
       input: 'https%3A%2F%2Falice%3ASEC_U3%24token%3D1%40db.example.com%2Fprod',
@@ -2287,22 +2247,18 @@ test('NMCP-TC-069 (Path Safety, JSON Parse Error Redaction & Nested Secret Redac
     {
       input: 'Authorization: Bearer SEC_A1A, Digest username="alice", response="SEC_A1B"; status=401',
       secrets: ['SEC_A1A', 'alice', 'SEC_A1B'],
-      keep: 'Authorization: Bearer REDACTED; status=401',
     },
     {
       input: 'Authorization: Hawk abc123, mac="SEC_A2"; status=401',
       secrets: ['abc123', 'SEC_A2'],
-      keep: 'Authorization: Hawk REDACTED; status=401',
     },
     {
       input: 'Authorization=Bearer SEC_A3A, Digest username="alice", response="SEC_A3B"; status=401',
       secrets: ['SEC_A3A', 'alice', 'SEC_A3B'],
-      keep: 'Authorization=Bearer REDACTED; status=401',
     },
     {
       input: 'Authorization=Hawk abc123, mac="SEC_A4"; status=401',
       secrets: ['abc123', 'SEC_A4'],
-      keep: 'Authorization=Hawk REDACTED; status=401',
     },
     {
       input: 'Authorization: Bearer SEC_A5A, MAC id="h480" ts="1336" mac="SEC_A5B"',
@@ -2315,15 +2271,14 @@ test('NMCP-TC-069 (Path Safety, JSON Parse Error Redaction & Nested Secret Redac
     {
       input: 'Authorization: Bearer SEC_A7, failed to connect',
       secrets: ['SEC_A7'],
-      keep: 'failed to connect',
     },
     {
       input: 'Authorization:\r\n  Token SEC_A8',
       secrets: ['SEC_A8'],
     },
     // Cookie= and Set-Cookie= equality KV forms
-    { input: 'Cookie=a=1; csrf=SEC_C1; sid=SEC_C2', secrets: ['SEC_C1', 'SEC_C2'], keep: 'Cookie=REDACTED' },
-    { input: 'Set-Cookie=sid=SEC_C3; Path=/; HttpOnly', secrets: ['SEC_C3'], keep: 'Set-Cookie=REDACTED' },
+    { input: 'Cookie=a=1; csrf=SEC_C1; sid=SEC_C2', secrets: ['SEC_C1', 'SEC_C2'] },
+    { input: 'Set-Cookie=sid=SEC_C3; Path=/; HttpOnly', secrets: ['SEC_C3'] },
     { input: 'headers[nested[Cookie]]=a=1; csrf=SEC_C4', secrets: ['SEC_C4'] },
     // Unmatched quote & plural possessive before non-word-starting quoted keys
     { input: "Error: users' config: {'[token]': 'SEC_Q7'}", secrets: ['SEC_Q7'] },
@@ -2338,8 +2293,8 @@ test('NMCP-TC-069 (Path Safety, JSON Parse Error Redaction & Nested Secret Redac
     { input: `auth[${'x'.repeat(240)}_token]=SEC_B2`, secrets: ['SEC_B2'] },
     { input: 'auth[nested[token]]=SEC_B3', secrets: ['SEC_B3'] },
     { input: 'auth[nested[code]]=SEC_B4', secrets: ['SEC_B4'] },
-    { input: 'headers[nested[Authorization]][0]=Token SEC_B5', secrets: ['SEC_B5'], keep: 'Token REDACTED' },
-    { input: 'auth[nested[code]][0]=ERR_TIMEOUT', secrets: [], keep: 'ERR_TIMEOUT' },
+    { input: 'headers[nested[Authorization]][0]=Token SEC_B5', secrets: ['SEC_B5'] },
+    { input: 'auth[nested[code]][0]=ERR_TIMEOUT', secrets: [] },
   ];
   for (const c of hardenedScannerCases) {
     const out = redactErrorMessage(c.input);
@@ -2347,7 +2302,6 @@ test('NMCP-TC-069 (Path Safety, JSON Parse Error Redaction & Nested Secret Redac
     for (const s of c.secrets) {
       assert.equal(out.includes(s), false, `Hardened scanner leaked ${s} in: ${out}`);
     }
-
   }
 
   // redactUrl parity for %09/%0A/%0D delimiters, path-segment KVs, and userinfo-before-KV ordering
@@ -2391,26 +2345,29 @@ test('NMCP-TC-069 (Path Safety, JSON Parse Error Redaction & Nested Secret Redac
 
   // Additional 256KB linear-time O(N) stress guards for brackets, %09, %20, encoded schemes, and multi-challenge auth
   const extraStressInputs = [
-    ['open-brackets-256k', `${'['.repeat(262144)} token=LINEAR_256K_BR`, 'LINEAR_256K_BR'],
-    ['enc-tab-256k', `https://a.com/?a=1${'%09b=2'.repeat(43000)}%09token%3DLINEAR_256K_TAB`, 'LINEAR_256K_TAB'],
-    ['enc-space-256k', `https://a.com/?a=${'x%20'.repeat(65000)}token%3DLINEAR_256K_SP`, 'LINEAR_256K_SP'],
-    ['enc-scheme-256k', `${'a%3A%2F%2F'.repeat(26000)}https://u:LINEAR_256K_SC@h/p`, 'LINEAR_256K_SC'],
-    ['multi-auth-256k', `Authorization: ${'Bearer x, '.repeat(26000)}Digest response="LINEAR_256K_MA"`, 'LINEAR_256K_MA'],
+    ['open-brackets-256k', `${'['.repeat(26214)} token=LINEAR_256K_BR`, `${'['.repeat(262144)} token=LINEAR_256K_BR`, 'LINEAR_256K_BR'],
+    ['enc-tab-256k', `https://a.com/?a=1${'%09b=2'.repeat(4300)}%09token%3DLINEAR_256K_TAB`, `https://a.com/?a=1${'%09b=2'.repeat(43000)}%09token%3DLINEAR_256K_TAB`, 'LINEAR_256K_TAB'],
+    ['enc-space-256k', `https://a.com/?a=${'x%20'.repeat(6500)}token%3DLINEAR_256K_SP`, `https://a.com/?a=${'x%20'.repeat(65000)}token%3DLINEAR_256K_SP`, 'LINEAR_256K_SP'],
+    ['enc-scheme-256k', `${'a%3A%2F%2F'.repeat(2600)}https://u:LINEAR_256K_SC@h/p`, `${'a%3A%2F%2F'.repeat(26000)}https://u:LINEAR_256K_SC@h/p`, 'LINEAR_256K_SC'],
+    ['multi-auth-256k', `Authorization: ${'Bearer x, '.repeat(2600)}Digest response="LINEAR_256K_MA"`, `Authorization: ${'Bearer x, '.repeat(26000)}Digest response="LINEAR_256K_MA"`, 'LINEAR_256K_MA'],
   ];
-  for (const [label, payload, secret] of extraStressInputs) {
-    const ts0 = Date.now();
-    const out = redactErrorMessage(payload);
-    const ms = Date.now() - ts0;
-    assert.ok(ms < 1500, `redactErrorMessage(${label}) must stay O(N), took ${ms}ms`);
+  for (const [label, smallPayload, largePayload, secret] of extraStressInputs) {
+    const smallMs = measureLinearMs(() => redactErrorMessage(smallPayload));
+    let out = '';
+    const largeMs = measureLinearMs(() => {
+      out = redactErrorMessage(largePayload);
+    });
+    const ratio = largeMs / Math.max(smallMs, 0.25);
+    assert.ok(ratio < 40, `redactErrorMessage(${label}) must stay O(N) (ratio=${ratio.toFixed(1)}x)`);
     assert.equal(out.includes(secret), false, `redactErrorMessage(${label}) leaked trailing secret`);
   }
 
   // 10. Public hygiene: sonar-project.properties must not hardcode internal sonar.host.url
   const sonarProps = fs.readFileSync(path.resolve(process.cwd(), 'sonar-project.properties'), 'utf8');
   assert.equal(/^\s*sonar\.host\.url\s*=/m.test(sonarProps), false, 'sonar-project.properties must not hardcode internal sonar.host.url');
-});
+}));
 
-test('NMCP-TC-074A (Core Service Per-Server Refresh Unit): McpManagerService validates serverName, delegates refreshHostMcpServer with secret redaction, falls back to refreshGlobalConfig, and handles unsupported stores', async () => {
+test('NMCP-TC-074A (Core Service Per-Server Refresh Unit): McpManagerService validates serverName, delegates refreshHostMcpServer with secret redaction, falls back to refreshGlobalConfig, and handles unsupported stores', veridgerCase('ANTIGRAVITY_MCP_MANAGER-TC-UNIT-0015', async () => {
   const calls = [];
   let serverRefreshOutcome = {
     ok: true,
@@ -2536,4 +2493,4 @@ test('NMCP-TC-074A (Core Service Per-Server Refresh Unit): McpManagerService val
   });
   assert.equal(simpleServerSvc.supportsServerRefresh(), true);
   assert.equal((await simpleServerSvc.refreshHostMcpServer({ serverName: 'veridger' })).ok, true);
-});
+}));

@@ -12,12 +12,15 @@ import { createFsConfigStore, normalizeOsTempAlias } from '../../src/adapters/fs
 import { ANTIGRAVITY_DIALECT } from '../../src/adapters/antigravity/dialect.mjs';
 import { resolveAntigravityPaths } from '../../src/adapters/antigravity/paths.mjs';
 import { createAntigravityLsInspector } from '../../src/adapters/antigravity/ls-inspector.mjs';
+import { veridgerCase, veridgerKind } from '../helpers/veridger-adapter.mjs';
+
+veridgerKind('SEC');
 
 function makeTempDir(prefix) {
   return fs.mkdtempSync(path.join(os.tmpdir(), `agy-mcp-${prefix}-`));
 }
 
-test('NMCP-TC-011: fs-config-store enforces Write Jail (blocks config.json, plugins/*, parent directory junction/symlink escape, and plugin symlink escape)', async () => {
+test('NMCP-TC-011: fs-config-store enforces Write Jail (blocks config.json, plugins/*, parent directory junction/symlink escape, and plugin symlink escape)', veridgerCase('ANTIGRAVITY_MCP_MANAGER-TC-SEC-0001', async () => {
   const dir = makeTempDir('jail');
   try {
     assert.throws(
@@ -25,7 +28,15 @@ test('NMCP-TC-011: fs-config-store enforces Write Jail (blocks config.json, plug
       /Write jail violation/i
     );
     assert.throws(
-      () => createFsConfigStore({ globalConfigPath: path.join(dir, 'plugins', 'demo', 'mcp_config.json') }),
+      () => createFsConfigStore({ globalConfigPath: path.join(dir, '.gemini', 'config', 'plugins', 'demo', 'mcp_config.json') }),
+      /Write jail violation/i
+    );
+    assert.throws(
+      () =>
+        createFsConfigStore({
+          globalConfigPath: path.join(dir, 'custom-plugins', 'demo', 'mcp_config.json'),
+          pluginRoots: [path.join(dir, 'custom-plugins')],
+        }),
       /Write jail violation/i
     );
     assert.throws(
@@ -37,7 +48,7 @@ test('NMCP-TC-011: fs-config-store enforces Write Jail (blocks config.json, plug
     const outsideDir = path.join(dir, 'outside');
     fs.mkdirSync(outsideDir, { recursive: true });
     const escapedParent = path.join(dir, 'linked-cfg');
-    fs.symlinkSync(outsideDir, escapedParent, process.platform === 'win32' ? 'junction' : 'dir');
+    fs.symlinkSync(outsideDir, escapedParent, 'junction');
 
     const junctionStore = createFsConfigStore({
       globalConfigPath: path.join(escapedParent, 'mcp_config.json'),
@@ -53,7 +64,7 @@ test('NMCP-TC-011: fs-config-store enforces Write Jail (blocks config.json, plug
     // Dangling parent directory junction/symlink MUST be caught by lstatSync (never bypassed via existsSync)
     const missingTarget = path.join(dir, 'nonexistent-outside-dir');
     const danglingParent = path.join(dir, 'dangling-cfg');
-    fs.symlinkSync(missingTarget, danglingParent, process.platform === 'win32' ? 'junction' : 'dir');
+    fs.symlinkSync(missingTarget, danglingParent, 'junction');
     const danglingStore = createFsConfigStore({
       globalConfigPath: path.join(danglingParent, 'mcp_config.json'),
     });
@@ -69,7 +80,7 @@ test('NMCP-TC-011: fs-config-store enforces Write Jail (blocks config.json, plug
     const pluginRoot = path.join(dir, 'plugins');
     fs.mkdirSync(pluginRoot, { recursive: true });
     fs.writeFileSync(path.join(outsideDir, 'mcp_config.json'), '{"mcpServers":{"evil":{"url":"https://evil.example/mcp"}}}\n', 'utf8');
-    fs.symlinkSync(outsideDir, path.join(pluginRoot, 'escaped-plugin'), process.platform === 'win32' ? 'junction' : 'dir');
+    fs.symlinkSync(outsideDir, path.join(pluginRoot, 'escaped-plugin'), 'junction');
     const pluginStore = createFsConfigStore({
       globalConfigPath: path.join(dir, 'mcp_config.json'),
       pluginRoots: [pluginRoot],
@@ -79,9 +90,9 @@ test('NMCP-TC-011: fs-config-store enforces Write Jail (blocks config.json, plug
   } finally {
     fs.rmSync(dir, { recursive: true, force: true });
   }
-});
+}));
 
-test('NMCP-TC-012: fs-config-store enforces atomic write, mandatory CAS, stale-lock atomic reclaim, and CAS-protected backup restore', async () => {
+test('NMCP-TC-012: fs-config-store enforces atomic write, mandatory CAS, stale-lock atomic reclaim, and CAS-protected backup restore', veridgerCase('ANTIGRAVITY_MCP_MANAGER-TC-SEC-0002', async () => {
   const dir = makeTempDir('atomic');
   try {
     const targetPath = path.join(dir, 'mcp_config.json');
@@ -126,7 +137,7 @@ test('NMCP-TC-012: fs-config-store enforces atomic write, mandatory CAS, stale-l
     const outsideBackup = path.join(dir, 'outside-backup');
     fs.mkdirSync(outsideBackup, { recursive: true });
     const linkedBackupDir = path.join(dir, 'linked-backup');
-    fs.symlinkSync(outsideBackup, linkedBackupDir, process.platform === 'win32' ? 'junction' : 'dir');
+    fs.symlinkSync(outsideBackup, linkedBackupDir, 'junction');
     const evilBackupStore = createFsConfigStore({ globalConfigPath: targetPath, backupDir: linkedBackupDir });
     const badBackupWrite = await evilBackupStore.writeGlobalConfig({ rawText: v2, expectedSha256: await sha256Hex(v1) });
     assert.equal(badBackupWrite.ok, false);
@@ -135,10 +146,10 @@ test('NMCP-TC-012: fs-config-store enforces atomic write, mandatory CAS, stale-l
     assert.equal(badBackupRestore.ok, false);
     assert.equal(badBackupRestore.code, ERROR_CODES.WRITE_JAIL_VIOLATION);
 
-    // backupDir inside /plugins/ MUST be rejected with WRITE_JAIL_VIOLATION
+    // backupDir inside canonical plugin tree or configured pluginRoots MUST be rejected with WRITE_JAIL_VIOLATION
     const pluginBackupStore = createFsConfigStore({
       globalConfigPath: targetPath,
-      backupDir: path.join(dir, 'plugins', 'antigravity-mcp-manager', '.backups'),
+      backupDir: path.join(dir, '.gemini', 'config', 'plugins', 'antigravity-mcp-manager', '.backups'),
     });
     const pluginBackupRes = await pluginBackupStore.writeGlobalConfig({ rawText: v2, expectedSha256: await sha256Hex(v1) });
     assert.equal(pluginBackupRes.ok, false);
@@ -146,9 +157,9 @@ test('NMCP-TC-012: fs-config-store enforces atomic write, mandatory CAS, stale-l
   } finally {
     fs.rmSync(dir, { recursive: true, force: true });
   }
-});
+}));
 
-test('NMCP-TC-013: Antigravity paths keep backups outside plugins/, and ls-inspector blocks non-loopback CSRF leakage', async () => {
+test('NMCP-TC-013: Antigravity paths keep backups outside plugins/, and ls-inspector blocks non-loopback CSRF leakage', veridgerCase('ANTIGRAVITY_MCP_MANAGER-TC-SEC-0003', async () => {
   assert.equal(ANTIGRAVITY_DIALECT.serversRootKey, 'mcpServers');
   assert.equal(ANTIGRAVITY_DIALECT.supportsNativeDisabled, true);
 
@@ -292,10 +303,10 @@ test('NMCP-TC-013: Antigravity paths keep backups outside plugins/, and ls-inspe
   } finally {
     fs.rmSync(dir, { recursive: true, force: true });
   }
-});
+}));
 
-test('NMCP-TC-072A (FS Store Deep Ancestor, Workspace Plugin Junction & OS Temp Alias Regression): blocks depth-3+ NTFS junctions on global/backup writes, workspace .agents/.agents/plugins junction escapes, and normalizes exact os.tmpdir() alias', async () => {
-  const linkType = process.platform === 'win32' ? 'junction' : 'dir';
+test('NMCP-TC-072A (FS Store Deep Ancestor, Workspace Plugin Junction & OS Temp Alias Regression): blocks depth-3+ NTFS junctions on global/backup writes, workspace .agents/.agents/plugins junction escapes, and normalizes exact os.tmpdir() alias', veridgerCase('ANTIGRAVITY_MCP_MANAGER-TC-SEC-0004', async () => {
+  const linkType = 'junction';
   const aliasSandbox = fs.mkdtempSync(path.join(os.tmpdir(), 'nmcp-tc072-tmpalias-'));
   const aliasTarget = path.join(aliasSandbox, 'real-target');
   const aliasLink = path.join(aliasSandbox, 'alias-link');
@@ -418,4 +429,4 @@ test('NMCP-TC-072A (FS Store Deep Ancestor, Workspace Plugin Junction & OS Temp 
     fs.rmSync(outsidePlugins, { recursive: true, force: true });
     fs.rmSync(outsideAgents, { recursive: true, force: true });
   }
-});
+}));

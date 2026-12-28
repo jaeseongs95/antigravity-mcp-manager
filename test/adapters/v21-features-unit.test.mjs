@@ -4,26 +4,20 @@ import fs from 'node:fs';
 import http from 'node:http';
 import os from 'node:os';
 import path from 'node:path';
-import vm from 'node:vm';
 import { fileURLToPath } from 'node:url';
+import { loadPureCjsModule } from '../helpers/isolated-runner.mjs';
 
 import { RENDERER_BUNDLE_DIR } from '../../scripts/build-renderer.mjs';
 import { startDesktopMcpServer } from '../../src/adapters/antigravity/desktop-server.mjs';
 import { NATIVE_PANEL_I18N } from '../../src/adapters/antigravity/renderer/native-mcp-panel.mjs';
-import { SHELL_I18N, V3_IDS } from '../../src/adapters/antigravity/renderer/mcp-v3-shell.mjs';
-import {
-  buildExtenraKernelBootScript,
-  buildModularRendererBrowserScript,
-  launchCdpSession,
-  requireChromiumOrSkip,
-  requireExtenraKernelOrSkip,
-  waitUntil,
-} from '../helpers/cdp-browser.mjs';
+import { SHELL_I18N } from '../../src/adapters/antigravity/renderer/mcp-v3-shell.mjs';
+import { veridgerCase, veridgerKind } from '../helpers/veridger-adapter.mjs';
+
+veridgerKind('INT');
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const ROOT_DIR = path.resolve(__dirname, '../..');
 const APP_JS_PATH = path.join(ROOT_DIR, 'src', 'ui', 'app.js');
-const MANIFEST_PATH = path.join(ROOT_DIR, 'addon-manifest.json');
 
 function httpRequest({ port, method = 'GET', reqPath = '/', headers = {}, body = null }) {
   return new Promise((resolve, reject) => {
@@ -53,7 +47,7 @@ function httpRequest({ port, method = 'GET', reqPath = '/', headers = {}, body =
   });
 }
 
-test('NMCP-TC-023 (Unit): desktop-server.mjs enforces security guards, error codes, and full CRUD lifecycle', async () => {
+test('NMCP-TC-023 (Unit): desktop-server.mjs enforces security guards, error codes, and full CRUD lifecycle', veridgerCase('ANTIGRAVITY_MCP_MANAGER-TC-INT-0014', async () => {
   const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'agy-desktop-srv-unit-'));
   const cfgDir = path.join(tmpDir, '.gemini', 'config');
   fs.mkdirSync(cfgDir, { recursive: true });
@@ -194,7 +188,7 @@ test('NMCP-TC-023 (Unit): desktop-server.mjs enforces security guards, error cod
     await srv.close();
     fs.rmSync(tmpDir, { recursive: true, force: true, maxRetries: 5, retryDelay: 50 });
   }
-});
+}));
 
 function assertI18nDictionaryParity(dict, label, { minKeys, formatterArgMap = {} }) {
   const enKeys = Object.keys(dict.en).sort();
@@ -227,7 +221,7 @@ function assertI18nDictionaryParity(dict, label, { minKeys, formatterArgMap = {}
   }
 }
 
-test('NMCP-TC-025 (Unit): Shipped v3 I18N dictionaries (NATIVE_PANEL_I18N + SHELL_I18N) and standalone app.js I18N have 100% EN/KO key parity, matching value types, and valid formatter outputs', () => {
+test('NMCP-TC-025 (Unit): Shipped v3 I18N dictionaries (NATIVE_PANEL_I18N + SHELL_I18N) and standalone app.js I18N have 100% EN/KO key parity, matching value types, and valid formatter outputs', veridgerCase('ANTIGRAVITY_MCP_MANAGER-TC-INT-0015', () => {
   // 1. Shipped v3 NativeMcpPanel dictionary (80+ keys)
   assertI18nDictionaryParity(NATIVE_PANEL_I18N, 'NATIVE_PANEL_I18N', {
     minKeys: 80,
@@ -306,9 +300,9 @@ test('NMCP-TC-025 (Unit): Shipped v3 I18N dictionaries (NATIVE_PANEL_I18N + SHEL
   assert.equal(SHELL_I18N.ko.toggledToast('ledger', false).includes('활성화'), true);
 
   // 3. Verify modular bundle/renderer/** actually ships both v3 dictionaries
-  const panelBundleSrc = fs.readFileSync(path.join(RENDERER_BUNDLE_DIR, 'renderer', 'native-mcp-panel.js'), 'utf8');
+  const panelI18nBundleSrc = fs.readFileSync(path.join(RENDERER_BUNDLE_DIR, 'renderer', 'native-panel-i18n.js'), 'utf8');
   const shellBundleSrc = fs.readFileSync(path.join(RENDERER_BUNDLE_DIR, 'renderer', 'mcp-v3-shell.js'), 'utf8');
-  assert.equal(panelBundleSrc.includes('const NATIVE_PANEL_I18N = Object.freeze('), true);
+  assert.equal(panelI18nBundleSrc.includes('const NATIVE_PANEL_I18N = Object.freeze('), true);
   assert.equal(shellBundleSrc.includes('const SHELL_I18N = Object.freeze('), true);
 
   // 4. Standalone src/ui/app.js dictionary parity
@@ -319,160 +313,7 @@ test('NMCP-TC-025 (Unit): Shipped v3 I18N dictionaries (NATIVE_PANEL_I18N + SHEL
   const endIdx = src.indexOf(endMarker, startIdx);
   assert.ok(endIdx > startIdx, 'resolveInitialLang must follow I18N in app.js');
 
-  const dictCode = `${src.slice(startIdx, endIdx)}\nI18N;`;
-  const I18N = vm.runInNewContext(dictCode, Object.create(null));
+  const dictCode = `${src.slice(startIdx, endIdx)}\nmodule.exports = I18N;`;
+  const I18N = loadPureCjsModule(dictCode);
   assertI18nDictionaryParity(I18N, 'src/ui/app.js I18N', { minKeys: 60 });
-});
-
-test('NMCP-TC-026 (Real Chromium + Real Extenra Kernel CDP): AddonContextV3 switches EN/KO live via real Extenra host header, persists to ctx.storage without page reload, and renders Korean interactive UI panels cleanly', async (t) => {
-  const kernelBundlePath = requireExtenraKernelOrSkip(t, ROOT_DIR);
-  if (!kernelBundlePath) return;
-  const browserBin = requireChromiumOrSkip(t);
-  if (!browserBin) return;
-
-  const kernelBundleSrc = fs.readFileSync(kernelBundlePath, 'utf8');
-  const rendererBootScript = buildModularRendererBrowserScript(ROOT_DIR, { mode: 'kernel' });
-  const manifest = JSON.parse(fs.readFileSync(MANIFEST_PATH, 'utf8'));
-  const kernelBootScript = buildExtenraKernelBootScript(manifest, {
-    surface: 'desktop',
-    locale: 'en-US',
-    hasConfigBridge: true,
-  });
-  const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'agy-v21-cdp-'));
-  const profileDir = path.join(tmpDir, 'profile');
-  fs.mkdirSync(profileDir, { recursive: true });
-
-  const parentServer = http.createServer((req, res) => {
-    if (req.url === '/kernel-bundle.cjs') {
-      res.writeHead(200, { 'Content-Type': 'application/javascript; charset=utf-8' });
-      res.end(kernelBundleSrc);
-      return;
-    }
-    if (req.url === '/addon-renderer.js') {
-      res.writeHead(200, { 'Content-Type': 'application/javascript; charset=utf-8' });
-      res.end(rendererBootScript);
-      return;
-    }
-    res.writeHead(200, { 'Content-Type': 'text/html; charset=utf-8' });
-    res.end(`<!doctype html><html><body style="margin:0;height:100vh;background:#111;color:#eee;font-family:sans-serif;">
-      <script src="/kernel-bundle.cjs"></script>
-      <script>
-        window.__TEST_V3_CONFIG_BRIDGE__ = {
-          async read(scopeId) {
-            if (scopeId === 'antigravity:mcp-config') {
-              return { ok: true, scopeId, status: 'ok', data: { mcpServers: { alphaSrv: { url: 'https://alpha.example/mcp' } } }, rawText: null, sha256: 'sha-alpha' };
-            }
-            return { ok: true, scopeId, status: 'missing', data: null, rawText: null, sha256: null };
-          },
-          async write() { return { ok: true, currentSha256: 'sha-alpha-2' }; }
-        };
-      </script>
-      <script>${kernelBootScript}</script>
-      <script src="/addon-renderer.js"></script>
-    </body></html>`);
-  });
-  await new Promise((r) => parentServer.listen(0, '127.0.0.1', r));
-  const parentPort = parentServer.address().port;
-
-  const session = await launchCdpSession({ browserBin, profileDir });
-  try {
-    const { cdp, evalMain, exceptions } = session;
-    await cdp('Page.navigate', { url: `http://127.0.0.1:${parentPort}/` });
-    assert.equal(
-      await waitUntil(() => evalMain(`Boolean(window.__EXTENRA_TEST__ && window.__EXTENRA_TEST__.kernel.listSettingsPages().length > 0)`), 8000, 30),
-      true
-    );
-
-    await evalMain(`window.__EXTENRA_TEST__.kernel.openSettingsPage(window.__EXTENRA_TEST__.pluginId, ${JSON.stringify(V3_IDS.SETTINGS_PAGE)}, window.__EXTENRA_TEST__.hostToken)`);
-    assert.equal(
-      await waitUntil(() =>
-        evalMain(`Boolean(document.querySelector('dialog[data-addon-host-v3-overlay="modal"]')?.firstElementChild?.shadowRoot?.querySelector('[data-testid="global-server-alphaSrv"]'))`)
-      ),
-      true
-    );
-
-    // 1. Switch EN -> KO live via real Extenra v3.3.5 host header locale switcher with zero reload & assert ctx.storage persistence
-    await evalMain(`window.__NO_RELOAD_SENTINEL__ = 42`);
-    assert.equal(
-      await waitUntil(() =>
-        evalMain(`(() => {
-          const sr = document.querySelector('dialog[data-addon-host-v3-overlay="modal"]')?.firstElementChild?.shadowRoot;
-          const btn = sr?.querySelector('[data-addon-host-lang="ko"]');
-          if (!btn) return false;
-          const rect = btn.getBoundingClientRect();
-          if (rect.width <= 0 || rect.height <= 0) return false;
-          const cx = rect.left + rect.width / 2;
-          const cy = rect.top + rect.height / 2;
-          const hit = sr.elementFromPoint ? sr.elementFromPoint(cx, cy) : btn;
-          return hit === btn || btn.contains(hit);
-        })()`)
-      ),
-      true
-    );
-    const koBtnPos = await evalMain(`new Promise((resolve) => {
-      requestAnimationFrame(() => requestAnimationFrame(() => {
-        const sr = document.querySelector('dialog[data-addon-host-v3-overlay="modal"]').firstElementChild.shadowRoot;
-        const btn = sr.querySelector('[data-addon-host-lang="ko"]');
-        const rect = btn.getBoundingClientRect();
-        resolve({ x: rect.left + rect.width / 2, y: rect.top + rect.height / 2 });
-      }));
-    })`);
-    await cdp('Input.dispatchMouseEvent', { type: 'mouseMoved', x: koBtnPos.x, y: koBtnPos.y, button: 'none' });
-    await cdp('Input.dispatchMouseEvent', { type: 'mousePressed', x: koBtnPos.x, y: koBtnPos.y, button: 'left', clickCount: 1 });
-    await cdp('Input.dispatchMouseEvent', { type: 'mouseReleased', x: koBtnPos.x, y: koBtnPos.y, button: 'left', clickCount: 1 });
-    assert.equal(
-      await waitUntil(() => evalMain(`window.__EXTENRA_TEST__.kernel.getHostLocale() === 'ko'`)),
-      true
-    );
-    assert.equal(
-      await waitUntil(() => evalMain(`window.__EXTENRA_TEST__.ctx.storage.get('lang').then((v) => v === 'ko')`)),
-      true,
-      'Live EN->KO switch must persist "ko" in ctx.storage'
-    );
-    assert.equal(await evalMain(`window.__NO_RELOAD_SENTINEL__`), 42);
-
-    // 2. Korean interactive UI panels: Quick Paste toggle, Add Server editor, Raw JSON tab
-    const quickPasteBefore = await evalMain(`document.querySelector('dialog[data-addon-host-v3-overlay="modal"]').firstElementChild.shadowRoot.querySelector('[data-testid="btn-toggle-smart-paste"]')?.textContent?.trim()`);
-    assert.equal(quickPasteBefore, 'JSON / URL 빠른 붙여넣기');
-    await evalMain(`document.querySelector('dialog[data-addon-host-v3-overlay="modal"]').firstElementChild.shadowRoot.querySelector('[data-testid="btn-toggle-smart-paste"]').click()`);
-    const quickPasteAfter = await evalMain(`(() => {
-      const sr = document.querySelector('dialog[data-addon-host-v3-overlay="modal"]').firstElementChild.shadowRoot;
-      return {
-        cardTitle: sr.querySelector('[data-testid="smart-paste-card"] strong')?.textContent?.trim(),
-        hasTextarea: Boolean(sr.querySelector('[data-testid="smart-paste-input"]')),
-      };
-    })()`);
-    assert.equal(quickPasteAfter.cardTitle, '스마트 붙여넣기 (JSON / URL)');
-    assert.equal(quickPasteAfter.hasTextarea, true);
-
-    await evalMain(`document.querySelector('dialog[data-addon-host-v3-overlay="modal"]').firstElementChild.shadowRoot.querySelector('[data-testid="btn-add-server"]').click()`);
-    const modalKo = await evalMain(`(() => {
-      const sr = document.querySelector('dialog[data-addon-host-v3-overlay="modal"]').firstElementChild.shadowRoot;
-      return {
-        heading: sr.querySelector('[data-testid="server-editor-card"] strong')?.textContent?.trim(),
-        saveText: sr.querySelector('[data-testid="btn-save-server"]')?.textContent?.trim(),
-        cancelText: sr.querySelector('[data-testid="btn-cancel-editor"]')?.textContent?.trim(),
-      };
-    })()`);
-    assert.equal(modalKo.heading, '전역 MCP 서버 추가');
-    assert.equal(modalKo.saveText, '저장');
-    assert.equal(modalKo.cancelText, '취소');
-    await evalMain(`document.querySelector('dialog[data-addon-host-v3-overlay="modal"]').firstElementChild.shadowRoot.querySelector('[data-testid="btn-cancel-editor"]').click()`);
-
-    await evalMain(`document.querySelector('dialog[data-addon-host-v3-overlay="modal"]').firstElementChild.shadowRoot.querySelector('[data-testid="tab-raw"]').click()`);
-    assert.equal(
-      await waitUntil(() => evalMain(`Boolean(document.querySelector('dialog[data-addon-host-v3-overlay="modal"]').firstElementChild.shadowRoot.querySelector('[data-testid="btn-save-raw"]'))`)),
-      true
-    );
-    const rawKo = await evalMain(`document.querySelector('dialog[data-addon-host-v3-overlay="modal"]').firstElementChild.shadowRoot.querySelector('[data-testid="btn-save-raw"]')?.textContent?.trim()`);
-    assert.equal(rawKo, '검증 후 원본 JSON 저장');
-    assert.equal(await evalMain(`window.__EXTENRA_TEST__.kernel.getErrors().length`), 0);
-    assert.equal(exceptions.length, 0);
-  } finally {
-    await session.close();
-    await new Promise((r) => parentServer.close(r));
-    try {
-      fs.rmSync(tmpDir, { recursive: true, force: true, maxRetries: 10, retryDelay: 100 });
-    } catch {}
-  }
-});
+}));

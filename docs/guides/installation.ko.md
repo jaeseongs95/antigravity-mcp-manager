@@ -6,7 +6,7 @@ Antigravity Desktop과 Remote Web에 Antigravity MCP Manager를 설치하고, �
 
 ## 사전 요구사항
 
-- [Extenra](https://github.com/jaeseongs95/extenra) `v6.0.1+` (`extenra --upgrade`로 먼저 업그레이드; Node.js 24 런타임 정렬·`AddonManifest.v4` 다중 파일 모듈형 렌더러 번들·격리된 인플레이스 업데이트 스테이징·신뢰 GitHub 설치/업데이트·모바일 우선 Remote Web 및 워크스페이스 iframe·백업 복원·서버별 `refresh-server` 및 실시간 갱신·OAuth 지원 필수)
+- [Extenra](https://github.com/jaeseongs95/extenra) `v6.1.0+` (`extenra --upgrade`로 먼저 업그레이드; Node.js 24 런타임 정렬·`AddonManifest.v4` 다중 파일 모듈형 렌더러 번들·`AnalyzerPolicyV1` 정적 검증·closed Shadow DOM 오버레이 격리·`ctx.files.exportText`·격리된 인플레이스 업데이트 스테이징·신뢰 GitHub 설치/업데이트·모바일 우선 Remote Web 및 워크스페이스 iframe·백업 복원·서버별 `refresh-server` 및 실시간 갱신·OAuth 지원 필수)
 - 소스 빌드 시: Node.js `>= 24.0.0`
 
 ## Antigravity Desktop 설치
@@ -51,6 +51,7 @@ extenra --doctor
 ### 방법 B: 로컬에서 Userscript 직접 빌드
 
 ```bash
+npm ci --ignore-scripts
 npm run build:renderer
 npm run build:userscript
 npm run check:userscript

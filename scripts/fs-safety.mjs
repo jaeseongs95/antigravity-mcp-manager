@@ -9,15 +9,24 @@
  * - Opens files with `O_NOFOLLOW` and validates regular file type via `fstatSync`.
  */
 
+import crypto from 'node:crypto';
 import fs from 'node:fs';
-import os from 'node:os';
 import path from 'node:path';
-import { isUnsafeLocalPath, isUnsafeWindowsSegment } from '../src/adapters/antigravity/paths.mjs';
+import {
+  isUnsafeLocalPath,
+  isUnsafeWindowsSegment,
+  normalizeOsTempAlias,
+} from '../src/adapters/antigravity/paths.mjs';
 
-export { isUnsafeWindowsSegment };
+export { isUnsafeWindowsSegment, normalizeOsTempAlias };
 export const CONTROL_CHAR_RE = /[\x00-\x1f\x7f]/;
 export const PLUGIN_ID_RE = /^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$/;
-export const SAFE_VERSION_RE = /^[0-9]+\.[0-9]+\.[0-9]+(?:-[0-9A-Za-z.-]{1,48})?(?:\+[0-9A-Za-z.-]{1,48})?$/;
+export const SAFE_VERSION_RE =
+  /^(?:0|[1-9][0-9]*)\.(?:0|[1-9][0-9]*)\.(?:0|[1-9][0-9]*)(?:-[0-9A-Za-z-]+(?:\.[0-9A-Za-z-]+)*)?(?:\+[0-9A-Za-z-]+(?:\.[0-9A-Za-z-]+)*)?$/;
+
+function createCodedError(code, detail) {
+  return Object.assign(new Error(detail === undefined ? code : `${code}:${detail}`), { code });
+}
 
 /**
  * Performs `fs.lstatSync` without following symlinks, returning `null` only on `ENOENT`.
@@ -35,22 +44,6 @@ export function lstatSafeNoFollow(targetPath) {
 }
 
 /**
- * Normalizes OS temp directory aliases (such as macOS `/var` -> `/private/var`) to their real path.
- *
- * @param {string} absPath
- * @returns {string}
- */
-export function normalizeOsTempAlias(absPath) {
-  const tmpPrefix = path.resolve(os.tmpdir());
-  const realTmp = fs.realpathSync(tmpPrefix);
-  const rel = path.relative(tmpPrefix, absPath);
-  if (!rel.startsWith('..') && !path.isAbsolute(rel)) {
-    return rel ? path.join(realTmp, rel) : realTmp;
-  }
-  return absPath;
-}
-
-/**
  * Validates that `rawPluginId` is a safe plugin identifier without reserved Windows device names.
  *
  * @param {unknown} rawPluginId
@@ -62,7 +55,7 @@ export function assertSafePluginId(rawPluginId) {
     !PLUGIN_ID_RE.test(rawPluginId) ||
     isUnsafeWindowsSegment(rawPluginId)
   ) {
-    throw new Error(`ERR_INVALID_PLUGIN_ID:${rawPluginId}`);
+    throw createCodedError('ERR_INVALID_PLUGIN_ID', rawPluginId);
   }
   return rawPluginId;
 }
@@ -76,7 +69,7 @@ export function assertSafePluginId(rawPluginId) {
  */
 export function assertSafeVersion(rawVersion, errCode = 'ERR_INVALID_VERSION') {
   if (typeof rawVersion !== 'string' || !SAFE_VERSION_RE.test(rawVersion)) {
-    throw new Error(`${errCode}:${rawVersion}`);
+    throw createCodedError(errCode, rawVersion);
   }
   return rawVersion;
 }
@@ -100,7 +93,7 @@ export function assertSafeSingleFileName(fileName, errCode = 'ERR_UNSAFE_FILE_NA
     fileName === '..' ||
     isUnsafeWindowsSegment(fileName)
   ) {
-    throw new Error(`${errCode}:${fileName}`);
+    throw createCodedError(errCode, fileName);
   }
   return fileName;
 }
@@ -119,7 +112,7 @@ export function assertSafeLocalDirPath(
   symlinkErrCode = 'ERR_SYMLINK_FORBIDDEN'
 ) {
   if (isUnsafeLocalPath(rawDirPath)) {
-    throw new Error(`${errCode}:${rawDirPath}`);
+    throw createCodedError(errCode, rawDirPath);
   }
   const target = normalizeOsTempAlias(path.resolve(rawDirPath));
   const parsed = path.parse(target);
@@ -130,10 +123,10 @@ export function assertSafeLocalDirPath(
     const st = lstatSafeNoFollow(cur);
     if (!st) break;
     if (st.isSymbolicLink()) {
-      throw new Error(`${symlinkErrCode}:${rawDirPath}`);
+      throw createCodedError(symlinkErrCode, rawDirPath);
     }
     if (!st.isDirectory()) {
-      throw new Error(`${errCode}:${rawDirPath}`);
+      throw createCodedError(errCode, rawDirPath);
     }
   }
   return target;
@@ -155,7 +148,7 @@ export function resolveSafeLocalDir(
   const safeDir = assertSafeLocalDirPath(rawDirPath, errCode, symlinkErrCode);
   const st = lstatSafeNoFollow(safeDir);
   if (!st || !st.isDirectory()) {
-    throw new Error(`${errCode}:${rawDirPath}`);
+    throw createCodedError(errCode, rawDirPath);
   }
   return fs.realpathSync(safeDir);
 }
@@ -176,13 +169,13 @@ export function assertSafeLocalFilePath(
   } = {}
 ) {
   if (isUnsafeLocalPath(rawFilePath)) {
-    throw new Error(`${unsafeErrCode}:${rawFilePath}`);
+    throw createCodedError(unsafeErrCode, rawFilePath);
   }
   const target = normalizeOsTempAlias(path.resolve(rawFilePath));
   const parsed = path.parse(target);
   const segs = target.slice(parsed.root.length).split(path.sep).filter(Boolean);
   if (segs.length === 0) {
-    throw new Error(`${unsafeErrCode}:${rawFilePath}`);
+    throw createCodedError(unsafeErrCode, rawFilePath);
   }
   let cur = parsed.root;
   for (let i = 0; i < segs.length; i += 1) {
@@ -190,17 +183,17 @@ export function assertSafeLocalFilePath(
     const st = lstatSafeNoFollow(cur);
     const isLeaf = i === segs.length - 1;
     if (!st) {
-      throw new Error(`${notFoundErrCode}:${rawFilePath}`);
+      throw createCodedError(notFoundErrCode, rawFilePath);
     }
     if (st.isSymbolicLink()) {
-      throw new Error(`${symlinkErrCode}:${rawFilePath}`);
+      throw createCodedError(symlinkErrCode, rawFilePath);
     }
     if (isLeaf) {
       if (!st.isFile()) {
-        throw new Error(`${unsafeErrCode}:${rawFilePath}`);
+        throw createCodedError(unsafeErrCode, rawFilePath);
       }
     } else if (!st.isDirectory()) {
-      throw new Error(`${unsafeErrCode}:${rawFilePath}`);
+      throw createCodedError(unsafeErrCode, rawFilePath);
     }
   }
   return fs.realpathSync(target);
@@ -218,7 +211,10 @@ export function readRegularFileNoFollow(filePath) {
   try {
     const st = fs.fstatSync(fd);
     if (!st.isFile()) {
-      throw new Error(`ERR_NON_REGULAR_FILE:${filePath}`);
+      throw createCodedError('ERR_NON_REGULAR_FILE', filePath);
+    }
+    if (st.nlink > 1) {
+      throw createCodedError('ERR_HARDLINK_NOT_ALLOWED', filePath);
     }
     return fs.readFileSync(fd);
   } finally {
@@ -264,11 +260,48 @@ export function assertSafeOutputTarget(
   const fullPath = path.resolve(realOutDir, fileName);
   const rel = path.relative(realOutDir, fullPath);
   if (rel !== fileName || rel.includes(path.sep)) {
-    throw new Error(`${errCode}:${fileName}`);
+    throw createCodedError(errCode, fileName);
   }
   const st = lstatSafeNoFollow(fullPath);
-  if (st && (st.isSymbolicLink() || !st.isFile())) {
-    throw new Error(`${symlinkErrCode}:${fileName}`);
+  if (st) {
+    if (st.isSymbolicLink() || !st.isFile()) {
+      throw createCodedError(symlinkErrCode, fileName);
+    }
+    if (st.nlink > 1) {
+      throw createCodedError('ERR_HARDLINK_NOT_ALLOWED', fileName);
+    }
   }
   return fullPath;
+}
+
+/**
+ * Writes a file atomically via a same-directory temporary file and `fs.renameSync`.
+ *
+ * @param {string} targetPath
+ * @param {Buffer | string} content
+ * @param {BufferEncoding} [encoding]
+ * @returns {void}
+ */
+export function writeFileAtomicSafe(targetPath, content, encoding) {
+  const dir = path.dirname(targetPath);
+  const base = path.basename(targetPath);
+  const tmpName = `.${base}.tmp-${process.pid}-${crypto.randomBytes(6).toString('hex')}`;
+  const tmpPath = path.join(dir, tmpName);
+  try {
+    if (typeof content === 'string') {
+      fs.writeFileSync(tmpPath, content, { encoding: encoding || 'utf8', flag: 'wx' });
+    } else {
+      fs.writeFileSync(tmpPath, content, { flag: 'wx' });
+    }
+    fs.renameSync(tmpPath, targetPath);
+  } catch (writeErr) {
+    try {
+      fs.unlinkSync(tmpPath);
+    } catch (cleanupErr) {
+      if (cleanupErr?.code !== 'ENOENT' && writeErr && typeof writeErr === 'object' && !('cause' in writeErr)) {
+        writeErr.cause = cleanupErr;
+      }
+    }
+    throw writeErr;
+  }
 }

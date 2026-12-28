@@ -4,9 +4,9 @@ import crypto from 'node:crypto';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
-import vm from 'node:vm';
 import { spawnSync } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
+import { runUserscriptInChildProcess } from '../helpers/isolated-runner.mjs';
 
 import {
   DEFAULT_HOST_LIB_BASE_URL,
@@ -31,11 +31,14 @@ import {
   normalizeOsTempAlias,
   readRegularFileNoFollow,
 } from '../../scripts/fs-safety.mjs';
+import { veridgerCase, veridgerKind } from '../helpers/veridger-adapter.mjs';
+
+veridgerKind('CLI');
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const ROOT_DIR = path.resolve(__dirname, '../..');
 
-test('NMCP-TC-051 (Scripts Unit): covers build-userscript.mjs validation, SRI file hashing, syntax & sink guards, CLI modes, build-renderer.mjs, and run-tests.mjs', () => {
+test('NMCP-TC-051 (Scripts Unit): covers build-userscript.mjs validation, SRI file hashing, syntax & sink guards, CLI modes, build-renderer.mjs, and run-tests.mjs', veridgerCase('ANTIGRAVITY_MCP_MANAGER-TC-CLI-0005', () => {
   const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'agy-mcp-scripts-cov-'));
   try {
     // 1. normalizeHostLibUrl error branches & hostLibFile hashing
@@ -168,7 +171,7 @@ test('NMCP-TC-051 (Scripts Unit): covers build-userscript.mjs validation, SRI fi
     );
 
     // Reject outDir NTFS junction/symlink escape, UNC/mixed-slash/ADS paths, symlink inputs & hostile outputs
-    const linkType = process.platform === 'win32' ? 'junction' : 'dir';
+    const linkType = 'junction';
     const outsideTarget = path.join(tmpDir, 'us-outside');
     fs.mkdirSync(outsideTarget, { recursive: true });
     const junctionOut = path.join(tmpDir, 'us-out-junction');
@@ -339,17 +342,7 @@ test('NMCP-TC-051 (Scripts Unit): covers build-userscript.mjs validation, SRI fi
     assert.ok(richMetaJs.includes('// @updateURL    https://example.com/releases/rich-test.meta.js'));
     assert.ok(richMetaJs.includes('// @downloadURL  https://example.com/releases/rich-test.user.js'));
 
-    const richRegistered = [];
-    const richSandbox = { console, Promise, globalThis: null };
-    richSandbox.globalThis = richSandbox;
-    richSandbox.__addonHostRemoteRuntime = {
-      registerAddon(desc) {
-        richRegistered.push(desc);
-        return { ok: true };
-      },
-      bootRemoteWebHost: () => Promise.resolve({ ok: true }),
-    };
-    vm.runInNewContext(richUserJs, richSandbox);
+    const { registered: richRegistered } = runUserscriptInChildProcess(richUserJs);
     assert.equal(richRegistered.length, 1);
     const meta = JSON.parse(JSON.stringify(richRegistered[0].pluginMeta));
     assert.equal(meta.trustLevel, 'restricted');
@@ -519,18 +512,26 @@ test('NMCP-TC-051 (Scripts Unit): covers build-userscript.mjs validation, SRI fi
     // 5b. build-renderer.mjs fs-safety: block NTFS junctions/symlinks on output & rootDir, unsafe paths, and trailing-space reserved names
     const rendererOutside = fs.mkdtempSync(path.join(os.tmpdir(), 'agy-mcp-renderer-out-'));
     try {
-      const linkType = process.platform === 'win32' ? 'junction' : 'dir';
+      const linkType = 'junction';
       const juncOut = path.join(tmpDir, 'renderer-junc-out');
       fs.symlinkSync(rendererOutside, juncOut, linkType);
       assert.throws(
         () => buildRendererBundle({ outputDir: juncOut }),
-        /ERR_RENDERER_SYMLINK_FORBIDDEN/
+        (err) => err?.code === 'ERR_RENDERER_SYMLINK_FORBIDDEN'
       );
       assert.throws(
         () => buildRendererBundle({ outputDir: path.join(juncOut, 'nested') }),
-        /ERR_RENDERER_SYMLINK_FORBIDDEN/
+        (err) => err?.code === 'ERR_RENDERER_SYMLINK_FORBIDDEN'
       );
       assert.deepEqual(fs.readdirSync(rendererOutside), [], 'Junction outputDir must not write outside');
+
+      const juncInsideDir = path.join(tmpDir, 'renderer-bundle-with-junc');
+      fs.mkdirSync(juncInsideDir, { recursive: true });
+      fs.symlinkSync(rendererOutside, path.join(juncInsideDir, '_junc_entry'), linkType);
+      assert.throws(
+        () => checkRendererBundle({ outputDir: juncInsideDir, manifestPath: null }),
+        (err) => err?.code === 'ERR_RENDERER_SYMLINK_FORBIDDEN'
+      );
 
       const hostileFileLeaf = path.join(tmpDir, 'renderer-hostile-file');
       fs.writeFileSync(hostileFileLeaf, 'not-a-dir', 'utf8');
@@ -590,7 +591,7 @@ test('NMCP-TC-051 (Scripts Unit): covers build-userscript.mjs validation, SRI fi
       fs.rmSync(rendererOutside, { recursive: true, force: true });
     }
 
-    // 6. run-tests.mjs collectTestFiles & runAllTests (F13: isolated temp fixture & stripped NODE_TEST_CONTEXT avoids recursive warning)
+    // 6. run-tests.mjs collectTestFiles & runAllTests (isolated temp fixture & stripped NODE_TEST_CONTEXT avoids recursive warning)
     const discovered = collectTestFiles(path.join(ROOT_DIR, 'test'));
     assert.ok(discovered.length >= 8);
     assert.deepEqual(collectTestFiles(path.join(tmpDir, 'does-not-exist')), []);
@@ -616,4 +617,4 @@ test('NMCP-TC-051 (Scripts Unit): covers build-userscript.mjs validation, SRI fi
   } finally {
     fs.rmSync(tmpDir, { recursive: true, force: true });
   }
-});
+}));

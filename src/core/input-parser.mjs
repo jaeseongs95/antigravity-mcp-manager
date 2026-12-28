@@ -8,7 +8,7 @@
  */
 
 import { FORBIDDEN_OBJECT_KEYS, TRANSPORT_KINDS, isPlainObject } from './model.mjs';
-import { sanitizeJsonParseErrorMessage } from './secret-redactor.mjs';
+import { redactUrl, sanitizeJsonParseErrorMessage } from './secret-redactor.mjs';
 import { isLegacySseUrl, validateServerName, validateServerSpec } from './validator.mjs';
 
 function deriveNameFromUrl(rawUrl) {
@@ -19,9 +19,11 @@ function deriveNameFromUrl(rawUrl) {
   return clean ? clean.slice(0, 48) : 'remote-mcp';
 }
 
+const _ObjectHasOwn = Object.hasOwn;
+
 function normalizeParsedSpec(rawSpec) {
-  const spec = { ...rawSpec };
-  if (spec.serverUrl !== undefined && spec.url === undefined) {
+  const spec = isPlainObject(rawSpec) ? { ...rawSpec } : {};
+  if (_ObjectHasOwn(spec, 'serverUrl') && spec.serverUrl !== undefined && (!_ObjectHasOwn(spec, 'url') || spec.url === undefined)) {
     spec.url = spec.serverUrl;
     delete spec.serverUrl;
   }
@@ -39,6 +41,21 @@ function buildEntryPreview(name, rawSpec) {
   const normalized = normalizeParsedSpec(rawSpec);
   const nameCheck = validateServerName(name);
   const specCheck = validateServerSpec(normalized);
+  if (!specCheck.ok) {
+    for (const urlField of ['url', 'serverUrl']) {
+      const candidate = _ObjectHasOwn(normalized, urlField) ? normalized[urlField] : undefined;
+      if (typeof candidate === 'string') {
+        const parsedUrl = URL.parse(candidate);
+        if (parsedUrl && (parsedUrl.username || parsedUrl.password)) {
+          if (urlField === 'url') {
+            normalized.url = redactUrl(candidate);
+          } else {
+            normalized.serverUrl = redactUrl(candidate);
+          }
+        }
+      }
+    }
+  }
   const legacySseDetected = specCheck.transport === TRANSPORT_KINDS.LEGACY_SSE;
   const canonicalSseHref = legacySseDetected && specCheck.ok ? resolveCanonicalHttpHref(normalized.url) : null;
   const mcpRemotePreview = canonicalSseHref
@@ -147,7 +164,7 @@ export function parseDeclarativeInput(rawInput) {
   }
 
   // Case A: { "mcpServers": { "name": { ... } } }
-  if (isPlainObject(parsed.mcpServers)) {
+  if (_ObjectHasOwn(parsed, 'mcpServers') && isPlainObject(parsed.mcpServers)) {
     const rawEntries = Object.entries(parsed.mcpServers);
     const forbiddenEntry = rawEntries.find(([k]) => FORBIDDEN_OBJECT_KEYS.has(k));
     if (forbiddenEntry) {
@@ -167,11 +184,14 @@ export function parseDeclarativeInput(rawInput) {
   }
 
   // Case B: Raw single server spec { "command": ... } or { "url": ... } or { "serverUrl": ... }
-  if (parsed.command !== undefined || parsed.url !== undefined || parsed.serverUrl !== undefined) {
+  const hasOwnCommand = _ObjectHasOwn(parsed, 'command') && parsed.command !== undefined;
+  const hasOwnUrl = _ObjectHasOwn(parsed, 'url') && parsed.url !== undefined;
+  const hasOwnServerUrl = _ObjectHasOwn(parsed, 'serverUrl') && parsed.serverUrl !== undefined;
+  if (hasOwnCommand || hasOwnUrl || hasOwnServerUrl) {
     const suggestedName =
-      typeof parsed.url === 'string'
+      hasOwnUrl && typeof parsed.url === 'string'
         ? deriveNameFromUrl(parsed.url)
-        : typeof parsed.serverUrl === 'string'
+        : hasOwnServerUrl && typeof parsed.serverUrl === 'string'
           ? deriveNameFromUrl(parsed.serverUrl)
           : 'custom-mcp';
     const entry = buildEntryPreview(suggestedName, parsed);

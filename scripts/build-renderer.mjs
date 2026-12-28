@@ -5,19 +5,20 @@
  * Compiles the SOLID ESM domain & renderer modules (`src/core/*.mjs` and
  * `src/adapters/antigravity/renderer/*.mjs`) into a deterministic multi-file CommonJS
  * `AddonManifest.v4` renderer bundle under `bundle/renderer/` (`entryFile: "index.js"`,
- * `format: "cjs"`) for Extenra v6.0.0+ (Desktop Isolated World 998 & Remote Web).
+ * `format: "cjs"`) for Extenra v6.1.0+ (Desktop Isolated World 998 & Remote Web).
  *
  * Guarantees:
- * - Zero external npm dependencies (Node 24+ built-ins only).
- * - Exact domain-separated Merkle SHA-256 parity with Extenra v6.0.0 `computeRendererBundleSha256`.
- * - Native `vm.compileFunction` syntax validation and raw breakout-sequence rejection on every module.
+ * - Zero runtime npm dependencies (Node 24+ built-ins only).
+ * - Exact domain-separated Merkle SHA-256 parity with Extenra v6.1.0 `computeRendererBundleSha256`.
+ * - Non-executing `node --check` syntax validation and raw breakout-sequence rejection on every module.
  * - Windows/POSIX symlink & NTFS junction confinement via `scripts/fs-safety.mjs`.
  */
 
+import { spawnSync } from 'node:child_process';
 import crypto from 'node:crypto';
 import fs from 'node:fs';
+import os from 'node:os';
 import path from 'node:path';
-import vm from 'node:vm';
 import { fileURLToPath } from 'node:url';
 import { assertSupportedNodeVersion } from '../src/adapters/node-version-guard.mjs';
 import { isUnsafeLocalPath } from '../src/adapters/antigravity/paths.mjs';
@@ -30,6 +31,7 @@ import {
   prepareSafeOutputDir,
   readRegularFileNoFollow,
   resolveSafeLocalDir,
+  writeFileAtomicSafe,
 } from './fs-safety.mjs';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
@@ -41,6 +43,72 @@ export const RENDERER_BUNDLE_DIR = path.join(ROOT_DIR, 'bundle', 'renderer');
 
 const FORBIDDEN_RAW_SOURCE_RE = /[\u2028\u2029]|<\/script|<!--|-->/i;
 const EXPORT_DECL_RE = /^export\s+(?:const|async\s+function|function|class)\s+([A-Za-z_$][A-Za-z0-9_$]*)\b/;
+
+/**
+ * Validates CommonJS module syntax inside a wrapped parameter list using non-executing `node --check`.
+ *
+ * @param {string} source
+ * @param {readonly string[]} params
+ * @param {string} label
+ * @returns {void}
+ */
+export function checkWrappedFunctionSyntaxWithNode(source, params, label) {
+  const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'agy-mcp-modcheck-'));
+  const tmpFile = path.join(tmpDir, 'module-check.cjs');
+  const wrapped = `'use strict';\n(function(${params.join(', ')}) {\n${String(source || '')}\n});\n`;
+  try {
+    fs.writeFileSync(tmpFile, wrapped, 'utf8');
+    const res = spawnSync(process.execPath, ['--check', tmpFile], {
+      encoding: 'utf8',
+      windowsHide: true,
+    });
+    if (res.error) {
+      throw new Error(`ERR_BUNDLE_SYNTAX_INVALID:${label}:${res.error.message || String(res.error)}`, { cause: res.error });
+    }
+    if (res.status !== 0) {
+      const detail = String(res.stderr || res.stdout || `exit ${res.status}`).trim();
+      throw new Error(`ERR_BUNDLE_SYNTAX_INVALID:${label}:${detail}`);
+    }
+  } finally {
+    fs.rmSync(tmpDir, { recursive: true, force: true });
+  }
+}
+
+/**
+ * Validates multiple CommonJS module bodies in a single non-executing `node --check` subprocess,
+ * falling back to per-entry checking only on failure to identify the exact offending module label.
+ *
+ * @param {readonly { source: string, params: readonly string[], label: string }[]} entries
+ * @returns {void}
+ */
+export function checkWrappedFunctionsSyntaxWithNode(entries) {
+  if (!Array.isArray(entries) || entries.length === 0) return;
+  if (entries.length === 1) {
+    const only = entries[0];
+    checkWrappedFunctionSyntaxWithNode(only.source, only.params, only.label);
+    return;
+  }
+  const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'agy-mcp-batchcheck-'));
+  const tmpFile = path.join(tmpDir, 'bundle-batch-check.cjs');
+  const combined = entries
+    .map((entry) => `(function(${entry.params.join(', ')}) {\n${String(entry.source || '')}\n});`)
+    .join('\n\n');
+  try {
+    fs.writeFileSync(tmpFile, `'use strict';\n${combined}\n`, 'utf8');
+    const res = spawnSync(process.execPath, ['--check', tmpFile], {
+      encoding: 'utf8',
+      windowsHide: true,
+    });
+    if (!res.error && res.status === 0) {
+      return;
+    }
+  } finally {
+    fs.rmSync(tmpDir, { recursive: true, force: true });
+  }
+  for (const entry of entries) {
+    checkWrappedFunctionSyntaxWithNode(entry.source, entry.params, entry.label);
+  }
+}
 
 export const CORE_MODULE_ORDER = Object.freeze([
   'model.mjs',
@@ -58,6 +126,9 @@ export const MODULE_ORDER = Object.freeze([
   'host-config-store.mjs',
   'storage-draft-config-store.mjs',
   'host-runtime.mjs',
+  'native-panel-i18n.mjs',
+  'native-panel-dom.mjs',
+  'native-panel-views.mjs',
   'native-mcp-panel.mjs',
   'addon-styles.mjs',
   'mcp-v3-shell.mjs',
@@ -117,7 +188,7 @@ function parseNamedBindings(rawList) {
 function emitRequireStatement(importBlock, layer) {
   const compact = importBlock.replace(/\s+/g, ' ').trim();
   const jsonDefaultMatch =
-    /^import\s+([A-Za-z_$][A-Za-z0-9_$]*)\s+from\s*(['"])([^'"]+\.json)\2(?:\s+with\s*\{\s*type\s*:\s*['"]json['"]\s*\})?\s*;?$/.exec(
+    /^import\s+([A-Za-z_$][A-Za-z0-9_$]*)\s+from\s*(['"])([^'"]+\.json)\2(?:\s+with\s*\{\s*type\s*:\s*['"]json['"]\s*})?\s*;?$/.exec(
       compact
     );
   if (jsonDefaultMatch) {
@@ -125,7 +196,7 @@ function emitRequireStatement(importBlock, layer) {
     const cjsSpec = mapImportSpecifier(jsonDefaultMatch[3], layer);
     return `const ${localName} = require(${JSON.stringify(cjsSpec)});`;
   }
-  const match = /^import\s*\{([^}]*)\}\s*from\s*(['"])([^'"]+)\2\s*;?$/.exec(compact);
+  const match = /^import\s*\{([^}]*)}\s*from\s*(['"])([^'"]+)\2\s*;?$/.exec(compact);
   if (!match) {
     throw new Error(`ERR_RENDERER_UNSUPPORTED_IMPORT_SYNTAX:${compact}`);
   }
@@ -139,7 +210,7 @@ function emitRequireStatement(importBlock, layer) {
 
 function collectReExportBindings(exportBlock, exportPairs) {
   const compact = exportBlock.replace(/\s+/g, ' ').trim();
-  const match = /^export\s*\{([^}]*)\}\s*;?$/.exec(compact);
+  const match = /^export\s*\{([^}]*)}\s*;?$/.exec(compact);
   if (!match) {
     throw new Error(`ERR_RENDERER_UNSUPPORTED_EXPORT_SYNTAX:${compact}`);
   }
@@ -149,19 +220,20 @@ function collectReExportBindings(exportBlock, exportPairs) {
 }
 
 function isImportTerminated(trimmedLine) {
-  return /\bfrom\s*['"][^'"]+['"](?:\s+with\s*\{\s*type\s*:\s*['"]json['"]\s*\})?\s*;?$/.test(trimmedLine);
+  return /\bfrom\s*['"][^'"]+['"](?:\s+with\s*\{\s*type\s*:\s*['"]json['"]\s*})?\s*;?$/.test(trimmedLine);
 }
 
 /**
  * Transpiles a strict ESM domain or renderer source module into a CommonJS module string
- * compatible with Extenra v6.0.0 `AddonManifest.v4` `rendererBundle` execution.
+ * compatible with Extenra v6.1.0 `AddonManifest.v4` `rendererBundle` execution.
  *
  * @param {string} sourceText
  * @param {'core' | 'renderer'} layer
  * @param {string} moduleKey
+ * @param {{ skipSyntaxCheck?: boolean }} [options]
  * @returns {string}
  */
-export function transpileEsmModuleToCjs(sourceText, layer, moduleKey) {
+export function transpileEsmModuleToCjs(sourceText, layer, moduleKey, { skipSyntaxCheck = false } = {}) {
   const normalized = String(sourceText || '').replace(/\r\n/g, '\n');
   if (FORBIDDEN_RAW_SOURCE_RE.test(normalized)) {
     throw new Error(`ERR_RENDERER_FORBIDDEN_RAW_SEQUENCE:${moduleKey}`);
@@ -232,26 +304,29 @@ export function transpileEsmModuleToCjs(sourceText, layer, moduleKey) {
   }
 
   const cjsSource = `${sections.join('\n\n')}\n`;
-  vm.compileFunction(cjsSource, ['module', 'exports', 'require'], { filename: moduleKey });
+  if (!skipSyntaxCheck) {
+    checkWrappedFunctionSyntaxWithNode(cjsSource, ['module', 'exports', 'require'], moduleKey);
+  }
   return cjsSource;
 }
 
 /**
  * Generates the deterministic `AddonManifest.v4` CJS entry module (`bundle/renderer/index.js`).
  *
+ * @param {{ skipSyntaxCheck?: boolean }} [options]
  * @returns {string}
  */
-export function buildBundleEntrySource() {
+export function buildBundleEntrySource({ skipSyntaxCheck = false } = {}) {
   const entrySource = `'use strict';
 
 // AUTO-GENERATED by scripts/build-renderer.mjs — DO NOT EDIT DIRECTLY.
-// AddonManifest.v4 modular CJS entrypoint for Extenra v6.0.0+ (Desktop & Remote Web).
+// AddonManifest.v4 modular CJS entrypoint for Extenra v6.1.0+ (Desktop & Remote Web).
 
 const { createHostRuntime } = require('./renderer/host-runtime.js');
 const { createMcpV3Shell } = require('./renderer/mcp-v3-shell.js');
 
 /**
- * Activates Antigravity MCP Manager inside an Extenra v6.0.0+ \`AddonContextV3\` host handle.
+ * Activates Antigravity MCP Manager inside an Extenra v6.1.0+ \`AddonContextV3\` host handle.
  *
  * @param {Record<string, unknown>} ctx
  * @returns {void}
@@ -284,12 +359,14 @@ function activate(ctx) {
 
 module.exports = activate;
 `;
-  vm.compileFunction(entrySource, ['module', 'exports', 'require'], { filename: RENDERER_BUNDLE_ENTRY_FILE });
+  if (!skipSyntaxCheck) {
+    checkWrappedFunctionSyntaxWithNode(entrySource, ['module', 'exports', 'require'], RENDERER_BUNDLE_ENTRY_FILE);
+  }
   return entrySource;
 }
 
 /**
- * Computes the domain-separated Merkle SHA-256 digest matching Extenra v6.0.0 `computeRendererBundleSha256`.
+ * Computes the domain-separated Merkle SHA-256 digest matching Extenra v6.1.0 `computeRendererBundleSha256`.
  *
  * @param {Map<string, Buffer | string>} filesMap
  * @param {string} [format='cjs']
@@ -341,6 +418,7 @@ export function assembleRendererBundle({ rootDir = ROOT_DIR } = {}) {
   );
 
   const files = new Map();
+  const syntaxEntries = [];
   let totalBytes = 0;
 
   const compileGroup = (layer, dirPath, fileList, srcPrefix) => {
@@ -353,7 +431,9 @@ export function assembleRendererBundle({ rootDir = ROOT_DIR } = {}) {
       });
       const raw = readRegularFileNoFollow(safeFilePath).toString('utf8');
       const outKey = `${layer}/${fileName.slice(0, -4)}.js`;
-      const cjsCode = transpileEsmModuleToCjs(raw, layer, `${srcPrefix}/${fileName}`);
+      const label = `${srcPrefix}/${fileName}`;
+      const cjsCode = transpileEsmModuleToCjs(raw, layer, label, { skipSyntaxCheck: true });
+      syntaxEntries.push({ source: cjsCode, params: ['module', 'exports', 'require'], label });
       const buf = Buffer.from(cjsCode, 'utf8');
       files.set(outKey, buf);
       totalBytes += buf.length;
@@ -377,7 +457,10 @@ export function assembleRendererBundle({ rootDir = ROOT_DIR } = {}) {
     totalBytes += normalizedBuf.length;
   }
 
-  const entryBuf = Buffer.from(buildBundleEntrySource(), 'utf8');
+  const entrySource = buildBundleEntrySource({ skipSyntaxCheck: true });
+  syntaxEntries.push({ source: entrySource, params: ['module', 'exports', 'require'], label: RENDERER_BUNDLE_ENTRY_FILE });
+  checkWrappedFunctionsSyntaxWithNode(syntaxEntries);
+  const entryBuf = Buffer.from(entrySource, 'utf8');
   files.set(RENDERER_BUNDLE_ENTRY_FILE, entryBuf);
   totalBytes += entryBuf.length;
 
@@ -431,7 +514,7 @@ export function walkConfinedBundleDir(
       const st = lstatSafeNoFollow(full);
       if (!st) continue;
       if (st.isSymbolicLink()) {
-        throw new Error(`${symlinkErrCode}:${rel}`);
+        throw Object.assign(new Error(`${symlinkErrCode}:${rel}`), { code: symlinkErrCode });
       }
       if (st.isDirectory()) {
         visit(full, rel);
@@ -439,7 +522,7 @@ export function walkConfinedBundleDir(
       } else if (st.isFile()) {
         if (typeof onFile === 'function') onFile(rel, full);
       } else {
-        throw new Error(`${unsafeErrCode}:${rel}`);
+        throw Object.assign(new Error(`${unsafeErrCode}:${rel}`), { code: unsafeErrCode });
       }
     }
   }
@@ -474,7 +557,9 @@ export function buildRendererBundle({
 } = {}) {
   assertSupportedNodeVersion(nodeVersion);
   if (isUnsafeLocalPath(outputDir)) {
-    throw new Error(`ERR_RENDERER_UNSAFE_OUTPUT:${outputDir}`);
+    throw Object.assign(new Error(`ERR_RENDERER_UNSAFE_OUTPUT:${outputDir}`), {
+      code: 'ERR_RENDERER_UNSAFE_OUTPUT',
+    });
   }
   const bundle = assembleRendererBundle({ rootDir });
   const realOutDir = prepareSafeOutputDir(
@@ -515,7 +600,7 @@ export function buildRendererBundle({
       'ERR_RENDERER_UNSAFE_OUTPUT',
       'ERR_RENDERER_SYMLINK_FORBIDDEN'
     );
-    fs.writeFileSync(safeTarget, buf);
+    writeFileAtomicSafe(safeTarget, buf);
   }
 
   pruneStaleBundleEntries(realOutDir, expectedFiles, expectedDirs);

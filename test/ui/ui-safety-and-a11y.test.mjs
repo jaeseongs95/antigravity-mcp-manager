@@ -10,12 +10,16 @@ import { fileURLToPath, pathToFileURL } from 'node:url';
 import { McpManagerService } from '../../src/core/manager-service.mjs';
 import { createFsConfigStore } from '../../src/adapters/fs-config-store.mjs';
 import { attachSidecarSecurityMiddleware, registerSidecarRoutes, SECURITY_HEADERS } from '../../src/adapters/sidecar/http-app.mjs';
+import { buildNativePanelCss } from '../../src/adapters/antigravity/renderer/addon-styles.mjs';
 import { getFreeTcpPort, requireChromiumOrSkip, waitUntil } from '../helpers/cdp-browser.mjs';
+import { veridgerCase, veridgerKind } from '../helpers/veridger-adapter.mjs';
+
+veridgerKind('UI');
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const UI_DIR = path.resolve(__dirname, '../../src/ui');
 
-test('NMCP-TC-017: UI has ZERO unsafe DOM sinks and ZERO external CDN/font links', () => {
+test('NMCP-TC-017: UI has ZERO unsafe DOM sinks and ZERO external CDN/font links', veridgerCase('ANTIGRAVITY_MCP_MANAGER-TC-UI-0012', () => {
   const appJs = fs.readFileSync(path.join(UI_DIR, 'app.js'), 'utf8');
   const forbiddenSinks = [/\.innerHTML\s*=/, /\.outerHTML\s*=/, /insertAdjacentHTML\s*\(/, /document\.write\s*\(/, /\beval\s*\(/, /new\s+Function\s*\(/];
   for (const rx of forbiddenSinks) {
@@ -26,18 +30,19 @@ test('NMCP-TC-017: UI has ZERO unsafe DOM sinks and ZERO external CDN/font links
   assert.equal(html.includes('src="/preload.js"'), true);
   assert.equal(html.includes('href="/styles.css"'), true);
   assert.equal(html.includes('src="/app.js"'), true);
-});
+}));
 
-test('NMCP-TC-018: styles.css binds Antigravity theme tokens in declarations, defines narrow 420px layout rules, and disables animations under prefers-reduced-motion', () => {
+test('NMCP-TC-018: styles.css binds Antigravity theme tokens in declarations, defines narrow 420px layout rules, and disables animations under prefers-reduced-motion', veridgerCase('ANTIGRAVITY_MCP_MANAGER-TC-UI-0013', () => {
   const css = fs.readFileSync(path.join(UI_DIR, 'styles.css'), 'utf8');
   assert.equal(/@import\b|url\s*\(\s*['"]?https?:/i.test(css), false, 'styles.css must not load external stylesheets/URLs');
   assert.equal((css.match(/\{/g) || []).length, (css.match(/\}/g) || []).length, 'styles.css braces must be balanced');
 
-  // Verify Antigravity theme tokens are bound in real CSS property declarations
-  assert.match(css, /:[^{};]*var\(--background\b/);
-  assert.match(css, /:[^{};]*var\(--foreground\b/);
-  assert.match(css, /:[^{};]*var\(--primary\b/);
-  assert.match(css, /:[^{};]*var\(--font-family\b/);
+  // Verify standalone palette avoids raw host token collisions while supporting validated --agy-host-* overrides
+  assert.match(css, /:[^{};]*var\(--agy-host-bg\b/);
+  assert.match(css, /:[^{};]*var\(--agy-host-fg\b/);
+  assert.match(css, /:[^{};]*var\(--agy-host-font\b/);
+  assert.match(css, /--border-control:/);
+  assert.match(css, /\.banner-info\s*\{/);
 
   // Verify @media (max-width: 420px) contains concrete responsive layout rules
   const narrowMatch = css.match(/@media\s*\(\s*max-width:\s*420px\s*\)\s*\{([\s\S]*?)\n\}/);
@@ -47,9 +52,9 @@ test('NMCP-TC-018: styles.css binds Antigravity theme tokens in declarations, de
   const motionMatch = css.match(/@media\s*\(\s*prefers-reduced-motion:\s*reduce\s*\)\s*\{([\s\S]*?)\n\}/);
   assert.ok(motionMatch, '@media (prefers-reduced-motion: reduce) block must exist');
   assert.match(motionMatch[1], /(?:animation|transition)[^;]*(?:none|0\.01ms|0ms|0s)/i);
-});
+}));
 
-test('NMCP-TC-019 & NMCP-TC-020 / NMCP-TC-020B (Real Headless Chromium/Edge CDP E2E): CSP, postMessage guard, password/scrub, Smart Paste & Editor Korean IME, serverUrl meta, Clone secret preservation, Raw Stdio 428, 409 Conflict & Malformed Recovery', async (t) => {
+test('NMCP-TC-019 & NMCP-TC-020 / NMCP-TC-020B (Real Headless Chromium/Edge CDP E2E): CSP, postMessage guard, password/scrub, Smart Paste & Editor Korean IME, serverUrl meta, Clone secret preservation, Raw Stdio 428, 409 Conflict & Malformed Recovery', veridgerCase('ANTIGRAVITY_MCP_MANAGER-TC-UI-0014', async (t) => {
   const browserBin = requireChromiumOrSkip(t);
   if (!browserBin) return;
 
@@ -518,9 +523,9 @@ test('NMCP-TC-019 & NMCP-TC-020 / NMCP-TC-020B (Real Headless Chromium/Edge CDP 
       // Ignore residual OS lock on temp browser profile during CI teardown
     }
   }
-});
+}));
 
-test('NMCP-TC-020C (Real Cross-Origin Iframe CDP E2E): Embedded cross-site iframe loads cleanly without getWorkspaceUris hang and rejects untrusted parent postMessage', async (t) => {
+test('NMCP-TC-020C (Real Clickjacking & Same-Origin Iframe CDP E2E): Cross-origin framing is blocked by CSP frame-ancestors while same-origin iframe loads without getWorkspaceUris hang and rejects untrusted postMessage', veridgerCase('ANTIGRAVITY_MCP_MANAGER-TC-UI-0015', async (t) => {
   const browserBin = requireChromiumOrSkip(t);
   if (!browserBin) return;
 
@@ -585,6 +590,13 @@ test('NMCP-TC-020C (Real Cross-Origin Iframe CDP E2E): Embedded cross-site ifram
   );
   const sidecarServer = http.createServer((req, res) => {
     const pathname = new URL(req.url, 'http://127.0.0.1').pathname;
+    if (req.method === 'GET' && pathname === '/__test-same-origin-parent') {
+      res.writeHead(200, { 'Content-Type': 'text/html; charset=utf-8' });
+      res.end(
+        `<!doctype html><html><body><iframe id="aux-pane" src="/?token=${token}"></iframe></body></html>`
+      );
+      return;
+    }
     const handler = routes.get(`${req.method.toUpperCase()} ${pathname}`);
     if (!handler) {
       res.writeHead(404, { 'Content-Type': 'application/json', ...SECURITY_HEADERS });
@@ -611,6 +623,18 @@ test('NMCP-TC-020C (Real Cross-Origin Iframe CDP E2E): Embedded cross-site ifram
 
   // Strictly cross-origin parent host (`http://localhost:<parentPort>`) embedding `http://127.0.0.1:<sidecarPort>`
   const parentServer = http.createServer((req, res) => {
+    if (req.url === '/__test-native-contrast') {
+      res.writeHead(200, { 'Content-Type': 'text/html; charset=utf-8' });
+      res.end(
+        `<!doctype html><html><head><style>${buildNativePanelCss()}</style></head><body style="background:#ffffff">` +
+          `<div data-agy-mcp-native-panel="true" data-agy-mcp-theme="light">` +
+          `<div class="mcp-banner mcp-banner-error">Error</div>` +
+          `<div class="mcp-banner mcp-banner-warn">Warn</div>` +
+          `<div class="mcp-banner mcp-banner-info">Info</div>` +
+          `</div></body></html>`
+      );
+      return;
+    }
     res.writeHead(200, { 'Content-Type': 'text/html; charset=utf-8' });
     res.end(
       `<!doctype html><html><body><iframe id="aux-pane" src="http://127.0.0.1:${sidecarPort}/?token=${token}"></iframe></body></html>`
@@ -668,7 +692,6 @@ test('NMCP-TC-020C (Real Cross-Origin Iframe CDP E2E): Embedded cross-site ifram
     const exceptions = [];
     const iframeOrigin = `http://127.0.0.1:${sidecarPort}`;
     let iframeContextId = null;
-    let iframeSessionId = null;
 
     const cdp = (method, params = {}, sessionId = undefined) =>
       new Promise((resolve, reject) => {
@@ -689,7 +712,6 @@ test('NMCP-TC-020C (Real Cross-Origin Iframe CDP E2E): Embedded cross-site ifram
         const info = msg.params?.targetInfo;
         const sid = msg.params?.sessionId;
         if (sid && info && (info.type === 'iframe' || String(info.url || '').startsWith(iframeOrigin))) {
-          iframeSessionId = sid;
           void cdp('Runtime.enable', {}, sid).catch(() => {});
         }
       } else if (msg.method === 'Runtime.executionContextCreated') {
@@ -704,75 +726,244 @@ test('NMCP-TC-020C (Real Cross-Origin Iframe CDP E2E): Embedded cross-site ifram
 
     await cdp('Page.enable');
     await cdp('Runtime.enable');
+    await cdp('Log.enable');
+    const logEntries = [];
+    ws.addEventListener('message', (ev) => {
+      try {
+        const m = JSON.parse(String(ev.data));
+        if (m.method === 'Log.entryAdded' && m.params?.entry?.text) {
+          logEntries.push(String(m.params.entry.text));
+        }
+      } catch {}
+    });
     await cdp('Target.setAutoAttach', {
       autoAttach: true,
       waitForDebuggerOnStart: false,
       flatten: true,
     });
 
+    // 1. Cross-origin parent (`http://localhost:<parentPort>`) framing MUST be blocked by CSP frame-ancestors 'none'
+    const crossHeaderRes = await fetch(`http://127.0.0.1:${sidecarPort}/?token=${token}`, {
+      headers: { 'Sec-Fetch-Site': 'cross-site' },
+    });
+    assert.equal(crossHeaderRes.status, 200);
+    assert.match(String(crossHeaderRes.headers.get('content-security-policy') || ''), /frame-ancestors 'none'/);
+    assert.equal(crossHeaderRes.headers.get('x-frame-options'), 'DENY');
     await cdp('Page.navigate', { url: `http://localhost:${parentPort}/` });
+    assert.equal(
+      await waitUntil(
+        () => logEntries.some((text) => /frame-ancestors|refused to frame|content security policy/i.test(text)),
+        5000,
+        40
+      ),
+      true,
+      `Cross-origin parent must be blocked from framing sidecar UI by CSP frame-ancestors 'none'; logs=${logEntries.join(' | ')}`
+    );
+    assert.equal(iframeContextId, null, 'Cross-origin iframe must not expose a sidecar execution context');
+    // Under Chromium Site Isolation (OOPIF), Target.getTargets may retain the requested URL on a blocked
+    // error-page target; query main-session Page.getFrameTree and verify zero child frames committed iframeOrigin.
+    const { frameTree } = await cdp('Page.getFrameTree');
+    const childFrames = Array.isArray(frameTree?.childFrames) ? frameTree.childFrames : [];
+    const committedSidecarFrames = childFrames
+      .map((cf) => cf?.frame)
+      .filter((f) => f && f.securityOrigin === iframeOrigin && !f.unreachableUrl);
+    assert.deepEqual(
+      committedSidecarFrames,
+      [],
+      `Cross-origin iframe must not commit sidecar origin under CSP frame-ancestors none: ${JSON.stringify(committedSidecarFrames)}`
+    );
 
-    const evalIframe = async (expression) => {
-      if (iframeSessionId) {
-        const res = await cdp(
-          'Runtime.evaluate',
-          { expression, awaitPromise: true, returnByValue: true },
-          iframeSessionId
-        );
-        if (res.exceptionDetails) {
-          throw new Error(`Iframe eval exception: ${res.exceptionDetails.text}`);
-        }
-        return res.result?.value;
-      }
-      assert.ok(iframeContextId, 'Cross-origin iframe execution context was not created');
+    // 2. Same-origin parent (`http://127.0.0.1:<sidecarPort>`) framing MUST also be blocked by frame-ancestors 'none' + X-Frame-Options: DENY
+    logEntries.length = 0;
+    await cdp('Page.navigate', { url: `http://127.0.0.1:${sidecarPort}/__test-same-origin-parent` });
+    assert.equal(
+      await waitUntil(
+        () => logEntries.some((text) => /frame-ancestors|refused to frame|content security policy/i.test(text)),
+        5000,
+        40
+      ),
+      true,
+      `Same-origin parent must also be blocked from framing standalone UI; logs=${logEntries.join(' | ')}`
+    );
+    const sameOriginBlocked = await cdp('Runtime.evaluate', {
+      expression: `(() => { try { const doc = document.getElementById('aux-pane')?.contentDocument; return !doc || !doc.querySelector('[data-testid="global-server-iframeSrv"]'); } catch { return true; } })()`,
+      returnByValue: true,
+    });
+    assert.equal(sameOriginBlocked.result?.value, true, 'Same-origin iframe must not render standalone UI under frame-ancestors none');
+
+    // 3. Top-level standalone load renders cleanly and ignores spoofed message events
+    await cdp('Page.navigate', { url: `http://127.0.0.1:${sidecarPort}/?token=${token}` });
+    const evalTop = async (expression) => {
       const res = await cdp('Runtime.evaluate', {
-        contextId: iframeContextId,
         expression,
         awaitPromise: true,
         returnByValue: true,
       });
       if (res.exceptionDetails) {
-        throw new Error(`Iframe eval exception: ${res.exceptionDetails.text}`);
+        throw new Error(`Top-level eval exception: ${res.exceptionDetails.exception?.description || res.exceptionDetails.text}`);
       }
       return res.result?.value;
     };
-
-    assert.equal(
-      await waitUntil(() => Boolean(iframeSessionId || iframeContextId), 8000, 40),
-      true,
-      'Cross-origin iframe should load without 403'
-    );
     assert.equal(
       await waitUntil(async () => {
         try {
-          return await evalIframe(`Boolean(document.querySelector('[data-testid="global-server-iframeSrv"]'))`);
+          return await evalTop(`Boolean(document.querySelector('[data-testid="global-server-iframeSrv"]'))`);
         } catch {
           return false;
         }
       }, 8000, 40),
       true,
-      'Cross-origin iframe must finish init() without hanging on getWorkspaceUris() and render iframeSrv'
+      'Top-level standalone UI must render iframeSrv cleanly'
     );
-    assert.ok((await evalIframe('document.styleSheets.length')) >= 1, 'Cross-origin iframe styles.css must load under strict CSP');
+    assert.ok((await evalTop(`document.styleSheets.length`)) >= 1, 'styles.css must load under strict CSP');
+    const countBefore = await evalTop(
+      `window.performance.getEntriesByType('resource').filter((e) => e.name.includes('/api/snapshot')).length`
+    );
+    assert.ok(countBefore >= 1, 'Expected initial /api/snapshot call');
+    await evalTop(
+      `(() => { window.dispatchEvent(new MessageEvent('message', { data: { type: 'workspace-change', payload: { workspaceUris: ['file:///evil'] } }, origin: 'https://evil.example', source: window })); })()`
+    );
+    await evalTop(`new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(() => setTimeout(r, 30))))`);
+    const countAfter = await evalTop(
+      `window.performance.getEntriesByType('resource').filter((e) => e.name.includes('/api/snapshot')).length`
+    );
+    assert.equal(countAfter, countBefore, 'Spoofed postMessage must NOT trigger loadSnapshot');
 
-    // Untrusted cross-origin parent (http://localhost:<parentPort>) sending workspace-change MUST be ignored
-    const countBefore = await evalIframe(
-      `performance.getEntriesByType('resource').filter((e) => e.name.includes('/api/snapshot')).length`
-    );
-    assert.ok(countBefore >= 1, 'Expected initial /api/snapshot call in cross-origin iframe');
-    await cdp('Runtime.evaluate', {
-      expression: `document.getElementById('aux-pane').contentWindow.postMessage({ type: 'workspace-change', payload: { workspaceUris: ['file:///evil'] } }, '*')`,
-      returnByValue: true,
+    // 4. Standalone UI real-browser regressions: external CSS token immunity, zero orphan <label>, KV add & Escape focus restoration, and 409 banner en->ko live translation + dirty Reload Latest
+    const tokenImmunity = await evalTop(`(() => {
+      const before = getComputedStyle(document.body).backgroundColor;
+      document.documentElement.style.setProperty('--card', '#ff00ff');
+      document.documentElement.style.setProperty('--vscode-editor-background', '#ff00ff');
+      const after = getComputedStyle(document.body).backgroundColor;
+      document.documentElement.style.removeProperty('--card');
+      document.documentElement.style.removeProperty('--vscode-editor-background');
+      return before === after;
+    })()`);
+    assert.equal(tokenImmunity, true, 'Standalone theme must stay immune to external host CSS token injection');
+
+    const editorFocusCheck = await evalTop(`(() => {
+      document.querySelector('[data-testid="btn-add"]').click();
+      const focusedOnOpen = document.activeElement?.id === 'input-server-name';
+      const orphanLabels = Array.from(document.querySelectorAll('label')).filter((l) => !l.htmlFor && !l.querySelector('input,select,textarea')).length;
+      const addKvBtn = Array.from(document.querySelectorAll('button')).find((b) => /Add HTTP Header|HTTP 헤더 추가/.test(b.textContent || ''));
+      addKvBtn.click();
+      const focusedAfterAdd = document.activeElement?.getAttribute('data-kv-key-input') === 'true';
+      document.querySelector('[data-testid="server-editor-card"]').dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true, cancelable: true }));
+      const focusedAfterEsc = document.activeElement?.getAttribute('data-testid') === 'btn-add';
+      // Server Edit button must carry data-testid and restore focus to itself on Escape
+      const editBtn = document.querySelector('[data-testid="btn-edit-iframeSrv"]');
+      editBtn.click();
+      document.querySelector('[data-testid="server-editor-card"]').dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true, cancelable: true }));
+      const focusedAfterEditEsc = document.activeElement?.getAttribute('data-testid') === 'btn-edit-iframeSrv';
+      // Explicit dark & light --focus-ring tokens must satisfy WCAG 2.2 SC 1.4.11 (>= 3:1)
+      const prevTheme = document.documentElement.getAttribute('data-theme');
+      document.documentElement.setAttribute('data-theme', 'dark');
+      const focusRingDark = getComputedStyle(document.documentElement).getPropertyValue('--focus-ring').trim();
+      document.documentElement.setAttribute('data-theme', 'light');
+      const focusRingLight = getComputedStyle(document.documentElement).getPropertyValue('--focus-ring').trim();
+      if (prevTheme === null) document.documentElement.removeAttribute('data-theme');
+      else document.documentElement.setAttribute('data-theme', prevTheme);
+      return { focusedOnOpen, orphanLabels, focusedAfterAdd, focusedAfterEsc, focusedAfterEditEsc, focusRingDark, focusRingLight };
+    })()`);
+    assert.deepEqual(editorFocusCheck, {
+      focusedOnOpen: true,
+      orphanLabels: 0,
+      focusedAfterAdd: true,
+      focusedAfterEsc: true,
+      focusedAfterEditEsc: true,
+      focusRingDark: '#60a5fa',
+      focusRingLight: '#1d4ed8',
     });
-    await evalIframe(`new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(() => setTimeout(r, 30))))`);
-    const countAfter = await evalIframe(
-      `performance.getEntriesByType('resource').filter((e) => e.name.includes('/api/snapshot')).length`
-    );
+
+    await evalTop(`(() => {
+      document.querySelector('#tab-raw').click();
+    })()`);
     assert.equal(
-      countAfter,
-      countBefore,
-      'Untrusted cross-origin parent postMessage must NOT trigger loadSnapshot via preload.onWorkspaceChange'
+      await waitUntil(async () => evalTop(`Boolean(document.querySelector('[data-testid="raw-json-textarea"]'))`), 5000, 30),
+      true
     );
+    await evalTop(`(() => {
+      const ta = document.querySelector('[data-testid="raw-json-textarea"]');
+      ta.value = JSON.stringify({ mcpServers: { dirtyStandalone: { url: 'https://dirty.example/mcp' } } }, null, 2) + '\\n';
+      ta.dispatchEvent(new Event('input', { bubbles: true }));
+    })()`);
+    fs.writeFileSync(
+      configPath,
+      JSON.stringify({ mcpServers: { externalStandalone: { url: 'https://ext.example/mcp' } } }, null, 2) + '\n',
+      'utf8'
+    );
+    await evalTop(`document.querySelector('[data-testid="btn-save-raw"]').click()`);
+    assert.equal(
+      await waitUntil(async () => evalTop(`Boolean(document.querySelector('[data-testid="btn-reload-latest"]'))`), 5000, 30),
+      true
+    );
+    await evalTop(`document.querySelector('[data-testid="btn-lang-ko"]').click()`);
+    const koConflictText = await evalTop(`document.querySelector('[data-testid="status-banner"]')?.textContent || ''`);
+    assert.match(koConflictText, /충돌|다시 불러오|최신/);
+    await evalTop(`document.querySelector('[data-testid="btn-reload-latest"]').click()`);
+    assert.equal(
+      await waitUntil(
+        async () =>
+          evalTop(`(() => {
+            const v = document.querySelector('[data-testid="raw-json-textarea"]')?.value || '';
+            return v.includes('externalStandalone') && !v.includes('dirtyStandalone');
+          })()`),
+        5000,
+        30
+      ),
+      true,
+      'Standalone Reload Latest must clear rawDraftDirty and replace dirty textarea with disk contents'
+    );
+
+    // Real Chromium computed contrast check on NativeMcpPanel light-theme banners (kills M5 mutation)
+    await cdp('Page.navigate', { url: `http://127.0.0.1:${parentPort}/__test-native-contrast` });
+    assert.equal(
+      await waitUntil(async () => evalTop(`document.querySelectorAll('.mcp-banner').length === 3`), 5000, 30),
+      true
+    );
+    const lightBannerContrasts = await evalTop(`(() => {
+      const parseRgb = (s) => {
+        const m = /rgba?\\(\\s*(\\d+)\\s*,\\s*(\\d+)\\s*,\\s*(\\d+)(?:\\s*,\\s*([\\d.]+))?\\s*\\)/.exec(s || '');
+        if (!m) return null;
+        return { r: Number(m[1]), g: Number(m[2]), b: Number(m[3]), a: m[4] === undefined ? 1 : Number(m[4]) };
+      };
+      const blend = (fg, bg) => ({
+        r: Math.round(fg.r * fg.a + bg.r * (1 - fg.a)),
+        g: Math.round(fg.g * fg.a + bg.g * (1 - fg.a)),
+        b: Math.round(fg.b * fg.a + bg.b * (1 - fg.a)),
+      });
+      const lum = (c) => {
+        const lin = (v) => { const n = v / 255; return n <= 0.03928 ? n / 12.92 : ((n + 0.055) / 1.055) ** 2.4; };
+        return 0.2126 * lin(c.r) + 0.7152 * lin(c.g) + 0.0722 * lin(c.b);
+      };
+      const ratio = (c1, c2) => { const l1 = lum(c1), l2 = lum(c2); return (Math.max(l1, l2) + 0.05) / (Math.min(l1, l2) + 0.05); };
+      const white = { r: 255, g: 255, b: 255, a: 1 };
+      return Array.from(document.querySelectorAll('.mcp-banner')).map((b) => {
+        const cs = getComputedStyle(b);
+        const bg = blend(parseRgb(cs.backgroundColor) || white, white);
+        const fg = blend(parseRgb(cs.color) || { r: 0, g: 0, b: 0, a: 1 }, bg);
+        return { color: cs.color, ratio: ratio(fg, bg) };
+      });
+    })()`);
+    assert.equal(Array.isArray(lightBannerContrasts) && lightBannerContrasts.length === 3, true);
+    for (let i = 0; i < lightBannerContrasts.length; i += 1) {
+      assert.notEqual(lightBannerContrasts[i].color, 'rgb(0, 0, 0)', 'Light banner CSS must actually apply');
+      assert.ok(
+        lightBannerContrasts[i].ratio >= 4.5,
+        `Native light banner #${i} contrast ratio ${lightBannerContrasts[i].ratio.toFixed(2)}:1 is below WCAG 2.2 AA 4.5:1`
+      );
+    }
+
+    // Also verify Standalone percentage RGB hostBg=rgb(100%,100%,100%) auto-selects light theme (no 1.24:1 collapse)
+    await cdp('Page.navigate', {
+      url: `http://127.0.0.1:${sidecarPort}/?hostBg=${encodeURIComponent('rgb(100%, 100%, 100%)')}#token=${encodeURIComponent(token)}`,
+    });
+    assert.equal(
+      await waitUntil(async () => evalTop(`document.documentElement.getAttribute('data-theme') === 'light'`), 5000, 30),
+      true,
+      'Standalone hostBg=rgb(100%, 100%, 100%) must set data-theme="light"'
+    );
+
     assert.equal(exceptions.length, 0, `Unexpected browser exceptions in 020C: ${exceptions.join('; ')}`);
   } finally {
     if (ws) {
@@ -800,4 +991,4 @@ test('NMCP-TC-020C (Real Cross-Origin Iframe CDP E2E): Embedded cross-site ifram
       // Ignore residual OS lock on temp browser profile during CI teardown
     }
   }
-});
+}));

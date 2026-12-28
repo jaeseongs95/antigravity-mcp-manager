@@ -1,14 +1,14 @@
 #!/usr/bin/env node
 /**
- * Zero-Dependency Deterministic Release Archive & SHA256SUMS Builder (`scripts/build-release-archive.mjs`).
+ * Deterministic Release Archive & SHA256SUMS Builder (`scripts/build-release-archive.mjs`).
  *
- * Emits Extenra v6.0.1+ trusted-asset-verifier / github-addon-installer compatible `AddonManifest.v4` release assets:
+ * Emits Extenra v6.1.0+ trusted-asset-verifier / github-addon-installer compatible `AddonManifest.v4` release assets:
  * - `antigravity-mcp-manager-v<version>.tar.gz` (deterministic POSIX USTAR tar + gzip including `bundle/renderer/**`)
  * - `antigravity-mcp-manager.user.js` & `antigravity-mcp-manager.meta.js` (modular `@require` Userscript)
  * - `SHA256SUMS.txt` (SHA-256 manifest for archive and userscript assets)
  *
  * Guarantees:
- * - Zero external dependencies (Node 24+ built-ins only).
+ * - Zero runtime npm dependencies (the release archive runs on Node 24+ built-ins only; local/CI Userscript AST verification uses `acorn` devDependency).
  * - Windows FS safety: uses `lstatSync` directly (never `existsSync` precheck), rejects symlinks/junctions,
  *   traversal, UNC prefixes, NTFS ADS (`:`), and Windows reserved filenames.
  * - Cross-OS byte-exact determinism: sorted POSIX paths, fixed mtime=0, uid=0, gid=0, gzip OS byte=0x03.
@@ -34,7 +34,19 @@ import {
   prepareSafeOutputDir,
   readRegularFileNoFollow,
   resolveSafeLocalDir,
+  writeFileAtomicSafe,
 } from './fs-safety.mjs';
+
+const PASSTHROUGH_RENDERER_CHECK_CODES = new Set([
+  'ERR_RENDERER_SYMLINK_FORBIDDEN',
+  'ERR_RENDERER_UNSAFE_OUTPUT',
+  'ERR_RENDERER_UNSAFE_MANIFEST',
+  'ERR_RENDERER_MISSING_MANIFEST',
+  'ERR_RENDERER_MISSING_SOURCE',
+  'ERR_RENDERER_UNSAFE_SOURCE',
+  'ERR_HARDLINK_NOT_ALLOWED',
+  'ERR_NON_REGULAR_FILE',
+]);
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 export const ROOT_DIR = path.resolve(__dirname, '..');
@@ -44,6 +56,7 @@ export const RELEASE_ROOT_FILES = Object.freeze([
   'addon-manifest.json',
   'plugin.json',
   'package.json',
+  'bundle/package.json',
   'LICENSE',
   'README.md',
   'README.ko.md',
@@ -147,8 +160,8 @@ export function collectReleaseFilePaths(rootDir = ROOT_DIR) {
   let pluginMeta;
   try {
     pluginMeta = JSON.parse(readRegularFileNoFollow(path.join(realRoot, 'plugin.json')).toString('utf8'));
-  } catch {
-    throw new Error('ERR_RELEASE_INVALID_PLUGIN_JSON');
+  } catch (err) {
+    throw new Error('ERR_RELEASE_INVALID_PLUGIN_JSON', { cause: err });
   }
   if (!pluginMeta || typeof pluginMeta !== 'object' || Array.isArray(pluginMeta)) {
     throw new Error('ERR_RELEASE_INVALID_PLUGIN_JSON');
@@ -369,8 +382,13 @@ export function buildReleaseArtifacts({
         manifestPath: path.join(realRoot, 'addon-manifest.json'),
         nodeVersion,
       });
-    } catch {
-      throw new Error('ERR_RELEASE_RENDERER_BUNDLE_STALE');
+    } catch (err) {
+      if (err && typeof err.code === 'string' && PASSTHROUGH_RENDERER_CHECK_CODES.has(err.code)) {
+        throw err;
+      }
+      throw Object.assign(new Error('ERR_RELEASE_RENDERER_BUNDLE_STALE', { cause: err }), {
+        code: 'ERR_RELEASE_RENDERER_BUNDLE_STALE',
+      });
     }
   }
 
@@ -390,7 +408,7 @@ export function buildReleaseArtifacts({
   );
 
   const archivePath = safeReleaseOutputPath(realOutDir, archiveName);
-  fs.writeFileSync(archivePath, archiveBuf);
+  writeFileAtomicSafe(archivePath, archiveBuf);
 
   const checksumEntries = [
     { fileName: archiveName, sha256: archiveSha256, size: archiveBuf.length, path: archivePath },
@@ -426,7 +444,7 @@ export function buildReleaseArtifacts({
 
   const checksumsText = formatSha256Sums(checksumEntries);
   const checksumsPath = safeReleaseOutputPath(realOutDir, 'SHA256SUMS.txt');
-  fs.writeFileSync(checksumsPath, checksumsText, 'utf8');
+  writeFileAtomicSafe(checksumsPath, checksumsText, 'utf8');
   const checksumsSha256 = sha256Hex(Buffer.from(checksumsText, 'utf8'));
 
   return {

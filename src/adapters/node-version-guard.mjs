@@ -27,7 +27,9 @@ export const MIN_NODE_RANGE = '>=24.0.0';
  */
 export function parseNodeMajor(versionStr) {
   if (typeof versionStr !== 'string') return null;
-  const match = /^v?(\d+)\.\d+\.\d+/.exec(versionStr.trim());
+  const match = /^v?(0|[1-9]\d*)\.(?:0|[1-9]\d*)\.(?:0|[1-9]\d*)(?:-[0-9A-Za-z-]+(?:\.[0-9A-Za-z-]+)*)?(?:\+[0-9A-Za-z-]+(?:\.[0-9A-Za-z-]+)*)?$/.exec(
+    versionStr.trim()
+  );
   if (!match) return null;
   const major = Number.parseInt(match[1], 10);
   return Number.isSafeInteger(major) ? major : null;
