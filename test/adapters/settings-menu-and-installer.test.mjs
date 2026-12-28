@@ -13,6 +13,7 @@ import {
   launchCdpSession,
   requireChromiumOrSkip,
   requireExtenraKernelOrSkip,
+  requireExtenraTestHarnessOrSkip,
   waitUntil,
 } from '../helpers/cdp-browser.mjs';
 
@@ -32,10 +33,13 @@ test('NMCP-TC-021 (Real Chromium + Real Extenra Kernel CDP E2E): Desktop AddonMa
 
   const kernelBundlePath = requireExtenraKernelOrSkip(t, ROOT_DIR);
   if (!kernelBundlePath) return;
+  const testHarnessPath = requireExtenraTestHarnessOrSkip(t, ROOT_DIR);
+  if (!testHarnessPath) return;
   const browserBin = requireChromiumOrSkip(t);
   if (!browserBin) return;
 
   const kernelBundleSrc = fs.readFileSync(kernelBundlePath, 'utf8');
+  const testHarnessSrc = fs.readFileSync(testHarnessPath, 'utf8');
   const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'agy-settings-v3-cdp-'));
   const profileDir = path.join(tmpDir, 'profile');
   fs.mkdirSync(profileDir, { recursive: true });
@@ -52,6 +56,11 @@ test('NMCP-TC-021 (Real Chromium + Real Extenra Kernel CDP E2E): Desktop AddonMa
       res.end(kernelBundleSrc);
       return;
     }
+    if (req.url === '/test-harness-browser.js') {
+      res.writeHead(200, { 'Content-Type': 'application/javascript; charset=utf-8' });
+      res.end(testHarnessSrc);
+      return;
+    }
     if (req.url === '/addon-renderer.js') {
       res.writeHead(200, { 'Content-Type': 'application/javascript; charset=utf-8' });
       res.end(rendererBootScript);
@@ -61,6 +70,7 @@ test('NMCP-TC-021 (Real Chromium + Real Extenra Kernel CDP E2E): Desktop AddonMa
     res.end(`<!doctype html><html><body style="margin:0;height:100vh;background:#111;color:#eee;font-family:sans-serif;">
       <main id="host-shell">Host Shell (untouched)</main>
       <script src="/kernel-bundle.cjs"></script>
+      <script src="/test-harness-browser.js"></script>
       <script>
         window.__TEST_V3_CONFIG_BRIDGE__ = {
           async read(scopeId) {
@@ -84,17 +94,17 @@ test('NMCP-TC-021 (Real Chromium + Real Extenra Kernel CDP E2E): Desktop AddonMa
     const { cdp, evalMain, exceptions } = session;
     await cdp('Page.navigate', { url: `http://127.0.0.1:${parentPort}/` });
     assert.equal(
-      await waitUntil(() => evalMain(`Boolean(window.__EXTENRA_TEST__ && window.__EXTENRA_TEST__.kernel.listSettingsPages().length > 0)`), 8000, 30),
+      await waitUntil(() => evalMain(`Boolean(window.__EXTENRA_TEST__?.harness && window.__EXTENRA_TEST__.harness.getSettingsPages().length > 0)`), 8000, 30),
       true
     );
 
     // 1. Tier-1 registrations exist immediately without mutating #host-shell (Desktop omits status item)
     const reg = await evalMain(`({
       bootOk: Boolean(window.__EXTENRA_TEST__.bootRes?.ok),
-      statusItems: window.__EXTENRA_TEST__.kernel.listStatusItems(),
-      sectionActions: window.__EXTENRA_TEST__.kernel.listSectionActions().map((a) => a.id),
-      settingsPages: window.__EXTENRA_TEST__.kernel.listSettingsPages().map((p) => p.id),
-      commands: window.__EXTENRA_TEST__.ctx.ui.listCommands().map((c) => c.actionId),
+      statusItems: window.__EXTENRA_TEST__.harness.getStatusItems(),
+      sectionActions: window.__EXTENRA_TEST__.harness.getSectionActions().map((a) => a.id),
+      settingsPages: window.__EXTENRA_TEST__.harness.getSettingsPages().map((p) => p.id),
+      commands: window.__EXTENRA_TEST__.harness.getCommands().map((c) => c.actionId),
       hostShellChildren: document.getElementById('host-shell').children.length,
     })`);
     assert.equal(reg.bootOk, true);
@@ -106,60 +116,59 @@ test('NMCP-TC-021 (Real Chromium + Real Extenra Kernel CDP E2E): Desktop AddonMa
     assert.ok(reg.commands.includes(V3_IDS.CMD_OPEN_SETTINGS));
     assert.equal(reg.hostShellChildren, 0, 'v3 API-First plugin must never scrape or mutate host shell DOM');
 
-    // 2. Open Settings Page via real Extenra kernel -> renders NativeMcpPanel inside ShadowRoot with Safe Style element
-    await evalMain(`window.__EXTENRA_TEST__.kernel.openSettingsPage(window.__EXTENRA_TEST__.pluginId, ${JSON.stringify(V3_IDS.SETTINGS_PAGE)}, window.__EXTENRA_TEST__.hostToken)`);
+    // 2. Open Settings Page via TestHarnessV1 -> renders NativeMcpPanel inside closed-Shadow-DOM modal canvas with Safe Style element
+    const openRes = await evalMain(`window.__EXTENRA_TEST__.harness.openSettingsPage(window.__EXTENRA_TEST__.pluginId, ${JSON.stringify(V3_IDS.SETTINGS_PAGE)})`);
+    assert.equal(openRes.ok, true);
     assert.equal(
       await waitUntil(() =>
         evalMain(`(() => {
-          const dlg = document.querySelector('dialog[data-addon-host-v3-overlay="modal"]');
-          const sr = dlg?.firstElementChild?.shadowRoot;
+          const ov = window.__EXTENRA_TEST__.harness.getOverlays({ pluginId: window.__EXTENRA_TEST__.pluginId, kind: 'modal' })[0];
+          const canvas = window.__EXTENRA_TEST__.lastCanvasEl;
           return Boolean(
-            dlg?.open &&
-            sr?.querySelector('style') &&
-            sr?.querySelector('[data-testid="global-server-settingsSrv"]')
+            ov?.open &&
+            ov?.hasStyleElement &&
+            canvas?.querySelector('style') &&
+            canvas?.querySelector('[data-testid="global-server-settingsSrv"]')
           );
         })()`)
       ),
       true
     );
 
-    // 3. Real Extenra v3.3.5 host header [한국어|EN] switcher replaces duplicate inner switcher, rejects untrusted clicks, and persists EN/KO to ctx.storage
+    // 3. Real Extenra v6.1.0 host header [한국어|EN] switcher (closed Shadow DOM verified via TestHarnessV1) replaces duplicate inner switcher, and persists EN/KO to ctx.storage
     const switchCheck = await evalMain(`(() => {
-      const sr = document.querySelector('dialog[data-addon-host-v3-overlay="modal"]').firstElementChild.shadowRoot;
-      const hostKoBtn = sr.querySelector('[data-addon-host-lang="ko"]');
-      const rect = hostKoBtn ? hostKoBtn.getBoundingClientRect() : null;
+      const ov = window.__EXTENRA_TEST__.harness.getOverlays({ pluginId: window.__EXTENRA_TEST__.pluginId, kind: 'modal' })[0];
+      const canvas = window.__EXTENRA_TEST__.lastCanvasEl;
       return {
-        hasHostLangSwitch: Boolean(hostKoBtn),
-        hasDuplicateInnerLangSwitch: Boolean(sr.querySelector('[data-testid="lang-switch"]')),
-        initialHeaderTitle: sr.querySelector('.ag-ui-title')?.textContent?.trim(),
-        x: rect ? rect.left + rect.width / 2 : 0,
-        y: rect ? rect.top + rect.height / 2 : 0,
+        overlayId: ov?.id || null,
+        hasHostLangSwitch: Boolean(ov?.localeSwitch?.visible),
+        hasDuplicateInnerLangSwitch: Boolean(canvas?.querySelector('[data-testid="lang-switch"]')),
+        initialHeaderTitle: ov?.title || '',
       };
     })()`);
+    assert.ok(switchCheck.overlayId, 'Settings Page modal must expose overlayId via TestHarnessV1');
     assert.equal(switchCheck.hasHostLangSwitch, true, 'Settings Page must expose real Extenra host header locale switch');
     assert.equal(switchCheck.hasDuplicateInnerLangSwitch, false, 'Inner duplicate language switcher must be omitted');
     assert.equal(switchCheck.initialHeaderTitle, 'MCP Manager');
-
-    // Untrusted synthetic click must be rejected by real Extenra kernel
-    await evalMain(`document.querySelector('dialog[data-addon-host-v3-overlay="modal"]').firstElementChild.shadowRoot.querySelector('[data-addon-host-lang="ko"]').click()`);
-    assert.equal(await evalMain(`window.__EXTENRA_TEST__.kernel.getHostLocale()`), 'en');
+    assert.equal(await evalMain(`window.__EXTENRA_TEST__.harness.getHostLocale()`), 'en');
     assert.equal(await evalMain(`window.__EXTENRA_TEST__.ctx.storage.get('lang')`), undefined);
 
-    // Real trusted mouse click via CDP switches host locale -> persists to ctx.storage & updates header + panel live
-    // Re-read fresh button coordinates after layout settles so vertically centered <dialog> reflow cannot shift hit target.
+    // Real trusted mouse click via CDP using TestHarnessV1.getTargetViewportBox switches host locale -> persists to ctx.storage & updates header + panel live
     const koClickPt = await evalMain(`new Promise((resolve) => requestAnimationFrame(() => requestAnimationFrame(() => {
-      const sr = document.querySelector('dialog[data-addon-host-v3-overlay="modal"]').firstElementChild.shadowRoot;
-      const btn = sr.querySelector('[data-addon-host-lang="ko"]');
-      btn?.scrollIntoView({ block: 'center', inline: 'center' });
-      const rect = btn.getBoundingClientRect();
-      resolve({ x: rect.left + rect.width / 2, y: rect.top + rect.height / 2, w: rect.width, h: rect.height });
+      const ov = window.__EXTENRA_TEST__.harness.getOverlays({ pluginId: window.__EXTENRA_TEST__.pluginId, kind: 'modal' })[0];
+      const box = window.__EXTENRA_TEST__.harness.getTargetViewportBox({
+        kind: 'overlay',
+        overlayId: ov.id,
+        target: { headerControl: 'locale-ko' },
+      });
+      resolve(box ? { x: box.x + box.width / 2, y: box.y + box.height / 2, w: box.width, h: box.height } : { x: 0, y: 0, w: 0, h: 0 });
     })))`);
     assert.ok(koClickPt.w > 0 && koClickPt.h > 0, 'Host header locale button must have non-zero layout box');
     await cdp('Input.dispatchMouseEvent', { type: 'mouseMoved', x: koClickPt.x, y: koClickPt.y });
     await cdp('Input.dispatchMouseEvent', { type: 'mousePressed', x: koClickPt.x, y: koClickPt.y, button: 'left', clickCount: 1 });
     await cdp('Input.dispatchMouseEvent', { type: 'mouseReleased', x: koClickPt.x, y: koClickPt.y, button: 'left', clickCount: 1 });
     assert.equal(
-      await waitUntil(() => evalMain(`window.__EXTENRA_TEST__.kernel.getHostLocale() === 'ko'`)),
+      await waitUntil(() => evalMain(`window.__EXTENRA_TEST__.harness.getHostLocale() === 'ko'`)),
       true,
       'Trusted click on real Extenra host header locale switch must update central host locale'
     );
@@ -169,10 +178,11 @@ test('NMCP-TC-021 (Real Chromium + Real Extenra Kernel CDP E2E): Desktop AddonMa
       'Central locale switch must persist "ko" into ctx.storage'
     );
     const koState = await evalMain(`(async () => {
-      const sr = document.querySelector('dialog[data-addon-host-v3-overlay="modal"]').firstElementChild.shadowRoot;
+      const ov = window.__EXTENRA_TEST__.harness.getOverlays({ pluginId: window.__EXTENRA_TEST__.pluginId, kind: 'modal' })[0];
+      const canvas = window.__EXTENRA_TEST__.lastCanvasEl;
       return {
-        headerTitle: sr.querySelector('.ag-ui-title')?.textContent?.trim(),
-        panelTitle: sr.querySelector('.mcp-title')?.textContent?.trim(),
+        headerTitle: ov?.title || '',
+        panelTitle: canvas?.querySelector('.mcp-title')?.textContent?.trim(),
         storedLang: await window.__EXTENRA_TEST__.ctx.storage.get('lang'),
       };
     })()`);
@@ -182,10 +192,13 @@ test('NMCP-TC-021 (Real Chromium + Real Extenra Kernel CDP E2E): Desktop AddonMa
 
     // Switch back to EN via real CDP trusted click and confirm ctx.storage updates to 'en'
     const enBtnPos = await evalMain(`(() => {
-      const sr = document.querySelector('dialog[data-addon-host-v3-overlay="modal"]').firstElementChild.shadowRoot;
-      const btn = sr.querySelector('[data-addon-host-lang="en"]');
-      const rect = btn.getBoundingClientRect();
-      return { x: rect.left + rect.width / 2, y: rect.top + rect.height / 2 };
+      const ov = window.__EXTENRA_TEST__.harness.getOverlays({ pluginId: window.__EXTENRA_TEST__.pluginId, kind: 'modal' })[0];
+      const box = window.__EXTENRA_TEST__.harness.getTargetViewportBox({
+        kind: 'overlay',
+        overlayId: ov.id,
+        target: { headerControl: 'locale-en' },
+      });
+      return box ? { x: box.x + box.width / 2, y: box.y + box.height / 2 } : { x: 0, y: 0 };
     })()`);
     await cdp('Input.dispatchMouseEvent', { type: 'mousePressed', x: enBtnPos.x, y: enBtnPos.y, button: 'left', clickCount: 1 });
     await cdp('Input.dispatchMouseEvent', { type: 'mouseReleased', x: enBtnPos.x, y: enBtnPos.y, button: 'left', clickCount: 1 });
@@ -195,24 +208,27 @@ test('NMCP-TC-021 (Real Chromium + Real Extenra Kernel CDP E2E): Desktop AddonMa
       'Switching back to EN must persist "en" into ctx.storage'
     );
 
-    // 4. Clean disposal via real Extenra kernel tears down overlays, section actions, settings page, and commands
+    // 4. Clean disposal via TestHarnessV1 tears down overlays, section actions, settings page, and commands
     const afterDispose = await evalMain(`(() => {
-      const { kernel, pluginId, hostToken } = window.__EXTENRA_TEST__;
-      const kernelErrors = kernel.getErrors().length;
-      const disposed = kernel.disposePlugin(pluginId, hostToken);
+      const { harness, pluginId } = window.__EXTENRA_TEST__;
+      const kernelErrors = harness.getErrors().length;
+      const disposed = harness.disposePlugin(pluginId);
+      const summary = harness.getMountedArtifactSummary(pluginId);
       return {
         kernelErrors,
         disposed,
-        overlays: document.querySelectorAll('[data-addon-host-owner="antigravity-mcp-manager"]').length,
-        statusItems: kernel.listStatusItems().length,
-        sectionActions: kernel.listSectionActions().length,
-        settingsPages: kernel.listSettingsPages().length,
+        overlays: summary.overlayCount,
+        ownerNodes: summary.ownerNodeCount,
+        statusItems: harness.getStatusItems().length,
+        sectionActions: harness.getSectionActions().length,
+        settingsPages: harness.getSettingsPages().length,
       };
     })()`);
     assert.deepEqual(afterDispose, {
       kernelErrors: 0,
       disposed: true,
       overlays: 0,
+      ownerNodes: 0,
       statusItems: 0,
       sectionActions: 0,
       settingsPages: 0,

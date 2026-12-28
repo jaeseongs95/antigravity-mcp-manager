@@ -656,10 +656,10 @@ test('NMCP-TC-096: Static WCAG/APG/CSS hygiene regressions (dual tab panels, no 
   assert.match(nativeCss, /border:\s*1px solid #71839c/);
   assert.match(nativeCss, /border-color:\s*#64748b/);
 
-  const nativeJs = fs.readFileSync(path.join(ROOT_DIR, 'src', 'adapters', 'antigravity', 'renderer', 'native-mcp-panel.mjs'), 'utf8');
+  const nativeViewsJs = fs.readFileSync(path.join(ROOT_DIR, 'src', 'adapters', 'antigravity', 'renderer', 'native-panel-views.mjs'), 'utf8');
   const appJs = fs.readFileSync(path.join(ROOT_DIR, 'src', 'ui', 'app.js'), 'utf8');
-  assert.match(nativeJs, /id:\s*'mcp-server-name-input'[\s\S]{0,160}spellcheck:\s*'false'/);
-  assert.match(nativeJs, /id:\s*'mcp-oauth-code-input'[\s\S]{0,160}spellcheck:\s*'false'/);
+  assert.match(nativeViewsJs, /id:\s*'mcp-server-name-input'[\s\S]{0,160}spellcheck:\s*'false'/);
+  assert.match(nativeViewsJs, /id:\s*'mcp-oauth-code-input'[\s\S]{0,160}spellcheck:\s*'false'/);
   assert.match(appJs, /id:\s*'input-server-name'[\s\S]{0,160}spellcheck:\s*'false'/);
   assert.match(appJs, /parsed\.hostname === 'vscode-app'/);
   assert.match(appJs, /banner-info/);

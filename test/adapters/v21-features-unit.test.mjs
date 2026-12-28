@@ -17,6 +17,7 @@ import {
   launchCdpSession,
   requireChromiumOrSkip,
   requireExtenraKernelOrSkip,
+  requireExtenraTestHarnessOrSkip,
   waitUntil,
 } from '../helpers/cdp-browser.mjs';
 
@@ -306,9 +307,9 @@ test('NMCP-TC-025 (Unit): Shipped v3 I18N dictionaries (NATIVE_PANEL_I18N + SHEL
   assert.equal(SHELL_I18N.ko.toggledToast('ledger', false).includes('활성화'), true);
 
   // 3. Verify modular bundle/renderer/** actually ships both v3 dictionaries
-  const panelBundleSrc = fs.readFileSync(path.join(RENDERER_BUNDLE_DIR, 'renderer', 'native-mcp-panel.js'), 'utf8');
+  const panelI18nBundleSrc = fs.readFileSync(path.join(RENDERER_BUNDLE_DIR, 'renderer', 'native-panel-i18n.js'), 'utf8');
   const shellBundleSrc = fs.readFileSync(path.join(RENDERER_BUNDLE_DIR, 'renderer', 'mcp-v3-shell.js'), 'utf8');
-  assert.equal(panelBundleSrc.includes('const NATIVE_PANEL_I18N = Object.freeze('), true);
+  assert.equal(panelI18nBundleSrc.includes('const NATIVE_PANEL_I18N = Object.freeze('), true);
   assert.equal(shellBundleSrc.includes('const SHELL_I18N = Object.freeze('), true);
 
   // 4. Standalone src/ui/app.js dictionary parity
@@ -327,10 +328,13 @@ test('NMCP-TC-025 (Unit): Shipped v3 I18N dictionaries (NATIVE_PANEL_I18N + SHEL
 test('NMCP-TC-026 (Real Chromium + Real Extenra Kernel CDP): AddonContextV3 switches EN/KO live via real Extenra host header, persists to ctx.storage without page reload, and renders Korean interactive UI panels cleanly', async (t) => {
   const kernelBundlePath = requireExtenraKernelOrSkip(t, ROOT_DIR);
   if (!kernelBundlePath) return;
+  const testHarnessPath = requireExtenraTestHarnessOrSkip(t, ROOT_DIR);
+  if (!testHarnessPath) return;
   const browserBin = requireChromiumOrSkip(t);
   if (!browserBin) return;
 
   const kernelBundleSrc = fs.readFileSync(kernelBundlePath, 'utf8');
+  const testHarnessSrc = fs.readFileSync(testHarnessPath, 'utf8');
   const rendererBootScript = buildModularRendererBrowserScript(ROOT_DIR, { mode: 'kernel' });
   const manifest = JSON.parse(fs.readFileSync(MANIFEST_PATH, 'utf8'));
   const kernelBootScript = buildExtenraKernelBootScript(manifest, {
@@ -348,6 +352,11 @@ test('NMCP-TC-026 (Real Chromium + Real Extenra Kernel CDP): AddonContextV3 swit
       res.end(kernelBundleSrc);
       return;
     }
+    if (req.url === '/test-harness-browser.js') {
+      res.writeHead(200, { 'Content-Type': 'application/javascript; charset=utf-8' });
+      res.end(testHarnessSrc);
+      return;
+    }
     if (req.url === '/addon-renderer.js') {
       res.writeHead(200, { 'Content-Type': 'application/javascript; charset=utf-8' });
       res.end(rendererBootScript);
@@ -356,6 +365,7 @@ test('NMCP-TC-026 (Real Chromium + Real Extenra Kernel CDP): AddonContextV3 swit
     res.writeHead(200, { 'Content-Type': 'text/html; charset=utf-8' });
     res.end(`<!doctype html><html><body style="margin:0;height:100vh;background:#111;color:#eee;font-family:sans-serif;">
       <script src="/kernel-bundle.cjs"></script>
+      <script src="/test-harness-browser.js"></script>
       <script>
         window.__TEST_V3_CONFIG_BRIDGE__ = {
           async read(scopeId) {
@@ -379,49 +389,52 @@ test('NMCP-TC-026 (Real Chromium + Real Extenra Kernel CDP): AddonContextV3 swit
     const { cdp, evalMain, exceptions } = session;
     await cdp('Page.navigate', { url: `http://127.0.0.1:${parentPort}/` });
     assert.equal(
-      await waitUntil(() => evalMain(`Boolean(window.__EXTENRA_TEST__ && window.__EXTENRA_TEST__.kernel.listSettingsPages().length > 0)`), 8000, 30),
+      await waitUntil(() => evalMain(`Boolean(window.__EXTENRA_TEST__?.harness && window.__EXTENRA_TEST__.harness.getSettingsPages().length > 0)`), 8000, 30),
       true
     );
 
-    await evalMain(`window.__EXTENRA_TEST__.kernel.openSettingsPage(window.__EXTENRA_TEST__.pluginId, ${JSON.stringify(V3_IDS.SETTINGS_PAGE)}, window.__EXTENRA_TEST__.hostToken)`);
+    const openRes = await evalMain(`window.__EXTENRA_TEST__.harness.openSettingsPage(window.__EXTENRA_TEST__.pluginId, ${JSON.stringify(V3_IDS.SETTINGS_PAGE)})`);
+    assert.equal(openRes.ok, true);
     assert.equal(
       await waitUntil(() =>
-        evalMain(`Boolean(document.querySelector('dialog[data-addon-host-v3-overlay="modal"]')?.firstElementChild?.shadowRoot?.querySelector('[data-testid="global-server-alphaSrv"]'))`)
+        evalMain(`Boolean(window.__EXTENRA_TEST__.lastCanvasEl?.querySelector('[data-testid="global-server-alphaSrv"]'))`)
       ),
       true
     );
 
-    // 1. Switch EN -> KO live via real Extenra host header locale switcher with zero reload & assert ctx.storage persistence
+    // 1. Switch EN -> KO live via real Extenra host header locale switcher (TestHarnessV1) with zero reload & assert ctx.storage persistence
     await evalMain(`window.__NO_RELOAD_SENTINEL__ = 42`);
     assert.equal(
       await waitUntil(() =>
         evalMain(`(() => {
-          const sr = document.querySelector('dialog[data-addon-host-v3-overlay="modal"]')?.firstElementChild?.shadowRoot;
-          const btn = sr?.querySelector('[data-addon-host-lang="ko"]');
-          if (!btn) return false;
-          const rect = btn.getBoundingClientRect();
-          if (rect.width <= 0 || rect.height <= 0) return false;
-          const cx = rect.left + rect.width / 2;
-          const cy = rect.top + rect.height / 2;
-          const hit = sr.elementFromPoint ? sr.elementFromPoint(cx, cy) : btn;
-          return hit === btn || btn.contains(hit);
+          const ov = window.__EXTENRA_TEST__.harness.getOverlays({ pluginId: window.__EXTENRA_TEST__.pluginId, kind: 'modal' })[0];
+          if (!ov) return false;
+          const box = window.__EXTENRA_TEST__.harness.getTargetViewportBox({
+            kind: 'overlay',
+            overlayId: ov.id,
+            target: { headerControl: 'locale-ko' },
+          });
+          return Boolean(box && box.width > 0 && box.height > 0);
         })()`)
       ),
       true
     );
     const koBtnPos = await evalMain(`new Promise((resolve) => {
       requestAnimationFrame(() => requestAnimationFrame(() => {
-        const sr = document.querySelector('dialog[data-addon-host-v3-overlay="modal"]').firstElementChild.shadowRoot;
-        const btn = sr.querySelector('[data-addon-host-lang="ko"]');
-        const rect = btn.getBoundingClientRect();
-        resolve({ x: rect.left + rect.width / 2, y: rect.top + rect.height / 2 });
+        const ov = window.__EXTENRA_TEST__.harness.getOverlays({ pluginId: window.__EXTENRA_TEST__.pluginId, kind: 'modal' })[0];
+        const box = window.__EXTENRA_TEST__.harness.getTargetViewportBox({
+          kind: 'overlay',
+          overlayId: ov.id,
+          target: { headerControl: 'locale-ko' },
+        });
+        resolve({ x: box.x + box.width / 2, y: box.y + box.height / 2 });
       }));
     })`);
     await cdp('Input.dispatchMouseEvent', { type: 'mouseMoved', x: koBtnPos.x, y: koBtnPos.y, button: 'none' });
     await cdp('Input.dispatchMouseEvent', { type: 'mousePressed', x: koBtnPos.x, y: koBtnPos.y, button: 'left', clickCount: 1 });
     await cdp('Input.dispatchMouseEvent', { type: 'mouseReleased', x: koBtnPos.x, y: koBtnPos.y, button: 'left', clickCount: 1 });
     assert.equal(
-      await waitUntil(() => evalMain(`window.__EXTENRA_TEST__.kernel.getHostLocale() === 'ko'`)),
+      await waitUntil(() => evalMain(`window.__EXTENRA_TEST__.harness.getHostLocale() === 'ko'`)),
       true
     );
     assert.equal(
@@ -432,41 +445,41 @@ test('NMCP-TC-026 (Real Chromium + Real Extenra Kernel CDP): AddonContextV3 swit
     assert.equal(await evalMain(`window.__NO_RELOAD_SENTINEL__`), 42);
 
     // 2. Korean interactive UI panels: Quick Paste toggle, Add Server editor, Raw JSON tab
-    const quickPasteBefore = await evalMain(`document.querySelector('dialog[data-addon-host-v3-overlay="modal"]').firstElementChild.shadowRoot.querySelector('[data-testid="btn-toggle-smart-paste"]')?.textContent?.trim()`);
+    const quickPasteBefore = await evalMain(`window.__EXTENRA_TEST__.lastCanvasEl.querySelector('[data-testid="btn-toggle-smart-paste"]')?.textContent?.trim()`);
     assert.equal(quickPasteBefore, 'JSON / URL 빠른 붙여넣기');
-    await evalMain(`document.querySelector('dialog[data-addon-host-v3-overlay="modal"]').firstElementChild.shadowRoot.querySelector('[data-testid="btn-toggle-smart-paste"]').click()`);
+    await evalMain(`window.__EXTENRA_TEST__.lastCanvasEl.querySelector('[data-testid="btn-toggle-smart-paste"]').click()`);
     const quickPasteAfter = await evalMain(`(() => {
-      const sr = document.querySelector('dialog[data-addon-host-v3-overlay="modal"]').firstElementChild.shadowRoot;
+      const c = window.__EXTENRA_TEST__.lastCanvasEl;
       return {
-        cardTitle: sr.querySelector('[data-testid="smart-paste-card"] strong')?.textContent?.trim(),
-        hasTextarea: Boolean(sr.querySelector('[data-testid="smart-paste-input"]')),
+        cardTitle: c.querySelector('[data-testid="smart-paste-card"] strong')?.textContent?.trim(),
+        hasTextarea: Boolean(c.querySelector('[data-testid="smart-paste-input"]')),
       };
     })()`);
     assert.equal(quickPasteAfter.cardTitle, '스마트 붙여넣기 (JSON / URL)');
     assert.equal(quickPasteAfter.hasTextarea, true);
 
-    await evalMain(`document.querySelector('dialog[data-addon-host-v3-overlay="modal"]').firstElementChild.shadowRoot.querySelector('[data-testid="btn-add-server"]').click()`);
+    await evalMain(`window.__EXTENRA_TEST__.lastCanvasEl.querySelector('[data-testid="btn-add-server"]').click()`);
     const modalKo = await evalMain(`(() => {
-      const sr = document.querySelector('dialog[data-addon-host-v3-overlay="modal"]').firstElementChild.shadowRoot;
+      const c = window.__EXTENRA_TEST__.lastCanvasEl;
       return {
-        heading: sr.querySelector('[data-testid="server-editor-card"] strong')?.textContent?.trim(),
-        saveText: sr.querySelector('[data-testid="btn-save-server"]')?.textContent?.trim(),
-        cancelText: sr.querySelector('[data-testid="btn-cancel-editor"]')?.textContent?.trim(),
+        heading: c.querySelector('[data-testid="server-editor-card"] strong')?.textContent?.trim(),
+        saveText: c.querySelector('[data-testid="btn-save-server"]')?.textContent?.trim(),
+        cancelText: c.querySelector('[data-testid="btn-cancel-editor"]')?.textContent?.trim(),
       };
     })()`);
     assert.equal(modalKo.heading, '전역 MCP 서버 추가');
     assert.equal(modalKo.saveText, '저장');
     assert.equal(modalKo.cancelText, '취소');
-    await evalMain(`document.querySelector('dialog[data-addon-host-v3-overlay="modal"]').firstElementChild.shadowRoot.querySelector('[data-testid="btn-cancel-editor"]').click()`);
+    await evalMain(`window.__EXTENRA_TEST__.lastCanvasEl.querySelector('[data-testid="btn-cancel-editor"]').click()`);
 
-    await evalMain(`document.querySelector('dialog[data-addon-host-v3-overlay="modal"]').firstElementChild.shadowRoot.querySelector('[data-testid="tab-raw"]').click()`);
+    await evalMain(`window.__EXTENRA_TEST__.lastCanvasEl.querySelector('[data-testid="tab-raw"]').click()`);
     assert.equal(
-      await waitUntil(() => evalMain(`Boolean(document.querySelector('dialog[data-addon-host-v3-overlay="modal"]').firstElementChild.shadowRoot.querySelector('[data-testid="btn-save-raw"]'))`)),
+      await waitUntil(() => evalMain(`Boolean(window.__EXTENRA_TEST__.lastCanvasEl.querySelector('[data-testid="btn-save-raw"]'))`)),
       true
     );
-    const rawKo = await evalMain(`document.querySelector('dialog[data-addon-host-v3-overlay="modal"]').firstElementChild.shadowRoot.querySelector('[data-testid="btn-save-raw"]')?.textContent?.trim()`);
+    const rawKo = await evalMain(`window.__EXTENRA_TEST__.lastCanvasEl.querySelector('[data-testid="btn-save-raw"]')?.textContent?.trim()`);
     assert.equal(rawKo, '검증 후 원본 JSON 저장');
-    assert.equal(await evalMain(`window.__EXTENRA_TEST__.kernel.getErrors().length`), 0);
+    assert.equal(await evalMain(`window.__EXTENRA_TEST__.harness.getErrors().length`), 0);
     assert.equal(exceptions.length, 0);
   } finally {
     await session.close();

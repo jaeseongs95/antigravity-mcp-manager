@@ -4,7 +4,7 @@
  * SOLID Responsibility (SRP):
  * - Single source of truth for locating Chromium/Edge, allocating ephemeral CDP ports,
  *   capturing stderr on launch failure, connecting CDP WebSocket sessions, and simulating
- *   Extenra (`extenra`, v6.0.1+) `AddonManifest.v4` + `AddonContextV3` browser host runtime contract
+ *   Extenra (`extenra`, v6.1.0+) `AddonManifest.v4` + `AddonContextV3` browser host runtime contract
  *   (3-Tier UI, host header locale switcher `showLocaleSwitch` + dynamic `getTitle`/`setTitle`,
  *   `PlacementSpec` + mobile `<=640px` sheet, 17-primitive declarative schema incl. `segmented` +
  *   `handle.update`, `ctx.storage`, `ctx.configBridge`, `ctx.lifecycle.signal`, and minimal-permission
@@ -42,6 +42,33 @@ export function resolveExtenraKernelBundlePath(rootDir) {
     if (fs.existsSync(bundlePath)) return bundlePath;
   }
   return null;
+}
+
+export function resolveExtenraTestHarnessPath(rootDir) {
+  const sdkEnv = process.env.EXTENRA_SDK_PATH || process.env.ANTIGRAVITY_ADDONS_SDK_PATH;
+  const candidates = [
+    process.env.EXTENRA_ROOT,
+    sdkEnv ? path.resolve(path.dirname(sdkEnv), '..', '..', '..') : null,
+    rootDir ? path.resolve(rootDir, '..', 'extenra') : null,
+    rootDir ? path.resolve(rootDir, '..', 'antigravity-addons') : null,
+  ].filter(Boolean);
+  for (const dir of candidates) {
+    const harnessPath = path.join(dir, 'packages', 'sdk', 'dist', 'test-harness-browser.js');
+    if (fs.existsSync(harnessPath)) return harnessPath;
+  }
+  return null;
+}
+
+export function requireExtenraTestHarnessOrSkip(t, rootDir) {
+  const harnessPath = resolveExtenraTestHarnessPath(rootDir);
+  if (!harnessPath) {
+    if (process.env.CI === 'true') {
+      throw new Error('Extenra packages/sdk/dist/test-harness-browser.js must be available in CI (set EXTENRA_ROOT) — zero silent skips allowed');
+    }
+    t.skip('Extenra test-harness-browser.js is not present in this checkout');
+    return null;
+  }
+  return harnessPath;
 }
 
 export function requireExtenraKernelOrSkip(t, rootDir) {
@@ -133,13 +160,17 @@ export function buildExtenraKernelBootScript(
       isolation: {},
     };
     const staged = kernel.stagePluginHandle(pluginMeta, hostToken, null);
-    window.__EXTENRA_TEST__ = { bootRes, kernel, hostToken, runNonce: staged.runNonce, pluginId: manifest.pluginId };
+    const harness =
+      window.ExtenraTestHarness && typeof window.ExtenraTestHarness.createKernelTestHarness === 'function'
+        ? window.ExtenraTestHarness.createKernelTestHarness(kernel, hostToken)
+        : null;
+    window.__EXTENRA_TEST__ = { bootRes, kernel, harness, hostToken, runNonce: staged.runNonce, pluginId: manifest.pluginId };
   })();`;
 }
 
 /**
  * Builds an inline browser script that loads the modular `AddonManifest.v4` `bundle/renderer/**`
- * either via Extenra v6.0.1 `kernel.runStagedModuleBundle` (`mode: 'kernel'`) or via a lightweight
+ * either via Extenra v6.1.0 `kernel.runStagedModuleBundle` (`mode: 'kernel'`) or via a lightweight
  * CommonJS module loader targeting `window.__antigravityAddonHost` (`mode: 'harness'`).
  *
  * @param {string} rootDir
@@ -165,8 +196,30 @@ export function buildModularRendererBrowserScript(rootDir, { mode = 'kernel' } =
       'use strict';
       const activate = require('./' + ${JSON.stringify(snap.entryKey)});
       module.exports = function(ctx) {
-        if (window.__EXTENRA_TEST__) window.__EXTENRA_TEST__.ctx = ctx;
-        return activate(ctx);
+        if (window.__EXTENRA_TEST__) {
+          window.__EXTENRA_TEST__.ctx = ctx;
+          window.__EXTENRA_TEST__.lastCanvasEl = null;
+        }
+        const wrappedUi = Object.freeze(Object.assign({}, ctx.ui, {
+          openModal: function(opts) {
+            const handle = ctx.ui.openModal(opts);
+            if (handle && handle.bodyEl && window.__EXTENRA_TEST__) {
+              window.__EXTENRA_TEST__.lastCanvasEl = handle.bodyEl;
+            }
+            return handle;
+          },
+          registerSettingsPage: function(spec) {
+            if (!spec || typeof spec.render !== 'function') return ctx.ui.registerSettingsPage(spec);
+            return ctx.ui.registerSettingsPage(Object.assign({}, spec, {
+              render: function(canvasRoot, handle) {
+                if (window.__EXTENRA_TEST__) window.__EXTENRA_TEST__.lastCanvasEl = canvasRoot;
+                return spec.render(canvasRoot, handle);
+              },
+            }));
+          },
+        }));
+        const wrappedCtx = Object.freeze(Object.assign({}, ctx, { ui: wrappedUi }));
+        return activate(wrappedCtx);
       };
     });
   };
@@ -266,7 +319,7 @@ export async function waitUntil(fn, timeoutMs = 8000, intervalMs = 40) {
 }
 
 /**
- * Builds an inline browser script that mirrors Extenra (`extenra`, v6.0.1+) `AddonContextV3`:
+ * Builds an inline browser script that mirrors Extenra (`extenra`, v6.1.0+) `AddonContextV3`:
  * - Minimal ISP namespaces: `net` and `dom` omitted when undeclared; `configBridge` omitted on remote-web
  * - Tier 1: `showToast`, `confirm`, `prompt`, `registerCommand`, `registerStatusItem`, `registerSectionAction`, `registerSettingsPage`
  * - Tier 2: `openPanel` / `openPopup` / `openModal` with 17-primitive declarative schema renderer (incl. `segmented`),
@@ -280,7 +333,7 @@ export function buildAddonContextV3HarnessScript(manifest, opts = {}) {
   const themeMode = opts.themeMode === 'light' ? 'light' : 'dark';
   const pluginId = String(manifest.pluginId);
   const displayName = String(manifest.displayName || pluginId);
-  const version = String(manifest.version || '4.0.0');
+  const version = String(manifest.version || '7.1.0');
   const trustLevel = surface === 'remote-web' ? 'restricted' : String(manifest.trustLevel || 'restricted');
   const cbScopes =
     surface === 'desktop' && trustLevel === 'trusted' && Array.isArray(manifest.permissions?.configBridge?.scopes)
@@ -325,6 +378,7 @@ export function buildAddonContextV3HarnessScript(manifest, opts = {}) {
     const settingsPages = new Map();
     const commands = new Map();
     const toasts = [];
+    const exportedFiles = [];
     const activeOverlays = new Set();
     const storageMap = new Map();
     const storageListeners = new Set();
@@ -815,9 +869,20 @@ export function buildAddonContextV3HarnessScript(manifest, opts = {}) {
           })
         : undefined;
 
+    const files = Object.freeze({
+      exportText: async (opts = {}) => {
+        const filename = String(opts?.filename || 'export.json');
+        const content = String(opts?.content ?? '');
+        const mimeType = String(opts?.mimeType || 'application/json');
+        exportedFiles.push({ filename, content, mimeType });
+        return Object.freeze({ ok: true, filename, bytes: content.length, reason: null });
+      },
+      importText: async () => Object.freeze({ ok: false, canceled: true, content: null, filename: null, reason: 'ERR_FILE_IMPORT_CANCELED' }),
+    });
+
     const ctx = Object.freeze({
       apiVersion: 3,
-      meta: Object.freeze({ pluginId, displayName, version, trustLevel, sourceSchemaVersion: 3 }),
+      meta: Object.freeze({ pluginId, displayName, version, trustLevel, sourceSchemaVersion: 4 }),
       env: Object.freeze({
         surface,
         get layoutMode() { return detectLayoutMode(); },
@@ -827,6 +892,7 @@ export function buildAddonContextV3HarnessScript(manifest, opts = {}) {
           hasConfigBridge: Boolean(configBridgeObj),
           hasSettingsBridge: false,
           hasDocumentTransform: false,
+          hasFilesExport: true,
         }),
       }),
       theme: Object.freeze({
@@ -841,6 +907,7 @@ export function buildAddonContextV3HarnessScript(manifest, opts = {}) {
         onDidChange: (cb) => { localeListeners.add(cb); return () => localeListeners.delete(cb); },
       }),
       ui,
+      files,
       storage,
       events: Object.freeze({ on: () => () => {}, once: () => () => {}, emit: () => 0 }),
       services: Object.freeze({ provide: () => ({ name: '', dispose() {} }), has: () => false, list: () => [], call: () => undefined }),
@@ -859,6 +926,7 @@ export function buildAddonContextV3HarnessScript(manifest, opts = {}) {
       getCommands: () => Array.from(commands.keys()),
       runCommand: (id) => commands.get(id)?.run?.(),
       getToasts: () => toasts.slice(),
+      getExportedFiles: () => exportedFiles.slice(),
       getLocale: () => currentLocale,
       setLocale: (loc) => setHostLocale(loc),
       getStorageSnapshot: () => Object.fromEntries(storageMap.entries()),

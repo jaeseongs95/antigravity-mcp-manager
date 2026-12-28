@@ -192,6 +192,7 @@ function writeMinimalReleaseTree(rootDir, { schemaVersion = 4, bundleShaOverride
   fs.mkdirSync(path.join(rootDir, 'src', 'core'), { recursive: true });
   fs.mkdirSync(path.join(rootDir, 'bundle', 'renderer'), { recursive: true });
   fs.writeFileSync(path.join(rootDir, 'src', 'core', 'model.mjs'), 'export const X = 1;\n', 'utf8');
+  fs.writeFileSync(path.join(rootDir, 'bundle', 'package.json'), '{"type":"commonjs"}\n', 'utf8');
   fs.writeFileSync(path.join(rootDir, 'bundle', 'renderer', 'index.js'), 'module.exports = {};\n', 'utf8');
   fs.writeFileSync(path.join(rootDir, 'package.json'), JSON.stringify({ name: 'demo-addon', version: '1.0.0' }), 'utf8');
   fs.writeFileSync(path.join(rootDir, 'README.md'), '# demo\n', 'utf8');

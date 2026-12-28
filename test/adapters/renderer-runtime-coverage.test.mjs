@@ -1053,7 +1053,7 @@ test('NMCP-TC-053 (Host Bridge & Quick Panel Host Refresh Unit): host-config-sto
   panelOpts.onAction({ actionId: 'toggle-server', payload: { name: 'veridger', disabled: true } });
   await flushAsync();
   assert.equal(toasts.at(-1).variant, 'info');
-  assert.ok(toasts.at(-1).message.includes('Extenra v6.0.1+'));
+  assert.ok(toasts.at(-1).message.includes('Extenra v6.1.0+'));
 
   // Quick Panel refresh: hostRefreshed=true (success), supported=false (standard reload success), hostRefreshed=false (warning)
   panelOpts.onAction({ actionId: 'refresh' });

@@ -329,16 +329,20 @@ test('NMCP-TC-036 (Real Chromium CDP E2E): Remote Web AddonContextV3 opens unifi
     const draftStored = await evalMain(`window.__TEST_V3_DIAG__.getStorageSnapshot()[${JSON.stringify(STORAGE_DRAFT_KEY)}]`);
     assert.ok(draftStored?.rawText?.includes('web-draft-srv'));
 
-    // 4. Copy JSON & Download JSON (also emit Tier-1 Toasts)
+    // 4. Copy JSON & Download JSON (via Extenra ctx.files.exportText, also emitting Tier-1 Toasts)
     await evalMain(`(() => {
       const sr = document.querySelector('dialog[data-addon-host-v3-overlay="modal"]').firstElementChild.shadowRoot;
       sr.querySelector('[data-testid="btn-copy-json"]').click();
       sr.querySelector('[data-testid="btn-download-json"]').click();
     })()`);
     assert.equal(
-      await waitUntil(() => evalMain(`Boolean(window.__REMOTE_IO_DIAG__.getCopiedText() && window.__REMOTE_IO_DIAG__.getDownloads().length === 1)`)),
+      await waitUntil(() => evalMain(`Boolean(window.__REMOTE_IO_DIAG__.getCopiedText() && window.__TEST_V3_DIAG__.getExportedFiles().length === 1)`)),
       true
     );
+    const exportedFile = await evalMain(`window.__TEST_V3_DIAG__.getExportedFiles()[0]`);
+    assert.equal(exportedFile.filename, 'mcp_config.json');
+    assert.equal(exportedFile.mimeType, 'application/json');
+    assert.ok(exportedFile.content.includes('web-draft-srv'));
     assert.equal(await evalMain(`window.__TEST_V3_DIAG__.getToasts().length >= 2`), true);
 
     // 5. Import JSON file containing Stdio server -> triggers Stdio confirmation gate -> confirm

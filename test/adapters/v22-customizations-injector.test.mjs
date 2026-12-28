@@ -13,6 +13,7 @@ import {
   launchCdpSession,
   requireChromiumOrSkip,
   requireExtenraKernelOrSkip,
+  requireExtenraTestHarnessOrSkip,
   waitUntil,
 } from '../helpers/cdp-browser.mjs';
 
@@ -23,10 +24,13 @@ const MANIFEST_PATH = path.join(ROOT_DIR, 'addon-manifest.json');
 test('NMCP-TC-027 & NMCP-TC-033 (Real Chromium + Real Extenra Kernel CDP E2E): Tier-2 declarative openPanel (real Status Item click -> drawer placement -> handle.update in-place language switch & server toggle -> mobile <=640px bottom sheet auto-switch) and Tier-3 openModal (surface-center placement -> real Escape close -> clean dispose())', async (t) => {
   const kernelBundlePath = requireExtenraKernelOrSkip(t, ROOT_DIR);
   if (!kernelBundlePath) return;
+  const testHarnessPath = requireExtenraTestHarnessOrSkip(t, ROOT_DIR);
+  if (!testHarnessPath) return;
   const browserBin = requireChromiumOrSkip(t);
   if (!browserBin) return;
 
   const kernelBundleSrc = fs.readFileSync(kernelBundlePath, 'utf8');
+  const testHarnessSrc = fs.readFileSync(testHarnessPath, 'utf8');
   const rendererBootScript = buildModularRendererBrowserScript(ROOT_DIR, { mode: 'kernel' });
   const manifest = JSON.parse(fs.readFileSync(MANIFEST_PATH, 'utf8'));
   const kernelBootScript = buildExtenraKernelBootScript(manifest, {
@@ -46,6 +50,11 @@ test('NMCP-TC-027 & NMCP-TC-033 (Real Chromium + Real Extenra Kernel CDP E2E): T
       res.end(kernelBundleSrc);
       return;
     }
+    if (req.url === '/test-harness-browser.js') {
+      res.writeHead(200, { 'Content-Type': 'application/javascript; charset=utf-8' });
+      res.end(testHarnessSrc);
+      return;
+    }
     if (req.url === '/addon-renderer.js') {
       res.writeHead(200, { 'Content-Type': 'application/javascript; charset=utf-8' });
       res.end(rendererBootScript);
@@ -54,6 +63,7 @@ test('NMCP-TC-027 & NMCP-TC-033 (Real Chromium + Real Extenra Kernel CDP E2E): T
     res.writeHead(200, { 'Content-Type': 'text/html; charset=utf-8' });
     res.end(`<!doctype html><html><head><meta name="viewport" content="width=device-width, initial-scale=1"></head><body style="margin:0;height:100vh;background:#0d0e11;color:#e5e7eb;font-family:sans-serif;">
       <script src="/kernel-bundle.cjs"></script>
+      <script src="/test-harness-browser.js"></script>
       <script>
         (function() {
           let state = { mcpServers: { custSrv: { url: 'https://cust-demo.example/mcp' } } };
@@ -90,11 +100,11 @@ test('NMCP-TC-027 & NMCP-TC-033 (Real Chromium + Real Extenra Kernel CDP E2E): T
     await cdp('Emulation.setDeviceMetricsOverride', { width: 1280, height: 800, deviceScaleFactor: 1, mobile: false });
     await cdp('Page.navigate', { url: `http://127.0.0.1:${parentPort}/` });
 
-    // 1. Wait for real Extenra fallback Status Item button to mount, then click it via real CDP trusted mouse click
+    // 1. Wait for real Extenra fallback Status Item button to mount, then click it via real CDP trusted mouse click using TestHarnessV1 viewport box
     assert.equal(
       await waitUntil(
         () =>
-          evalMain(`Boolean(document.querySelector('[data-addon-host-fallback-statusbar="1"]')?.shadowRoot?.querySelector('[data-status-item-id=${JSON.stringify(V3_IDS.STATUS_ITEM)}]'))`),
+          evalMain(`Boolean(window.__EXTENRA_TEST__?.harness?.getTargetViewportBox({ kind: 'fallback-status-item', pluginId: window.__EXTENRA_TEST__.pluginId, itemId: ${JSON.stringify(V3_IDS.STATUS_ITEM)} }))`),
         8000,
         30
       ),
@@ -102,9 +112,12 @@ test('NMCP-TC-027 & NMCP-TC-033 (Real Chromium + Real Extenra Kernel CDP E2E): T
       'Remote Web surface must mount real Extenra Status Item button'
     );
     const statusBtnPos = await evalMain(`(() => {
-      const btn = document.querySelector('[data-addon-host-fallback-statusbar="1"]').shadowRoot.querySelector('[data-status-item-id=${JSON.stringify(V3_IDS.STATUS_ITEM)}]');
-      const rect = btn.getBoundingClientRect();
-      return { x: rect.left + rect.width / 2, y: rect.top + rect.height / 2 };
+      const box = window.__EXTENRA_TEST__.harness.getTargetViewportBox({
+        kind: 'fallback-status-item',
+        pluginId: window.__EXTENRA_TEST__.pluginId,
+        itemId: ${JSON.stringify(V3_IDS.STATUS_ITEM)},
+      });
+      return { x: box.x + box.width / 2, y: box.y + box.height / 2 };
     })()`);
     await cdp('Input.dispatchMouseEvent', { type: 'mousePressed', x: statusBtnPos.x, y: statusBtnPos.y, button: 'left', clickCount: 1 });
     await cdp('Input.dispatchMouseEvent', { type: 'mouseReleased', x: statusBtnPos.x, y: statusBtnPos.y, button: 'left', clickCount: 1 });
@@ -112,58 +125,65 @@ test('NMCP-TC-027 & NMCP-TC-033 (Real Chromium + Real Extenra Kernel CDP E2E): T
     assert.equal(
       await waitUntil(() =>
         evalMain(`(() => {
-          const panel = document.querySelector('[data-addon-host-v3-overlay="panel"]');
-          const list = panel?.shadowRoot?.querySelector('[data-ag-node-id="mcp-server-list"]');
-          return Boolean(panel && panel.getAttribute('data-addon-host-placement-zone') === 'drawer' && list && list.querySelector('button'));
+          const h = window.__EXTENRA_TEST__.harness;
+          const ov = h.getOverlays({ pluginId: window.__EXTENRA_TEST__.pluginId, kind: 'panel' })[0];
+          const st = ov ? h.getOverlayState(ov.id) : null;
+          const btnBox = ov ? h.getTargetViewportBox({ kind: 'overlay', overlayId: ov.id, target: { nodeId: 'mcp-server-list', itemId: 'srv-custSrv', actionId: 'toggle-server' } }) : null;
+          return Boolean(ov && ov.placement?.zone === 'drawer' && st?.serverCount === 1 && btnBox && btnBox.width > 0);
         })()`)
       ),
       true,
       'Clicking mounted Status Item must open Tier-2 declarative drawer panel with loaded server list'
     );
 
-    // 2. Real in-place EN -> KO language switch on Tier-2 Quick Panel (same panel DOM element survives handle.update + persists to ctx.storage)
-    await evalMain(`window.__PANEL_BEFORE_LANG__ = document.querySelector('[data-addon-host-v3-overlay="panel"]');`);
+    // 2. Real in-place EN -> KO language switch on Tier-2 Quick Panel (same overlay ID survives handle.update + persists to ctx.storage)
+    const panelIdBeforeLang = await evalMain(`window.__EXTENRA_TEST__.harness.getOverlays({ pluginId: window.__EXTENRA_TEST__.pluginId, kind: 'panel' })[0].id`);
     const panelKoPos = await evalMain(`(() => {
-      const btn = document.querySelector('[data-addon-host-v3-overlay="panel"]').shadowRoot.querySelector('[data-addon-host-lang="ko"]');
-      const rect = btn.getBoundingClientRect();
-      return { x: rect.left + rect.width / 2, y: rect.top + rect.height / 2 };
+      const box = window.__EXTENRA_TEST__.harness.getTargetViewportBox({
+        kind: 'overlay',
+        overlayId: ${JSON.stringify(panelIdBeforeLang)},
+        target: { headerControl: 'locale-ko' },
+      });
+      return { x: box.x + box.width / 2, y: box.y + box.height / 2 };
     })()`);
     await cdp('Input.dispatchMouseEvent', { type: 'mousePressed', x: panelKoPos.x, y: panelKoPos.y, button: 'left', clickCount: 1 });
     await cdp('Input.dispatchMouseEvent', { type: 'mouseReleased', x: panelKoPos.x, y: panelKoPos.y, button: 'left', clickCount: 1 });
     assert.equal(
       await waitUntil(() =>
-        evalMain(`document.querySelector('[data-addon-host-v3-overlay="panel"]')?.shadowRoot?.querySelector('.ag-ui-title')?.textContent?.trim() === 'MCP 매니저 · 빠른 요약'`)
+        evalMain(`window.__EXTENRA_TEST__.harness.getOverlays({ pluginId: window.__EXTENRA_TEST__.pluginId, kind: 'panel' })[0]?.title === 'MCP 매니저 · 빠른 요약'`)
       ),
       true,
       'Trusted host header click must update Quick Panel title to Korean in place'
     );
     const inPlaceCheck = await evalMain(`(async () => {
-      const panel = document.querySelector('[data-addon-host-v3-overlay="panel"]');
+      const h = window.__EXTENRA_TEST__.harness;
+      const ov = h.getOverlays({ pluginId: window.__EXTENRA_TEST__.pluginId, kind: 'panel' })[0];
+      const summaryNode = h.getOverlayNode(ov.id, 'mcp-summary-text');
       return {
-        samePanelNode: panel === window.__PANEL_BEFORE_LANG__,
-        summaryText: panel.shadowRoot.querySelector('[data-ag-node-id="mcp-summary-text"]')?.textContent?.trim() || '',
+        sameOverlayId: ov.id === ${JSON.stringify(panelIdBeforeLang)},
+        summaryText: summaryNode?.textContent?.trim() || '',
         storedLang: await window.__EXTENRA_TEST__.ctx.storage.get('lang'),
       };
     })()`);
-    assert.equal(inPlaceCheck.samePanelNode, true, 'handle.update() must patch Tier-2 panel in place without recreating the overlay');
+    assert.equal(inPlaceCheck.sameOverlayId, true, 'handle.update() must patch Tier-2 panel in place without recreating the overlay');
     assert.ok(inPlaceCheck.summaryText.includes('전역: 1개'), `Expected Korean summary text, got: ${inPlaceCheck.summaryText}`);
     assert.equal(inPlaceCheck.storedLang, 'ko');
 
     // 3. Toggle server directly from Tier-2 declarative list action -> persists + emits real Extenra Tier-1 Toast
     const toggleBtnPos = await evalMain(`(() => {
-      const btns = Array.from(
-        document.querySelector('[data-addon-host-v3-overlay="panel"]').shadowRoot.querySelectorAll('[data-ag-node-id="mcp-server-list"] button')
-      );
-      const btn = btns.find((el) => el.textContent && el.textContent.trim() === '비활성화');
-      const rect = btn.getBoundingClientRect();
-      return { x: rect.left + rect.width / 2, y: rect.top + rect.height / 2 };
+      const box = window.__EXTENRA_TEST__.harness.getTargetViewportBox({
+        kind: 'overlay',
+        overlayId: ${JSON.stringify(panelIdBeforeLang)},
+        target: { nodeId: 'mcp-server-list', itemId: 'srv-custSrv', actionId: 'toggle-server' },
+      });
+      return { x: box.x + box.width / 2, y: box.y + box.height / 2 };
     })()`);
     await cdp('Input.dispatchMouseEvent', { type: 'mousePressed', x: toggleBtnPos.x, y: toggleBtnPos.y, button: 'left', clickCount: 1 });
     await cdp('Input.dispatchMouseEvent', { type: 'mouseReleased', x: toggleBtnPos.x, y: toggleBtnPos.y, button: 'left', clickCount: 1 });
     assert.equal(await waitUntil(() => evalMain(`window.__TEST_STATE__().mcpServers.custSrv.disabled === true`)), true);
     assert.equal(
       await waitUntil(() =>
-        evalMain(`Boolean(document.querySelector('[data-addon-host-toast-root="1"]')?.shadowRoot?.textContent?.includes('custSrv'))`)
+        evalMain(`window.__EXTENRA_TEST__.harness.getToasts().some((t) => String(t.message || '').includes('custSrv'))`)
       ),
       true,
       'Quick toggle must emit real Extenra Tier-1 Toast'
@@ -173,7 +193,7 @@ test('NMCP-TC-027 & NMCP-TC-033 (Real Chromium + Real Extenra Kernel CDP E2E): T
     await cdp('Emulation.setDeviceMetricsOverride', { width: 480, height: 800, deviceScaleFactor: 1, mobile: false });
     await evalMain(`window.dispatchEvent(new Event('resize'))`);
     assert.equal(
-      await waitUntil(() => evalMain(`document.querySelector('[data-addon-host-v3-overlay="panel"]')?.getAttribute('data-addon-host-placement-zone') === 'sheet'`)),
+      await waitUntil(() => evalMain(`window.__EXTENRA_TEST__.harness.getOverlayPlacement(${JSON.stringify(panelIdBeforeLang)})?.zone === 'sheet'`)),
       true,
       'Narrow viewport <=640px must auto-switch Tier-2 panel to mobile bottom sheet in real Extenra PlacementEngine'
     );
@@ -182,26 +202,31 @@ test('NMCP-TC-027 & NMCP-TC-033 (Real Chromium + Real Extenra Kernel CDP E2E): T
     await cdp('Emulation.setDeviceMetricsOverride', { width: 1280, height: 800, deviceScaleFactor: 1, mobile: false });
     await evalMain(`window.dispatchEvent(new Event('resize'))`);
     assert.equal(
-      await waitUntil(() => evalMain(`document.querySelector('[data-addon-host-v3-overlay="panel"]')?.getAttribute('data-addon-host-placement-zone') === 'drawer'`)),
+      await waitUntil(() => evalMain(`window.__EXTENRA_TEST__.harness.getOverlayPlacement(${JSON.stringify(panelIdBeforeLang)})?.zone === 'drawer'`)),
       true
     );
     const openEditorPos = await evalMain(`(() => {
-      const btn = document.querySelector('[data-addon-host-v3-overlay="panel"]').shadowRoot.querySelector('[data-ag-node-id="mcp-btn-open-editor"]');
-      const rect = btn.getBoundingClientRect();
-      return { x: rect.left + rect.width / 2, y: rect.top + rect.height / 2 };
+      const box = window.__EXTENRA_TEST__.harness.getTargetViewportBox({
+        kind: 'overlay',
+        overlayId: ${JSON.stringify(panelIdBeforeLang)},
+        target: { nodeId: 'mcp-btn-open-editor' },
+      });
+      return { x: box.x + box.width / 2, y: box.y + box.height / 2 };
     })()`);
     await cdp('Input.dispatchMouseEvent', { type: 'mousePressed', x: openEditorPos.x, y: openEditorPos.y, button: 'left', clickCount: 1 });
     await cdp('Input.dispatchMouseEvent', { type: 'mouseReleased', x: openEditorPos.x, y: openEditorPos.y, button: 'left', clickCount: 1 });
     assert.equal(
       await waitUntil(() =>
         evalMain(`(() => {
-          const dlg = document.querySelector('dialog[data-addon-host-v3-overlay="modal"]');
-          const sr = dlg?.firstElementChild?.shadowRoot;
+          const h = window.__EXTENRA_TEST__.harness;
+          const modal = h.getOverlays({ pluginId: window.__EXTENRA_TEST__.pluginId, kind: 'modal' })[0];
+          const panels = h.getOverlays({ pluginId: window.__EXTENRA_TEST__.pluginId, kind: 'panel' });
+          const canvas = window.__EXTENRA_TEST__.lastCanvasEl;
           return Boolean(
-            dlg?.open &&
-            dlg.getAttribute('data-addon-host-placement-zone') === 'surface-center' &&
-            !document.querySelector('[data-addon-host-v3-overlay="panel"]') &&
-            sr?.querySelector('[data-testid="global-server-custSrv"]')
+            modal?.open &&
+            modal.placement?.zone === 'surface-center' &&
+            panels.length === 0 &&
+            canvas?.querySelector('[data-testid="global-server-custSrv"]')
           );
         })()`)
       ),
@@ -213,21 +238,22 @@ test('NMCP-TC-027 & NMCP-TC-033 (Real Chromium + Real Extenra Kernel CDP E2E): T
     await cdp('Input.dispatchKeyEvent', { type: 'keyDown', key: 'Escape', code: 'Escape', windowsVirtualKeyCode: 27, nativeVirtualKeyCode: 27 });
     await cdp('Input.dispatchKeyEvent', { type: 'keyUp', key: 'Escape', code: 'Escape', windowsVirtualKeyCode: 27, nativeVirtualKeyCode: 27 });
     assert.equal(
-      await waitUntil(() => evalMain(`document.querySelectorAll('dialog[data-addon-host-v3-overlay="modal"]').length === 0`)),
+      await waitUntil(() => evalMain(`window.__EXTENRA_TEST__.harness.getOverlays({ pluginId: window.__EXTENRA_TEST__.pluginId, kind: 'modal' }).length === 0`)),
       true,
       'Real Escape key must close Tier-3 modal cleanly'
     );
 
-    // 7. Clean disposePlugin() via real Extenra kernel
+    // 7. Clean disposePlugin() via TestHarnessV1
     const disposeCheck = await evalMain(`(() => {
-      const { kernel, pluginId, hostToken } = window.__EXTENRA_TEST__;
-      const kernelErrors = kernel.getErrors().length;
-      const disposed = kernel.disposePlugin(pluginId, hostToken);
+      const { harness, pluginId } = window.__EXTENRA_TEST__;
+      const kernelErrors = harness.getErrors().length;
+      const disposed = harness.disposePlugin(pluginId);
+      const summary = harness.getMountedArtifactSummary(pluginId);
       return {
         kernelErrors,
         disposed,
-        remainingOwners: document.querySelectorAll('[data-addon-host-owner="antigravity-mcp-manager"]').length,
-        remainingStatusItems: kernel.listStatusItems().length,
+        remainingOwners: summary.ownerNodeCount,
+        remainingStatusItems: harness.getStatusItems().length,
       };
     })()`);
     assert.deepEqual(disposeCheck, {

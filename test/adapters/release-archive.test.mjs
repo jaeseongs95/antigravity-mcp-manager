@@ -54,7 +54,7 @@ test('NMCP-TC-068 (Release Archive & Extenra v3.7.0 Trusted Asset Parity): deter
     assert.ok(sumsText.includes('  antigravity-mcp-manager.user.js\n'));
     assert.ok(sumsText.includes('  antigravity-mcp-manager.meta.js\n'));
 
-    await t.test('Extenra v6.0.1 extractTarGzSafe, verifyDownloadedAssetIntegrity & installAddonFromGitHub parity', async (st) => {
+    await t.test('Extenra v6.1.0 extractTarGzSafe, verifyDownloadedAssetIntegrity & installAddonFromGitHub parity', async (st) => {
       const extenraRoot = resolveExtenraRoot();
       if (!extenraRoot) {
         if (process.env.CI === 'true') {
@@ -135,7 +135,7 @@ test('NMCP-TC-068 (Release Archive & Extenra v3.7.0 Trusted Asset Parity): deter
         repoUrl: 'https://github.com/jaeseongs95/antigravity-mcp-manager',
         addonsDir,
         pluginsRootDir,
-        hostVersion: '6.0.1',
+        hostVersion: '6.1.0',
         profile: {
           id: 'antigravity-desktop',
           compatibleHostProfiles: ['antigravity-desktop', 'antigravity-remote-web'],
@@ -294,6 +294,7 @@ test('NMCP-TC-068 (Release Archive & Extenra v3.7.0 Trusted Asset Parity): deter
       'addon-manifest.json',
       'plugin.json',
       'package.json',
+      'bundle/package.json',
       'LICENSE',
       'README.md',
       'README.ko.md',
@@ -376,6 +377,7 @@ test('NMCP-TC-068 (Release Archive & Extenra v3.7.0 Trusted Asset Parity): deter
     );
     fs.rmSync(path.join(tmpRepo, 'bundle'), { force: true });
     fs.mkdirSync(path.join(tmpRepo, 'bundle', 'renderer'), { recursive: true });
+    fs.writeFileSync(path.join(tmpRepo, 'bundle', 'package.json'), '{"type":"commonjs"}\n', 'utf8');
     fs.writeFileSync(path.join(tmpRepo, 'bundle', 'renderer', 'index.js'), 'module.exports = function() {};\n', 'utf8');
 
     fs.writeFileSync(path.join(tmpOutside, 'secret.txt'), 'outside', 'utf8');

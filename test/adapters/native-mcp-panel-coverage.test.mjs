@@ -715,12 +715,10 @@ test('NMCP-TC-043 (Native Panel Unit): covers full CRUD, Stdio confirm gates, CA
 
 test('NMCP-TC-044 (Native Panel Remote Draft I/O Unit): covers Remote Copy JSON, Download JSON, File Import (file.text, FileReader fallback, errors, Stdio gate), and standard classList/createTextNode DOM paths', async () => {
   const copied = [];
-  const createdUrls = [];
-  const revokedUrls = [];
+  const exportedFiles = [];
   let failCopy = false;
-  let failObjectUrl = false;
+  let exportMode = 'ok';
   let hasClipboard = true;
-  let hasObjectUrl = true;
   let readerMode = 'ok';
 
   class FakeFileReader {
@@ -749,26 +747,6 @@ test('NMCP-TC-044 (Native Panel Remote Draft I/O Unit): covers Remote Copy JSON,
         };
       },
     },
-    Blob: class FakeBlob {
-      constructor(parts, opts) {
-        this.parts = parts;
-        this.opts = opts;
-      }
-    },
-    URL: {
-      get createObjectURL() {
-        if (!hasObjectUrl) return undefined;
-        return () => {
-          if (failObjectUrl) throw new Error('blob error');
-          const u = `blob:test-${createdUrls.length + 1}`;
-          createdUrls.push(u);
-          return u;
-        };
-      },
-      revokeObjectURL(u) {
-        revokedUrls.push(u);
-      },
-    },
     get FileReader() {
       return readerMode === 'missing' ? null : FakeFileReader;
     },
@@ -784,6 +762,15 @@ test('NMCP-TC-044 (Native Panel Remote Draft I/O Unit): covers Remote Copy JSON,
     getSurface: () => 'remote-web',
     hasRemoteHostBridge: () => false,
     showToast: (t) => toasts.push(t),
+    get exportText() {
+      if (exportMode === 'missing') return undefined;
+      return async (opts) => {
+        if (exportMode === 'throw') throw new Error('export bridge error');
+        if (exportMode === 'fail') return { ok: false, reason: 'ERR_EXPORT_FAILED' };
+        exportedFiles.push(opts);
+        return { ok: true, filename: opts.filename, bytes: String(opts.content || '').length };
+      };
+    },
   };
 
   let snapRawText = '{"mcpServers":{"draft1":{"url":"https://draft.example/mcp"}}}\n';
@@ -853,29 +840,38 @@ test('NMCP-TC-044 (Native Panel Remote Draft I/O Unit): covers Remote Copy JSON,
   assert.ok(byTestId(panel.element, 'status-banner').textContent.includes('클립보드 복사를 사용할 수 없습니다'));
   failCopy = false;
 
-  // Download JSON: success, missing createObjectURL, throwing createObjectURL
+  // Download JSON via Extenra ctx.files.exportText: success, failed result, missing exportText, throwing exportText
   snapRawText = '{"mcpServers":{"draft1":{"url":"https://draft.example/mcp"}}}\n';
   byTestId(panel.element, 'btn-download-json').click();
   await flushAsync();
-  assert.equal(createdUrls.length, 1);
-  assert.equal(revokedUrls.length, 1);
+  assert.equal(exportedFiles.length, 1);
+  assert.equal(exportedFiles[0].filename, 'mcp_config.json');
+  assert.equal(exportedFiles[0].mimeType, 'application/json');
+  assert.ok(exportedFiles[0].content.includes('draft1'));
   assert.ok(byTestId(panel.element, 'status-banner').className.includes('mcp-banner-info'));
   assert.ok(byTestId(panel.element, 'status-banner').textContent.includes('다운로드했습니다'));
 
-  hasObjectUrl = false;
+  exportMode = 'fail';
   byTestId(panel.element, 'btn-download-json').click();
   await flushAsync();
-  assert.equal(createdUrls.length, 1);
+  assert.equal(exportedFiles.length, 1);
   assert.ok(byTestId(panel.element, 'status-banner').className.includes('mcp-banner-warn'));
   assert.ok(byTestId(panel.element, 'status-banner').textContent.includes('다운로드에 실패했습니다'));
-  hasObjectUrl = true;
-  failObjectUrl = true;
+
+  exportMode = 'missing';
   byTestId(panel.element, 'btn-download-json').click();
   await flushAsync();
-  assert.equal(createdUrls.length, 1);
+  assert.equal(exportedFiles.length, 1);
+  assert.ok(byTestId(panel.element, 'status-banner').className.includes('mcp-banner-warn'));
+  assert.ok(byTestId(panel.element, 'status-banner').textContent.includes('다운로드에 실패했습니다'));
+
+  exportMode = 'throw';
+  byTestId(panel.element, 'btn-download-json').click();
+  await flushAsync();
+  assert.equal(exportedFiles.length, 1);
   assert.ok(byTestId(panel.element, 'status-banner').className.includes('mcp-banner-error'));
   assert.ok(byTestId(panel.element, 'status-banner').textContent.includes('다운로드에 실패했습니다'));
-  failObjectUrl = false;
+  exportMode = 'ok';
 
   // File import: trigger hidden fileInput click, empty files, file.text() with Stdio confirm, FileReader ok/error/missing
   byTestId(panel.element, 'btn-import-json-file').click();
