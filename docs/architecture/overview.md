@@ -23,7 +23,7 @@ flowchart TB
   subgraph Renderer["Renderer Adapters (bundle/renderer/**)"]
     Shell["mcp-v3-shell.mjs"]
     Runtime["host-runtime.mjs"]
-    Panel["native-mcp-panel.mjs"]
+    Panel["native-mcp-panel.mjs · native-panel-{i18n,dom,views}.mjs"]
     HStore["host-config-store.mjs"]
     DStore["storage-draft-config-store.mjs"]
   end
@@ -55,7 +55,7 @@ flowchart TB
    - Interacts with persistence, runtime inspection, and OAuth only through abstract ports (`src/core/ports.mjs`).
 2. **Extenra `AddonContextV3` Renderer Adapters (`src/adapters/antigravity/renderer/*.mjs`)**
    - Compiled deterministically into the multi-file CommonJS + JSON `AddonManifest.v4` bundle under `bundle/renderer/` (`index.js` entry, `core/*.js`, `renderer/*.js`, and frozen `renderer/native-panel-i18n.json`) with zero external runtime dependencies and exact domain-separated Merkle SHA-256 verification.
-   - Branches cleanly on host capabilities (`ctx.env.capabilities.hasConfigBridge`, `ctx.env.surface`, `configBridge.refresh`, `configBridge.invokeAction`, `ctx.updates`) so one bundle runs across Antigravity Desktop (`v6.0.1+`) and Remote Web (paired or offline draft).
+   - Branches cleanly on host capabilities (`ctx.env.capabilities.hasConfigBridge`, `ctx.env.surface`, `configBridge.refresh`, `configBridge.invokeAction`, `ctx.files.exportText`, `ctx.updates`) so one bundle runs across Antigravity Desktop (`v6.1.0+`) and Remote Web (paired or offline draft) while satisfying Extenra `AnalyzerPolicyV1` (`ag-addon check --policy 1`).
 3. **3-Tier Host-Managed UI**
    - **Tier 1 (Zero-DOM Host Surfaces)**: Section action (`customizations.mcp-servers.header`), inline Settings Page, Remote-Web-only Status Item, Commands, and host-managed Toasts/Dialogs.
    - **Tier 2 (Declarative Panel)**: Host-rendered Quick Panel with in-place updates, host header `[ 한국어 | EN ]` switching, and automatic mobile bottom-sheet layout at `<= 640px`.
@@ -79,3 +79,4 @@ flowchart TB
   - [ADR-0001: Extenra AddonManifest.v3 3-Tier API-First UI & Least-Privilege Boundaries](decisions/0001-api-first-3tier-and-least-privilege.md)
   - [ADR-0002: Lossless CAS Persistence & SRI-Pinned Remote Userscript Distribution](decisions/0002-lossless-cas-and-sri-userscript.md)
   - [ADR-0003: Extenra v6.0.1 AddonManifest.v4 Multi-File Modular Renderer Bundle](decisions/0003-extenra-v6-modular-renderer-bundle.md)
+  - [ADR-0004: Extenra v6.1.0 Interface Contracts, AnalyzerPolicyV1 & TestHarnessV1](decisions/0004-extenra-v610-interface-contracts.md)

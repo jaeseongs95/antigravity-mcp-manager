@@ -15,7 +15,7 @@ This reference defines the exact manifest contract, permission scopes, UI surfac
 | `trustLevel` | `trusted` | Requires Merkle SHA-256 trust pin approval on Desktop |
 | `compatibility.surfaces` | `["desktop", "remote-web"]` | Supported host surfaces |
 | `compatibility.hostProfiles` | `["antigravity-desktop", "antigravity-remote-web"]` | Supported Extenra host profiles |
-| `compatibility.minHostVersion` | `"6.0.1"` | Minimum Extenra host version |
+| `compatibility.minHostVersion` | `"6.1.0"` | Minimum Extenra host version |
 | `update` | `{ github: "jaeseongs95/antigravity-mcp-manager", checksumAsset: "SHA256SUMS.txt", channel: "stable" }` | Trusted GitHub release update metadata (`ctx.updates`) |
 | `entry.rendererBundle` | `{ rootDir: "bundle/renderer", entryFile: "index.js", format: "cjs" }` | Multi-file modular CommonJS + JSON renderer bundle |
 | `integrity.rendererBundleSha256` | `<64-hex>` | Domain-separated Merkle SHA-256 over `bundle/renderer/**` |

@@ -40,7 +40,7 @@ This reference lists core domain error codes, Host Bridge and OAuth action error
 
 ## Extenra `configBridge` Scope Actions (`antigravity:mcp-config`)
 
-Available on Extenra `v6.0.1+` through `ctx.configBridge.invokeAction('antigravity:mcp-config', action, payload)`:
+Available on Extenra `v6.1.0+` through `ctx.configBridge.invokeAction('antigravity:mcp-config', action, payload)`:
 
 | Action | Payload | Purpose |
 | --- | --- | --- |

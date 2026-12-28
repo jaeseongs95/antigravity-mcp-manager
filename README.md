@@ -31,7 +31,7 @@ flowchart LR
 ## Prerequisites
 
 - **OS**: Windows, macOS, or Linux
-- **Antigravity Desktop Host**: [Extenra](https://github.com/jaeseongs95/extenra) `v6.0.1+` (Node.js `>= 24.0.0`, `AddonManifest.v4` multi-file modular bundles + `AddonContextV3` 3-Tier UI, isolated in-place plugin update staging, `ctx.updates` trusted updates, per-server `refresh-server` scope action, live OAuth sign-in/sign-out, backup history & selective restore, atomic `ctx.storage.compareAndSet`, conversation-view DOM isolation, and verified least-privilege runtime boundaries)
+- **Antigravity Desktop Host**: [Extenra](https://github.com/jaeseongs95/extenra) `v6.1.0+` (Node.js `>= 24.0.0`, `AddonManifest.v4` multi-file modular bundles + `AddonContextV3` 3-Tier UI, `AnalyzerPolicyV1` static verification, closed Shadow DOM overlay isolation, `TestHarnessV1` public testing contract, `ctx.files.exportText` host-mediated export, isolated in-place plugin update staging, `ctx.updates` trusted updates, per-server `refresh-server` scope action, live OAuth sign-in/sign-out, backup history & selective restore, atomic `ctx.storage.compareAndSet`, conversation-view DOM isolation, and verified least-privilege runtime boundaries)
 - **Antigravity Remote Web**: Violentmonkey / Tampermonkey (Desktop) or Userscripts (iOS/iPadOS Safari), or the Extenra Host Bridge Auto-Update URL
 - **Building from Source / Development**: Node.js `>= 24.0.0` (Active LTS)
 
@@ -39,7 +39,7 @@ flowchart LR
 
 ### Antigravity Desktop (via Extenra)
 
-1. Upgrade Extenra to `v6.0.1+` (requires Node.js `>= 24.0.0`):
+1. Upgrade Extenra to `v6.1.0+` (requires Node.js `>= 24.0.0`):
 
 ```bash
 extenra --upgrade

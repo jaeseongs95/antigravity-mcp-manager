@@ -4,6 +4,15 @@ All notable changes to **Antigravity MCP Manager** are documented in this file.
 This changelog follows [Keep a Changelog 1.1.0](https://keepachangelog.com/en/1.1.0/) and [Semantic Versioning](https://semver.org/).
 For the Korean edition, see [CHANGELOG.ko.md](./CHANGELOG.ko.md).
 
+## [Unreleased]
+
+### Changed
+- Upgraded host compatibility to **Extenra `v6.1.0`** (`compatibility.minHostVersion: "6.1.0"`, package/plugin/manifest version `7.1.0`), updating pinned CI checks (`ag-addon check --policy 1 --format json`) and Remote Web Userscript `@require` SRI to Extenra `v6.1.0`.
+- Decomposed the native Tier-3 panel into modular SOLID renderer units (`native-panel-i18n.mjs`, `native-panel-dom.mjs`, `native-panel-views.mjs`, and `native-mcp-panel.mjs`, totaling 20 bundle files) and adopted `Map`/`Object.fromEntries` dataflows for clean Extenra `v6.1.0` `AnalyzerPolicyV1` compliance (`0` diagnostics).
+- Replaced raw `Blob` object URL fallback for Remote Web JSON draft download with Extenra's host-mediated `ctx.files.exportText` API.
+- Migrated all `@extenra/sdk` parity tests and Chromium CDP E2E tests onto Extenra `v6.1.0` `TestHarnessV1` (`@extenra/sdk/test-host` and `test-harness-browser.js`), supporting closed Shadow DOM overlay isolation without direct internal DOM or kernel access.
+- Added Architecture Decision Record [ADR-0004](docs/architecture/decisions/0004-extenra-v610-interface-contracts.md) and synchronized bilingual documentation and security policy (`7.1.x`).
+
 ## [7.0.0] - 2026-12-16
 
 ### Breaking Changes

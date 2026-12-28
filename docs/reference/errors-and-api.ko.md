@@ -40,7 +40,7 @@
 
 ## Extenra `configBridge` 스코프 액션 (`antigravity:mcp-config`)
 
-Extenra `v6.0.1+`에서 `ctx.configBridge.invokeAction('antigravity:mcp-config', action, payload)`로 호출하는 액션입니다:
+Extenra `v6.1.0+`에서 `ctx.configBridge.invokeAction('antigravity:mcp-config', action, payload)`로 호출하는 액션입니다:
 
 | 액션 | 페이로드 | 용도 |
 | --- | --- | --- |

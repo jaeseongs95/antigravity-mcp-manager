@@ -4,6 +4,15 @@
 이 문서는 [Keep a Changelog 1.1.0](https://keepachangelog.com/ko/1.1.0/) 및 [유의적 버전(Semantic Versioning)](https://semver.org/lang/ko/) 기준을 따릅니다.
 영문 변경 이력은 [CHANGELOG.md](./CHANGELOG.md)를 참조하세요.
 
+## [Unreleased]
+
+### 개선 및 변경 (Changed)
+- 호스트 호환 기준을 **Extenra `v6.1.0`**(`compatibility.minHostVersion: "6.1.0"`, 패키지·플러그인·매니페스트 버전 `7.1.0`)으로 상향하고, GitHub Actions CI(`ag-addon check --policy 1 --format json`) 및 원격 웹 유저스크립트 `@require` SRI 고정을 Extenra `v6.1.0` 기준으로 갱신했습니다.
+- 네이티브 Tier-3 패널을 단일 책임 원칙에 따라 모듈화(`native-panel-i18n.mjs`, `native-panel-dom.mjs`, `native-panel-views.mjs`, `native-mcp-panel.mjs` — 총 20개 번들 파일)하고 `Map`/`Object.fromEntries` 데이터 흐름을 적용해 Extenra `v6.1.0` `AnalyzerPolicyV1` 정적 검증(`0`건 진단)을 충족합니다.
+- 원격 웹 JSON 초안 다운로드의 원시 `Blob` 객체 URL 폴백을 제거하고 Extenra 호스트 중재 `ctx.files.exportText` API로 일원화했습니다.
+- 모든 `@extenra/sdk` 패리티 테스트 및 Chromium CDP E2E 테스트를 Extenra `v6.1.0` 공개 `TestHarnessV1`(`@extenra/sdk/test-host` 및 `test-harness-browser.js`) 계약으로 이전해 closed Shadow DOM 오버레이 격리 환경에서 내부 DOM·커널 직접 접근 없이 검증합니다.
+- [ADR-0004](docs/architecture/decisions/0004-extenra-v610-interface-contracts.md)를 추가하고 영문/한글 문서 및 보안 정책(`7.1.x`)을 동기화했습니다.
+
 ## [7.0.0] - 2026-12-16
 
 ### 주요 호환성 변경 (Breaking Changes)

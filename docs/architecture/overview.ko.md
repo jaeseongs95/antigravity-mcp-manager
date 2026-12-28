@@ -23,7 +23,7 @@ flowchart TB
   subgraph Renderer["렌더러 어댑터 (bundle/renderer/**)"]
     Shell["mcp-v3-shell.mjs"]
     Runtime["host-runtime.mjs"]
-    Panel["native-mcp-panel.mjs"]
+    Panel["native-mcp-panel.mjs · native-panel-{i18n,dom,views}.mjs"]
     HStore["host-config-store.mjs"]
     DStore["storage-draft-config-store.mjs"]
   end
@@ -55,7 +55,7 @@ flowchart TB
    - 저장소·런타임 상태 조회·OAuth 동작은 추상 포트(`src/core/ports.mjs`)를 통해서만 상호작용합니다.
 2. **Extenra `AddonContextV3` 렌더러 어댑터 (`src/adapters/antigravity/renderer/*.mjs`)**
    - 외부 런타임 의존성 없이 결정적으로 다중 파일 CommonJS + JSON `AddonManifest.v4` 번들(`bundle/renderer/` — `index.js` 진입점, `core/*.js`, `renderer/*.js`, 동결된 `renderer/native-panel-i18n.json`)로 컴파일되며 도메인 분리 Merkle SHA-256 무결성 검증을 제공합니다.
-   - 호스트 기능 플래그(`ctx.env.capabilities.hasConfigBridge`, `ctx.env.surface`, `configBridge.refresh`, `configBridge.invokeAction`, `ctx.updates`)에 따라 분기하므로 단일 모듈형 번들로 Antigravity Desktop(`v6.0.1+`)과 Remote Web(페어링·오프라인 초안)을 모두 지원합니다.
+   - 호스트 기능 플래그(`ctx.env.capabilities.hasConfigBridge`, `ctx.env.surface`, `configBridge.refresh`, `configBridge.invokeAction`, `ctx.files.exportText`, `ctx.updates`)에 따라 분기하므로 단일 모듈형 번들로 Antigravity Desktop(`v6.1.0+`)과 Remote Web(페어링·오프라인 초안)을 모두 지원하며 Extenra `AnalyzerPolicyV1`(`ag-addon check --policy 1`) 정적 검증을 통과합니다.
 3. **3-Tier 호스트 관리 UI**
    - **Tier 1 (Zero-DOM 호스트 표면)**: 섹션 액션(`customizations.mcp-servers.header`), 인라인 설정 페이지, Remote Web 전용 상태바 항목, 명령 팔레트, 호스트 관리 토스트·확인 대화상자.
    - **Tier 2 (선언형 패널)**: ID 기반 인플레이스 패치, 호스트 헤더 `[ 한국어 | EN ]` 언어 전환, `<= 640px` 모바일 바텀시트 자동 전환을 지원하는 빠른 패널.
@@ -79,3 +79,4 @@ flowchart TB
   - [ADR-0001: Extenra AddonManifest.v3 3-Tier API-First UI 및 최소 권한 경계](decisions/0001-api-first-3tier-and-least-privilege.md)
   - [ADR-0002: 무손실 CAS 영속성 및 SRI 고정 원격 Userscript 배포](decisions/0002-lossless-cas-and-sri-userscript.md)
   - [ADR-0003: Extenra v6.0.1 AddonManifest.v4 다중 파일 모듈형 렌더러 번들](decisions/0003-extenra-v6-modular-renderer-bundle.md)
+  - [ADR-0004: Extenra v6.1.0 인터페이스 계약, AnalyzerPolicyV1 및 TestHarnessV1](decisions/0004-extenra-v610-interface-contracts.md)
