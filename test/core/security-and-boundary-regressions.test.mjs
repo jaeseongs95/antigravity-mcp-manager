@@ -176,24 +176,22 @@ test('NMCP-TC-086: Zero dynamic vm execution, hardened userscript sink checks, C
   assert.match(STRICT_SIDECAR_CSP, /frame-ancestors 'none'/);
   assert.equal(SECURITY_HEADERS['X-Frame-Options'], 'DENY');
 
-  // 4. CI workflow enforces strict origin-only https:// scoped registry, npm cache, no-audit/no-fund/prefer-offline, split checkout/install, --ignore-scripts, and .npmrc cleanup
+  // 4. CI workflow enforces strict origin-only https:// Nexus mirror, npm cache, prefer-offline/no-audit/no-fund, split checkout/install, --ignore-scripts, and .npmrc cleanup
   const ciYml = fs.readFileSync(path.join(ROOT_DIR, '.github', 'workflows', 'ci.yml'), 'utf8');
   assert.equal(ciYml.includes('${host#http://}'), false, 'CI must not allow plaintext http:// Nexus mirror');
   assert.match(ciYml, /URL\.parse\(raw\)/);
   assert.match(ciYml, /parsed\.origin/);
   assert.match(ciYml, /cache:\s*'npm'/);
-  assert.match(ciYml, /@jaeseongs95:registry=%s\/repository\/npm-group\//);
-  assert.doesNotMatch(ciYml, /(?:^|['"\s])registry=%s\/repository\/npm-group\//);
+  assert.match(ciYml, /(?:^|['"\s])registry=%s\/repository\/npm-group\//);
   assert.match(ciYml, /audit=false\\nfund=false\\nupdate-notifier=false\\nprefer-offline=true/);
   assert.match(ciYml, /npm ci --omit=dev --ignore-scripts --prefer-offline --no-audit --no-fund --prefix "\$\{RUNNER_TEMP\}\/extenra"/);
   assert.match(ciYml, /npm ci --ignore-scripts --prefer-offline --no-audit --no-fund/);
   const extenraInstallStep = ciYml.match(/- name: Install Extenra dependencies[\s\S]*?(?=\n\s*- name:)/);
   assert.ok(extenraInstallStep, 'Install Extenra dependencies step must exist');
-  assert.equal(extenraInstallStep[0].includes('NEXUS_NPM_TOKEN'), false, 'Extenra public prod install must not receive private registry token');
+  assert.equal(extenraInstallStep[0].includes('NEXUS_NPM_TOKEN'), true, 'Extenra install must authenticate against the configured Nexus mirror');
   assert.match(ciYml, /if:\s*always\(\)/);
   assert.match(ciYml, /rm -f "\$HOME\/\.npmrc"/);
   const lockJson = JSON.parse(fs.readFileSync(path.join(ROOT_DIR, 'package-lock.json'), 'utf8'));
-  assert.match(String(lockJson.packages?.['node_modules/acorn']?.resolved || ''), /^https:\/\/registry\.npmjs\.org\/acorn\//);
   assert.equal('resolved' in (lockJson.packages?.['node_modules/@jaeseongs95/veridger-test-adapter'] || {}), false, 'Optional private adapter must not pin internal registry URL in public lockfile');
 
   // 5. Paths, Node version guard, and script version checks

@@ -35,7 +35,7 @@ jobs:
           node-version: '24'
           cache: 'npm'
 
-      - name: Configure scoped npm Nexus registry
+      - name: Configure npm Nexus mirror
         shell: bash
         env:
           NEXUS_MIRROR_URL: ${{ secrets.NEXUS_MIRROR_URL }}
@@ -44,7 +44,7 @@ jobs:
           set -euo pipefail
           umask 077
           if [ -z "${NEXUS_MIRROR_URL:-}" ] || [ -z "${NEXUS_NPM_TOKEN:-}" ]; then
-            echo "Scoped npm registry secrets not configured; using default public npm registry."
+            echo "Nexus npm mirror secrets not configured; using default npm registry."
             printf 'audit=false\nfund=false\nupdate-notifier=false\nprefer-offline=true\n' > "$HOME/.npmrc"
             exit 0
           fi
@@ -64,7 +64,7 @@ jobs:
             echo "Failed to parse validated NEXUS_MIRROR_URL." >&2
             exit 1
           fi
-          printf '@jaeseongs95:registry=%s/repository/npm-group/\n//%s/repository/npm-group/:_authToken=${NEXUS_NPM_TOKEN}\naudit=false\nfund=false\nupdate-notifier=false\nprefer-offline=true\n' "$origin" "$host" > "$HOME/.npmrc"
+          printf 'registry=%s/repository/npm-group/\n//%s/repository/npm-group/:_authToken=${NEXUS_NPM_TOKEN}\naudit=false\nfund=false\nupdate-notifier=false\nprefer-offline=true\n' "$origin" "$host" > "$HOME/.npmrc"
 
       - name: Checkout Extenra v6.1.0 (pinned commit SHA for 0-skip parity tests)
         shell: bash
@@ -78,6 +78,8 @@ jobs:
 
       - name: Install Extenra dependencies
         shell: bash
+        env:
+          NEXUS_NPM_TOKEN: ${{ secrets.NEXUS_NPM_TOKEN }}
         run: npm ci --omit=dev --ignore-scripts --prefer-offline --no-audit --no-fund --prefix "${RUNNER_TEMP}/extenra"
 
       - name: Install dependencies
