@@ -33,16 +33,19 @@ jobs:
         uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7
         with:
           node-version: '24'
+          cache: 'npm'
 
-      - name: Configure npm Nexus mirror
+      - name: Configure scoped npm Nexus registry
         shell: bash
         env:
           NEXUS_MIRROR_URL: ${{ secrets.NEXUS_MIRROR_URL }}
           NEXUS_NPM_TOKEN: ${{ secrets.NEXUS_NPM_TOKEN }}
         run: |
           set -euo pipefail
+          umask 077
           if [ -z "${NEXUS_MIRROR_URL:-}" ] || [ -z "${NEXUS_NPM_TOKEN:-}" ]; then
-            echo "Nexus npm mirror secrets not configured; using default npm registry."
+            echo "Scoped npm registry secrets not configured; using default public npm registry."
+            printf 'audit=false\nfund=false\nupdate-notifier=false\nprefer-offline=true\n' > "$HOME/.npmrc"
             exit 0
           fi
           validated="$(node -e '
@@ -61,8 +64,7 @@ jobs:
             echo "Failed to parse validated NEXUS_MIRROR_URL." >&2
             exit 1
           fi
-          umask 077
-          printf 'registry=%s/repository/npm-group/\n//%s/repository/npm-group/:_authToken=${NEXUS_NPM_TOKEN}\n' "$origin" "$host" > "$HOME/.npmrc"
+          printf '@jaeseongs95:registry=%s/repository/npm-group/\n//%s/repository/npm-group/:_authToken=${NEXUS_NPM_TOKEN}\naudit=false\nfund=false\nupdate-notifier=false\nprefer-offline=true\n' "$origin" "$host" > "$HOME/.npmrc"
 
       - name: Checkout Extenra v6.1.0 (pinned commit SHA for 0-skip parity tests)
         shell: bash
@@ -76,14 +78,12 @@ jobs:
 
       - name: Install Extenra dependencies
         shell: bash
-        env:
-          NEXUS_NPM_TOKEN: ${{ secrets.NEXUS_NPM_TOKEN }}
-        run: npm ci --omit=dev --ignore-scripts --prefix "${RUNNER_TEMP}/extenra"
+        run: npm ci --omit=dev --ignore-scripts --prefer-offline --no-audit --no-fund --prefix "${RUNNER_TEMP}/extenra"
 
       - name: Install dependencies
         env:
           NEXUS_NPM_TOKEN: ${{ secrets.NEXUS_NPM_TOKEN }}
-        run: npm ci --ignore-scripts
+        run: npm ci --ignore-scripts --prefer-offline --no-audit --no-fund
 
       - name: Verify modular renderer bundle parity (AddonManifest.v4)
         run: npm run check:renderer
